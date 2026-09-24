@@ -23,3 +23,8 @@ func (e *Error) Error() string {
 func NewError(code string, params map[string]interface{}, detail string) *Error {
 	return &Error{Code: code, Params: params, Detail: detail}
 }
+
+// ErrCodeConnNotFound Stable error codes (see the segment table in docs/spec-api.md).
+const (
+	ErrCodeConnNotFound = "conn.not_found"
+)

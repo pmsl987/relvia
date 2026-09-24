@@ -1,0 +1,150 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+
+	"github.com/ykan821/kingfisher/internal/domain"
+)
+
+func openTestStore(t *testing.T) *Store {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	store, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return store
+}
+
+func TestConnectionCRUD(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	config := domain.ConnConfig{
+		ID:       "conn-1",
+		Name:     "Local MySQL",
+		Driver:   "mysql",
+		Host:     "127.0.0.1",
+		Port:     3306,
+		User:     "root",
+		Database: "shop",
+		Params:   map[string]string{"charset": "utf8mb4"},
+	}
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	loaded, err := store.GetConnection(ctx, config.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if loaded.Name != config.Name || loaded.Port != config.Port || loaded.Params["charset"] != "utf8mb4" {
+		t.Fatalf("roundtrip mismatch: %+v", loaded)
+	}
+
+	list, err := store.ListConnections(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("list: %v, len=%d", err, len(list))
+	}
+
+	// Upsert: same ID updates instead of duplicating.
+	config.Name = "Local MySQL 8"
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if list, _ := store.ListConnections(ctx); len(list) != 1 {
+		t.Fatalf("upsert duplicated rows: %d", len(list))
+	}
+
+	if err := store.DeleteConnection(ctx, config.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := store.GetConnection(ctx, config.ID); !isNotFound(t, err) {
+		t.Fatalf("expected conn.not_found, got %v", err)
+	}
+	if err := store.DeleteConnection(ctx, config.ID); !isNotFound(t, err) {
+		t.Fatalf("delete missing should report conn.not_found, got %v", err)
+	}
+}
+
+func TestConnectionNilParamsAndTimestamps(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	config := domain.ConnConfig{
+		ID: "conn-ts", Name: "first", Driver: "mysql",
+		Host: "127.0.0.1", Port: 3306, User: "root", Database: "shop",
+		// Params deliberately nil.
+	}
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+
+	// Nil params must persist as {} (not the string "null").
+	var stored string
+	if err := store.db.QueryRowContext(ctx,
+		`SELECT params FROM connections WHERE id = ?`, config.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != "{}" {
+		t.Fatalf("params stored as %q, want {}", stored)
+	}
+
+	var createdAt string
+	if err := store.db.QueryRowContext(ctx,
+		`SELECT created_at FROM connections WHERE id = ?`, config.ID).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upsert keeps created_at and refreshes updated_at.
+	config.Name = "second"
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	var createdAtAgain, updatedAt string
+	if err := store.db.QueryRowContext(ctx,
+		`SELECT created_at, updated_at FROM connections WHERE id = ?`, config.ID).
+		Scan(&createdAtAgain, &updatedAt); err != nil {
+		t.Fatal(err)
+	}
+	if createdAtAgain != createdAt {
+		t.Fatalf("upsert changed created_at: %q -> %q", createdAt, createdAtAgain)
+	}
+	if updatedAt < createdAt {
+		t.Fatalf("updated_at %q older than created_at %q", updatedAt, createdAt)
+	}
+}
+
+func TestMigrationsIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	ctx := context.Background()
+
+	first, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("first open: %v", err)
+	}
+	first.Close()
+
+	second, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("second open: %v", err)
+	}
+	defer second.Close()
+
+	var version int
+	if err := second.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		t.Fatalf("read version: %v", err)
+	}
+	if version != len(migrations) {
+		t.Fatalf("schema version = %d, want %d", version, len(migrations))
+	}
+}
+
+func isNotFound(t *testing.T, err error) bool {
+	t.Helper()
+	var coded *domain.Error
+	return errors.As(err, &coded) && coded.Code == domain.ErrCodeConnNotFound
+}
