@@ -1,0 +1,95 @@
+/**
+ * Unified RPC client: picks the transport at runtime.
+ *
+ * - Desktop shell: Wails IPC bindings (window._wails bridge)
+ * - Browser: POST /rpc JSON envelope
+ *
+ * Both channels surface the same error contract {code, params, detail}.
+ */
+
+export class RpcError extends Error {
+  constructor(
+    public code: string,
+    public params?: Record<string, unknown>,
+    public detail?: string,
+  ) {
+    super(code)
+    this.name = 'RpcError'
+  }
+}
+
+interface ErrorShape {
+  code?: string
+  params?: Record<string, unknown>
+  detail?: string
+}
+
+interface HttpEnvelope<T> {
+  ok: boolean
+  data?: T
+  error?: ErrorShape
+}
+
+/** Method name mapping: wire name -> fully qualified Wails binding name. */
+const BINDINGS: Record<string, string> = {
+  'system.ping': 'github.com/ykan821/kingfisher/internal/service/system.Service.Ping',
+}
+
+function hasWails(): boolean {
+  return typeof window !== 'undefined' && (window as { _wails?: unknown })._wails !== undefined
+}
+
+export async function rpc<T>(method: string, params?: unknown): Promise<T> {
+  if (hasWails()) return callIpc<T>(method, params)
+  return callHttp<T>(method, params)
+}
+
+async function callIpc<T>(method: string, params?: unknown): Promise<T> {
+  const methodName = BINDINGS[method]
+  if (!methodName) throw new RpcError('rpc.unknown_method', { method })
+  const { Call } = await import('@wailsio/runtime')
+  try {
+    const args = params === undefined ? [] : [params]
+    return (await Call.ByName(methodName, ...args)) as T
+  } catch (e) {
+    throw toRpcError(e)
+  }
+}
+
+async function callHttp<T>(method: string, params?: unknown): Promise<T> {
+  let body: HttpEnvelope<T>
+  try {
+    const res = await fetch('/rpc', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ method, params: params ?? {} }),
+    })
+    body = (await res.json()) as HttpEnvelope<T>
+  } catch {
+    throw new RpcError('rpc.unreachable')
+  }
+  if (!body.ok) throw new RpcError(body.error?.code ?? 'rpc.unknown_error', body.error?.params, body.error?.detail)
+  return body.data as T
+}
+
+/** Normalize any thrown value into an RpcError, unwrapping the Wails `cause`. */
+function toRpcError(e: unknown): RpcError {
+  const cause = (e as { cause?: unknown }).cause
+  for (const candidate of [cause, e]) {
+    const shape = parseShape(candidate)
+    if (shape?.code) return new RpcError(shape.code, shape.params, shape.detail)
+  }
+  return new RpcError('rpc.unknown_error', undefined, e instanceof Error ? e.message : String(e))
+}
+
+function parseShape(v: unknown): ErrorShape | undefined {
+  if (typeof v === 'string') {
+    try {
+      return JSON.parse(v) as ErrorShape
+    } catch {
+      return undefined
+    }
+  }
+  if (v && typeof v === 'object' && 'code' in v) return v as ErrorShape
+  return undefined
+}

@@ -1,0 +1,38 @@
+# IDE
+.idea/
+.vscode/
+
+# 前端
+node_modules/
+frontend/dist/
+
+# Go
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+bin/
+build/
+dist/
+
+# 本地运行数据
+*.db
+*.sqlite
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 内部文档
+docs/DISCUSSION.md
+docs/PROGRESS.md
+docs/PROTOTYPE.md
+docs/ROADMAP.md
+
+claude.local.md
+.claude/settings.local.json
+
+# 前端构建缓存
+*.tsbuildinfo

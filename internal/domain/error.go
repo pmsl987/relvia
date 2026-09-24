@@ -1,0 +1,30 @@
+package domain
+
+import "fmt"
+
+// Error is the structured error crossing transport boundaries.
+// Code is stable and translated client-side; params feed the translation;
+// detail is a developer-facing message.
+type Error struct {
+	Code   string                 `json:"code"`
+	Params map[string]interface{} `json:"params,omitempty"`
+	Detail string                 `json:"detail,omitempty"`
+}
+
+// Error implements the error interface.
+func (e *Error) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("%s: %s", e.Code, e.Detail)
+	}
+	return e.Code
+}
+
+// NewError builds a coded error.
+func NewError(code string, params map[string]interface{}, detail string) *Error {
+	return &Error{Code: code, Params: params, Detail: detail}
+}
+
+// ErrCodeConnNotFound Stable error codes (see the segment table in docs/spec-api.md).
+const (
+	ErrCodeConnNotFound = "conn.not_found"
+)
