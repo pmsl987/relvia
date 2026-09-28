@@ -17,7 +17,12 @@ import (
 )
 
 // Service orchestrates connection configs (store) and credentials
-// (secret store). Deleting a connection removes both.
+// (secret store).
+//
+// Ordering discipline (orphan prevention): Save writes the config row
+// before the credential, Delete removes the credential before the row.
+// A failure at any step leaves a state that a retry converges from —
+// never an unreferenced credential.
 type Service struct {
 	store   *store.Store
 	secrets secret.Store
@@ -43,38 +48,50 @@ func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (dom
 		config.ID = newConnectionID()
 	}
 
-	if config.Password != "" {
-		if err := service.secrets.Set(config.ID, config.Password); err != nil {
-			return domain.ConnConfig{}, fmt.Errorf("connection: save credential: %w", err)
-		}
-	}
+	password := config.Password
 	config.Password = ""
 	if err := service.store.SaveConnection(ctx, config); err != nil {
 		return domain.ConnConfig{}, err
 	}
+	if password != "" {
+		if err := service.secrets.Set(config.ID, password); err != nil {
+			// The row exists; retrying the same save converges.
+			return domain.ConnConfig{}, fmt.Errorf("connection: save credential: %w", err)
+		}
+	}
 	return config, nil
 }
 
-// Delete removes the config and its credential. A missing credential is
-// not an error (best-effort cleanup).
+// Delete removes the credential first, then the config row. A missing
+// credential is tolerated; a failing one aborts before the row is gone,
+// so a retry can always finish the cleanup.
 func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (struct{}, error) {
-	if err := service.store.DeleteConnection(ctx, ref.ID); err != nil {
-		return struct{}{}, err
-	}
 	if err := service.secrets.Delete(ref.ID); err != nil && !errors.Is(err, secret.ErrNotFound) {
 		return struct{}{}, fmt.Errorf("connection: delete credential: %w", err)
+	}
+	if err := service.store.DeleteConnection(ctx, ref.ID); err != nil {
+		return struct{}{}, err
 	}
 	return struct{}{}, nil
 }
 
-// Test dials the saved connection and reports liveness and latency.
+// Test dials the saved connection and reports liveness and true
+// connect latency (the ping is the first round trip on a fresh pool).
 func (service *Service) Test(ctx context.Context, ref domain.ConnectionRef) (domain.ConnectionTestResult, error) {
 	config, err := service.store.GetConnection(ctx, ref.ID)
 	if err != nil {
 		return domain.ConnectionTestResult{}, err
 	}
-	if password, err := service.secrets.Get(config.ID); err == nil {
+
+	password, err := service.secrets.Get(config.ID)
+	switch {
+	case err == nil:
 		config.Password = password
+	case errors.Is(err, secret.ErrNotFound):
+		// No stored credential: dial passwordless.
+	default:
+		return domain.ConnectionTestResult{}, domain.NewError(domain.ErrCodeConnCredential,
+			map[string]any{"id": ref.ID}, err.Error())
 	}
 
 	drv, err := kingfisherdriver.Lookup(config.Driver)

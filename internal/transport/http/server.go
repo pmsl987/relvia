@@ -18,22 +18,13 @@ import (
 
 // Server wires the assembled services to HTTP.
 type Server struct {
-	methods map[string]methodHandler
-	server  *http.Server
+	dispatcher *Dispatcher
+	server     *http.Server
 }
 
 // New creates the HTTP server for the given application.
 func New(a *app.App, addr string) *Server {
-	server := &Server{methods: map[string]methodHandler{}}
-	for prefix, service := range map[string]any{
-		"system":     a.System,
-		"connection": a.Connection,
-	} {
-		for name, handler := range serviceMethods(prefix, service) {
-			server.methods[name] = handler
-		}
-	}
-
+	server := &Server{dispatcher: NewAppDispatcher(a)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rpc", server.handleRPC)
 	mux.Handle("/", spaHandler())
@@ -94,16 +85,7 @@ func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	handler, ok := server.methods[req.Method]
-	if !ok {
-		writeJSON(w, http.StatusOK, rpcResponse{Error: &rpcError{
-			Code:   "rpc.unknown_method",
-			Params: map[string]any{"method": req.Method},
-		}})
-		return
-	}
-
-	data, err := handler(r.Context(), req.Params)
+	data, err := server.dispatcher.Handle(r.Context(), req.Method, req.Params)
 	if err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{Error: toRPCError(req.Method, err)})
 		return
@@ -111,15 +93,26 @@ func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rpcResponse{OK: true, Data: data})
 }
 
-// toRPCError maps service errors to the wire contract: coded errors pass
-// through, anything else is sanitized to rpc.internal (detail stays in logs).
+// toRPCError maps service errors to the wire contract.
 func toRPCError(method string, err error) *rpcError {
+	return rpcErrorFrom(SanitizeError(method, err))
+}
+
+// SanitizeError maps service errors to the wire contract: coded errors
+// pass through, anything else becomes rpc.internal with the detail kept
+// in logs only. Shared with the IPC bridge.
+func SanitizeError(method string, err error) *domain.Error {
 	var coded *domain.Error
 	if errors.As(err, &coded) {
-		return &rpcError{Code: coded.Code, Detail: coded.Detail, Params: coded.Params}
+		return coded
 	}
 	slog.Error("rpc internal error", "method", method, "err", err)
-	return &rpcError{Code: domain.ErrCodeRpcInternal, Params: map[string]any{"method": method}}
+	return domain.NewError(domain.ErrCodeRpcInternal,
+		map[string]any{"method": method}, "")
+}
+
+func rpcErrorFrom(coded *domain.Error) *rpcError {
+	return &rpcError{Code: coded.Code, Detail: coded.Detail, Params: coded.Params}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body rpcResponse) {

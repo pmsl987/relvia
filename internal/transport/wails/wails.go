@@ -19,8 +19,9 @@ func Options(a *app.App) application.Options {
 	return application.Options{
 		Name: "Kingfisher",
 		Services: []application.Service{
-			application.NewService(a.System),
-			application.NewService(a.Connection),
+			// One bridge binding covers every wire method; the shared
+			// dispatcher is the same one the HTTP transport uses.
+			application.NewService(NewBridge(kingfisherhttp.NewAppDispatcher(a))),
 		},
 		MarshalError: marshalError,
 		Assets: application.AssetOptions{

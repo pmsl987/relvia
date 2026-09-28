@@ -46,6 +46,15 @@ func New(dataDir string) (*App, error) {
 // Close releases resources; callers must log the returned error (WAL flush).
 func (application *App) Close() error { return application.store.Close() }
 
+// DefaultDataDir returns the default data directory: the user config
+// directory when the platform provides one, ./data otherwise.
+func DefaultDataDir() string {
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, "kingfisher")
+	}
+	return "data"
+}
+
 // openSecrets picks the credential backend: a master-passphrase file when
 // KF_PASSPHRASE is set (server form), the OS keyring otherwise (desktop).
 func openSecrets(dataDir string) (secret.Store, error) {

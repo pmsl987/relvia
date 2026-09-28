@@ -125,6 +125,90 @@ func TestSaveValidation(t *testing.T) {
 	}
 }
 
+// flakySecret simulates transient keyring failures on demand.
+type flakySecret struct {
+	secret.Store
+	failSet    bool
+	failDelete bool
+}
+
+func (flaky *flakySecret) Set(key, value string) error {
+	if flaky.failSet {
+		return errors.New("keyring down")
+	}
+	return flaky.Store.Set(key, value)
+}
+
+func (flaky *flakySecret) Delete(key string) error {
+	if flaky.failDelete {
+		return errors.New("keyring down")
+	}
+	return flaky.Store.Delete(key)
+}
+
+// Row-first save: a credential failure leaves the row in place, so a
+// retry converges instead of orphaning anything.
+func TestSaveCredentialFailureIsRetryable(t *testing.T) {
+	base := newTestService(t)
+	flaky := &flakySecret{Store: base.secrets, failSet: true}
+	service := New(base.store, flaky)
+	ctx := context.Background()
+
+	if _, err := service.Save(ctx, validConfig()); err == nil {
+		t.Fatal("save must fail when the credential store fails")
+	}
+	list, _ := service.List(ctx)
+	if len(list) != 1 {
+		t.Fatalf("config row must survive a credential failure, got %d rows", len(list))
+	}
+
+	flaky.failSet = false
+	saved, err := service.Save(ctx, validConfigWithID(list[0].ID))
+	if err != nil {
+		t.Fatalf("retry save: %v", err)
+	}
+	if password, err := base.secrets.Get(saved.ID); err != nil || password != "s3cret" {
+		t.Fatalf("credential missing after retry: %q, %v", password, err)
+	}
+}
+
+// Credential-first delete: a credential failure keeps the row, so a
+// retry can always finish the cleanup.
+func TestDeleteCredentialFailureIsRetryable(t *testing.T) {
+	base := newTestService(t)
+	flaky := &flakySecret{Store: base.secrets, failDelete: true}
+	service := New(base.store, flaky)
+	ctx := context.Background()
+
+	saved, err := base.Save(ctx, validConfig())
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := service.Delete(ctx, domain.ConnectionRef{ID: saved.ID}); err == nil {
+		t.Fatal("delete must fail when the credential store fails")
+	}
+	if list, _ := service.List(ctx); len(list) != 1 {
+		t.Fatal("row must survive a credential failure")
+	}
+
+	flaky.failDelete = false
+	if _, err := service.Delete(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("retry delete: %v", err)
+	}
+	if list, _ := service.List(ctx); len(list) != 0 {
+		t.Fatal("row not deleted after retry")
+	}
+	if _, err := base.secrets.Get(saved.ID); !errors.Is(err, secret.ErrNotFound) {
+		t.Fatalf("credential not deleted after retry: %v", err)
+	}
+}
+
+func validConfigWithID(id string) domain.ConnConfig {
+	config := validConfig()
+	config.ID = id
+	return config
+}
+
 func TestConnectivity(t *testing.T) {
 	kingfisherdriver.Register(fakeDriver{name: "fake"})
 	kingfisherdriver.Register(fakeDriver{name: "fake-fail", failDial: true})

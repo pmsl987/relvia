@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
@@ -16,7 +15,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
-	dataDir := flag.String("data", defaultDataDir(), "data directory")
+	dataDir := flag.String("data", kingfisherapp.DefaultDataDir(), "data directory")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -38,11 +37,4 @@ func main() {
 		slog.Error("server exited", "err", err)
 		os.Exit(1)
 	}
-}
-
-func defaultDataDir() string {
-	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "kingfisher")
-	}
-	return "data"
 }

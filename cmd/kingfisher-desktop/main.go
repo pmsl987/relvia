@@ -5,8 +5,6 @@ package main
 
 import (
 	"log"
-	"os"
-	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -15,11 +13,7 @@ import (
 )
 
 func main() {
-	dataDir, err := defaultDataDir()
-	if err != nil {
-		log.Fatal(err)
-	}
-	kingfisher, err := kingfisherapp.New(dataDir)
+	kingfisher, err := kingfisherapp.New(kingfisherapp.DefaultDataDir())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,12 +33,4 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func defaultDataDir() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "kingfisher"), nil
 }

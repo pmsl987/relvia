@@ -6,30 +6,64 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/ykan821/kingfisher/internal/app"
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
 // methodHandler executes one wire method.
 type methodHandler func(ctx context.Context, params json.RawMessage) (any, error)
 
-// serviceMethods reflects a service into wire handlers: every exported
-// method shaped like
+// Dispatcher routes wire methods ("<prefix>.<method>") to reflected
+// service handlers. Both transports share one dispatcher instance so a
+// method registered once is callable over HTTP and IPC alike.
+type Dispatcher struct {
+	methods map[string]methodHandler
+}
+
+// NewDispatcher builds an empty dispatcher.
+func NewDispatcher() *Dispatcher {
+	return &Dispatcher{methods: map[string]methodHandler{}}
+}
+
+// NewAppDispatcher registers every service of the assembled application.
+func NewAppDispatcher(application *app.App) *Dispatcher {
+	dispatcher := NewDispatcher()
+	dispatcher.Register("system", application.System)
+	dispatcher.Register("connection", application.Connection)
+	return dispatcher
+}
+
+// Register reflects a service into wire handlers: every exported method
+// shaped like
 //
-//	func (ctx context.Context[, req T]) (Resp, error)
+//	func (ctx context.Context, req T) (Resp, error)   // T a value struct
+//	func (ctx context.Context) (Resp, error)
 //
-// becomes "<prefix>.<lower-cased method name>".
-func serviceMethods(prefix string, service any) map[string]methodHandler {
-	handlers := make(map[string]methodHandler)
+// becomes "<prefix>.<lower-cased method name>". Methods deviating from
+// this shape (pointer requests, extra arguments, ...) are silently not
+// part of the wire contract — by design, but know it when debugging
+// an rpc.unknown_method.
+func (dispatcher *Dispatcher) Register(prefix string, service any) {
 	serviceType := reflect.TypeOf(service)
 	for index := 0; index < serviceType.NumMethod(); index++ {
 		method := serviceType.Method(index)
 		handler, ok := buildMethodHandler(reflect.ValueOf(service).Method(index))
 		if !ok {
-			continue // not service-shaped; not part of the wire contract
+			continue
 		}
-		handlers[prefix+"."+lowerFirst(method.Name)] = handler
+		dispatcher.methods[prefix+"."+lowerFirst(method.Name)] = handler
 	}
-	return handlers
+}
+
+// Handle executes one wire method. Unknown methods return a coded
+// rpc.unknown_method error.
+func (dispatcher *Dispatcher) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+	handler, ok := dispatcher.methods[method]
+	if !ok {
+		return nil, domain.NewError("rpc.unknown_method",
+			map[string]any{"method": method}, "")
+	}
+	return handler(ctx, params)
 }
 
 func buildMethodHandler(fn reflect.Value) (methodHandler, bool) {

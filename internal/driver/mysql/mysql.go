@@ -19,8 +19,9 @@ type Driver struct{}
 // Name returns the driver name used in connection configs.
 func (Driver) Name() string { return "mysql" }
 
-// Connect dials the server described by config. The returned Conn holds
-// a database/sql pool; Ping verifies reachability.
+// Connect opens a pool for the server described by config. The pool is
+// lazy: the first query or ping performs the actual dial, which is the
+// caller's verification step (see the connection service).
 func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
 	dsn, err := buildDSN(config)
 	if err != nil {
@@ -28,11 +29,6 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 	}
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {
-		return nil, domain.NewError(domain.ErrCodeDriverDial,
-			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
-	}
-	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close() // cleanup path: the dial error is what matters
 		return nil, domain.NewError(domain.ErrCodeDriverDial,
 			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
 	}
@@ -44,7 +40,7 @@ type Conn struct {
 	db *sql.DB
 }
 
-// Ping verifies the connection is alive.
+// Ping performs the dial (on a fresh pool) or verifies liveness.
 func (conn *Conn) Ping(ctx context.Context) error {
 	if err := conn.db.PingContext(ctx); err != nil {
 		return domain.NewError(domain.ErrCodeDriverPing, nil, err.Error())
@@ -63,14 +59,13 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	settings := map[string]string{
 		"charset":           "utf8mb4",
 		"parseTime":         "true",
-		"timeout":           "5s",
-		"readTimeout":       "10s",
-		"writeTimeout":      "10s",
 		"interpolateParams": "true",
 	}
 	for key, value := range config.Params {
 		settings[key] = value
 	}
+	// Timeouts live on the Config fields only — duplicating them in
+	// Params would emit two competing DSN keys.
 	dsnConfig := mysql.Config{
 		User:                 config.User,
 		Passwd:               config.Password,

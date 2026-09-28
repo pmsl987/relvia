@@ -30,10 +30,9 @@ interface HttpEnvelope<T> {
   error?: ErrorShape
 }
 
-/** Method name mapping: wire name -> fully qualified Wails binding name. */
-const BINDINGS: Record<string, string> = {
-  'system.ping': 'github.com/ykan821/kingfisher/internal/service/system.Service.Ping',
-}
+/** The single IPC binding: the Go-side bridge forwards {method, params}
+ *  through the same dispatcher the HTTP endpoint uses. */
+const IPC_BRIDGE_METHOD = 'github.com/ykan821/kingfisher/internal/transport/wails.Bridge.Call'
 
 /** Default call timeout: a dead backend must not hang the UI forever. */
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -53,11 +52,8 @@ export async function rpc<T>(method: string, params?: unknown, options?: RpcOpti
 }
 
 async function callIpc<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
-  const methodName = BINDINGS[method]
-  if (!methodName) throw new RpcError('rpc.unknown_method', { method })
   const { Call } = await import('@wailsio/runtime')
-  const args = params === undefined ? [] : [params]
-  const call = Call.ByName(methodName, ...args)
+  const call = Call.ByName(IPC_BRIDGE_METHOD, { method, params: params ?? {} })
   const timer = setTimeout(() => call.cancel(), timeoutMs)
   try {
     return (await call) as T
