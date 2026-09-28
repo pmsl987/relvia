@@ -70,6 +70,24 @@ type ConnectionRef struct {
 	ID string `json:"id"`
 }
 
+// SchemaRequest asks for the schemas of one connection.
+type SchemaRequest struct {
+	ConnectionID string `json:"connection_id"`
+}
+
+// TableRequest asks for the tables of one schema.
+type TableRequest struct {
+	ConnectionID string `json:"connection_id"`
+	Schema       string `json:"schema"`
+}
+
+// ColumnRequest asks for columns or foreign keys of one table.
+type ColumnRequest struct {
+	ConnectionID string `json:"connection_id"`
+	Schema       string `json:"schema"`
+	Table        string `json:"table"`
+}
+
 // ConnectionTestResult reports a connectivity probe.
 type ConnectionTestResult struct {
 	OK        bool  `json:"ok"`

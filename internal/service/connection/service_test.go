@@ -18,6 +18,19 @@ type fakeConn struct{}
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }
 
+func (fakeConn) Schemas(ctx context.Context) ([]domain.Schema, error) {
+	return nil, nil
+}
+func (fakeConn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
+	return nil, nil
+}
+func (fakeConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
+	return nil, nil
+}
+func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
+	return nil, nil
+}
+
 // fakeDriver dials successfully or fails on demand.
 type fakeDriver struct {
 	name     string

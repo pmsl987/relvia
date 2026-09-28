@@ -35,6 +35,15 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 	return &Conn{db: db}, nil
 }
 
+// openPool builds a Conn from a raw DSN (shared with integration tests).
+func openPool(dsn string) (*Conn, error) {
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{db: db}, nil
+}
+
 // Conn wraps the database/sql pool.
 type Conn struct {
 	db *sql.DB

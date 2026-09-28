@@ -10,8 +10,10 @@ import (
 
 	_ "github.com/ykan821/kingfisher/internal/driver/mysql" // register the mysql driver
 
+	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/connection"
+	"github.com/ykan821/kingfisher/internal/service/metadata"
 	"github.com/ykan821/kingfisher/internal/service/system"
 	"github.com/ykan821/kingfisher/internal/store"
 )
@@ -20,8 +22,10 @@ import (
 type App struct {
 	System     *system.Service
 	Connection *connection.Service
+	Metadata   *metadata.Service
 
-	store *store.Store
+	store   *store.Store
+	manager *kingfisherdriver.Manager
 }
 
 // New assembles the application. dataDir holds the SQLite database and,
@@ -36,15 +40,21 @@ func New(dataDir string) (*App, error) {
 		_ = storeInstance.Close() // cleanup path: the open error is what matters
 		return nil, err
 	}
+	manager := kingfisherdriver.NewManager()
 	return &App{
 		System:     system.New(),
 		Connection: connection.New(storeInstance, secrets),
+		Metadata:   metadata.New(manager, storeInstance, secrets),
 		store:      storeInstance,
+		manager:    manager,
 	}, nil
 }
 
 // Close releases resources; callers must log the returned error (WAL flush).
-func (application *App) Close() error { return application.store.Close() }
+func (application *App) Close() error {
+	application.manager.Close()
+	return application.store.Close()
+}
 
 // DefaultDataDir returns the default data directory: the user config
 // directory when the platform provides one, ./data otherwise.

@@ -30,6 +30,7 @@ func NewAppDispatcher(application *app.App) *Dispatcher {
 	dispatcher := NewDispatcher()
 	dispatcher.Register("system", application.System)
 	dispatcher.Register("connection", application.Connection)
+	dispatcher.Register("metadata", application.Metadata)
 	return dispatcher
 }
 

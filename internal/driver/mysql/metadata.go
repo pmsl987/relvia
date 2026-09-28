@@ -1,0 +1,123 @@
+package mysql
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/ykan821/kingfisher/internal/domain"
+)
+
+// Schemas lists every schema on the server, system schemas included;
+// ordering and grouping of system schemas is a frontend concern.
+func (conn *Conn) Schemas(ctx context.Context) ([]domain.Schema, error) {
+	rows, err := conn.db.QueryContext(ctx,
+		`SELECT schema_name FROM information_schema.schemata ORDER BY schema_name`)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list schemas: %w", err)
+	}
+	defer rows.Close()
+
+	schemas := make([]domain.Schema, 0)
+	for rows.Next() {
+		var schema domain.Schema
+		if err := rows.Scan(&schema.Name); err != nil {
+			return nil, fmt.Errorf("mysql: scan schema: %w", err)
+		}
+		schemas = append(schemas, schema)
+	}
+	return schemas, rows.Err()
+}
+
+// Tables lists tables and views of one schema with estimated row counts.
+func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT table_name, table_type, table_rows
+		FROM information_schema.tables
+		WHERE table_schema = ?
+		ORDER BY table_name`, schema)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list tables: %w", err)
+	}
+	defer rows.Close()
+
+	tables := make([]domain.TableMeta, 0)
+	for rows.Next() {
+		var name, tableType string
+		var rowsEst *int64 // views report NULL
+		if err := rows.Scan(&name, &tableType, &rowsEst); err != nil {
+			return nil, fmt.Errorf("mysql: scan table: %w", err)
+		}
+		kind := domain.TableKindTable
+		if tableType != "BASE TABLE" {
+			kind = domain.TableKindView
+		}
+		var estimated int64
+		if rowsEst != nil {
+			estimated = *rowsEst
+		}
+		tables = append(tables, domain.TableMeta{
+			Schema: schema, Name: name, Kind: kind, RowsEst: estimated,
+		})
+	}
+	return tables, rows.Err()
+}
+
+// Columns lists columns of one table in definition order.
+func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT column_name, column_type, is_nullable, column_key
+		FROM information_schema.columns
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY ordinal_position`, schema, table)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list columns: %w", err)
+	}
+	defer rows.Close()
+
+	columns := make([]domain.ColumnMeta, 0)
+	for rows.Next() {
+		var name, columnType, nullable, key string
+		if err := rows.Scan(&name, &columnType, &nullable, &key); err != nil {
+			return nil, fmt.Errorf("mysql: scan column: %w", err)
+		}
+		columns = append(columns, domain.ColumnMeta{
+			Name:      name,
+			Type:      columnType,
+			Nullable:  nullable == "YES",
+			IsPrimary: key == "PRI",
+		})
+	}
+	return columns, rows.Err()
+}
+
+// ForeignKeys lists the foreign key column edges of one table. Composite
+// foreign keys yield one row per column.
+func (conn *Conn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT kcu.constraint_name,
+		       kcu.table_schema, kcu.table_name, kcu.column_name,
+		       kcu.referenced_table_schema, kcu.referenced_table_name, kcu.referenced_column_name
+		FROM information_schema.key_column_usage kcu
+		JOIN information_schema.referential_constraints rc
+		  ON kcu.constraint_schema = rc.constraint_schema
+		 AND kcu.constraint_name = rc.constraint_name
+		WHERE kcu.table_schema = ? AND kcu.table_name = ?
+		  AND kcu.referenced_table_name IS NOT NULL
+		ORDER BY kcu.constraint_name, kcu.ordinal_position`, schema, table)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list foreign keys: %w", err)
+	}
+	defer rows.Close()
+
+	foreignKeys := make([]domain.FK, 0)
+	for rows.Next() {
+		var foreignKey domain.FK
+		if err := rows.Scan(&foreignKey.Name,
+			&foreignKey.Schema, &foreignKey.Table, &foreignKey.Column,
+			&foreignKey.RefSchema, &foreignKey.RefTable, &foreignKey.RefColumn); err != nil {
+			return nil, fmt.Errorf("mysql: scan foreign key: %w", err)
+		}
+		foreignKeys = append(foreignKeys, foreignKey)
+	}
+	return foreignKeys, rows.Err()
+}
