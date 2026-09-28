@@ -69,6 +69,12 @@ func TestConnectionCRUD(t *testing.T) {
 	if err := store.DeleteConnection(ctx, config.ID); !isNotFound(t, err) {
 		t.Fatalf("delete missing should report conn.not_found, got %v", err)
 	}
+
+	// An empty result must be an empty slice, not nil: nil marshals to
+	// JSON null and breaks array contracts client-side.
+	if empty, err := store.ListConnections(ctx); err != nil || empty == nil {
+		t.Fatalf("empty list must be non-nil slice: %v, %v", empty, err)
+	}
 }
 
 func TestConnectionNilParamsAndTimestamps(t *testing.T) {

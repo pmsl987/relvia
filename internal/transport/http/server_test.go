@@ -99,6 +99,12 @@ func TestRPCEndToEnd(t *testing.T) {
 	if deleted["ok"] != true {
 		t.Fatalf("delete: %+v", deleted)
 	}
+
+	// Wire contract: an empty list arrives as [], never null.
+	empty := callRPC(t, testServer, `{"method":"connection.list"}`)
+	if empty["data"] == nil {
+		t.Fatalf("empty list must serialize as [], got null: %+v", empty)
+	}
 }
 
 func TestRPCErrorShapes(t *testing.T) {

@@ -26,7 +26,9 @@ func (s *Store) ListConnections(ctx context.Context) ([]domain.ConnConfig, error
 	}
 	defer rows.Close()
 
-	var configs []domain.ConnConfig
+	// Initialize to an empty slice: a nil slice would cross the wire as
+	// JSON null and break array contracts client-side.
+	configs := make([]domain.ConnConfig, 0)
 	for rows.Next() {
 		config, err := scanConnection(rows)
 		if err != nil {
