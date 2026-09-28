@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -31,13 +33,17 @@ func New(a *app.App, addr string) *Server {
 
 // Run starts the server and blocks until ctx is cancelled or the server fails.
 func (s *Server) Run(ctx context.Context) error {
+	listener, err := net.Listen("tcp", s.server.Addr)
+	if err != nil {
+		return fmt.Errorf("http: listen: %w", err)
+	}
 	errCh := make(chan error, 1)
 	go func() {
-		if err := s.server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := s.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
-	slog.Info("kingfisher server listening", "addr", s.server.Addr)
+	slog.Info("kingfisher server listening", "addr", listener.Addr().String())
 
 	select {
 	case <-ctx.Done():
@@ -55,18 +61,23 @@ type rpcRequest struct {
 }
 
 type rpcResponse struct {
-	OK    bool        `json:"ok"`
-	Data  interface{} `json:"data,omitempty"`
-	Error *rpcError   `json:"error,omitempty"`
+	OK    bool      `json:"ok"`
+	Data  any       `json:"data,omitempty"`
+	Error *rpcError `json:"error,omitempty"`
 }
 
 type rpcError struct {
-	Code   string                 `json:"code"`
-	Detail string                 `json:"detail,omitempty"`
-	Params map[string]interface{} `json:"params,omitempty"`
+	Code   string         `json:"code"`
+	Detail string         `json:"detail,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
+// maxRequestBody bounds a single RPC request to keep malformed clients
+// from draining memory.
+const maxRequestBody = 1 << 20 // 1 MiB
+
 func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, rpcResponse{Error: &rpcError{Code: "rpc.bad_request"}})

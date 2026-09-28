@@ -35,38 +35,57 @@ const BINDINGS: Record<string, string> = {
   'system.ping': 'github.com/ykan821/kingfisher/internal/service/system.Service.Ping',
 }
 
+/** Default call timeout: a dead backend must not hang the UI forever. */
+const DEFAULT_TIMEOUT_MS = 30_000
+
+export interface RpcOptions {
+  timeoutMs?: number
+}
+
 function hasWails(): boolean {
   return typeof window !== 'undefined' && (window as { _wails?: unknown })._wails !== undefined
 }
 
-export async function rpc<T>(method: string, params?: unknown): Promise<T> {
-  if (hasWails()) return callIpc<T>(method, params)
-  return callHttp<T>(method, params)
+export async function rpc<T>(method: string, params?: unknown, options?: RpcOptions): Promise<T> {
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  if (hasWails()) return callIpc<T>(method, timeoutMs, params)
+  return callHttp<T>(method, timeoutMs, params)
 }
 
-async function callIpc<T>(method: string, params?: unknown): Promise<T> {
+async function callIpc<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
   const methodName = BINDINGS[method]
   if (!methodName) throw new RpcError('rpc.unknown_method', { method })
   const { Call } = await import('@wailsio/runtime')
+  const args = params === undefined ? [] : [params]
+  const call = Call.ByName(methodName, ...args)
+  const timer = setTimeout(() => call.cancel(), timeoutMs)
   try {
-    const args = params === undefined ? [] : [params]
-    return (await Call.ByName(methodName, ...args)) as T
+    return (await call) as T
   } catch (e) {
     throw toRpcError(e)
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-async function callHttp<T>(method: string, params?: unknown): Promise<T> {
+async function callHttp<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
   let body: HttpEnvelope<T>
   try {
-    const res = await fetch('/rpc', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ method, params: params ?? {} }),
-    })
-    body = (await res.json()) as HttpEnvelope<T>
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await fetch('/rpc', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ method, params: params ?? {} }),
+        signal: controller.signal,
+      })
+      body = (await res.json()) as HttpEnvelope<T>
+    } finally {
+      clearTimeout(timer)
+    }
   } catch {
-    throw new RpcError('rpc.unreachable')
+    throw new RpcError('rpc.timeout')
   }
   if (!body.ok) throw new RpcError(body.error?.code ?? 'rpc.unknown_error', body.error?.params, body.error?.detail)
   return body.data as T
