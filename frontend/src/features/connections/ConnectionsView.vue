@@ -2,14 +2,10 @@
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
+import UiButton from '@/components/ui/UiButton.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import ConnectionDialog from './ConnectionDialog.vue'
-import {
-  deleteConnection,
-  listConnections,
-  testConnection,
-  type ConnConfig,
-} from './connection'
+import { deleteConnection, listConnections, testConnection, type ConnConfig } from './connection'
 
 const { t } = useI18n()
 
@@ -80,20 +76,20 @@ async function remove(config: ConnConfig): Promise<void> {
   }
 }
 
+function onSaved(): void {
+  dialogOpen.value = false
+  void load()
+}
+
 onMounted(load)
 </script>
 
 <template>
-  <main class="flex-1 overflow-auto px-6 py-4">
+  <main class="h-full overflow-auto px-6 py-4">
     <div class="mx-auto max-w-4xl">
       <div class="mb-4 flex items-center justify-between">
         <h1 class="text-lg font-semibold">{{ t('connections.title') }}</h1>
-        <button
-          class="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground hover:opacity-90"
-          @click="openCreate"
-        >
-          {{ t('connections.new') }}
-        </button>
+        <UiButton variant="primary" @click="openCreate">{{ t('connections.new') }}</UiButton>
       </div>
 
       <p v-if="loading" class="text-sm text-muted-foreground">{{ t('connections.loading') }}</p>
@@ -102,10 +98,7 @@ onMounted(load)
         {{ t('connections.empty') }}
       </p>
 
-      <div
-        v-else
-        class="overflow-hidden rounded-md border border-border bg-card text-sm"
-      >
+      <div v-else class="overflow-hidden rounded-md border border-border bg-card text-sm shadow-1">
         <table class="w-full text-left">
           <thead class="border-b border-border bg-muted/50 text-xs text-muted-foreground">
             <tr>
@@ -137,15 +130,15 @@ onMounted(load)
               <td class="px-3 py-2 font-mono text-xs">{{ config.database }}</td>
               <td class="px-3 py-2">
                 <div class="flex gap-2 text-xs">
-                  <button class="text-primary hover:underline" @click="runTest(config)">
+                  <UiButton variant="ghost" size="sm" @click="runTest(config)">
                     {{ t('connections.test') }}
-                  </button>
-                  <button class="hover:underline" @click="openEdit(config)">
+                  </UiButton>
+                  <UiButton variant="ghost" size="sm" @click="openEdit(config)">
                     {{ t('connections.edit') }}
-                  </button>
-                  <button
-                    class="hover:underline"
-                    :class="confirmingDelete === config.id ? 'text-error' : ''"
+                  </UiButton>
+                  <UiButton
+                    :variant="confirmingDelete === config.id ? 'danger' : 'ghost'"
+                    size="sm"
                     @click="remove(config)"
                   >
                     {{
@@ -153,7 +146,7 @@ onMounted(load)
                         ? t('connections.confirmRemove')
                         : t('connections.remove')
                     }}
-                  </button>
+                  </UiButton>
                 </div>
               </td>
             </tr>
@@ -166,7 +159,7 @@ onMounted(load)
       v-if="dialogOpen"
       :editing="editing"
       @close="dialogOpen = false"
-      @saved="dialogOpen = false; load()"
+      @saved="onSaved"
     />
   </main>
 </template>

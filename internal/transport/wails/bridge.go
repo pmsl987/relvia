@@ -3,6 +3,8 @@ package wails
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"time"
 
 	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
 )
@@ -28,9 +30,12 @@ func NewBridge(dispatcher *kingfisherhttp.Dispatcher) *Bridge {
 
 // Call routes one wire method through the dispatcher.
 func (bridge *Bridge) Call(ctx context.Context, request BridgeRequest) (any, error) {
+	started := time.Now()
 	result, err := bridge.dispatcher.Handle(ctx, request.Method, request.Params)
 	if err != nil {
+		slog.Warn("ipc call failed", "method", request.Method, "elapsed", time.Since(started), "err", err)
 		return nil, kingfisherhttp.SanitizeError(request.Method, err)
 	}
+	slog.Debug("ipc call", "method", request.Method, "elapsed", time.Since(started))
 	return result, nil
 }

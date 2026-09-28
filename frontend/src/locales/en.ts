@@ -1,6 +1,15 @@
 export default {
+  uiCatalog: { hint: 'Living reference of the design language: every primitive and variant.' },
+  status: { ready: 'Ready' },
   app: {
     title: 'Kingfisher',
+    welcome: 'Pick a schema on the left to start exploring',
+  },
+  schemaTree: {
+    selectConnection: 'Select connection',
+    search: 'Search schemas / tables…',
+    loading: 'loading…',
+    empty: 'Create a connection first under "Database Connections"',
   },
   connections: {
     title: 'Database Connections',

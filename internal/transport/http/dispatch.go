@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"strings"
+	"unicode"
 
 	"github.com/ykan821/kingfisher/internal/app"
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -52,7 +53,7 @@ func (dispatcher *Dispatcher) Register(prefix string, service any) {
 		if !ok {
 			continue
 		}
-		dispatcher.methods[prefix+"."+lowerFirst(method.Name)] = handler
+		dispatcher.methods[prefix+"."+wireName(method.Name)] = handler
 	}
 }
 
@@ -102,6 +103,19 @@ func call(fn reflect.Value, args []reflect.Value) (any, error) {
 	return results[0].Interface(), err
 }
 
-func lowerFirst(name string) string {
-	return strings.ToLower(name[:1]) + name[1:]
+// wireName converts a Go method name to the wire convention: lower
+// snake_case (spec-api), e.g. ForeignKeys -> foreign_keys.
+func wireName(methodName string) string {
+	var builder strings.Builder
+	for index, char := range methodName {
+		if unicode.IsUpper(char) {
+			if index > 0 {
+				builder.WriteByte('_')
+			}
+			builder.WriteRune(unicode.ToLower(char))
+		} else {
+			builder.WriteRune(char)
+		}
+	}
+	return builder.String()
 }

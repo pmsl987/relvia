@@ -1,6 +1,15 @@
 export default {
+  uiCatalog: { hint: '设计语言的活参照：所有原语与变体的正确形态。' },
+  status: { ready: '就绪' },
   app: {
     title: 'Kingfisher',
+    welcome: '从左侧选择库表开始探索',
+  },
+  schemaTree: {
+    selectConnection: '选择连接',
+    search: '搜索库 / 表…',
+    loading: '加载中…',
+    empty: '先在「数据库连接」里创建连接',
   },
   connections: {
     title: '数据库连接',

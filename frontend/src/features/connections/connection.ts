@@ -13,13 +13,14 @@ export interface ConnConfig {
   params?: Record<string, string>
 }
 
-/** Form shape: like ConnConfig plus the password field (write-only). */
+/** Form shape: like ConnConfig plus the password field (write-only).
+ *  Port stays a string while editing; the api layer converts. */
 export interface ConnectionForm {
   id: string
   name: string
   driver: string
   host: string
-  port: number
+  port: string | number
   user: string
   password: string
   database: string
@@ -36,7 +37,7 @@ export async function listConnections(): Promise<ConnConfig[]> {
 }
 
 export function saveConnection(form: ConnectionForm): Promise<ConnConfig> {
-  return rpc<ConnConfig>('connection.save', form)
+  return rpc<ConnConfig>('connection.save', { ...form, port: Number(form.port) })
 }
 
 export function deleteConnection(id: string): Promise<unknown> {

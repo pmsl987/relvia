@@ -80,10 +80,20 @@ async function callHttp<T>(method: string, timeoutMs: number, params?: unknown):
     } finally {
       clearTimeout(timer)
     }
-  } catch {
-    throw new RpcError('rpc.timeout')
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new RpcError('rpc.timeout')
+    }
+    // Non-JSON answers (e.g. an HTML fallback page) mean the endpoint
+    // is not there — reachable, but not an rpc server.
+    throw new RpcError('rpc.unreachable')
   }
-  if (!body.ok) throw new RpcError(body.error?.code ?? 'rpc.unknown_error', body.error?.params, body.error?.detail)
+  if (!body.ok)
+    throw new RpcError(
+      body.error?.code ?? 'rpc.unknown_error',
+      body.error?.params,
+      body.error?.detail,
+    )
   return body.data as T
 }
 

@@ -3,6 +3,7 @@ package http
 import (
 	"embed"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -27,6 +28,14 @@ func spaHandler() http.Handler {
 	}
 	fileServer := http.FileServerFS(sub)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		slog.Debug("asset request", "path", r.URL.Path)
+		// Browser mode: the runtime script tag points at a bridge that
+		// only exists in the desktop shell; answer with an empty script
+		// so the tag stays silent and hasWails() stays false.
+		if strings.HasPrefix(r.URL.Path, "/wails/") {
+			w.Header().Set("Content-Type", "application/javascript")
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
