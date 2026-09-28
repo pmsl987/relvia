@@ -17,7 +17,7 @@ const (
 
 // Logical combines sub-expressions with AND or OR.
 type Logical struct {
-	Op    LogicalOp  `json:"op"`
+	Op    LogicalOp    `json:"op"`
 	Parts []FilterNode `json:"parts"`
 }
 

@@ -1,0 +1,130 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
+	"github.com/ykan821/kingfisher/internal/domain"
+	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+)
+
+// fakeConn and fakeDriver keep the endpoint test network-free.
+type fakeConn struct{}
+
+func (fakeConn) Ping(ctx context.Context) error { return nil }
+func (fakeConn) Close() error                   { return nil }
+
+type fakeDriver struct{}
+
+func (fakeDriver) Name() string { return "fake" }
+func (fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+	return fakeConn{}, nil
+}
+
+func newTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	t.Setenv("KF_PASSPHRASE", "test-passphrase") // deterministic secret backend
+	kingfisherdriver.Register(fakeDriver{})
+
+	application, err := kingfisherapp.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("assemble app: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := application.Close(); err != nil {
+			t.Logf("close store: %v", err)
+		}
+	})
+	server := New(application, "127.0.0.1:0")
+	testServer := httptest.NewServer(server.server.Handler)
+	t.Cleanup(testServer.Close)
+	return testServer
+}
+
+func callRPC(t *testing.T, testServer *httptest.Server, body string) map[string]any {
+	t.Helper()
+	res, err := testServer.Client().Post(testServer.URL+"/rpc", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer res.Body.Close()
+	var decoded map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&decoded); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	return decoded
+}
+
+func TestRPCEndToEnd(t *testing.T) {
+	testServer := newTestServer(t)
+
+	// system.ping through the reflective registry.
+	ping := callRPC(t, testServer, `{"method":"system.ping"}`)
+	if ping["ok"] != true {
+		t.Fatalf("ping: %+v", ping)
+	}
+
+	// connection.save -> list -> test -> delete over the wire.
+	saved := callRPC(t, testServer, `{"method":"connection.save","params":{
+		"name":"Local","driver":"fake","host":"127.0.0.1","port":3306,
+		"user":"root","database":"shop","password":"s3cret"}}`)
+	if saved["ok"] != true {
+		t.Fatalf("save: %+v", saved)
+	}
+	data := saved["data"].(map[string]any)
+	if data["password"] != nil && data["password"] != "" {
+		t.Fatalf("password must not cross the wire: %+v", data)
+	}
+	connectionID, _ := data["id"].(string)
+	if connectionID == "" {
+		t.Fatalf("no id assigned: %+v", data)
+	}
+
+	list := callRPC(t, testServer, `{"method":"connection.list"}`)
+	listData := list["data"].([]any)
+	if len(listData) != 1 {
+		t.Fatalf("list: %+v", list)
+	}
+
+	test := callRPC(t, testServer, `{"method":"connection.test","params":{"id":"`+connectionID+`"}}`)
+	if test["ok"] != true {
+		t.Fatalf("test: %+v", test)
+	}
+
+	deleted := callRPC(t, testServer, `{"method":"connection.delete","params":{"id":"`+connectionID+`"}}`)
+	if deleted["ok"] != true {
+		t.Fatalf("delete: %+v", deleted)
+	}
+}
+
+func TestRPCErrorShapes(t *testing.T) {
+	testServer := newTestServer(t)
+
+	unknown := callRPC(t, testServer, `{"method":"nope"}`)
+	if unknown["ok"] != false || unknown["error"].(map[string]any)["code"] != "rpc.unknown_method" {
+		t.Fatalf("unknown method: %+v", unknown)
+	}
+
+	// Malformed params (array into a struct request) report rpc.bad_params.
+	badParams := callRPC(t, testServer, `{"method":"connection.delete","params":[1,2]}`)
+	if badParams["error"].(map[string]any)["code"] != domain.ErrCodeRpcBadParams {
+		t.Fatalf("bad params: %+v", badParams)
+	}
+}
+
+// The SPA handler serves the embedded index; unknown paths fall back to it.
+func TestSPAFallback(t *testing.T) {
+	testServer := newTestServer(t)
+	res, err := testServer.Client().Get(testServer.URL + "/some/route")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("status: %d", res.StatusCode)
+	}
+}

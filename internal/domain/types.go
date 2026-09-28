@@ -65,6 +65,17 @@ type FK struct {
 	RefColumn string `json:"ref_column"`
 }
 
+// ConnectionRef names a saved connection by ID.
+type ConnectionRef struct {
+	ID string `json:"id"`
+}
+
+// ConnectionTestResult reports a connectivity probe.
+type ConnectionTestResult struct {
+	OK        bool  `json:"ok"`
+	LatencyMs int64 `json:"latency_ms"`
+}
+
 // SortDir is a sort direction.
 type SortDir string
 

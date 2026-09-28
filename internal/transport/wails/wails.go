@@ -20,6 +20,7 @@ func Options(a *app.App) application.Options {
 		Name: "Kingfisher",
 		Services: []application.Service{
 			application.NewService(a.System),
+			application.NewService(a.Connection),
 		},
 		MarshalError: marshalError,
 		Assets: application.AssetOptions{

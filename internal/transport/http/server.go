@@ -13,33 +13,43 @@ import (
 	"time"
 
 	"github.com/ykan821/kingfisher/internal/app"
+	"github.com/ykan821/kingfisher/internal/domain"
 )
 
 // Server wires the assembled services to HTTP.
 type Server struct {
-	app    *app.App
-	server *http.Server
+	methods map[string]methodHandler
+	server  *http.Server
 }
 
 // New creates the HTTP server for the given application.
 func New(a *app.App, addr string) *Server {
-	s := &Server{app: a}
+	server := &Server{methods: map[string]methodHandler{}}
+	for prefix, service := range map[string]any{
+		"system":     a.System,
+		"connection": a.Connection,
+	} {
+		for name, handler := range serviceMethods(prefix, service) {
+			server.methods[name] = handler
+		}
+	}
+
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /rpc", s.handleRPC)
+	mux.HandleFunc("POST /rpc", server.handleRPC)
 	mux.Handle("/", spaHandler())
-	s.server = &http.Server{Addr: addr, Handler: mux}
-	return s
+	server.server = &http.Server{Addr: addr, Handler: mux}
+	return server
 }
 
 // Run starts the server and blocks until ctx is cancelled or the server fails.
-func (s *Server) Run(ctx context.Context) error {
-	listener, err := net.Listen("tcp", s.server.Addr)
+func (server *Server) Run(ctx context.Context) error {
+	listener, err := net.Listen("tcp", server.server.Addr)
 	if err != nil {
 		return fmt.Errorf("http: listen: %w", err)
 	}
 	errCh := make(chan error, 1)
 	go func() {
-		if err := s.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := server.server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
 	}()
@@ -49,7 +59,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return s.server.Shutdown(shutdownCtx)
+		return server.server.Shutdown(shutdownCtx)
 	case err := <-errCh:
 		return err
 	}
@@ -76,41 +86,44 @@ type rpcError struct {
 // from draining memory.
 const maxRequestBody = 1 << 20 // 1 MiB
 
-func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, rpcResponse{Error: &rpcError{Code: "rpc.bad_request"}})
 		return
 	}
-	data, rerr := s.dispatch(r.Context(), req)
-	if rerr != nil {
-		writeJSON(w, http.StatusOK, rpcResponse{Error: rerr})
+
+	handler, ok := server.methods[req.Method]
+	if !ok {
+		writeJSON(w, http.StatusOK, rpcResponse{Error: &rpcError{
+			Code:   "rpc.unknown_method",
+			Params: map[string]any{"method": req.Method},
+		}})
+		return
+	}
+
+	data, err := handler(r.Context(), req.Params)
+	if err != nil {
+		writeJSON(w, http.StatusOK, rpcResponse{Error: toRPCError(req.Method, err)})
 		return
 	}
 	writeJSON(w, http.StatusOK, rpcResponse{OK: true, Data: data})
 }
 
-// dispatch routes a method name to its service implementation.
-// Scaffold-level table; replaced by the reflective registry in M0.2.
-func (s *Server) dispatch(ctx context.Context, req rpcRequest) (interface{}, *rpcError) {
-	switch req.Method {
-	case "system.ping":
-		data, err := s.app.System.Ping(ctx)
-		if err != nil {
-			return nil, &rpcError{Code: "system.error", Detail: err.Error()}
-		}
-		return data, nil
-	default:
-		return nil, &rpcError{
-			Code:   "rpc.unknown_method",
-			Params: map[string]interface{}{"method": req.Method},
-		}
+// toRPCError maps service errors to the wire contract: coded errors pass
+// through, anything else is sanitized to rpc.internal (detail stays in logs).
+func toRPCError(method string, err error) *rpcError {
+	var coded *domain.Error
+	if errors.As(err, &coded) {
+		return &rpcError{Code: coded.Code, Detail: coded.Detail, Params: coded.Params}
 	}
+	slog.Error("rpc internal error", "method", method, "err", err)
+	return &rpcError{Code: domain.ErrCodeRpcInternal, Params: map[string]any{"method": method}}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body rpcResponse) {
 	w.Header().Set("content-type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+	_ = json.NewEncoder(w).Encode(body) // cleanup path: headers are already sent
 }

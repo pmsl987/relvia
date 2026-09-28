@@ -86,7 +86,7 @@
 | 服务 | 方法 | 说明 |
 |---|---|---|
 | system | ping | 存活与版本 |
-| connection | list / create / update / delete / test | 连接配置管理、连通测试 |
+| connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys | 库表列与外键元数据 |
 | query | exec / cancel | 结构化查询执行与取消 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |

@@ -3,17 +3,59 @@
 package app
 
 import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	_ "github.com/ykan821/kingfisher/internal/driver/mysql" // register the mysql driver
+
+	"github.com/ykan821/kingfisher/internal/secret"
+	"github.com/ykan821/kingfisher/internal/service/connection"
 	"github.com/ykan821/kingfisher/internal/service/system"
+	"github.com/ykan821/kingfisher/internal/store"
 )
 
 // App holds every constructed service for registration by transports.
 type App struct {
-	System *system.Service
+	System     *system.Service
+	Connection *connection.Service
+
+	store *store.Store
 }
 
-// New assembles the application.
-func New() *App {
-	return &App{
-		System: system.New(),
+// New assembles the application. dataDir holds the SQLite database and,
+// in the server form, the encrypted secrets file.
+func New(dataDir string) (*App, error) {
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	if err != nil {
+		return nil, fmt.Errorf("app: open store: %w", err)
 	}
+	secrets, err := openSecrets(dataDir)
+	if err != nil {
+		_ = storeInstance.Close() // cleanup path: the open error is what matters
+		return nil, err
+	}
+	return &App{
+		System:     system.New(),
+		Connection: connection.New(storeInstance, secrets),
+		store:      storeInstance,
+	}, nil
+}
+
+// Close releases resources; callers must log the returned error (WAL flush).
+func (application *App) Close() error { return application.store.Close() }
+
+// openSecrets picks the credential backend: a master-passphrase file when
+// KF_PASSPHRASE is set (server form), the OS keyring otherwise (desktop).
+func openSecrets(dataDir string) (secret.Store, error) {
+	passphrase := os.Getenv("KF_PASSPHRASE")
+	if passphrase == "" {
+		return secret.NewKeyringStore("kingfisher"), nil
+	}
+	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), passphrase)
+	if err != nil {
+		return nil, fmt.Errorf("app: open secrets: %w", err)
+	}
+	return secrets, nil
 }

@@ -5,6 +5,8 @@ package main
 
 import (
 	"log"
+	"os"
+	"path/filepath"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -13,7 +15,21 @@ import (
 )
 
 func main() {
-	app := application.New(kingfisherwails.Options(kingfisherapp.New()))
+	dataDir, err := defaultDataDir()
+	if err != nil {
+		log.Fatal(err)
+	}
+	kingfisher, err := kingfisherapp.New(dataDir)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		if err := kingfisher.Close(); err != nil {
+			log.Printf("close store: %v", err)
+		}
+	}()
+
+	app := application.New(kingfisherwails.Options(kingfisher))
 	app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:   "main",
 		Title:  "Kingfisher",
@@ -23,4 +39,12 @@ func main() {
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func defaultDataDir() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "kingfisher"), nil
 }
