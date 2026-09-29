@@ -258,3 +258,7 @@ func TestConnectivity(t *testing.T) {
 		t.Fatalf("expected driver.unknown, got %v", err)
 	}
 }
+
+func (fakeConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
+	return domain.Result{}, nil
+}

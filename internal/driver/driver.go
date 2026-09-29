@@ -15,14 +15,15 @@ type Driver interface {
 	Connect(ctx context.Context, config domain.ConnConfig) (Conn, error)
 }
 
-// Conn is a live connection to a database: liveness plus the metadata
-// surface the explorer needs. Implementations are safe for concurrent
-// use (the MySQL one wraps a database/sql pool).
+// Conn is a live connection to a database: liveness, metadata, and
+// bounded row queries. Implementations are safe for concurrent use
+// (the MySQL one wraps a database/sql pool).
 type Conn interface {
 	Schemas(ctx context.Context) ([]domain.Schema, error)
 	Tables(ctx context.Context, schema string) ([]domain.TableMeta, error)
 	Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error)
 	ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error)
+	Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

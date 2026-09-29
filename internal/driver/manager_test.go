@@ -100,3 +100,7 @@ func TestManagerCloseClosesPools(t *testing.T) {
 		t.Fatalf("Close must close pooled conns: closed=%d", fake.closed)
 	}
 }
+
+func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
+	return domain.Result{}, nil
+}

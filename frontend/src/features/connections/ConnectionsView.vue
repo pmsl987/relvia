@@ -85,8 +85,8 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="h-full overflow-auto px-6 py-4">
-    <div class="mx-auto max-w-4xl">
+  <div class="max-h-[70vh] overflow-auto">
+    <div class="mx-auto max-w-3xl">
       <div class="mb-4 flex items-center justify-between">
         <h1 class="text-lg font-semibold">{{ t('connections.title') }}</h1>
         <UiButton variant="primary" @click="openCreate">{{ t('connections.new') }}</UiButton>
@@ -161,5 +161,5 @@ onMounted(load)
       @close="dialogOpen = false"
       @saved="onSaved"
     />
-  </main>
+  </div>
 </template>

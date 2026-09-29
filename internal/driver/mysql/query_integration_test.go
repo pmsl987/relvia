@@ -1,0 +1,127 @@
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/ykan821/kingfisher/internal/domain"
+)
+
+// TestQueryIntegration verifies structured queries and the spec-api cell
+// encoding rules against a real MySQL. Set KF_TEST_MYSQL_DSN to run.
+func TestQueryIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if err := control.PingContext(ctx); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+
+	schema := fmt.Sprintf("kingfisher_qit_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.t (" +
+		"id BIGINT PRIMARY KEY, qty INT, amount DECIMAL(10,2), ratio DOUBLE," +
+		"name VARCHAR(50), created_at DATETIME, note VARCHAR(50) NULL)")
+	exec(fmt.Sprintf("INSERT INTO `%s`.t VALUES "+
+		"(9223372036854775807, 5, 19.99, 0.5, 'alpha', '2026-09-28 10:00:00', NULL),"+
+		"(2, 3, 0.10, 1.25, 'beta', '2026-09-27 09:30:00', 'x'),"+
+		"(3, 7, 42.00, 2.5, 'gamma', '2026-09-26 08:00:00', 'y')", schema))
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	spec := domain.QuerySpec{
+		Schema: schema,
+		Table:  "t",
+		Filter: &domain.Logical{Op: domain.OpOr, Parts: []domain.FilterNode{
+			&domain.Compare{Column: "name", Op: domain.OpLike, Value: "a%"},
+			&domain.Compare{Column: "qty", Op: domain.OpGt, Value: 6},
+		}},
+		Order:        []domain.OrderTerm{{Column: "id", Dir: domain.SortDesc}},
+		Page:         domain.Page{Limit: 10},
+		IncludeTotal: true,
+	}
+	result, err := conn.Query(ctx, spec)
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+
+	// alpha (like) + gamma (qty>6), newest-first by id desc: 9223372036854775807 then 3.
+	if len(result.Rows) != 2 {
+		t.Fatalf("want 2 rows, got %d", len(result.Rows))
+	}
+	if result.Total == nil || *result.Total != 2 {
+		t.Fatalf("total: %+v", result.Total)
+	}
+
+	first := result.Rows[0]
+	typeByName := map[string]int{}
+	for index, column := range result.Columns {
+		typeByName[column.Name] = index
+	}
+
+	// Cell encoding rules (spec-api §3).
+	if cell := first[typeByName["id"]]; cell != "9223372036854775807" {
+		t.Fatalf("bigint must be string, got %T %v", cell, cell)
+	}
+	if cell := first[typeByName["amount"]]; cell != "19.99" {
+		t.Fatalf("decimal must be string, got %T %v", cell, cell)
+	}
+	if cell := first[typeByName["qty"]]; cell != int64(5) {
+		t.Fatalf("int must be number, got %T %v", cell, cell)
+	}
+	if cell := first[typeByName["ratio"]]; cell != 0.5 {
+		t.Fatalf("double must be number, got %T %v", cell, cell)
+	}
+	if cell := first[typeByName["created_at"]]; cell != "2026-09-28 10:00:00" {
+		t.Fatalf("datetime format, got %T %v", cell, cell)
+	}
+	if cell := first[typeByName["note"]]; cell != nil {
+		t.Fatalf("null must be nil, got %T %v", cell, cell)
+	}
+
+	// Page limit clamp: a wild request is bounded to MaxPageLimit.
+	bounded, err := conn.Query(ctx, domain.QuerySpec{Schema: schema, Table: "t", Page: domain.Page{Limit: 5000}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bounded.Page.Limit != domain.MaxPageLimit {
+		t.Fatalf("limit not clamped: %d", bounded.Page.Limit)
+	}
+
+	// Pagination window.
+	page2, err := conn.Query(ctx, domain.QuerySpec{
+		Schema: schema, Table: "t", Order: []domain.OrderTerm{{Column: "id", Dir: domain.SortAsc}},
+		Page: domain.Page{Limit: 2, Offset: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page2.Rows) != 1 || page2.Rows[0][0] != "9223372036854775807" {
+		t.Fatalf("offset page wrong: %+v", page2.Rows)
+	}
+}

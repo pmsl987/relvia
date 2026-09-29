@@ -32,6 +32,14 @@ func main() {
 		}
 	}()
 
+	// Reclaim a previous instance of ourselves before binding (dev habit:
+	// stale processes on 8787 caused five debugging detours already).
+	if err := kingfisherhttp.ReclaimPort(*addr, *dataDir); err != nil {
+		slog.Error("claim port", "err", err)
+		os.Exit(1)
+	}
+	defer kingfisherhttp.ReleasePidFile(*dataDir)
+
 	server := kingfisherhttp.New(application, *addr)
 	if err := server.Run(ctx); err != nil {
 		slog.Error("server exited", "err", err)

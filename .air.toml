@@ -1,0 +1,17 @@
+# Air: backend live reload (rebuild + restart on change).
+# Frontend hot reload is vite's (`cd frontend && npm run dev`).
+root = "."
+tmp_dir = "tmp"
+
+[build]
+cmd = "go build -o ./tmp/kingfisher-server.exe ./cmd/kingfisher-server"
+bin = "tmp/kingfisher-server.exe"
+# ReclaimPort in the binary recycles a stale instance before binding.
+full_bin = "./tmp/kingfisher-server.exe"
+include_ext = ["go"]
+exclude_dir = ["frontend", "tmp", "docs", "node_modules"]
+delay = 1000
+kill_delay = "2s"
+
+[log]
+time = false

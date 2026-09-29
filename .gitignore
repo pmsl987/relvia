@@ -36,3 +36,6 @@ claude.local.md
 
 # 前端构建缓存
 *.tsbuildinfo
+
+# air live-reload
+/tmp/

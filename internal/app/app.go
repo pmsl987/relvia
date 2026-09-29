@@ -13,7 +13,9 @@ import (
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/connection"
+	"github.com/ykan821/kingfisher/internal/service/connector"
 	"github.com/ykan821/kingfisher/internal/service/metadata"
+	"github.com/ykan821/kingfisher/internal/service/query"
 	"github.com/ykan821/kingfisher/internal/service/system"
 	"github.com/ykan821/kingfisher/internal/store"
 )
@@ -23,6 +25,7 @@ type App struct {
 	System     *system.Service
 	Connection *connection.Service
 	Metadata   *metadata.Service
+	Query      *query.Service
 
 	store   *store.Store
 	manager *kingfisherdriver.Manager
@@ -41,10 +44,12 @@ func New(dataDir string) (*App, error) {
 		return nil, err
 	}
 	manager := kingfisherdriver.NewManager()
+	resolver := connector.New(manager, storeInstance, secrets)
 	return &App{
 		System:     system.New(),
 		Connection: connection.New(storeInstance, secrets),
-		Metadata:   metadata.New(manager, storeInstance, secrets),
+		Metadata:   metadata.New(resolver),
+		Query:      query.New(resolver),
 		store:      storeInstance,
 		manager:    manager,
 	}, nil

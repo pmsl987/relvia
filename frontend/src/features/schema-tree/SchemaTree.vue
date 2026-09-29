@@ -1,20 +1,25 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+/**
+ * The schema tree: connections as roots (desktop convention — Navicat
+ * style), schemas and tables lazy-load per node. Double-click a table
+ * opens it in the workspace.
+ */
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
-import UiBadge from '@/components/ui/UiBadge.vue'
-import UiInput from '@/components/ui/UiInput.vue'
-import UiSelect from '@/components/ui/UiSelect.vue'
-import { listConnections, type ConnConfig } from '@/features/connections/connection'
-import { rpcErrorMessage } from '@/lib/errors'
 import {
   ChevronDown,
   ChevronRight,
   Database,
   GitBranch,
   KeyRound,
+  Plug,
+  Plus,
   Table as TableIcon,
 } from 'lucide-vue-next'
+import { listConnections, type ConnConfig } from '@/features/connections/connection'
+import { rpcErrorMessage } from '@/lib/errors'
+import { useWorkspaceStore } from '@/stores/workspace'
 import {
   fetchColumns,
   fetchForeignKeys,
@@ -28,237 +33,337 @@ import {
   type TableMeta,
 } from './schemaTree'
 
-const SELECTED_KEY = 'kingfisher.selectedConnection'
+const emit = defineEmits<{ 'open-connections': []; 'open-relations': [] }>()
 
 const { t } = useI18n()
+const workspace = useWorkspaceStore()
 
 const connections = ref<ConnConfig[]>([])
-const selectedConnectionId = ref(localStorage.getItem(SELECTED_KEY) ?? '')
 const loadingConnections = ref(true)
+const loadError = ref('')
 
-const schemas = ref<Schema[]>([])
-const loadingSchemas = ref(false)
-const treeError = ref('')
-
-const search = ref('')
+const expandedConnections = ref(new Set<string>())
 const expandedSchemas = ref(new Set<string>())
 const expandedTables = ref(new Set<string>())
+
+const schemasByConnection = ref<Record<string, Schema[]>>({})
 const tablesBySchema = ref<Record<string, TableMeta[]>>({})
 const columnsByTable = ref<Record<string, ColumnMeta[]>>({})
 const foreignKeysByTable = ref<Record<string, FK[]>>({})
 
-const connectionOptions = computed(() =>
-  connections.value.map((config) => ({ value: config.id, label: config.name })),
-)
+// Type-to-search (Navicat convention): when the tree is active, typed
+// characters filter nodes; a transient indicator shows the query.
+const query = ref('')
+const searchActive = ref(false)
 
-/** FK edges indexed by column name for badge lookup. */
-function foreignKeyOf(schemaName: string, tableName: string, column: string): FK | undefined {
-  return (foreignKeysByTable.value[`${schemaName}.${tableName}`] ?? []).find(
-    (fk) => fk.column === column,
+function onTreeKeydown(event: KeyboardEvent): void {
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key === 'Escape') {
+    query.value = ''
+    searchActive.value = false
+    return
+  }
+  if (event.key === 'Backspace') {
+    query.value = query.value.slice(0, -1)
+    if (!query.value) searchActive.value = false
+    return
+  }
+  if (event.key.length === 1) {
+    event.preventDefault()
+    query.value += event.key
+    if (!searchActive.value) {
+      searchActive.value = true
+      void preloadSchemasForSearch()
+    }
+  }
+}
+
+/** Searching implies expanding: load schemas of every connection. */
+async function preloadSchemasForSearch(): Promise<void> {
+  await Promise.all(
+    connections.value
+      .filter((connection) => !schemasByConnection.value[connection.id])
+      .map(async (connection) => {
+        try {
+          schemasByConnection.value[connection.id] = sortSchemas(
+            await fetchSchemas(connection.id),
+          )
+          expandedConnections.value.add(connection.id)
+        } catch {
+          // Connection unreachable: its name still matches the filter.
+        }
+      }),
   )
 }
 
-const visibleSchemas = computed(() => {
-  const keyword = search.value.trim().toLowerCase()
-  if (!keyword) return schemas.value
-  return schemas.value.filter(
+const visibleConnections = computed(() => connections.value)
+
+function schemaKey(connectionId: string, schemaName: string): string {
+  return `${connectionId}:${schemaName}`
+}
+
+function tableKey(connectionId: string, schemaName: string, tableName: string): string {
+  return `${connectionId}:${schemaName}.${tableName}`
+}
+
+function visibleSchemasOf(connectionId: string): Schema[] {
+  const schemas = schemasByConnection.value[connectionId] ?? []
+  const keyword = query.value.trim().toLowerCase()
+  if (!keyword) return schemas
+  return schemas.filter(
     (schema) =>
       schema.name.toLowerCase().includes(keyword) ||
-      (tablesBySchema.value[schema.name] ?? []).some((table) =>
+      (tablesBySchema.value[schemaKey(connectionId, schema.name)] ?? []).some((table) =>
         table.name.toLowerCase().includes(keyword),
       ),
   )
-})
+}
 
-function visibleTables(schemaName: string): TableMeta[] {
-  const tables = tablesBySchema.value[schemaName] ?? []
-  const keyword = search.value.trim().toLowerCase()
+function visibleTablesOf(connectionId: string, schemaName: string): TableMeta[] {
+  const tables = tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
+  const keyword = query.value.trim().toLowerCase()
   if (!keyword || schemaName.toLowerCase().includes(keyword)) return tables
   return tables.filter((table) => table.name.toLowerCase().includes(keyword))
 }
 
+/** FK edges indexed by table key. */
+function foreignKeyOf(key: string, column: string): FK | undefined {
+  return (foreignKeysByTable.value[key] ?? []).find((fk) => fk.column === column)
+}
+
+/** Reference target for the FK badge tooltip, e.g. "users.id". */
+function fkReference(key: string, column: string): string {
+  const fk = foreignKeyOf(key, column)
+  return fk ? `${fk.ref_table}.${fk.ref_column}` : ''
+}
+
 async function loadConnections(): Promise<void> {
   loadingConnections.value = true
+  loadError.value = ''
   try {
     connections.value = await listConnections()
-    if (!connections.value.some((c) => c.id === selectedConnectionId.value)) {
-      selectedConnectionId.value = connections.value[0]?.id ?? ''
-    }
+  } catch (error) {
+    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
   } finally {
     loadingConnections.value = false
   }
 }
 
-// immediate: a stored id must load schemas on mount too — a change-only
-// watch would stay silent when the initial value already matches.
-watch(
-  selectedConnectionId,
-  (id) => {
-    localStorage.setItem(SELECTED_KEY, id)
-    schemas.value = []
-    tablesBySchema.value = {}
-    columnsByTable.value = {}
-    foreignKeysByTable.value = {}
-    expandedSchemas.value = new Set()
-    expandedTables.value = new Set()
-    if (id) void loadSchemas(id)
-  },
-  { immediate: true },
-)
-
-async function loadSchemas(connectionId: string): Promise<void> {
-  loadingSchemas.value = true
-  treeError.value = ''
-  try {
-    schemas.value = sortSchemas(await fetchSchemas(connectionId))
-  } catch (error) {
-    treeError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-  } finally {
-    loadingSchemas.value = false
-  }
-}
-
-async function toggleSchema(schemaName: string): Promise<void> {
-  const expanded = expandedSchemas.value
-  if (expanded.has(schemaName)) {
-    expanded.delete(schemaName)
+async function toggleConnection(connection: ConnConfig): Promise<void> {
+  const expanded = expandedConnections.value
+  if (expanded.has(connection.id)) {
+    expanded.delete(connection.id)
     return
   }
-  expanded.add(schemaName)
-  if (!tablesBySchema.value[schemaName] && selectedConnectionId.value) {
+  expanded.add(connection.id)
+  if (!schemasByConnection.value[connection.id]) {
     try {
-      tablesBySchema.value[schemaName] = await fetchTables(selectedConnectionId.value, schemaName)
+      schemasByConnection.value[connection.id] = sortSchemas(await fetchSchemas(connection.id))
     } catch (error) {
-      treeError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     }
   }
 }
 
-function tableKey(schemaName: string, tableName: string): string {
-  return `${schemaName}.${tableName}`
+async function toggleSchema(connectionId: string, schemaName: string): Promise<void> {
+  const key = schemaKey(connectionId, schemaName)
+  const expanded = expandedSchemas.value
+  if (expanded.has(key)) {
+    expanded.delete(key)
+    return
+  }
+  expanded.add(key)
+  if (!tablesBySchema.value[key]) {
+    try {
+      tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
+    } catch (error) {
+      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    }
+  }
 }
 
-async function toggleTable(schemaName: string, tableName: string): Promise<void> {
-  const key = tableKey(schemaName, tableName)
+async function toggleTable(
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+): Promise<void> {
+  const key = tableKey(connectionId, schemaName, tableName)
   const expanded = expandedTables.value
   if (expanded.has(key)) {
     expanded.delete(key)
     return
   }
   expanded.add(key)
-  if (!columnsByTable.value[key] && selectedConnectionId.value) {
+  if (!columnsByTable.value[key]) {
     try {
       const [columns, foreignKeys] = await Promise.all([
-        fetchColumns(selectedConnectionId.value, schemaName, tableName),
-        fetchForeignKeys(selectedConnectionId.value, schemaName, tableName),
+        fetchColumns(connectionId, schemaName, tableName),
+        fetchForeignKeys(connectionId, schemaName, tableName),
       ])
       columnsByTable.value[key] = columns
       foreignKeysByTable.value[key] = foreignKeys
     } catch (error) {
-      treeError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     }
   }
 }
 
+defineExpose({ reloadConnections: loadConnections })
 onMounted(loadConnections)
 </script>
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- connection selector -->
-    <div class="border-b border-border p-1.5">
-      <UiSelect
-        v-model="selectedConnectionId"
-        :options="connectionOptions"
-        :placeholder="t('schemaTree.selectConnection')"
-        compact
-      />
-      <div class="mt-1.5">
-        <UiInput v-model="search" :placeholder="t('schemaTree.search')" compact />
+    <!-- section header: connections title + add -->
+    <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
+      <span class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+        {{ t('schemaTree.sectionTitle') }}
+      </span>
+      <div class="flex items-center gap-0.5">
+        <button
+          class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          :title="t('relations.title')"
+          @click="emit('open-relations')"
+        >
+          <GitBranch class="size-3" />
+        </button>
+        <button
+          class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          :title="t('connections.new')"
+          @click="emit('open-connections')"
+        >
+          <Plus class="size-3" />
+        </button>
       </div>
     </div>
 
-    <div class="flex-1 overflow-auto p-1 text-[11px]">
-      <p
-        v-if="loadingConnections || loadingSchemas"
-        class="px-2 py-1 text-[10px] text-muted-foreground"
-      >
+    <div
+      class="relative flex-1 overflow-auto p-1 text-[11px] outline-none"
+      tabindex="0"
+      @keydown="onTreeKeydown"
+    >
+      <p v-if="loadingConnections" class="px-2 py-1 text-[10px] text-muted-foreground">
         {{ t('schemaTree.loading') }}
       </p>
-      <p v-else-if="treeError" class="px-2 py-1 text-[10px] text-error">{{ treeError }}</p>
-      <p v-else-if="!selectedConnectionId" class="px-2 py-1 text-[10px] text-muted-foreground">
-        {{ t('schemaTree.empty') }}
-      </p>
+      <p v-else-if="loadError" class="px-2 py-1 text-[10px] text-error">{{ loadError }}</p>
+      <div v-else-if="connections.length === 0" class="px-2 py-2">
+        <p class="text-[10px] text-muted-foreground">{{ t('schemaTree.empty') }}</p>
+        <button
+          class="mt-1 cursor-pointer text-[10px] text-primary hover:underline"
+          @click="emit('open-connections')"
+        >
+          {{ t('connections.new') }}
+        </button>
+      </div>
 
       <template v-else>
-        <div v-for="schema in visibleSchemas" :key="schema.name">
+        <div v-for="connection in visibleConnections" :key="connection.id">
+          <!-- connection root -->
           <button
             class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-accent"
-            @click="toggleSchema(schema.name)"
+            :title="`${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`"
+            @click="toggleConnection(connection)"
           >
             <component
-              :is="expandedSchemas.has(schema.name) ? ChevronDown : ChevronRight"
+              :is="expandedConnections.has(connection.id) ? ChevronDown : ChevronRight"
               class="size-3 shrink-0 text-muted-foreground"
             />
-            <Database class="size-3 shrink-0 text-muted-foreground" />
-            <span
-              class="truncate"
-              :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
-            >
-              {{ schema.name }}
-            </span>
+            <Plug class="size-3 shrink-0 text-muted-foreground" />
+            <span class="truncate font-medium">{{ connection.name }}</span>
           </button>
 
-          <div v-if="expandedSchemas.has(schema.name)" class="ml-3">
-            <div v-for="table in visibleTables(schema.name)" :key="table.name">
+          <!-- schemas -->
+          <div v-if="expandedConnections.has(connection.id)" class="ml-3">
+            <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
-                class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-accent"
-                @click="toggleTable(schema.name, table.name)"
+                class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-accent"
+                @click="toggleSchema(connection.id, schema.name)"
               >
                 <component
                   :is="
-                    expandedTables.has(tableKey(schema.name, table.name))
+                    expandedSchemas.has(schemaKey(connection.id, schema.name))
                       ? ChevronDown
                       : ChevronRight
                   "
                   class="size-3 shrink-0 text-muted-foreground"
                 />
-                <TableIcon class="size-3 shrink-0 text-muted-foreground" />
-                <span class="truncate">{{ table.name }}</span>
-                <span v-if="table.kind === 'view'" class="text-[9px] text-info">V</span>
-                <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">
-                  {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
+                <Database class="size-3 shrink-0 text-muted-foreground" />
+                <span
+                  class="truncate"
+                  :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
+                >
+                  {{ schema.name }}
                 </span>
               </button>
 
-              <div v-if="expandedTables.has(tableKey(schema.name, table.name))" class="ml-5">
-                <div
-                  v-for="column in columnsByTable[tableKey(schema.name, table.name)] ?? []"
-                  :key="column.name"
-                  class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
-                >
-                  <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
-                  <UiBadge v-if="column.is_primary" variant="primary">
-                    <KeyRound class="size-2.5" />
-                    PK
-                  </UiBadge>
-                  <UiBadge
-                    v-if="foreignKeyOf(schema.name, table.name, column.name)"
-                    variant="info"
-                    :title="`${schema.name}.${table.name}.${column.name} → ${
-                      foreignKeyOf(schema.name, table.name, column.name)!.ref_table
-                    }.${foreignKeyOf(schema.name, table.name, column.name)!.ref_column}`"
+              <!-- tables -->
+              <div v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))" class="ml-3">
+                <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
+                  <button
+                    class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-accent"
+                    @click="toggleTable(connection.id, schema.name, table.name)"
+                    @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
                   >
-                    <GitBranch class="size-2.5" />
-                    FK
-                  </UiBadge>
-                  <span class="ml-auto shrink-0 text-muted-foreground">{{ column.type }}</span>
+                    <component
+                      :is="
+                        expandedTables.has(tableKey(connection.id, schema.name, table.name))
+                          ? ChevronDown
+                          : ChevronRight
+                      "
+                      class="size-3 shrink-0 text-muted-foreground"
+                    />
+                    <TableIcon class="size-3 shrink-0 text-muted-foreground" />
+                    <span class="truncate">{{ table.name }}</span>
+                    <span v-if="table.kind === 'view'" class="text-[9px] text-info">V</span>
+                    <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">
+                      {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
+                    </span>
+                  </button>
+
+                  <!-- columns -->
+                  <div
+                    v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
+                    class="ml-5"
+                  >
+                    <div
+                      v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
+                      :key="column.name"
+                      class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
+                    >
+                      <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
+                      <span
+                        v-if="column.is_primary"
+                        class="inline-flex items-center rounded bg-primary/15 px-1 text-[9px] font-semibold text-primary"
+                      >
+                        <KeyRound class="size-2.5" />
+                        PK
+                      </span>
+                      <span
+                        v-if="foreignKeyOf(tableKey(connection.id, schema.name, table.name), column.name)"
+                        class="inline-flex items-center rounded bg-info/15 px-1 text-[9px] font-semibold text-info"
+                        :title="`${table.name}.${column.name} → ${fkReference(tableKey(connection.id, schema.name, table.name), column.name)}`"
+                      >
+                        <GitBranch class="size-2.5" />
+                        FK
+                      </span>
+                      <span class="ml-auto shrink-0 text-muted-foreground">{{ column.type }}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
         </div>
       </template>
+
+      <!-- transient type-to-search indicator -->
+      <div
+        v-if="searchActive"
+        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded-sm border border-border bg-popover px-2 py-0.5 font-mono text-[10px] shadow-2"
+      >
+        <span class="truncate text-muted-foreground">{{ query || ' ' }}</span>
+        <span class="shrink-0 text-muted-foreground/60">Esc</span>
+      </div>
     </div>
   </div>
 </template>

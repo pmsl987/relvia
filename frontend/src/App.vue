@@ -1,26 +1,71 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
-import ConnectionsView from '@/features/connections/ConnectionsView.vue'
+import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
+import RelationsView from '@/features/relations/RelationsView.vue'
 import UiCatalog from '@/features/dev/UiCatalog.vue'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
+import SourceTree from '@/features/relations/SourceTree.vue'
+import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { setLocale, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const { t, locale } = useI18n()
 const { theme, toggle: toggleTheme } = useTheme()
+const workspace = useWorkspaceStore()
 
 const nextLocale = computed<Locale>(() => (locale.value === 'zh' ? 'en' : 'zh'))
 
-type MainView = 'welcome' | 'connections'
-const mainView = ref<MainView>('welcome')
+const connectionsOpen = ref(false)
+const relationsOpen = ref(false)
+const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
+
+function closeConnections(): void {
+  connectionsOpen.value = false
+  schemaTree.value?.reloadConnections()
+}
 
 // Dev-only catalog route: #/dev/ui renders the primitives matrix.
 const isDevCatalog = ref(location.hash === '#/dev/ui')
 const onHashChange = () => (isDevCatalog.value = location.hash === '#/dev/ui')
 onMounted(() => window.addEventListener('hashchange', onHashChange))
+
+// Sidebar resize (D14): drag the border, clamp 180–400, persisted.
+const resizing = ref(false)
+function onResizeStart(event: MouseEvent): void {
+  event.preventDefault()
+  resizing.value = true
+}
+function onResizeMove(event: MouseEvent): void {
+  if (resizing.value) workspace.setSidebarWidth(event.clientX)
+}
+
+// Render-time clamp: the saved width must never eat the main area on a
+// narrow window; the preference itself stays untouched.
+const viewportWidth = ref(window.innerWidth)
+const MIN_MAIN_WIDTH = 480
+const effectiveSidebarWidth = computed(() =>
+  Math.min(workspace.sidebarWidth, Math.max(180, viewportWidth.value - MIN_MAIN_WIDTH)),
+)
+function onWindowResize(): void {
+  viewportWidth.value = window.innerWidth
+}
+onMounted(() => window.addEventListener('resize', onWindowResize))
+onUnmounted(() => window.removeEventListener('resize', onWindowResize))
+function onResizeEnd(): void {
+  resizing.value = false
+}
+onMounted(() => {
+  window.addEventListener('mousemove', onResizeMove)
+  window.addEventListener('mouseup', onResizeEnd)
+})
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onResizeMove)
+  window.removeEventListener('mouseup', onResizeEnd)
+})
 
 const backendVersion = ref('')
 onMounted(async () => {
@@ -29,6 +74,20 @@ onMounted(async () => {
   } catch {
     backendVersion.value = ''
   }
+})
+
+// WebView2 quirk: after hovering the window resize border, the cursor
+// stays in resize shape until the hovered element's CSS cursor keyword
+// changes. mouseenter from the NC border is unreliable, so alternate
+// between two visually-identical keywords on every mousemove — the
+// constant value change forces the engine to re-apply the cursor.
+// Child elements with explicit cursors (buttons, links) win over body.
+let cursorFlip = false
+onMounted(() => {
+  window.addEventListener('mousemove', () => {
+    document.body.style.cursor = cursorFlip ? 'default' : 'auto'
+    cursorFlip = !cursorFlip
+  })
 })
 </script>
 
@@ -42,12 +101,7 @@ onMounted(async () => {
       <div class="flex items-center gap-4">
         <span class="text-sm font-semibold tracking-tight">{{ t('app.title') }}</span>
         <nav class="flex gap-1">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :class="mainView === 'connections' ? 'bg-accent' : ''"
-            @click="mainView = 'connections'"
-          >
+          <UiButton variant="ghost" size="sm" @click="connectionsOpen = true">
             {{ t('connections.title') }}
           </UiButton>
         </nav>
@@ -62,19 +116,26 @@ onMounted(async () => {
       </div>
     </header>
 
-    <!-- workbench body -->
+    <!-- workbench body: one sidebar, one resizer, one main — content swaps by activity -->
     <div class="flex min-h-0 flex-1">
-      <aside class="flex w-60 shrink-0 flex-col overflow-hidden border-r border-border">
-        <SchemaTree />
+      <aside
+        class="flex shrink-0 flex-col overflow-hidden border-r border-border"
+        :style="{ width: effectiveSidebarWidth + 'px' }"
+      >
+        <SchemaTree v-if="!relationsOpen" ref="schemaTree" @open-connections="connectionsOpen = true" @open-relations="relationsOpen = true" />
+        <SourceTree v-else />
       </aside>
-
-      <main class="flex-1 overflow-hidden">
-        <ConnectionsView v-if="mainView === 'connections'" />
-        <div v-else class="flex h-full items-center justify-center">
-          <p class="text-sm text-muted-foreground">{{ t('app.welcome') }}</p>
-        </div>
+      <div
+        class="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/50"
+        @mousedown="onResizeStart"
+      />
+      <main class="flex min-w-0 flex-1 overflow-hidden">
+        <RelationsView v-if="relationsOpen" @back="relationsOpen = false" />
+        <WorkspaceView v-else />
       </main>
     </div>
+
+    <ConnectionsDialog v-if="connectionsOpen" @close="closeConnections" />
 
     <!-- status bar -->
     <footer

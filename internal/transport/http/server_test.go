@@ -147,3 +147,51 @@ func TestSPAFallback(t *testing.T) {
 		t.Fatalf("status: %d", res.StatusCode)
 	}
 }
+
+func (fakeConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
+	return domain.Result{
+		Columns: []domain.ResultColumn{
+			{Name: "id", Type: "BIGINT", Nullable: false},
+			{Name: "status", Type: "VARCHAR", Nullable: true},
+		},
+		Rows: [][]any{{"9223372036854775807", spec.Table}, {int64(2), nil}},
+		Page: spec.Page,
+	}, nil
+}
+
+// query.exec over the wire: the filter AST must survive JSON decoding.
+func TestQueryExecOverHTTP(t *testing.T) {
+	testServer := newTestServer(t)
+
+	saved := callRPC(t, testServer, `{"method":"connection.save","params":{
+		"name":"Q","driver":"fake","host":"h","port":1,"user":"u","database":"d"}}`)
+	connectionID := saved["data"].(map[string]any)["id"].(string)
+
+	executed := callRPC(t, testServer, `{"method":"query.exec","params":{
+		"conn_id":"`+connectionID+`","schema":"shop","table":"orders",
+		"filter":{"kind":"logical","op":"and","parts":[
+			{"kind":"compare","column":"status","op":"eq","value":"paid"}]},
+		"order":[{"column":"id","dir":"desc"}],
+		"page":{"offset":0,"limit":50},"include_total":false}}`)
+	if executed["ok"] != true {
+		t.Fatalf("query.exec: %+v", executed)
+	}
+	data := executed["data"].(map[string]any)
+	rows := data["rows"].([]any)
+	if len(rows) != 2 {
+		t.Fatalf("rows: %+v", rows)
+	}
+	// Cell encoding survives the wire: bigint as string, int as number.
+	first := rows[0].([]any)
+	if first[0] != "9223372036854775807" || first[1] != "orders" {
+		t.Fatalf("first row wrong: %+v", first)
+	}
+	if rows[1].([]any)[1] != nil {
+		t.Fatalf("null cell must stay null: %+v", rows[1])
+	}
+
+	cancelled := callRPC(t, testServer, `{"method":"query.cancel","params":{"query_id":"any"}}`)
+	if cancelled["ok"] != true {
+		t.Fatalf("query.cancel: %+v", cancelled)
+	}
+}

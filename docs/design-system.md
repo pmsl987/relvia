@@ -9,13 +9,17 @@
 | 冻结项 | 值 |
 |---|---|
 | 密度阶梯 | 界面 chrome 文本 10/11px；数据表格行 28px、单元格 mono 11px；表单输入 text-sm；正文 13–14px 仅欢迎页/文档 |
-| 侧栏宽度 | 240px（`w-60`） |
+| 侧栏宽度 | 默认 240px，可拖拽调整（持久化），最窄 180 最宽 400 |
 | 图标体系 | Lucide；树与行内 `size-3`；徽章内 `size-2.5` |
 | PK / FK 标记 | Badge：PK=primary + key-round 图标；FK=info + git-branch 图标（FK 悬停显示引用指向） |
 | 过滤 chips（M1.6） | h-5、px-1.5、rounded-sm、bg-primary/10 + border-primary/30、mono text-xs；点击编辑、点 x 删除 |
 | 间距节奏 | 区块 padding p-1.5–p-2；行内 gap-1；控件内 px-2 |
 | 硬编码色 | 禁止（见原则 1）；lint 类序 + review 双拦 |
 | 圆角 | 控件 rounded-md、小标记 rounded、弹窗 rounded-lg |
+| 滚动条 | 桌面细滚动条（`scrollbar-width: thin` + WebKit 自绘），禁用浏览器默认粗滚动条 |
+| 键盘约定 | Esc=取消/关闭；Enter=确认/执行；表格内快捷键随 M1.6 定 |
+| 激活即搜索 | 树/列表类视图**不设常驻搜索框**（Navicat 惯例）：视图获得焦点后直接敲字符触发过滤，输入中仅显示左下角临时指示条，Esc/清空即消失。首用于库表树，后续表格内查找同范式 |
+| 主区结构 | 二叉 pane 树（D14）：tab 内容组件禁止假设独占主区，尺寸自适应是组件契约 |
 
 ## 工程约束
 
@@ -23,7 +27,9 @@
 - 组件命名多词（`UiButton` 等），新原语进 `components/ui/` 并登记到 `#/dev/ui` 目录页
 - 新界面先在 `#/dev/ui` 对照既有原语，缺变体改原语、不加一次性样式
 - **禁用原生 `<select>`**：一律用 `UiSelect` 自绘弹层——原生 select 弹层是 OS 级窗口，webview 壳（Wails/WebView2）下不可靠；同理避免原生 date picker 等 OS 弹层控件
-- **可交互元素必须带 `cursor-pointer`**：WebView2 从窗口 resize 边框移回内容区时不重设光标，显式光标样式是复原触发点。已知残留：非交互文本区的光标卡拉伸属上游（WebView2）行为，应用层 CSS/JS 均无法可靠触发重推，待上游修复
+- **SVG/X6 属性内禁止裸写 CSS 变量**：`var(--x)` 在 SVG presentation attribute 中不参与 CSS 表达式解析（隐形渲染事故三连：连线/鸦爪/端口圆点）——一律先经 `tokenColor()` 解析为实色
+- **视口相关尺寸必须响应式钳制**：固定像素宽上限配 `min(Xpx, 92vw)`；持久化宽度在渲染时钳制（不污染保存值），resize 实时重算——布局机制（侧栏/拖拽器/主区）归 App 壳唯一所有者，视图只排主区内部
+- **可交互元素必须带 `cursor-pointer`**：WebView2 从窗口 resize 边框移回内容区不重设光标（上游已知，见 WebView2Feedback #5017 系列）。已解决：App.vue 在 mousemove 上交替 `default`/`auto` 关键字强制引擎重推光标——**此机制勿删**；跨边界事件（mouseenter）不可靠，勿改回事件驱动
 
 ## 原则
 

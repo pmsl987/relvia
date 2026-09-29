@@ -32,6 +32,7 @@ func NewAppDispatcher(application *app.App) *Dispatcher {
 	dispatcher.Register("system", application.System)
 	dispatcher.Register("connection", application.Connection)
 	dispatcher.Register("metadata", application.Metadata)
+	dispatcher.Register("query", application.Query)
 	return dispatcher
 }
 

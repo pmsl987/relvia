@@ -96,7 +96,7 @@ func renderCompare(node *domain.Compare) (string, []any, error) {
 	if !ok {
 		return "", nil, fmt.Errorf("filter: unknown compare op %q", node.Op)
 	}
-	return quoteIdent(node.Column) + " " + operator + " ?", []any{node.Value}, nil
+	return QuoteIdent(node.Column) + " " + operator + " ?", []any{node.Value}, nil
 }
 
 func renderIn(node *domain.Compare) (string, []any, error) {
@@ -120,7 +120,7 @@ func renderIn(node *domain.Compare) (string, []any, error) {
 	if node.Op == domain.OpNotIn {
 		not = " NOT"
 	}
-	sql := quoteIdent(node.Column) + not + " IN (" + strings.Join(placeholders, ",") + ")"
+	sql := QuoteIdent(node.Column) + not + " IN (" + strings.Join(placeholders, ",") + ")"
 	return sql, args, nil
 }
 
@@ -129,9 +129,9 @@ func renderIsNull(node *domain.IsNull) (string, []any, error) {
 		return "", nil, err
 	}
 	if node.Negate {
-		return quoteIdent(node.Column) + " IS NOT NULL", nil, nil
+		return QuoteIdent(node.Column) + " IS NOT NULL", nil, nil
 	}
-	return quoteIdent(node.Column) + " IS NULL", nil, nil
+	return QuoteIdent(node.Column) + " IS NULL", nil, nil
 }
 
 func renderBetween(node *domain.Between) (string, []any, error) {
@@ -141,7 +141,7 @@ func renderBetween(node *domain.Between) (string, []any, error) {
 	if node.Min == nil || node.Max == nil {
 		return "", nil, errors.New("filter: between with nil bound")
 	}
-	return quoteIdent(node.Column) + " BETWEEN ? AND ?", []any{node.Min, node.Max}, nil
+	return QuoteIdent(node.Column) + " BETWEEN ? AND ?", []any{node.Min, node.Max}, nil
 }
 
 var compareSQL = map[domain.CompareOp]string{
@@ -155,8 +155,8 @@ var compareSQL = map[domain.CompareOp]string{
 	domain.OpNotLike: "NOT LIKE",
 }
 
-// quoteIdent quotes a MySQL identifier. Identifiers cannot be
+// QuoteIdent quotes a MySQL identifier. Identifiers cannot be
 // parameterized, so embedded backticks are doubled to defuse them.
-func quoteIdent(name string) string {
+func QuoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }

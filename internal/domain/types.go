@@ -2,6 +2,8 @@
 // It must stay dependency-free: no imports from sibling packages.
 package domain
 
+import "encoding/json"
+
 // Version is the application version, managed at release time.
 const Version = "0.0.0-dev"
 
@@ -120,13 +122,50 @@ const MaxPageLimit = 1000
 // QuerySpec is a structured, dialect-neutral query: the filter travels as
 // an AST; rendering and parameterization happen inside the driver.
 type QuerySpec struct {
-	ConnID  string      `json:"conn_id"`
-	Schema  string      `json:"schema"`
-	Table   string      `json:"table"`
-	Columns []string    `json:"columns,omitempty"`
-	Filter  FilterNode  `json:"filter,omitempty"`
-	Order   []OrderTerm `json:"order,omitempty"`
-	Page    Page        `json:"page"`
+	ConnID       string      `json:"conn_id"`
+	Schema       string      `json:"schema"`
+	Table        string      `json:"table"`
+	Columns      []string    `json:"columns,omitempty"`
+	Filter       FilterNode  `json:"filter,omitempty"`
+	Order        []OrderTerm `json:"order,omitempty"`
+	Page         Page        `json:"page"`
+	QueryID      string      `json:"query_id,omitempty"`
+	IncludeTotal bool        `json:"include_total,omitempty"`
+}
+
+// UnmarshalJSON decodes the filter through its kind discriminator; the
+// interface field itself has no default decoding.
+func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		ConnID       string          `json:"conn_id"`
+		Schema       string          `json:"schema"`
+		Table        string          `json:"table"`
+		Columns      []string        `json:"columns"`
+		Filter       json.RawMessage `json:"filter"`
+		Order        []OrderTerm     `json:"order"`
+		Page         Page            `json:"page"`
+		QueryID      string          `json:"query_id"`
+		IncludeTotal bool            `json:"include_total"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	spec.ConnID = wire.ConnID
+	spec.Schema = wire.Schema
+	spec.Table = wire.Table
+	spec.Columns = wire.Columns
+	spec.Order = wire.Order
+	spec.Page = wire.Page
+	spec.QueryID = wire.QueryID
+	spec.IncludeTotal = wire.IncludeTotal
+	if len(wire.Filter) > 0 && string(wire.Filter) != "null" {
+		node, err := ParseFilterNode(wire.Filter)
+		if err != nil {
+			return err
+		}
+		spec.Filter = node
+	}
+	return nil
 }
 
 // ResultColumn is the metadata of one result column.

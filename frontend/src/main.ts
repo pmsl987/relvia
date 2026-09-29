@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
 import App from './App.vue'
 import { i18n } from './lib/i18n'
 import './style.css'
@@ -11,4 +12,4 @@ import './style.css'
 // @ts-expect-error resolved by the desktop shell at runtime, not at build time.
 await import('/wails/runtime.js').catch(() => {})
 
-createApp(App).use(i18n).mount('#app')
+createApp(App).use(createPinia()).use(i18n).mount('#app')
