@@ -35,7 +35,9 @@ export default {
     opIn: 'in values',
   },
   relations: {
+    selfRefNotSupported: 'Self-referencing connections are not yet supported',
     title: 'Relation Config',
+    loading: 'Loading table metadata…',
     pickTables: 'Pick tables',
     infer: 'Auto-infer',
     add: 'Add relation',

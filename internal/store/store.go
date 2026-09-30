@@ -63,6 +63,33 @@ var migrations = []string{
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`,
+	// 2: manual relations (column-level edges within one schema).
+	// v1 constraint: from_schema = to_schema (enforced at the service layer).
+	// The coordinate system uses structural identifiers only — physical
+	// addresses never appear here (D15).
+	`CREATE TABLE relations (
+		id            TEXT PRIMARY KEY,
+		owner         TEXT NOT NULL DEFAULT 'local',
+		connection_id TEXT NOT NULL,
+		from_schema   TEXT NOT NULL,
+		from_table    TEXT NOT NULL,
+		from_column   TEXT NOT NULL,
+		to_schema     TEXT NOT NULL,
+		to_table      TEXT NOT NULL,
+		to_column     TEXT NOT NULL,
+		type          TEXT NOT NULL DEFAULT '1:N',
+		name          TEXT NOT NULL DEFAULT '',
+		note          TEXT NOT NULL DEFAULT '',
+		created_at    TEXT NOT NULL,
+		updated_at    TEXT NOT NULL
+	)`,
+	// 3: ER canvas layout per connection+schema (card positions JSON).
+	`CREATE TABLE relation_layouts (
+		connection_id TEXT NOT NULL,
+		schema        TEXT NOT NULL,
+		positions     TEXT NOT NULL DEFAULT '{}',
+		PRIMARY KEY (connection_id, schema)
+	)`,
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

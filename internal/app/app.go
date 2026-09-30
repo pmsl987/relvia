@@ -16,6 +16,7 @@ import (
 	"github.com/ykan821/kingfisher/internal/service/connector"
 	"github.com/ykan821/kingfisher/internal/service/metadata"
 	"github.com/ykan821/kingfisher/internal/service/query"
+	"github.com/ykan821/kingfisher/internal/service/relation"
 	"github.com/ykan821/kingfisher/internal/service/system"
 	"github.com/ykan821/kingfisher/internal/store"
 )
@@ -26,6 +27,7 @@ type App struct {
 	Connection *connection.Service
 	Metadata   *metadata.Service
 	Query      *query.Service
+	Relation   *relation.Service
 
 	store   *store.Store
 	manager *kingfisherdriver.Manager
@@ -50,6 +52,7 @@ func New(dataDir string) (*App, error) {
 		Connection: connection.New(storeInstance, secrets),
 		Metadata:   metadata.New(resolver),
 		Query:      query.New(resolver),
+		Relation:   relation.New(storeInstance, resolver),
 		store:      storeInstance,
 		manager:    manager,
 	}, nil

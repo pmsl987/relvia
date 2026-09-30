@@ -26,12 +26,16 @@ func NewError(code string, params map[string]interface{}, detail string) *Error 
 
 // Stable error codes (see the segment table in docs/spec-api.md).
 const (
-	ErrCodeConnNotFound   = "conn.not_found"
-	ErrCodeConnInvalid    = "conn.invalid"
-	ErrCodeConnCredential = "conn.credential_unavailable"
-	ErrCodeDriverUnknown  = "driver.unknown"
-	ErrCodeDriverDial     = "driver.dial_failed"
-	ErrCodeDriverPing     = "driver.ping_failed"
-	ErrCodeRpcBadParams   = "rpc.bad_params"
-	ErrCodeRpcInternal    = "rpc.internal"
+	ErrCodeConnNotFound        = "conn.not_found"
+	ErrCodeConnInvalid         = "conn.invalid"
+	ErrCodeConnCredential      = "conn.credential_unavailable"
+	ErrCodeDriverUnknown       = "driver.unknown"
+	ErrCodeDriverDial          = "driver.dial_failed"
+	ErrCodeDriverPing          = "driver.ping_failed"
+	ErrCodeRpcBadParams        = "rpc.bad_params"
+	ErrCodeRpcInternal         = "rpc.internal"
+	ErrCodeRelationNotFound    = "relation.not_found"
+	ErrCodeRelationInvalid     = "relation.invalid"
+	ErrCodeRelationCrossSchema = "relation.cross_schema"
+	ErrCodeRelationEndpoint    = "relation.endpoint_missing"
 )

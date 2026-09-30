@@ -12,52 +12,52 @@ export const MOCK_TABLES: MetaTable[] = [
     schema: 'shop',
     name: 'users',
     columns: [
-      { name: 'user_id', isPrimary: true },
-      { name: 'phone', isPrimary: false },
-      { name: 'username', isPrimary: false },
-      { name: 'device_id', isPrimary: false },
-      { name: 'status', isPrimary: false },
-      { name: 'created_at', isPrimary: false },
+      { name: 'user_id', is_primary: true },
+      { name: 'phone', is_primary: false },
+      { name: 'username', is_primary: false },
+      { name: 'device_id', is_primary: false },
+      { name: 'status', is_primary: false },
+      { name: 'created_at', is_primary: false },
     ],
   },
   {
     schema: 'shop',
     name: 'orders',
     columns: [
-      { name: 'order_id', isPrimary: true },
-      { name: 'user_id', isPrimary: false },
-      { name: 'amount', isPrimary: false },
-      { name: 'status', isPrimary: false },
-      { name: 'created_at', isPrimary: false },
+      { name: 'order_id', is_primary: true },
+      { name: 'user_id', is_primary: false },
+      { name: 'amount', is_primary: false },
+      { name: 'status', is_primary: false },
+      { name: 'created_at', is_primary: false },
     ],
   },
   {
     schema: 'shop',
     name: 'payments',
     columns: [
-      { name: 'payment_id', isPrimary: true },
-      { name: 'order_id', isPrimary: false },
-      { name: 'method', isPrimary: false },
-      { name: 'paid_at', isPrimary: false },
+      { name: 'payment_id', is_primary: true },
+      { name: 'order_id', is_primary: false },
+      { name: 'method', is_primary: false },
+      { name: 'paid_at', is_primary: false },
     ],
   },
   {
     schema: 'shop',
     name: 'devices',
     columns: [
-      { name: 'device_id', isPrimary: true },
-      { name: 'device_name', isPrimary: false },
-      { name: 'os', isPrimary: false },
+      { name: 'device_id', is_primary: true },
+      { name: 'device_name', is_primary: false },
+      { name: 'os', is_primary: false },
     ],
   },
   {
     schema: 'shop',
     name: 'login_logs',
     columns: [
-      { name: 'log_id', isPrimary: true },
-      { name: 'user_id', isPrimary: false },
-      { name: 'ip', isPrimary: false },
-      { name: 'login_at', isPrimary: false },
+      { name: 'log_id', is_primary: true },
+      { name: 'user_id', is_primary: false },
+      { name: 'ip', is_primary: false },
+      { name: 'login_at', is_primary: false },
     ],
   },
 ]
@@ -65,10 +65,10 @@ export const MOCK_TABLES: MetaTable[] = [
 /** Declared FKs of the mock schema (information_schema would return these). */
 export const MOCK_DECLARED_FKS: Record<string, DeclaredFK[]> = {
   'shop.orders': [
-    { fromColumn: 'user_id', toSchema: 'shop', toTable: 'users', toColumn: 'user_id' },
+    { from_column: 'user_id', to_schema: 'shop', to_table: 'users', to_column: 'user_id' },
   ],
   'shop.payments': [
-    { fromColumn: 'order_id', toSchema: 'shop', toTable: 'orders', toColumn: 'order_id' },
+    { from_column: 'order_id', to_schema: 'shop', to_table: 'orders', to_column: 'order_id' },
   ],
 }
 
@@ -81,26 +81,26 @@ export function newRelationId(): string {
 export const initialMockRelations: Relation[] = [
   {
     id: 'rel-seed-1',
-    connectionId: MOCK_CONNECTION.id,
-    fromSchema: 'shop',
-    fromTable: 'users',
-    fromColumn: 'device_id',
-    toSchema: 'shop',
-    toTable: 'devices',
-    toColumn: 'device_id',
+    connection_id: MOCK_CONNECTION.id,
+    from_schema: 'shop',
+    from_table: 'users',
+    from_column: 'device_id',
+    to_schema: 'shop',
+    to_table: 'devices',
+    to_column: 'device_id',
     type: 'N:N',
     name: '绑定设备',
     note: '',
   },
   {
     id: 'rel-seed-stale',
-    connectionId: MOCK_CONNECTION.id,
-    fromSchema: 'shop',
-    fromTable: 'users',
-    fromColumn: 'legacy_ref',
-    toSchema: 'shop',
-    toTable: 'removed_table',
-    toColumn: 'id',
+    connection_id: MOCK_CONNECTION.id,
+    from_schema: 'shop',
+    from_table: 'users',
+    from_column: 'legacy_ref',
+    to_schema: 'shop',
+    to_table: 'removed_table',
+    to_column: 'id',
     type: '1:N',
     name: '',
     note: '演示失效边：目标表已不存在',
@@ -115,11 +115,11 @@ export const initialMockRelations: Relation[] = [
 export function inferCandidates(
   table: MetaTable,
   allTables: MetaTable[],
-  existing: { column: string; toTable: string }[],
-): { fromColumn: string; toTable: string; toColumn: string; type: RelationType }[] {
-  const candidates: { fromColumn: string; toTable: string; toColumn: string; type: RelationType }[] = []
+  existing: { column: string; to_table: string }[],
+): { from_column: string; to_table: string; to_column: string; type: RelationType }[] {
+  const candidates: { from_column: string; to_table: string; to_column: string; type: RelationType }[] = []
   for (const column of table.columns) {
-    if (column.isPrimary || !column.name.endsWith('_id')) continue
+    if (column.is_primary || !column.name.endsWith('_id')) continue
     const stem = column.name.slice(0, -3) // 'user' from 'user_id'
     const target =
       allTables.find((candidate) => candidate.schema === table.schema && candidate.name === stem) ??
@@ -127,14 +127,14 @@ export function inferCandidates(
         (candidate) => candidate.schema === table.schema && candidate.name === `${stem}s`,
       )
     if (!target) continue
-    const primaryKey = target.columns.find((meta) => meta.isPrimary)
+    const primaryKey = target.columns.find((meta) => meta.is_primary)
     if (!primaryKey) continue
-    const duplicate = existing.some((edge) => edge.column === column.name && edge.toTable === target.name)
+    const duplicate = existing.some((edge) => edge.column === column.name && edge.to_table === target.name)
     if (duplicate) continue
     candidates.push({
-      fromColumn: column.name,
-      toTable: target.name,
-      toColumn: primaryKey.name,
+      from_column: column.name,
+      to_table: target.name,
+      to_column: primaryKey.name,
       type: '1:N',
     })
   }

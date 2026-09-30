@@ -96,6 +96,56 @@ type ConnectionTestResult struct {
 	LatencyMs int64 `json:"latency_ms"`
 }
 
+// RelationType is the cardinality of a manual relation.
+type RelationType string
+
+const (
+	RelationTypeOneToMany  RelationType = "1:N"
+	RelationTypeOneToOne   RelationType = "1:1"
+	RelationTypeManyToMany RelationType = "N:N"
+)
+
+// Relation is a manually defined column-level edge within one schema
+// (v1: from_schema must equal to_schema; cross-schema is a later evolution).
+// The coordinate system uses structural identifiers only — physical
+// addresses never appear here (D15).
+type Relation struct {
+	ID           string       `json:"id"`
+	ConnectionID string       `json:"connection_id"`
+	FromSchema   string       `json:"from_schema"`
+	FromTable    string       `json:"from_table"`
+	FromColumn   string       `json:"from_column"`
+	ToSchema     string       `json:"to_schema"`
+	ToTable      string       `json:"to_table"`
+	ToColumn     string       `json:"to_column"`
+	Type         RelationType `json:"type"`
+	Name         string       `json:"name"`
+	Note         string       `json:"note"`
+}
+
+// RelationListRequest asks for the relations of one connection.
+type RelationListRequest struct {
+	ConnectionID string `json:"connection_id"`
+}
+
+// RelationDeleteRequest names a relation by ID.
+type RelationDeleteRequest struct {
+	ID string `json:"id"`
+}
+
+// RelationLayoutRequest reads or writes the ER canvas layout.
+// With Positions → save; without → read.
+type RelationLayoutRequest struct {
+	ConnectionID string `json:"connection_id"`
+	Schema       string `json:"schema"`
+	Positions    string `json:"positions,omitempty"`
+}
+
+// RelationLayoutResponse carries the ER canvas positions JSON.
+type RelationLayoutResponse struct {
+	Positions string `json:"positions"`
+}
+
 // SortDir is a sort direction.
 type SortDir string
 

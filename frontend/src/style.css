@@ -114,3 +114,17 @@
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* Desktop convention: no text selection except in data areas.
+   Opt back in with class="selectable" on data-bearing components. */
+*,
+*::before,
+*::after {
+  user-select: none;
+}
+
+input,
+textarea,
+.selectable {
+  user-select: text;
+}

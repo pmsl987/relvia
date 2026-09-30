@@ -4,12 +4,14 @@
  * data sources with table checkboxes (left), the ER canvas with the
  * connect-gesture hint bar (center), relations list and pending
  * inference (right). Authoring happens on the canvas.
+ * Includes a stress-test mode (100 tables × 50 columns × 300 relations).
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
   Check,
+  Loader2,
   GitBranch,
   Pencil,
   Sparkles,
@@ -23,41 +25,67 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import { useRelationsStore } from '@/stores/relations'
 import { onErConnect, useErAuthoring, type AuthoringTarget } from './erAuthoring'
 import ErCanvas from './ErCanvas.vue'
+import { generateStressData } from './erStress'
+import { listRelations, saveRelation, deleteRelation, loadSchemas, loadTablesWithColumns, loadLayout, saveLayout } from './relationApi'
+import { inferCandidates } from './mockData'
 import {
-  inferCandidates,
-  initialMockRelations,
-  MOCK_CONNECTION,
-  MOCK_DECLARED_FKS,
-  MOCK_TABLES,
-  newRelationId,
-} from './mockData'
-import { RELATION_TYPES, type Relation, type RelationType } from './relationTypes'
+  RELATION_TYPES,
+  type MetaTable,
+  type Relation,
+  type RelationType,
+} from './relationTypes'
 
 const emit = defineEmits<{ back: [] }>()
 
 const { t } = useI18n()
 
-// Shared scope (sidebar source tree ↔ this view) lives in the store.
 const relationsStore = useRelationsStore()
 
-const relations = ref<Relation[]>([...initialMockRelations])
+// Real table metadata loaded from the connection.
+const allTables = ref<MetaTable[]>([])
+const schemas = ref<string[]>([])
+const connectionName = ref('')
+const metadataLoading = ref(true)
+const stressMode = ref(false)
 
-// Inference candidates: UI-layer only, confirm writes a real relation.
+const relations = ref<Relation[]>([])
+
+// ER canvas layout: loaded once, saved debounced on drag.
+const savedPositions = ref<Record<string, { x: number; y: number }> | null>(null)
+let layoutSaveTimer = 0
+
+async function loadSavedLayout(): Promise<void> {
+  if (!currentConnectionId.value || !relationsStore.selectedSchema) return
+  savedPositions.value = await loadLayout(
+    currentConnectionId.value,
+    relationsStore.selectedSchema,
+  )
+}
+
+function onPositionsChanged(positions: Record<string, { x: number; y: number }>): void {
+  clearTimeout(layoutSaveTimer)
+  layoutSaveTimer = window.setTimeout(() => {
+    if (currentConnectionId.value) {
+      void saveLayout(currentConnectionId.value, relationsStore.selectedSchema, positions)
+    }
+  }, 500)
+}
+
 interface Candidate {
-  fromTable: string
-  fromColumn: string
-  toTable: string
-  toColumn: string
+  from_table: string
+  from_column: string
+  to_table: string
+  to_column: string
   type: RelationType
 }
 
 const candidates = ref<Candidate[]>([])
+const saveError = ref('')
 
-/** The relation being edited in the dialog: null = closed. */
 const draft = ref<Relation | null>(null)
 
 const schemaTables = computed(() =>
-  MOCK_TABLES.filter((table) => table.schema === relationsStore.selectedSchema),
+  allTables.value.filter((table) => table.schema === relationsStore.selectedSchema),
 )
 
 const shownTables = computed(() =>
@@ -66,68 +94,71 @@ const shownTables = computed(() =>
 
 const tableByName = computed(() => new Map(schemaTables.value.map((table) => [table.name, table])))
 
-/** Manual relations of the current schema. */
 const schemaRelations = computed(() =>
-  relations.value.filter((relation) => relation.fromSchema === relationsStore.selectedSchema),
+  relations.value.filter((relation) => relation.from_schema === relationsStore.selectedSchema),
 )
 
-/** Declared FKs of shown tables. */
 const shownDeclaredFks = computed(() => {
-  const result: { fromTable: string; fromColumn: string; toTable: string; toColumn: string }[] = []
-  for (const table of shownTables.value) {
-    for (const fk of MOCK_DECLARED_FKS[`${table.schema}.${table.name}`] ?? []) {
-      result.push({ fromTable: table.name, ...fk })
-    }
-  }
-  return result
+  // Declared FKs wired in M1.7b (relation.lookup); empty for now.
+  return [] as { from_table: string; from_column: string; to_table: string; to_column: string }[]
 })
 
-/** FK columns per table (declared + manual) for canvas badges. */
 const fkColumnsByTable = computed(() => {
   const map: Record<string, string[]> = {}
   const note = (table: string, column: string) => {
     ;(map[table] ??= []).push(column)
   }
-  for (const edge of shownDeclaredFks.value) note(edge.fromTable, edge.fromColumn)
+  for (const edge of shownDeclaredFks.value) note(edge.from_table, edge.from_column)
   for (const relation of schemaRelations.value) {
-    note(relation.fromTable, relation.fromColumn)
-    note(relation.toTable, relation.toColumn)
+    note(relation.from_table, relation.from_column)
+    note(relation.to_table, relation.to_column)
   }
   return map
 })
 
 function isStale(relation: Relation): boolean {
-  return !tableByName.value.has(relation.toTable)
+  return !tableByName.value.has(relation.to_table)
 }
 
-/** Both authoring gestures land here: create a relation (dedup by edge). */
-function connectColumns(from: AuthoringTarget, to: AuthoringTarget): void {
+async function connectColumns(from: AuthoringTarget, fromCard: '1' | 'N', to: AuthoringTarget, toCard: '1' | 'N'): Promise<void> {
+  console.log('[relation] connectColumns:', from, '→', to, 'conn:', currentConnectionId.value)
   const duplicate = schemaRelations.value.some(
     (relation) =>
-      relation.fromTable === from.table &&
-      relation.fromColumn === from.column &&
-      relation.toTable === to.table &&
-      relation.toColumn === to.column,
+      relation.from_table === from.table &&
+      relation.from_column === from.column &&
+      relation.to_table === to.table &&
+      relation.to_column === to.column,
   )
   if (duplicate) return
-  relations.value.push({
-    id: newRelationId(),
-    connectionId: MOCK_CONNECTION.id,
-    fromSchema: relationsStore.selectedSchema,
-    fromTable: from.table,
-    fromColumn: from.column,
-    toSchema: relationsStore.selectedSchema,
-    toTable: to.table,
-    toColumn: to.column,
-    type: '1:N',
+  if (from.table === to.table) {
+    saveError.value = t('relations.selfRefNotSupported')
+    return
+  }
+  const relation: Relation = {
+    id: crypto.randomUUID(),
+    connection_id: currentConnectionId.value,
+    from_schema: relationsStore.selectedSchema,
+    from_table: from.table,
+    from_column: from.column,
+    to_schema: relationsStore.selectedSchema,
+    to_table: to.table,
+    to_column: to.column,
+    type: fromCard === '1' && toCard === '1' ? '1:1' : fromCard === 'N' && toCard === 'N' ? 'N:N' : '1:N',
     name: '',
     note: '',
-  })
+  }
+  try {
+    const saved = await saveRelation(relation)
+    relations.value.push(saved)
+    console.log('[relation] saved:', saved.id)
+  } catch (error) {
+    console.error('[relation] save failed:', error)
+    saveError.value = error instanceof Error ? error.message : String(error)
+  }
 }
 
-onErConnect(connectColumns)
+onErConnect((from, fromCard, to, toCard) => void connectColumns(from, fromCard, to, toCard))
 
-// Esc: cancel a pending click-connect gesture.
 const { source: authoringSource, cancel } = useErAuthoring()
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') cancel()
@@ -135,42 +166,121 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
+// The current connection whose relations we're editing (v1: first saved).
+const currentConnectionId = ref('')
+
+async function loadRelations(): Promise<void> {
+  if (!currentConnectionId.value) return
+  try {
+    relations.value = await listRelations(currentConnectionId.value)
+  } catch (error) {
+    console.error('[relation] list failed:', error)
+  }
+}
+
+/** Load schemas + tables for a schema, then relations. */
+async function loadMetadata(): Promise<void> {
+  if (!currentConnectionId.value) return
+  metadataLoading.value = true
+  try {
+    schemas.value = await loadSchemas(currentConnectionId.value)
+    relationsStore.schemas = schemas.value
+    if (schemas.value.length > 0) {
+      if (!schemas.value.includes(relationsStore.selectedSchema)) {
+        relationsStore.selectedSchema = schemas.value[0]
+      }
+      allTables.value = await loadTablesWithColumns(
+        currentConnectionId.value,
+        relationsStore.selectedSchema,
+      )
+      // Sync metadata to the store for the shell sidebar (SourceTree).
+      relationsStore.tables = allTables.value
+      relationsStore.schemas = schemas.value
+      relationsStore.connectionName = connectionName.value
+      relationsStore.metadataLoading = false
+      // Show first 4 tables by default.
+      if (relationsStore.shownTableNames.length === 0) {
+        relationsStore.shownTableNames = allTables.value
+          .slice(0, 4)
+          .map((table) => table.name)
+      }
+    }
+    await loadSavedLayout()
+    await loadRelations()
+  } catch (error) {
+    console.error('[relation] metadata load failed:', error)
+  } finally {
+    metadataLoading.value = false
+  }
+}
+
+// Reload tables when the schema changes.
+watch(
+  () => relationsStore.selectedSchema,
+  () => {
+    if (!stressMode.value && currentConnectionId.value) {
+      void loadMetadata()
+    }
+  },
+)
+
+// Load the first saved connection's metadata + relations on mount.
+import { listConnections } from '@/features/connections/connection'
+onMounted(async () => {
+  try {
+    const connections = await listConnections()
+    if (connections.length > 0) {
+      currentConnectionId.value = connections[0].id
+      connectionName.value = connections[0].name
+      await loadMetadata()
+    }
+  } catch {
+    // No connections yet — empty canvas is the correct state.
+  }
+})
+
 function runInference(): void {
   const existing = [
     ...schemaRelations.value.map((relation) => ({
-      column: relation.fromColumn,
-      toTable: relation.toTable,
+      column: relation.from_column,
+      to_table: relation.to_table,
     })),
-    ...shownDeclaredFks.value.map((fk) => ({ column: fk.fromColumn, toTable: fk.toTable })),
+    ...shownDeclaredFks.value.map((fk) => ({ column: fk.from_column, to_table: fk.to_table })),
   ]
   candidates.value = shownTables.value.flatMap((table) =>
-    inferCandidates(table, MOCK_TABLES, existing).map((candidate) => ({
-      fromTable: table.name,
+    inferCandidates(table, allTables.value, existing).map((candidate) => ({
+      from_table: table.name,
       ...candidate,
     })),
   )
 }
 
-function confirmCandidate(candidate: Candidate): void {
-  relations.value.push({
-    id: newRelationId(),
-    connectionId: MOCK_CONNECTION.id,
-    fromSchema: relationsStore.selectedSchema,
-    fromTable: candidate.fromTable,
-    fromColumn: candidate.fromColumn,
-    toSchema: relationsStore.selectedSchema,
-    toTable: candidate.toTable,
-    toColumn: candidate.toColumn,
+async function confirmCandidate(candidate: Candidate): Promise<void> {
+  const relation: Relation = {
+    id: crypto.randomUUID(),
+    connection_id: currentConnectionId.value,
+    from_schema: relationsStore.selectedSchema,
+    from_table: candidate.from_table,
+    from_column: candidate.from_column,
+    to_schema: relationsStore.selectedSchema,
+    to_table: candidate.to_table,
+    to_column: candidate.to_column,
     type: candidate.type,
     name: '',
     note: '',
-  })
+  }
+  try {
+    const saved = await saveRelation(relation)
+    relations.value.push(saved)
+  } catch (error) {
+    console.error('[relation] save failed:', error)
+  }
   dismissCandidate(candidate)
 }
 
 function dismissCandidate(candidate: Candidate): void {
   candidates.value = candidates.value.filter(
-    (item) => item.fromTable !== candidate.fromTable || item.fromColumn !== candidate.fromColumn,
+    (item) => item.from_table !== candidate.from_table || item.from_column !== candidate.from_column,
   )
 }
 
@@ -178,22 +288,64 @@ function beginEdit(relation: Relation): void {
   draft.value = { ...relation }
 }
 
-function saveDraft(): void {
+async function saveDraft(): Promise<void> {
   if (!draft.value) return
   const existing = relations.value.find((relation) => relation.id === draft.value!.id)
   if (existing) {
     existing.type = draft.value.type
     existing.name = draft.value.name
+    try {
+      await saveRelation(existing)
+    } catch (error) {
+      console.error('[relation] update failed:', error)
+    }
   }
   draft.value = null
 }
 
-function removeRelation(id: string): void {
+async function removeRelation(id: string): Promise<void> {
+  try {
+    await deleteRelation(id)
+  } catch (error) {
+    console.error('[relation] delete failed:', error)
+  }
   relations.value = relations.value.filter((relation) => relation.id !== id)
 }
 
 function clearRelations(): void {
   relations.value = relations.value.filter((relation) => isStale(relation))
+}
+
+function runStressTest(): void {
+  const started = performance.now()
+  const data = generateStressData(30, 50, 50)
+  const generatedAt = performance.now()
+
+  stressMode.value = true
+  allTables.value = data.tables
+  relations.value = data.relations
+  relationsStore.selectedSchema = 'stress'
+  relationsStore.shownTableNames = data.tables.map((table) => table.name)
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const renderedAt = performance.now()
+      console.table({
+        'generate (ms)': Math.round(generatedAt - started),
+        'render (ms)': Math.round(renderedAt - generatedAt),
+        'total (ms)': Math.round(renderedAt - started),
+        tables: data.tables.length,
+        columns: data.tables.reduce((sum, t) => sum + t.columns.length, 0),
+        relations: data.relations.length,
+        fk_groups: Object.keys(data.declaredFks).length,
+      })
+    })
+  })
+}
+
+function resetStress(): void {
+  stressMode.value = false
+  void loadMetadata()
 }
 </script>
 
@@ -212,23 +364,42 @@ function clearRelations(): void {
           {{ authoringSource.table }}.{{ authoringSource.column }} → ?
         </span>
         <div class="ml-auto flex items-center gap-2">
+          <UiButton v-if="!stressMode" variant="default" size="sm" title="100 tables × 50 cols × 300 relations" @click="runStressTest">
+            ⚡ Stress
+          </UiButton>
+          <UiButton v-else variant="danger" size="sm" @click="resetStress">Reset</UiButton>
           <UiButton variant="default" size="sm" @click="runInference">
             <Sparkles class="size-3" />
             {{ t('relations.infer') }}
           </UiButton>
+          <UiButton variant="ghost" size="sm" class="text-muted-foreground" @click="clearRelations">
+            {{ t('relations.clear') }}
+          </UiButton>
         </div>
       </div>
 
+      <p v-if="saveError" class="px-3 py-1 text-xs text-error">{{ saveError }}</p>
+
       <div class="relative min-h-0 flex-1">
+        <div v-if="metadataLoading" class="absolute inset-0 z-30 flex items-center justify-center bg-background">
+          <div class="flex flex-col items-center gap-2">
+            <Loader2 class="size-5 animate-spin text-muted-foreground" />
+            <span class="text-xs text-muted-foreground">{{ t('relations.loading') }}</span>
+          </div>
+        </div>
         <ErCanvas
           :tables="shownTables"
           :relations="schemaRelations"
-          :declared-fks="MOCK_DECLARED_FKS"
+          :declared-fks="{}"
           :fk-columns-by-table="fkColumnsByTable"
+          :saved-positions="savedPositions"
+          @positions-changed="onPositionsChanged"
           @connect="
             connectColumns(
-              { table: $event.fromTable, column: $event.fromColumn },
-              { table: $event.toTable, column: $event.toColumn },
+              { table: $event.from_table, column: $event.from_column },
+              '1',
+              { table: $event.to_table, column: $event.to_column },
+              'N',
             )
           "
         />
@@ -239,7 +410,7 @@ function clearRelations(): void {
     <aside class="flex w-64 shrink-0 flex-col border-l border-border bg-card">
       <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
         <span class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-          {{ t('relations.list') }}
+          {{ t('relations.list') }} ({{ schemaRelations.length }})
         </span>
         <button
           class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-error"
@@ -251,20 +422,17 @@ function clearRelations(): void {
       </div>
 
       <div class="min-h-0 flex-1 overflow-auto p-1.5">
-        <!-- pending inference -->
         <div
           v-for="candidate in candidates"
-          :key="candidate.fromTable + candidate.fromColumn + candidate.toTable"
+          :key="candidate.from_table + candidate.from_column + candidate.to_table"
           class="mb-1.5 rounded-md border border-dashed border-warning bg-warning/5 p-1.5"
         >
           <p class="truncate font-mono text-xs">
-            {{ candidate.fromTable }}.{{ candidate.fromColumn }} →
-            {{ candidate.toTable }}.{{ candidate.toColumn }}
+            {{ candidate.from_table }}.{{ candidate.from_column }} →
+            {{ candidate.to_table }}.{{ candidate.to_column }}
           </p>
           <div class="mt-1 flex items-center gap-1">
-            <span class="rounded bg-muted px-1 text-[9px] text-muted-foreground">
-              {{ candidate.type }}
-            </span>
+            <span class="rounded bg-muted px-1 text-[9px] text-muted-foreground">{{ candidate.type }}</span>
             <span class="ml-auto flex items-center gap-1">
               <button
                 class="cursor-pointer rounded p-0.5 text-success hover:bg-success/10"
@@ -284,22 +452,17 @@ function clearRelations(): void {
           </div>
         </div>
 
-        <!-- manual relations -->
         <div
           v-for="relation in schemaRelations"
           :key="relation.id"
           class="mb-1 flex items-center gap-1.5 rounded-md border px-1.5 py-1 font-mono text-xs"
-          :class="
-            isStale(relation) ? 'border-dashed border-border bg-muted/30 opacity-60' : 'border-border bg-background'
-          "
+          :class="isStale(relation) ? 'border-dashed border-border bg-muted/30 opacity-60' : 'border-border bg-background'"
         >
           <span class="truncate">
-            {{ relation.fromTable }}.{{ relation.fromColumn }} →
-            {{ relation.toTable }}.{{ relation.toColumn }}
+            {{ relation.from_table }}.{{ relation.from_column }} →
+            {{ relation.to_table }}.{{ relation.to_column }}
           </span>
-          <span class="shrink-0 rounded bg-primary/10 px-1 text-[9px] text-primary">
-            {{ relation.type }}
-          </span>
+          <span class="shrink-0 rounded bg-primary/10 px-1 text-[9px] text-primary">{{ relation.type }}</span>
           <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-[9px] text-error">
             {{ t('relations.stale') }}
           </span>
@@ -321,37 +484,28 @@ function clearRelations(): void {
           </span>
         </div>
 
-        <!-- declared FKs: read-only -->
         <div
           v-for="fk in shownDeclaredFks"
-          :key="fk.fromTable + fk.fromColumn + fk.toTable"
+          :key="fk.from_table + fk.from_column + fk.to_table"
           class="mb-1 flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/20 px-1.5 py-1 font-mono text-xs text-muted-foreground"
         >
           <GitBranch class="size-3 shrink-0" />
           <span class="truncate">
-            {{ fk.fromTable }}.{{ fk.fromColumn }} → {{ fk.toTable }}.{{ fk.toColumn }}
+            {{ fk.from_table }}.{{ fk.from_column }} → {{ fk.to_table }}.{{ fk.to_column }}
           </span>
           <span class="shrink-0 rounded bg-info/15 px-1 text-[9px] text-info">FK</span>
         </div>
       </div>
     </aside>
 
-    <!-- edit dialog: details of one relation -->
-    <UiDialog
-      v-if="draft"
-      :title="t('relations.editTitle')"
-      @close="draft = null"
-    >
+    <UiDialog v-if="draft" :title="t('relations.editTitle')" @close="draft = null">
       <div class="space-y-3">
         <p class="font-mono text-xs text-muted-foreground">
-          {{ draft.fromTable }}.{{ draft.fromColumn }} → {{ draft.toTable }}.{{ draft.toColumn }}
+          {{ draft.from_table }}.{{ draft.from_column }} → {{ draft.to_table }}.{{ draft.to_column }}
         </p>
         <label class="block">
           <span class="mb-1 block text-xs text-muted-foreground">{{ t('relations.type') }}</span>
-          <UiSelect
-            v-model="draft.type"
-            :options="RELATION_TYPES.map((type) => ({ value: type, label: type }))"
-          />
+          <UiSelect v-model="draft.type" :options="RELATION_TYPES.map((type) => ({ value: type, label: type }))" />
         </label>
         <label class="block">
           <span class="mb-1 block text-xs text-muted-foreground">{{ t('relations.name') }}</span>

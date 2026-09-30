@@ -1,4 +1,4 @@
-/** Relation domain types (design-final shape; mock-backed until 1.7a backend lands). */
+/** Relation domain types — JSON keys match the backend (snake_case, spec-api). */
 
 export type RelationType = '1:N' | '1:1' | 'N:N'
 
@@ -6,13 +6,13 @@ export const RELATION_TYPES: RelationType[] = ['1:N', '1:1', 'N:N']
 
 export interface Relation {
   id: string
-  connectionId: string
-  fromSchema: string
-  fromTable: string
-  fromColumn: string
-  toSchema: string
-  toTable: string
-  toColumn: string
+  connection_id: string
+  from_schema: string
+  from_table: string
+  from_column: string
+  to_schema: string
+  to_table: string
+  to_column: string
   type: RelationType
   name: string
   note: string
@@ -20,16 +20,16 @@ export interface Relation {
 
 /** A declared FK edge, shown read-only alongside manual relations. */
 export interface DeclaredFK {
-  fromColumn: string
-  toSchema: string
-  toTable: string
-  toColumn: string
+  from_column: string
+  to_schema: string
+  to_table: string
+  to_column: string
 }
 
 /** Column metadata used by the authoring form and inference. */
 export interface MetaColumn {
   name: string
-  isPrimary: boolean
+  is_primary: boolean
 }
 
 export interface MetaTable {

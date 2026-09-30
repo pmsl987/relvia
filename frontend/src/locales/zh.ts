@@ -35,7 +35,9 @@ export default {
     opIn: '多值',
   },
   relations: {
+    selfRefNotSupported: '暂不支持同表自连接',
     title: '关系配置',
+    loading: '正在加载表结构…',
     pickTables: '选择表',
     infer: '自动推断',
     add: '新增关系',

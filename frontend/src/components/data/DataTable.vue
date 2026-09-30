@@ -80,7 +80,7 @@ function display(value: unknown): string {
     </div>
 
     <!-- body -->
-    <div ref="viewport" class="flex-1 overflow-auto" @scroll.passive="onScroll">
+    <div ref="viewport" class="selectable flex-1 overflow-auto" @scroll.passive="onScroll">
       <div :style="{ height: virtualizer.getTotalSize() + 'px', position: 'relative' }">
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"

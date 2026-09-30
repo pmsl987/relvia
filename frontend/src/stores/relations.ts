@@ -1,13 +1,19 @@
 /**
  * Relations-config state shared between the shell sidebar (source tree)
- * and the relations view (canvas + list): one scope, one owner.
+ * and the relations view: schema scope, shown tables, and loaded metadata.
  */
 import { defineStore } from 'pinia'
+import type { MetaTable } from '@/features/relations/relationTypes'
 
 export const useRelationsStore = defineStore('relations', {
   state: () => ({
-    selectedSchema: 'shop',
-    shownTableNames: ['users', 'orders', 'payments', 'devices'] as string[],
+    selectedSchema: '',
+    shownTableNames: [] as string[],
+    // Metadata loaded by RelationsView, read by the shell sidebar.
+    schemas: [] as string[],
+    tables: [] as MetaTable[],
+    connectionName: '',
+    metadataLoading: true,
   }),
 
   actions: {
