@@ -2,7 +2,7 @@
 /**
  * Relations config: the ER canvas with the connect-gesture hint bar
  * (center) and the relations list (right). Authoring happens on the
- * canvas. Includes a stress-test mode (30 tables × 50 columns).
+ * canvas.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -22,7 +22,6 @@ import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { onErConnect, onErUpdate, useErAuthoring, type AuthoringTarget } from './erAuthoring'
 import ErCanvas from './ErCanvas.vue'
-import { generateStressData } from './erStress'
 import { listConnections } from '@/features/connections/connection'
 import { listRelations, saveRelation, deleteRelation, loadSchemas, loadTablesWithColumns, loadLayout, saveLayout } from './relationApi'
 import {
@@ -45,7 +44,6 @@ const allTables = ref<MetaTable[]>([])
 const schemas = ref<string[]>([])
 const connectionName = ref('')
 const metadataLoading = ref(true)
-const stressMode = ref(false)
 
 const relations = ref<Relation[]>([])
 
@@ -267,7 +265,7 @@ async function loadMetadata(): Promise<void> {
 watch(
   () => relationsStore.selectedSchema,
   () => {
-    if (!stressMode.value && currentConnectionId.value) {
+    if (currentConnectionId.value) {
       void loadMetadata()
     }
   },
@@ -333,38 +331,6 @@ async function clearRelations(): Promise<void> {
   // silently desyncing the local list.
   await loadRelations()
 }
-
-function runStressTest(): void {
-  const started = performance.now()
-  const data = generateStressData(30, 50, 50)
-  const generatedAt = performance.now()
-
-  stressMode.value = true
-  allTables.value = data.tables
-  relations.value = data.relations
-  relationsStore.selectedSchema = 'stress'
-  relationsStore.shownTableNames = data.tables.map((table) => table.name)
-
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      const renderedAt = performance.now()
-      console.table({
-        'generate (ms)': Math.round(generatedAt - started),
-        'render (ms)': Math.round(renderedAt - generatedAt),
-        'total (ms)': Math.round(renderedAt - started),
-        tables: data.tables.length,
-        columns: data.tables.reduce((sum, t) => sum + t.columns.length, 0),
-        relations: data.relations.length,
-        fk_groups: Object.keys(data.declaredFks).length,
-      })
-    })
-  })
-}
-
-function resetStress(): void {
-  stressMode.value = false
-  void loadMetadata()
-}
 </script>
 
 <template>
@@ -382,10 +348,6 @@ function resetStress(): void {
           {{ authoringSource.table }}.{{ authoringSource.column }} → ?
         </span>
         <div class="ml-auto flex items-center gap-2">
-          <UiButton v-if="!stressMode" variant="default" size="sm" title="100 tables × 50 cols × 300 relations" @click="runStressTest">
-            ⚡ Stress
-          </UiButton>
-          <UiButton v-else variant="danger" size="sm" @click="resetStress">Reset</UiButton>
           <UiButton
             variant="ghost"
             size="sm"
