@@ -15,7 +15,6 @@ frontend/dist/
 *.out
 bin/
 build/
-dist/
 
 # 本地运行数据
 *.db
@@ -26,10 +25,12 @@ dist/
 Thumbs.db
 
 # 内部文档
+docs/ARCHITECTURE.md
 docs/DISCUSSION.md
 docs/PROGRESS.md
 docs/PROTOTYPE.md
 docs/ROADMAP.md
+docs/design-system.md
 
 claude.local.md
 .claude/settings.local.json

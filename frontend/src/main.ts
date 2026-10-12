@@ -5,9 +5,10 @@ import { i18n } from './lib/i18n'
 import './style.css'
 
 // Wails runtime bridge (desktop): served by the shell's asset server, it
-// defines window._wails before the app makes any rpc call. In browser
-// mode the SPA server answers with an empty script — the import resolves
-// and the bridge simply stays undefined. Externalized in vite.config.ts.
+// defines window._wails before the app makes any rpc call. Browser/dev
+// mode resolves it to an empty stub (vite.config.ts alias) or 404s at
+// runtime — either way the catch swallows it and the bridge stays
+// undefined; build externalizes it in vite.config.ts.
 //
 // @ts-expect-error resolved by the desktop shell at runtime, not at build time.
 await import('/wails/runtime.js').catch(() => {})

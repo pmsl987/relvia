@@ -9,6 +9,22 @@ import type { MetaTable } from './relationTypes'
 /** Connected-column names per table (manual relations + declared FKs). */
 export const erColumnData = reactive<Record<string, string[]>>({})
 
+/** One edge of a column's relation list (see erColumnRelations). */
+export interface ColumnRelation {
+  relationId: string
+  otherTable: string
+  otherColumn: string
+  side: 'from' | 'to'
+  myCard: '1' | 'N'
+}
+
+/**
+ * Relations per column, keyed "table.column". Backs the persistent
+ * quick-edit toggles: degree 1 → direct [1]/[N], degree ≥2 → count chip
+ * opening a per-relation popover. Synced from the relations list.
+ */
+export const erColumnRelations = reactive<Record<string, ColumnRelation[]>>({})
+
 /** Per-card expanded state (module-level: survives canvas re-renders). */
 export const erExpandedTables = reactive(new Set<string>())
 

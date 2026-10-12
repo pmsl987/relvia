@@ -58,10 +58,18 @@ func TestRelationCRUD(t *testing.T) {
 	}
 }
 
-func TestRelationCascadeDeleteByConnection(t *testing.T) {
+func TestDeleteConnectionCascade(t *testing.T) {
 	store := openTestStore(t)
 	ctx := context.Background()
 
+	for _, id := range []string{"conn-x", "conn-y"} {
+		if err := store.SaveConnection(ctx, domain.ConnConfig{
+			ID: id, Name: id, Driver: "mysql",
+			Host: "h", Port: 1, User: "u", Database: "d",
+		}); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
 	for _, id := range []string{"rel-a", "rel-b", "rel-c"} {
 		if err := store.SaveRelation(ctx, domain.Relation{
 			ID: id, ConnectionID: "conn-x",
@@ -81,8 +89,11 @@ func TestRelationCascadeDeleteByConnection(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed other: %v", err)
 	}
+	if err := store.SaveLayout(ctx, "conn-x", "s", `{"t1":{"x":1}}`); err != nil {
+		t.Fatalf("seed layout: %v", err)
+	}
 
-	if err := store.DeleteRelationsByConnection(ctx, "conn-x"); err != nil {
+	if err := store.DeleteConnectionCascade(ctx, "conn-x"); err != nil {
 		t.Fatalf("cascade: %v", err)
 	}
 	if list, _ := store.ListRelations(ctx, "conn-x"); len(list) != 0 {
@@ -90,6 +101,13 @@ func TestRelationCascadeDeleteByConnection(t *testing.T) {
 	}
 	if list, _ := store.ListRelations(ctx, "conn-y"); len(list) != 1 {
 		t.Fatalf("conn-y relation should survive cascade")
+	}
+	if layout, _ := store.GetLayout(ctx, "conn-x", "s"); layout != "{}" {
+		t.Fatalf("conn-x layout not deleted: %s", layout)
+	}
+	var coded *domain.Error
+	if _, err := store.GetConnection(ctx, "conn-x"); !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnNotFound {
+		t.Fatalf("conn-x not deleted: %v", err)
 	}
 }
 

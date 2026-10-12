@@ -12,6 +12,8 @@ import { useRelationsStore } from '@/stores/relations'
 const { t } = useI18n()
 const relations = useRelationsStore()
 
+const emit = defineEmits<{ openConnections: [] }>()
+
 const sourceExpanded = ref(true)
 
 const schemaTables = computed(() =>
@@ -28,6 +30,7 @@ const schemaTables = computed(() =>
       <button
         class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
         :title="t('relations.addSource')"
+        @click="emit('openConnections')"
       >
         <Plus class="size-3" />
       </button>

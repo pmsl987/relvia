@@ -62,14 +62,15 @@ func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (dom
 	return config, nil
 }
 
-// Delete removes the credential first, then the config row. A missing
-// credential is tolerated; a failing one aborts before the row is gone,
+// Delete removes the credential first, then the config row together with
+// its dependent data (relations, ER layouts) in one transaction. A missing
+// credential is tolerated; a failing one aborts before anything is gone,
 // so a retry can always finish the cleanup.
 func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (struct{}, error) {
 	if err := service.secrets.Delete(ref.ID); err != nil && !errors.Is(err, secret.ErrNotFound) {
 		return struct{}{}, fmt.Errorf("connection: delete credential: %w", err)
 	}
-	if err := service.store.DeleteConnection(ctx, ref.ID); err != nil {
+	if err := service.store.DeleteConnectionCascade(ctx, ref.ID); err != nil {
 		return struct{}{}, err
 	}
 	return struct{}{}, nil

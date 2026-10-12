@@ -18,11 +18,8 @@
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
-
-Docs are currently written in Chinese; English translations are welcome.
 
 ## Tech Stack
 

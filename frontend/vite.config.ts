@@ -3,11 +3,19 @@ import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import tailwindcss from '@tailwindcss/vite'
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [vue(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      // Dev-only: the desktop runtime URL resolves to an empty stub so
+      // import-analysis doesn't fail; the build externalizes it instead
+      // (see build.rollupOptions.external).
+      ...(command === 'serve' && {
+        '/wails/runtime.js': fileURLToPath(
+          new URL('./src/wails-runtime-stub.ts', import.meta.url),
+        ),
+      }),
     },
   },
   build: {
@@ -21,8 +29,11 @@ export default defineConfig({
     },
   },
   server: {
+    // Bind IPv4 explicitly — on Windows the default (localhost) can bind
+    // ::1 only, and 127.0.0.1 browsers/webviews get connection refused.
+    host: '127.0.0.1',
     proxy: {
       '/rpc': 'http://127.0.0.1:8787',
     },
   },
-})
+}))

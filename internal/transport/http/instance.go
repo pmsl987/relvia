@@ -2,55 +2,32 @@ package http
 
 import (
 	"fmt"
-	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 )
 
-// reclaimTimeout bounds how long we wait for the old instance to die.
-const reclaimTimeout = 3 * time.Second
-
-// ReclaimPort ensures this process owns addr: when the port is busy it
-// consults the pid file in dataDir, reclaims a previous instance of the
-// same server, and refuses foreign listeners with a clear error.
-func ReclaimPort(addr, dataDir string) error {
+// ClaimPort verifies addr is bindable and records this process in the pid
+// file. A busy port is a hard error with an actionable hint — we never
+// kill by PID number: a recycled PID would terminate an unrelated process,
+// and os.FindProcess cannot prove process identity on Windows (it never
+// fails), so ownership cannot be verified portably.
+func ClaimPort(addr, dataDir string) error {
 	listener, err := net.Listen("tcp", addr)
 	if err == nil {
 		_ = listener.Close() // Run re-binds; dev-tool race window is acceptable
 		return writePidFile(dataDir)
 	}
 
-	pidPath := filepath.Join(dataDir, "server.pid")
-	raw, readErr := os.ReadFile(pidPath)
-	if readErr != nil {
-		return fmt.Errorf("http: %s busy and no pid file in %s: %w", addr, dataDir, err)
-	}
-	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if parseErr != nil {
-		return fmt.Errorf("http: corrupt pid file %s: %w", pidPath, parseErr)
-	}
-
-	slog.Warn("port busy, reclaiming previous instance", "addr", addr, "pid", pid)
-	if process, findErr := os.FindProcess(pid); findErr == nil {
-		_ = process.Kill() // dead process: error ignored, bind retry decides
-	}
-
-	deadline := time.Now().Add(reclaimTimeout)
-	for {
-		listener, err = net.Listen("tcp", addr)
-		if err == nil {
-			_ = listener.Close()
-			return writePidFile(dataDir)
+	hint := "no pid file found — another process owns the port"
+	if raw, readErr := os.ReadFile(filepath.Join(dataDir, "server.pid")); readErr == nil {
+		if pid, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil {
+			hint = fmt.Sprintf("previous instance recorded pid %d — stop it or remove the pid file", pid)
 		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("http: port %s still busy after reclaiming pid %d: %w", addr, pid, err)
-		}
-		time.Sleep(150 * time.Millisecond)
 	}
+	return fmt.Errorf("http: port %s busy (%s): %w", addr, hint, err)
 }
 
 // ReleasePidFile removes the pid file on shutdown (best-effort).

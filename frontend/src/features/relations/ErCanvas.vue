@@ -11,7 +11,7 @@ import { register } from '@antv/x6-vue-shape'
 import ErTableNode from './ErTableNode.vue'
 import { erColumnData, erExpandedTables, visibleColumnsOf } from './erNodeData'
 import { computeTopologicalLayout } from './erLayout'
-import type { DeclaredFK, MetaTable, Relation } from './relationTypes'
+import { sideCardinality, type DeclaredFK, type MetaTable, type Relation } from './relationTypes'
 
 const props = defineProps<{
   tables: MetaTable[]
@@ -34,9 +34,26 @@ register({
 })
 
 const NODE_WIDTH = 192
+
+// Pixel-exact card geometry — ErTableNode's CSS must match (border-box):
+// h-7 header with border-b = 28, h-[19px] rows, h-[14px] collapse row,
+// 1px card border all around. Port anchors and node heights derive from
+// these; any CSS change there must be mirrored here.
+const HEADER_HEIGHT = 28
 const ROW_HEIGHT = 19
-const HEADER_HEIGHT = 30
-const PORT_Y_OFFSET = 9
+const COLLAPSE_ROW_HEIGHT = 14
+const CARD_BORDER_WIDTH = 1
+const ROW_CENTER = ROW_HEIGHT / 2
+
+/** Exact node height for the visible column count. */
+function nodeHeight(visibleCount: number, hasMore: boolean): number {
+  return (
+    CARD_BORDER_WIDTH * 2 +
+    HEADER_HEIGHT +
+    Math.max(1, visibleCount) * ROW_HEIGHT +
+    (hasMore ? COLLAPSE_ROW_HEIGHT : 0)
+  )
+}
 
 const container = ref<HTMLElement | null>(null)
 let graph: Graph | null = null
@@ -76,19 +93,12 @@ function tokenColor(name: string, fallback: string): string {
 }
 
 /**
- * Split a cardinality string into per-side markers: from gets the "many"
- * side, to gets the "one" side. FK edges (empty label) are implicitly N:1.
- *   "1:N" → ["N", "1"], "1:1" → ["1", "1"], "N:N" → ["N", "N"]
+ * Per-side cardinality markers for the edge labels. FK edges (empty label)
+ * are implicitly N:1.
  */
 function cardinalityOf(label: string): [string, string] {
-  switch (label) {
-    case '1:1':
-      return ['1', '1']
-    case 'N:N':
-      return ['N', 'N']
-    default: // "1:N" or empty (FK edges are N:1)
-      return ['N', '1']
-  }
+  if (label === '') return ['N', '1']
+  return [sideCardinality(label as Relation['type'], 'from'), sideCardinality(label as Relation['type'], 'to')]
 }
 
 function collectEdges(): ErEdge[] {
@@ -170,8 +180,7 @@ function renderEdges(): void {
     const connected = erColumnData[tableName] ?? []
     const isExpanded = erExpandedTables.has(tableName)
     const visible = visibleColumnsOf(table, connected, isExpanded)
-    const height = HEADER_HEIGHT + Math.max(1, visible.length) * ROW_HEIGHT + 6 + (visible.length < table.columns.length || isExpanded ? 14 : 0)
-    node.resize(NODE_WIDTH, height)
+    node.resize(NODE_WIDTH, nodeHeight(visible.length, visible.length < table.columns.length || isExpanded))
     // Rebuild ports so edge anchors follow re-ordered columns.
     updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, table, visible)
   }
@@ -219,7 +228,7 @@ function renderEdges(): void {
   }
 }
 
-/** Build dual-side ports for the VISIBLE columns, at their display row positions. */
+/** Build dual-side ports for the VISIBLE columns, at their display row centers. */
 function buildPorts(
   table: MetaTable,
   visible: { name: string }[],
@@ -236,7 +245,7 @@ function buildPorts(
       },
     },
     items: visible.flatMap((columnMeta, displayIndex) => {
-      const y = HEADER_HEIGHT + displayIndex * ROW_HEIGHT + PORT_Y_OFFSET
+      const y = CARD_BORDER_WIDTH + HEADER_HEIGHT + displayIndex * ROW_HEIGHT + ROW_CENTER
       return [
         { id: `${table.name}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
         { id: `${table.name}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
@@ -289,7 +298,7 @@ function renderNodes(): void {
     const isExpanded = erExpandedTables.has(table.name)
     const visible = visibleColumnsOf(table, connected, isExpanded)
     const hasMore = visible.length < table.columns.length || isExpanded
-    const height = HEADER_HEIGHT + Math.max(1, visible.length) * ROW_HEIGHT + 6 + (hasMore ? 14 : 0)
+    const height = nodeHeight(visible.length, hasMore)
 
     const node = existing.get(table.name)
     if (node) {
@@ -393,11 +402,6 @@ onMounted(() => {
 
   // Re-route edges when a node settles after dragging (port side flips).
   graph.on('node:moved', onNodeMoved)
-  graph.on('node:change:position', ({ options }) => {
-    if (options?.skipHandle) return // programmatic, not user drag
-    // Debounce: only re-route when the drag ends, not every pixel.
-    if ((options as { transient?: boolean }).transient) return
-  })
 
   render()
 

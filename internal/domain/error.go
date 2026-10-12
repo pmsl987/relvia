@@ -38,4 +38,5 @@ const (
 	ErrCodeRelationInvalid     = "relation.invalid"
 	ErrCodeRelationCrossSchema = "relation.cross_schema"
 	ErrCodeRelationEndpoint    = "relation.endpoint_missing"
+	ErrCodeRelationDuplicate   = "relation.duplicate"
 )

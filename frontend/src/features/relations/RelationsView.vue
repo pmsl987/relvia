@@ -1,39 +1,38 @@
 <script setup lang="ts">
 /**
- * Relations config — a full three-pane page (prototype layout):
- * data sources with table checkboxes (left), the ER canvas with the
- * connect-gesture hint bar (center), relations list and pending
- * inference (right). Authoring happens on the canvas.
- * Includes a stress-test mode (100 tables × 50 columns × 300 relations).
+ * Relations config: the ER canvas with the connect-gesture hint bar
+ * (center) and the relations list (right). Authoring happens on the
+ * canvas. Includes a stress-test mode (30 tables × 50 columns).
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowLeft,
-  Check,
   Loader2,
   GitBranch,
   Pencil,
-  Sparkles,
   Trash2,
-  X,
 } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import { useRelationsStore } from '@/stores/relations'
-import { onErConnect, useErAuthoring, type AuthoringTarget } from './erAuthoring'
+import { RpcError } from '@/api/rpc'
+import { rpcErrorMessage } from '@/lib/errors'
+import { onErConnect, onErUpdate, useErAuthoring, type AuthoringTarget } from './erAuthoring'
 import ErCanvas from './ErCanvas.vue'
 import { generateStressData } from './erStress'
+import { listConnections } from '@/features/connections/connection'
 import { listRelations, saveRelation, deleteRelation, loadSchemas, loadTablesWithColumns, loadLayout, saveLayout } from './relationApi'
-import { inferCandidates } from './mockData'
 import {
   RELATION_TYPES,
+  relationTypeOf,
+  sideCardinality,
   type MetaTable,
   type Relation,
-  type RelationType,
 } from './relationTypes'
+import { erColumnRelations } from './erNodeData'
 
 const emit = defineEmits<{ back: [] }>()
 
@@ -71,15 +70,6 @@ function onPositionsChanged(positions: Record<string, { x: number; y: number }>)
   }, 500)
 }
 
-interface Candidate {
-  from_table: string
-  from_column: string
-  to_table: string
-  to_column: string
-  type: RelationType
-}
-
-const candidates = ref<Candidate[]>([])
 const saveError = ref('')
 
 const draft = ref<Relation | null>(null)
@@ -96,6 +86,31 @@ const tableByName = computed(() => new Map(schemaTables.value.map((table) => [ta
 
 const schemaRelations = computed(() =>
   relations.value.filter((relation) => relation.from_schema === relationsStore.selectedSchema),
+)
+
+// Sync the per-column relation index backing the persistent quick-edit.
+watch(
+  schemaRelations,
+  (list) => {
+    for (const key of Object.keys(erColumnRelations)) delete erColumnRelations[key]
+    for (const relation of list) {
+      ;(erColumnRelations[`${relation.from_table}.${relation.from_column}`] ??= []).push({
+        relationId: relation.id,
+        otherTable: relation.to_table,
+        otherColumn: relation.to_column,
+        side: 'from',
+        myCard: sideCardinality(relation.type, 'from'),
+      })
+      ;(erColumnRelations[`${relation.to_table}.${relation.to_column}`] ??= []).push({
+        relationId: relation.id,
+        otherTable: relation.from_table,
+        otherColumn: relation.from_column,
+        side: 'to',
+        myCard: sideCardinality(relation.type, 'to'),
+      })
+    }
+  },
+  { immediate: true, deep: true },
 )
 
 const shownDeclaredFks = computed(() => {
@@ -120,16 +135,32 @@ function isStale(relation: Relation): boolean {
   return !tableByName.value.has(relation.to_table)
 }
 
-async function connectColumns(from: AuthoringTarget, fromCard: '1' | 'N', to: AuthoringTarget, toCard: '1' | 'N'): Promise<void> {
-  console.log('[relation] connectColumns:', from, '→', to, 'conn:', currentConnectionId.value)
-  const duplicate = schemaRelations.value.some(
-    (relation) =>
-      relation.from_table === from.table &&
-      relation.from_column === from.column &&
-      relation.to_table === to.table &&
-      relation.to_column === to.column,
-  )
-  if (duplicate) return
+/** Localize a coded RPC error, fall back to the raw message. */
+function rpcFailureMessage(error: unknown): string {
+  return error instanceof RpcError
+    ? rpcErrorMessage(error)
+    : error instanceof Error
+      ? error.message
+      : String(error)
+}
+
+async function connectColumns(
+  from: AuthoringTarget,
+  fromCard: '1' | 'N',
+  to: AuthoringTarget,
+): Promise<void> {
+  const duplicate = schemaRelations.value.some((relation) => {
+    const pair = [
+      `${relation.from_table}.${relation.from_column}`,
+      `${relation.to_table}.${relation.to_column}`,
+    ].sort()
+    const next = [`${from.table}.${from.column}`, `${to.table}.${to.column}`].sort()
+    return pair[0] === next[0] && pair[1] === next[1]
+  })
+  if (duplicate) {
+    saveError.value = t('relations.duplicate')
+    return
+  }
   if (from.table === to.table) {
     saveError.value = t('relations.selfRefNotSupported')
     return
@@ -143,21 +174,39 @@ async function connectColumns(from: AuthoringTarget, fromCard: '1' | 'N', to: Au
     to_schema: relationsStore.selectedSchema,
     to_table: to.table,
     to_column: to.column,
-    type: fromCard === '1' && toCard === '1' ? '1:1' : fromCard === 'N' && toCard === 'N' ? 'N:N' : '1:N',
+    type: relationTypeOf(fromCard, '1'),
     name: '',
     note: '',
   }
   try {
     const saved = await saveRelation(relation)
     relations.value.push(saved)
-    console.log('[relation] saved:', saved.id)
   } catch (error) {
     console.error('[relation] save failed:', error)
-    saveError.value = error instanceof Error ? error.message : String(error)
+    saveError.value = rpcFailureMessage(error)
   }
 }
 
-onErConnect((from, fromCard, to, toCard) => void connectColumns(from, fromCard, to, toCard))
+onErConnect((from, fromCard, to) => void connectColumns(from, fromCard, to))
+
+// Quick-edit: flip one side of an existing relation; the other side keeps
+// its current value, the type is re-derived from both. A failed save rolls
+// the optimistic flip back.
+onErUpdate(async (relationId, side, card) => {
+  const existing = relations.value.find((relation) => relation.id === relationId)
+  if (!existing) return
+  const previousType = existing.type
+  const fromCard = side === 'from' ? card : sideCardinality(existing.type, 'from')
+  const toCard = side === 'to' ? card : sideCardinality(existing.type, 'to')
+  existing.type = relationTypeOf(fromCard, toCard)
+  try {
+    await saveRelation(existing)
+  } catch (error) {
+    existing.type = previousType
+    saveError.value = rpcFailureMessage(error)
+    console.error('[relation] cardinality update failed:', error)
+  }
+})
 
 const { source: authoringSource, cancel } = useErAuthoring()
 function onKeydown(event: KeyboardEvent): void {
@@ -225,7 +274,6 @@ watch(
 )
 
 // Load the first saved connection's metadata + relations on mount.
-import { listConnections } from '@/features/connections/connection'
 onMounted(async () => {
   try {
     const connections = await listConnections()
@@ -238,51 +286,6 @@ onMounted(async () => {
     // No connections yet — empty canvas is the correct state.
   }
 })
-
-function runInference(): void {
-  const existing = [
-    ...schemaRelations.value.map((relation) => ({
-      column: relation.from_column,
-      to_table: relation.to_table,
-    })),
-    ...shownDeclaredFks.value.map((fk) => ({ column: fk.from_column, to_table: fk.to_table })),
-  ]
-  candidates.value = shownTables.value.flatMap((table) =>
-    inferCandidates(table, allTables.value, existing).map((candidate) => ({
-      from_table: table.name,
-      ...candidate,
-    })),
-  )
-}
-
-async function confirmCandidate(candidate: Candidate): Promise<void> {
-  const relation: Relation = {
-    id: crypto.randomUUID(),
-    connection_id: currentConnectionId.value,
-    from_schema: relationsStore.selectedSchema,
-    from_table: candidate.from_table,
-    from_column: candidate.from_column,
-    to_schema: relationsStore.selectedSchema,
-    to_table: candidate.to_table,
-    to_column: candidate.to_column,
-    type: candidate.type,
-    name: '',
-    note: '',
-  }
-  try {
-    const saved = await saveRelation(relation)
-    relations.value.push(saved)
-  } catch (error) {
-    console.error('[relation] save failed:', error)
-  }
-  dismissCandidate(candidate)
-}
-
-function dismissCandidate(candidate: Candidate): void {
-  candidates.value = candidates.value.filter(
-    (item) => item.from_table !== candidate.from_table || item.from_column !== candidate.from_column,
-  )
-}
 
 function beginEdit(relation: Relation): void {
   draft.value = { ...relation }
@@ -308,12 +311,27 @@ async function removeRelation(id: string): Promise<void> {
     await deleteRelation(id)
   } catch (error) {
     console.error('[relation] delete failed:', error)
+    saveError.value = rpcFailureMessage(error)
+    await loadRelations()
+    return
   }
   relations.value = relations.value.filter((relation) => relation.id !== id)
 }
 
-function clearRelations(): void {
-  relations.value = relations.value.filter((relation) => isStale(relation))
+const confirmingClear = ref(false)
+
+/** Delete every relation of the current schema (confirmed by dialog). */
+async function clearRelations(): Promise<void> {
+  confirmingClear.value = false
+  if (schemaRelations.value.length === 0) return
+  try {
+    await Promise.all(schemaRelations.value.map((relation) => deleteRelation(relation.id)))
+  } catch (error) {
+    console.error('[relation] clear failed:', error)
+  }
+  // Reload from the server so partial failures stay visible instead of
+  // silently desyncing the local list.
+  await loadRelations()
 }
 
 function runStressTest(): void {
@@ -368,11 +386,12 @@ function resetStress(): void {
             ⚡ Stress
           </UiButton>
           <UiButton v-else variant="danger" size="sm" @click="resetStress">Reset</UiButton>
-          <UiButton variant="default" size="sm" @click="runInference">
-            <Sparkles class="size-3" />
-            {{ t('relations.infer') }}
-          </UiButton>
-          <UiButton variant="ghost" size="sm" class="text-muted-foreground" @click="clearRelations">
+          <UiButton
+            variant="ghost"
+            size="sm"
+            class="text-muted-foreground"
+            @click="confirmingClear = true"
+          >
             {{ t('relations.clear') }}
           </UiButton>
         </div>
@@ -399,7 +418,6 @@ function resetStress(): void {
               { table: $event.from_table, column: $event.from_column },
               '1',
               { table: $event.to_table, column: $event.to_column },
-              'N',
             )
           "
         />
@@ -415,43 +433,13 @@ function resetStress(): void {
         <button
           class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-error"
           :title="t('relations.clear')"
-          @click="clearRelations"
+          @click="confirmingClear = true"
         >
           <Trash2 class="size-3" />
         </button>
       </div>
 
       <div class="min-h-0 flex-1 overflow-auto p-1.5">
-        <div
-          v-for="candidate in candidates"
-          :key="candidate.from_table + candidate.from_column + candidate.to_table"
-          class="mb-1.5 rounded-md border border-dashed border-warning bg-warning/5 p-1.5"
-        >
-          <p class="truncate font-mono text-xs">
-            {{ candidate.from_table }}.{{ candidate.from_column }} →
-            {{ candidate.to_table }}.{{ candidate.to_column }}
-          </p>
-          <div class="mt-1 flex items-center gap-1">
-            <span class="rounded bg-muted px-1 text-[9px] text-muted-foreground">{{ candidate.type }}</span>
-            <span class="ml-auto flex items-center gap-1">
-              <button
-                class="cursor-pointer rounded p-0.5 text-success hover:bg-success/10"
-                :title="t('relations.confirm')"
-                @click="confirmCandidate(candidate)"
-              >
-                <Check class="size-3" />
-              </button>
-              <button
-                class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent"
-                :title="t('relations.reject')"
-                @click="dismissCandidate(candidate)"
-              >
-                <X class="size-3" />
-              </button>
-            </span>
-          </div>
-        </div>
-
         <div
           v-for="relation in schemaRelations"
           :key="relation.id"
@@ -497,6 +485,16 @@ function resetStress(): void {
         </div>
       </div>
     </aside>
+
+    <UiDialog v-if="confirmingClear" :title="t('relations.clearConfirmTitle')" @close="confirmingClear = false">
+      <div class="space-y-3">
+        <p class="text-xs">{{ t('relations.clearConfirmBody', { count: schemaRelations.length }) }}</p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="confirmingClear = false">{{ t('relations.cancel') }}</UiButton>
+          <UiButton variant="danger" @click="clearRelations">{{ t('relations.clear') }}</UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <UiDialog v-if="draft" :title="t('relations.editTitle')" @close="draft = null">
       <div class="space-y-3">

@@ -72,9 +72,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
+    /** Clamp the sidebar width without persisting — the drag loop calls
+     *  this every frame; persistence happens once on drag end. */
     setSidebarWidth(width: number): void {
       this.sidebarWidth = Math.min(400, Math.max(180, width))
-      this.persist()
     },
   },
 })

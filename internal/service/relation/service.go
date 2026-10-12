@@ -28,11 +28,16 @@ func (service *Service) List(ctx context.Context, request domain.RelationListReq
 }
 
 // Save creates or updates a relation. Validates:
-// 1. Same schema (v1 constraint, D15)
-// 2. Both endpoints exist in the live database metadata
-// 3. Type is one of the known cardinalities
+//  1. Same schema (v1 constraint, D15)
+//  2. Type is one of the known cardinalities
+//  3. At most one relation per (unordered) column pair — updates keep
+//     their own row
+//  4. Both endpoints exist in the live database metadata
 func (service *Service) Save(ctx context.Context, relation domain.Relation) (domain.Relation, error) {
 	if err := service.validate(relation); err != nil {
+		return domain.Relation{}, err
+	}
+	if err := service.validateUnique(ctx, relation); err != nil {
 		return domain.Relation{}, err
 	}
 	if err := service.validateEndpoints(ctx, relation); err != nil {
@@ -65,6 +70,41 @@ func (service *Service) Layout(ctx context.Context, request domain.RelationLayou
 		return domain.RelationLayoutResponse{}, err
 	}
 	return domain.RelationLayoutResponse{Positions: positions}, nil
+}
+
+// validateUnique rejects a second relation between the same unordered
+// column pair. The pair is schema-qualified (same-schema constraint makes
+// one schema per relation) and normalized by sorting both endpoints.
+func (service *Service) validateUnique(ctx context.Context, relation domain.Relation) error {
+	existing, err := service.store.ListRelations(ctx, relation.ConnectionID)
+	if err != nil {
+		return err
+	}
+	pair := endpointPair(relation)
+	for _, other := range existing {
+		if other.ID == relation.ID {
+			continue // updating an existing relation keeps its own row
+		}
+		if endpointPair(other) == pair {
+			return domain.NewError(domain.ErrCodeRelationDuplicate,
+				map[string]any{"from": pair[0], "to": pair[1]},
+				"a relation between these columns already exists")
+		}
+	}
+	return nil
+}
+
+// endpointPair returns the sorted, schema-qualified column pair as the
+// relation's identity for uniqueness checks.
+func endpointPair(relation domain.Relation) [2]string {
+	pair := [2]string{
+		relation.FromSchema + "." + relation.FromTable + "." + relation.FromColumn,
+		relation.FromSchema + "." + relation.ToTable + "." + relation.ToColumn,
+	}
+	if pair[0] > pair[1] {
+		pair[0], pair[1] = pair[1], pair[0]
+	}
+	return pair
 }
 
 func (service *Service) validate(relation domain.Relation) error {
@@ -150,10 +190,4 @@ func columnExists(columns []domain.ColumnMeta, name string) bool {
 		}
 	}
 	return false
-}
-
-// DeleteByConnection cascades relation deletion when a connection is
-// removed (called by the connection service).
-func (service *Service) DeleteByConnection(ctx context.Context, connectionID string) error {
-	return service.store.DeleteRelationsByConnection(ctx, connectionID)
 }

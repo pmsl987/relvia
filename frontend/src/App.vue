@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
-import UiCatalog from '@/features/dev/UiCatalog.vue'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import SourceTree from '@/features/relations/SourceTree.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
@@ -28,8 +27,12 @@ function closeConnections(): void {
   schemaTree.value?.reloadConnections()
 }
 
-// Dev-only catalog route: #/dev/ui renders the primitives matrix.
-const isDevCatalog = ref(location.hash === '#/dev/ui')
+// Dev-only catalog route: #/dev/ui renders the primitives matrix. The
+// async component behind a DEV gate keeps it out of production builds.
+const UiCatalog = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('@/features/dev/UiCatalog.vue'))
+  : null
+const isDevCatalog = ref(import.meta.env.DEV && location.hash === '#/dev/ui')
 const onHashChange = () => (isDevCatalog.value = location.hash === '#/dev/ui')
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 
@@ -56,7 +59,9 @@ function onWindowResize(): void {
 onMounted(() => window.addEventListener('resize', onWindowResize))
 onUnmounted(() => window.removeEventListener('resize', onWindowResize))
 function onResizeEnd(): void {
+  if (!resizing.value) return
   resizing.value = false
+  workspace.persist()
 }
 onMounted(() => {
   window.addEventListener('mousemove', onResizeMove)
@@ -93,7 +98,7 @@ onMounted(() => {
 
 <template>
   <!-- dev catalog: bypasses the shell on purpose -->
-  <UiCatalog v-if="isDevCatalog" class="h-screen bg-background text-foreground" />
+  <UiCatalog v-if="isDevCatalog && UiCatalog" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
     <!-- top bar -->
@@ -123,7 +128,7 @@ onMounted(() => {
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
         <SchemaTree v-if="!relationsOpen" ref="schemaTree" @open-connections="connectionsOpen = true" @open-relations="relationsOpen = true" />
-        <SourceTree v-else />
+        <SourceTree v-else @open-connections="connectionsOpen = true" />
       </aside>
       <div
         class="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/50"

@@ -97,6 +97,32 @@ func (s *Store) DeleteConnection(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeleteConnectionCascade removes a connection together with its dependent
+// rows (relations, ER layouts) in one transaction — a partial failure
+// leaves everything intact instead of orphaning dependents.
+func (s *Store) DeleteConnectionCascade(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: delete connection cascade: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM relations WHERE connection_id = ?`, id); err != nil {
+		return fmt.Errorf("store: cascade relations: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM relation_layouts WHERE connection_id = ?`, id); err != nil {
+		return fmt.Errorf("store: cascade layouts: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("store: delete connection: %w", err)
+	}
+	if deleted, _ := result.RowsAffected(); deleted == 0 {
+		return domain.NewError(domain.ErrCodeConnNotFound, map[string]any{"id": id}, "")
+	}
+	return tx.Commit()
+}
+
 // rowScanner is satisfied by both *sql.Row and *sql.Rows.
 type rowScanner interface{ Scan(dest ...any) error }
 

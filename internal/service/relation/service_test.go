@@ -158,3 +158,33 @@ func TestSaveRejectsInvalidType(t *testing.T) {
 		t.Fatalf("expected relation.invalid, got %v", err)
 	}
 }
+
+func TestSaveRejectsDuplicatePair(t *testing.T) {
+	service := newTestService(t)
+	connectionID := seedConnection(t, service)
+	ctx := context.Background()
+
+	if _, err := service.Save(ctx, validRelation(connectionID)); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+
+	// Same pair, reversed endpoints: still a duplicate.
+	reversed := validRelation(connectionID)
+	reversed.ID = "rel-2"
+	reversed.FromSchema, reversed.ToSchema = "shop", "shop"
+	reversed.FromTable, reversed.FromColumn = "users", "id"
+	reversed.ToTable, reversed.ToColumn = "orders", "user_id"
+
+	_, err := service.Save(ctx, reversed)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeRelationDuplicate {
+		t.Fatalf("expected relation.duplicate, got %v", err)
+	}
+
+	// Updating the original (same ID, new type) keeps its own row.
+	updated := validRelation(connectionID)
+	updated.Type = domain.RelationTypeOneToOne
+	if _, err := service.Save(ctx, updated); err != nil {
+		t.Fatalf("update existing: %v", err)
+	}
+}

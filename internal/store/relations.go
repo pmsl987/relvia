@@ -87,16 +87,6 @@ func (s *Store) DeleteRelation(ctx context.Context, id string) error {
 	return nil
 }
 
-// DeleteRelationsByConnection removes all relations of a connection (cascade).
-func (s *Store) DeleteRelationsByConnection(ctx context.Context, connectionID string) error {
-	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM relations WHERE connection_id = ?`, connectionID)
-	if err != nil {
-		return fmt.Errorf("store: delete relations by connection: %w", err)
-	}
-	return nil
-}
-
 func scanRelation(row rowScanner) (domain.Relation, error) {
 	var relation domain.Relation
 	var relationType string
