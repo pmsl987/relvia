@@ -12,6 +12,7 @@ import {
   erColumnData,
   erColumnRelations,
   erExpandedTables,
+  setHoveredRelations,
   visibleColumnsOf,
   type ColumnRelation,
 } from './erNodeData'
@@ -97,6 +98,8 @@ function openPopover(column: string, event: MouseEvent): void {
           sourceColumn === row.name ? 'bg-primary/25 outline outline-1 outline-primary' : '',
         ]"
         @click="clickColumn(table.name, row.name)"
+        @mouseenter="setHoveredRelations(row.relations.map((rel) => rel.relationId))"
+        @mouseleave="setHoveredRelations([])"
       >
         <span v-if="row.role === 'connected'" class="size-1 shrink-0 rounded-full bg-primary" />
         <span :class="row.is_primary ? 'font-semibold' : ''">{{ row.name }}</span>

@@ -9,7 +9,8 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Graph } from '@antv/x6'
 import { register } from '@antv/x6-vue-shape'
 import ErTableNode from './ErTableNode.vue'
-import { erColumnData, erExpandedTables, visibleColumnsOf } from './erNodeData'
+import { erColumnData, erExpandedTables, erHoveredRelations, visibleColumnsOf } from './erNodeData'
+import { useErAuthoring } from './erAuthoring'
 import { computeTopologicalLayout } from './erLayout'
 import { sideCardinality, type DeclaredFK, type MetaTable, type Relation } from './relationTypes'
 
@@ -24,7 +25,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   connect: [edge: { from_table: string; from_column: string; to_table: string; to_column: string }]
   positionsChanged: [positions: Record<string, { x: number; y: number }>]
+  deleteRelation: [id: string]
 }>()
+
+const { cancel: cancelAuthoring } = useErAuthoring()
+
+/** Selected manual edge (FK edges are read-only, clicking them deselects). */
+const selectedEdgeId = ref<string | null>(null)
 
 register({
   shape: 'kingfisher-er-table',
@@ -79,6 +86,8 @@ watch(
 )
 
 interface ErEdge {
+  /** Graph edge id: the relation id, or an fk:-prefixed key for FK edges. */
+  id: string
   from_table: string
   from_column: string
   to_table: string
@@ -86,6 +95,8 @@ interface ErEdge {
   kind: 'manual' | 'fk'
   label: string
 }
+
+const isManualEdge = (id: string): boolean => !id.startsWith('fk:')
 
 function tokenColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -107,6 +118,7 @@ function collectEdges(): ErEdge[] {
   for (const relation of props.relations) {
     if (shown.has(relation.from_table) && shown.has(relation.to_table)) {
       edges.push({
+        id: relation.id,
         from_table: relation.from_table,
         from_column: relation.from_column,
         to_table: relation.to_table,
@@ -122,6 +134,7 @@ function collectEdges(): ErEdge[] {
     for (const fk of fks) {
       if (!shown.has(fk.to_table)) continue
       edges.push({
+        id: `fk:${tableName}.${fk.from_column}->${fk.to_table}.${fk.to_column}`,
         from_table: tableName,
         from_column: fk.from_column,
         to_table: fk.to_table,
@@ -158,7 +171,19 @@ function portFacing(
   return `${table}.${column}@${side}`
 }
 
-/** Re-render only edges: smooth bezier from the nearest sides. */
+/** Visible-column signature per node — ports rebuild only when it changes. */
+const portsSignature = new Map<string, string>()
+
+function portsSignatureOf(visible: { name: string }[], isExpanded: boolean): string {
+  return JSON.stringify([visible.map((column) => column.name), isExpanded])
+}
+
+/**
+ * Sync edges with the desired set, tracked by id: update in place, add
+ * missing, remove stale. Never a bulk destroy — X6's deferred view
+ * rendering leaves orphan paths behind when edges are removed and
+ * re-created in bulk (the ghost-line bug).
+ */
 function renderEdges(): void {
   if (!graph) return
 
@@ -172,47 +197,47 @@ function renderEdges(): void {
     if (!tablesWithData.has(table)) delete erColumnData[table]
   }
 
-  // Update node heights (visible column count may have changed).
-  for (const node of graph.getNodes()) {
-    const tableName = node.id as string
-    const table = props.tables.find((t) => t.name === tableName)
-    if (!table) continue
-    const connected = erColumnData[tableName] ?? []
-    const isExpanded = erExpandedTables.has(tableName)
-    const visible = visibleColumnsOf(table, connected, isExpanded)
-    node.resize(NODE_WIDTH, nodeHeight(visible.length, visible.length < table.columns.length || isExpanded))
-    // Rebuild ports so edge anchors follow re-ordered columns.
-    updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, table, visible)
-  }
+  graph.batchUpdate(() => {
+    // Node sizes always; ports only when the visible column set changed.
+    for (const node of graph!.getNodes()) {
+      const tableName = node.id as string
+      const table = props.tables.find((t) => t.name === tableName)
+      if (!table) continue
+      const connected = erColumnData[tableName] ?? []
+      const isExpanded = erExpandedTables.has(tableName)
+      const visible = visibleColumnsOf(table, connected, isExpanded)
+      node.resize(NODE_WIDTH, nodeHeight(visible.length, visible.length < table.columns.length || isExpanded))
 
-  for (const edge of graph.getEdges()) edge.remove()
+      const signature = portsSignatureOf(visible, isExpanded)
+      if (portsSignature.get(tableName) === signature) continue
+      portsSignature.set(tableName, signature)
+      // Rebuild ports so edge anchors follow re-ordered columns; the
+      // setSource pass below re-resolves every edge onto them.
+      updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, table, visible)
+    }
 
-  const manualColor = tokenColor('--primary', '#2563eb')
-  const mutedColor = tokenColor('--muted-foreground', '#64748b')
+    const desired = collectEdges()
+    const desiredIds = new Set(desired.map((edge) => edge.id))
+    for (const edge of graph!.getEdges()) {
+      if (!desiredIds.has(edge.id as string)) edge.remove()
+    }
+    const existing = new Map(graph!.getEdges().map((edge) => [edge.id as string, edge]))
 
-  for (const edge of collectEdges()) {
-    const edgeColor = edge.kind === 'manual' ? manualColor : mutedColor
-    const [sourceCard, targetCard] = cardinalityOf(edge.label)
-    graph!.addEdge({
-      source: {
+    const manualColor = tokenColor('--primary', '#2563eb')
+    const mutedColor = tokenColor('--muted-foreground', '#64748b')
+
+    for (const edge of desired) {
+      const edgeColor = edge.kind === 'manual' ? manualColor : mutedColor
+      const [sourceCard, targetCard] = cardinalityOf(edge.label)
+      const source = {
         cell: edge.from_table,
         port: portFacing(edge.from_table, edge.from_column, edge.to_table, true),
-      },
-      target: {
+      }
+      const target = {
         cell: edge.to_table,
         port: portFacing(edge.to_table, edge.to_column, edge.from_table, false),
-      },
-      attrs: {
-        line: {
-          stroke: edgeColor,
-          strokeWidth: 1.5,
-          strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
-          // Explicitly kill X6's default arrowheads (undirected edges).
-          sourceMarker: { tagName: 'circle', r: 0 },
-          targetMarker: { tagName: 'circle', r: 0 },
-        },
-      },
-      labels: [
+      }
+      const labels = [
         {
           position: { distance: 0.18 },
           attrs: { text: { text: sourceCard, fontSize: 9, fill: edgeColor } },
@@ -221,10 +246,50 @@ function renderEdges(): void {
           position: { distance: 0.82 },
           attrs: { text: { text: targetCard, fontSize: 9, fill: edgeColor } },
         },
-      ],
-      connector: { name: 'smooth' },
-      zIndex: 20,
-    })
+      ]
+
+      const current = existing.get(edge.id)
+      if (current) {
+        current.setSource(source)
+        current.setTarget(target)
+        current.setLabels(labels)
+        continue
+      }
+      graph!.addEdge({
+        id: edge.id,
+        source,
+        target,
+        attrs: {
+          line: {
+            stroke: edgeColor,
+            strokeWidth: 1.5,
+            strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
+            cursor: 'pointer',
+            // Explicitly kill X6's default arrowheads (undirected edges).
+            sourceMarker: { tagName: 'circle', r: 0 },
+            targetMarker: { tagName: 'circle', r: 0 },
+          },
+        },
+        labels,
+        connector: { name: 'smooth' },
+        zIndex: 20,
+      })
+    }
+  })
+
+  // The selected edge may have disappeared.
+  if (selectedEdgeId.value && !graph.getCellById(selectedEdgeId.value)) {
+    selectedEdgeId.value = null
+  }
+  applyEdgeStyles()
+}
+
+/** In-place emphasis: hovered (via its column row) and selected edges. */
+function applyEdgeStyles(): void {
+  for (const edge of graph?.getEdges() ?? []) {
+    const id = edge.id as string
+    const width = selectedEdgeId.value === id ? 3 : erHoveredRelations.has(id) ? 2.5 : 1.5
+    edge.attr('line/strokeWidth', width)
   }
 }
 
@@ -284,7 +349,10 @@ function renderNodes(): void {
 
   for (const node of graph.getNodes()) {
     nodePositions.set(node.id as string, node.getPosition())
-    if (!shownNames.has(node.id as string)) node.remove()
+    if (!shownNames.has(node.id as string)) {
+      portsSignature.delete(node.id as string)
+      node.remove()
+    }
   }
 
   const existing = new Map(graph.getNodes().map((node) => [node.id as string, node]))
@@ -322,6 +390,7 @@ function renderNodes(): void {
       data: { ...table, fkColumns: connected },
       ports: buildPorts(table, visible),
     })
+    portsSignature.set(table.name, portsSignatureOf(visible, isExpanded))
   })
 }
 
@@ -345,13 +414,26 @@ let themeObserver: MutationObserver | null = null
 // Re-route edges when nodes are dragged (port side may need to flip);
 // also emit positions for debounced persistence.
 function onNodeMoved(): void {
-  renderEdges()
+  rerouteEdges()
   const positions: Record<string, { x: number; y: number }> = {}
   for (const node of graph?.getNodes() ?? []) {
     const position = node.getPosition()
     positions[node.id as string] = { x: position.x, y: position.y }
   }
   emit('positionsChanged', positions)
+}
+
+/** Re-select each edge's facing port in place — never remove/re-add,
+ *  X6 can leave ghost paths behind when edges are removed right after a
+ *  node drag. */
+function rerouteEdges(): void {
+  for (const edge of graph?.getEdges() ?? []) {
+    const source = portTarget(edge.getSource())
+    const target = portTarget(edge.getTarget())
+    if (!source || !target) continue
+    edge.setSource({ cell: source.table, port: portFacing(source.table, source.column, target.table, true) })
+    edge.setTarget({ cell: target.table, port: portFacing(target.table, target.column, source.table, false) })
+  }
 }
 
 onMounted(() => {
@@ -403,6 +485,21 @@ onMounted(() => {
   // Re-route edges when a node settles after dragging (port side flips).
   graph.on('node:moved', onNodeMoved)
 
+  // Click an edge to select it (manual edges only — FKs are read-only);
+  // clicking the blank cancels authoring and clears the selection.
+  graph.on('edge:click', ({ edge }) => {
+    selectedEdgeId.value = isManualEdge(edge.id as string) ? (edge.id as string) : null
+    applyEdgeStyles()
+  })
+  graph.on('blank:click', () => {
+    selectedEdgeId.value = null
+    cancelAuthoring()
+    applyEdgeStyles()
+  })
+
+  // Delete removes the selected relation; Esc clears the selection.
+  document.addEventListener('keydown', onKeydown)
+
   render()
 
   themeObserver = new MutationObserver(render)
@@ -421,7 +518,23 @@ watch(
   { deep: true },
 )
 
+// Hovering a column row emphasizes its edges.
+watch(erHoveredRelations, applyEdgeStyles)
+
+function onKeydown(event: KeyboardEvent): void {
+  if ((event.target as HTMLElement | null)?.closest('input, textarea, select')) return
+  if (!selectedEdgeId.value) return
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    emit('deleteRelation', selectedEdgeId.value)
+    selectedEdgeId.value = null
+  } else if (event.key === 'Escape') {
+    selectedEdgeId.value = null
+    applyEdgeStyles()
+  }
+}
+
 onBeforeUnmount(() => {
+  document.removeEventListener('keydown', onKeydown)
   themeObserver?.disconnect()
   graph?.dispose()
 })

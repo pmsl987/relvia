@@ -375,6 +375,7 @@ async function clearRelations(): Promise<void> {
           :fk-columns-by-table="fkColumnsByTable"
           :saved-positions="savedPositions"
           @positions-changed="onPositionsChanged"
+          @delete-relation="removeRelation"
           @connect="
             connectColumns(
               { table: $event.from_table, column: $event.from_column },

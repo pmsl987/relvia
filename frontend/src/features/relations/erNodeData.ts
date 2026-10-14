@@ -25,6 +25,14 @@ export interface ColumnRelation {
  */
 export const erColumnRelations = reactive<Record<string, ColumnRelation[]>>({})
 
+/** Relation ids whose edges are highlighted (the hovered column row). */
+export const erHoveredRelations = reactive(new Set<string>())
+
+export function setHoveredRelations(ids: string[]): void {
+  erHoveredRelations.clear()
+  for (const id of ids) erHoveredRelations.add(id)
+}
+
 /** Per-card expanded state (module-level: survives canvas re-renders). */
 export const erExpandedTables = reactive(new Set<string>())
 
