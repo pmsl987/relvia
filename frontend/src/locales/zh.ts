@@ -7,6 +7,8 @@ export default {
   workspace: {
     empty: '双击左侧表开始探索',
     loading: '加载中…',
+    noRows: '查询结果为空',
+    refresh: '刷新',
     rows: '{count} 行',
     total: '共 {count}',
   },

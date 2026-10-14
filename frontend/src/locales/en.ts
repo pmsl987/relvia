@@ -7,6 +7,8 @@ export default {
   workspace: {
     empty: 'Double-click a table on the left to explore',
     loading: 'loading…',
+    noRows: 'No rows',
+    refresh: 'Refresh',
     rows: '{count} rows',
     total: 'total {count}',
   },

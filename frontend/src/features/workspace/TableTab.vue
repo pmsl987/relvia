@@ -5,6 +5,7 @@
  */
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Loader2, RotateCw } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { RpcError } from '@/api/rpc'
@@ -55,6 +56,12 @@ function onFilterExecute(filter: unknown | undefined): void {
   void load(0)
 }
 
+/** Re-run the current query, keeping the page position (cached tabs have
+ *  no implicit refresh — this is the explicit one). */
+function refresh(): void {
+  void load(result.value?.page.offset ?? 0)
+}
+
 onMounted(async () => {
   try {
     columnsMeta.value = await fetchColumns(
@@ -98,17 +105,29 @@ function hasNext(): boolean {
       <FilterBar :columns="columnsMeta" @execute="onFilterExecute" />
     </div>
 
-    <p v-if="error" class="px-3 py-2 text-xs text-error">{{ error }}</p>
-    <p v-else-if="loading && !result" class="px-3 py-2 text-xs text-muted-foreground">
-      {{ t('workspace.loading') }}
-    </p>
+    <p v-if="error" class="shrink-0 px-3 py-2 text-xs text-error">{{ error }}</p>
 
-    <DataTable
-      v-else-if="result"
-      :columns="result.columns"
-      :rows="result.rows"
-      :primary-key="primaryKey"
-    />
+    <div class="relative flex min-h-0 flex-1 flex-col">
+      <DataTable
+        v-if="result"
+        :columns="result.columns"
+        :rows="result.rows"
+        :primary-key="primaryKey"
+      />
+      <!-- first load: no data yet -->
+      <div v-else-if="loading" class="flex flex-1 items-center justify-center">
+        <Loader2 class="size-5 animate-spin text-muted-foreground" />
+        <span class="ml-2 text-xs text-muted-foreground">{{ t('workspace.loading') }}</span>
+      </div>
+      <!-- subsequent loads: old data stays visible under a translucent
+           overlay that also blocks input (no racing pagination clicks) -->
+      <div
+        v-if="loading && result"
+        class="absolute inset-0 z-20 flex items-center justify-center bg-background/60"
+      >
+        <Loader2 class="size-4 animate-spin text-muted-foreground" />
+      </div>
+    </div>
 
     <!-- pagination footer -->
     <div
@@ -123,9 +142,12 @@ function hasNext(): boolean {
         · {{ result.elapsed_ms }}ms
       </span>
       <div class="flex items-center gap-1">
-        <UiButton variant="ghost" size="sm" :disabled="!hasPrev()" @click="prevPage">‹</UiButton>
+        <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" @click="refresh">
+          <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
+        </UiButton>
+        <UiButton variant="ghost" size="sm" :disabled="!hasPrev() || loading" @click="prevPage">‹</UiButton>
         <span>{{ result.page.offset + 1 }}–{{ result.page.offset + result.rows.length }}</span>
-        <UiButton variant="ghost" size="sm" :disabled="!hasNext()" @click="nextPage">›</UiButton>
+        <UiButton variant="ghost" size="sm" :disabled="!hasNext() || loading" @click="nextPage">›</UiButton>
       </div>
     </div>
   </div>

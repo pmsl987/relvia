@@ -40,10 +40,14 @@ const workspace = useWorkspaceStore()
       </button>
     </div>
 
-    <!-- pane content (single pane v1) -->
+    <!-- pane content (single pane v1). KeepAlive caches each tab's state
+         (result, filters, widths, scroll) — switching is instant; fresh
+         data comes from the tab's explicit refresh action. -->
     <div class="flex min-h-0 min-w-0 flex-1">
-      <TableTab v-if="workspace.activeTab" :tab="workspace.activeTab" :key="workspace.activeTab.id" />
-      <div v-else class="flex flex-1 items-center justify-center">
+      <KeepAlive :max="10">
+        <TableTab v-if="workspace.activeTab" :tab="workspace.activeTab" :key="workspace.activeTab.id" />
+      </KeepAlive>
+      <div v-if="!workspace.activeTab" class="flex flex-1 items-center justify-center">
         <p class="text-sm text-muted-foreground">{{ t('workspace.empty') }}</p>
       </div>
     </div>

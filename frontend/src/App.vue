@@ -81,6 +81,17 @@ onMounted(async () => {
   }
 })
 
+// The app shell owns the context menu: the browser default (back /
+// save page as / …) breaks the tool feel, and custom menus (tree, canvas)
+// render on top of this. Form fields keep the native menu for
+// copy/paste. Listener lives for the app lifetime, like the cursor fix.
+onMounted(() => {
+  document.addEventListener('contextmenu', (event) => {
+    if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
+    event.preventDefault()
+  })
+})
+
 // WebView2 quirk: after hovering the window resize border, the cursor
 // stays in resize shape until the hovered element's CSS cursor keyword
 // changes. mouseenter from the NC border is unreliable, so alternate
@@ -90,6 +101,9 @@ onMounted(async () => {
 let cursorFlip = false
 onMounted(() => {
   window.addEventListener('mousemove', () => {
+    // Skip while a component holds the cursor (e.g. DataTable column
+    // resize sets col-resize via data-cursor-lock).
+    if (document.body.dataset.cursorLock) return
     document.body.style.cursor = cursorFlip ? 'default' : 'auto'
     cursorFlip = !cursorFlip
   })
@@ -127,16 +141,22 @@ onMounted(() => {
         class="flex shrink-0 flex-col overflow-hidden border-r border-border"
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
-        <SchemaTree v-if="!relationsOpen" ref="schemaTree" @open-connections="connectionsOpen = true" @open-relations="relationsOpen = true" />
-        <SourceTree v-else @open-connections="connectionsOpen = true" />
+        <!-- KeepAlive: mode switches never destroy tree state (metadata,
+             expansion) — refetching per switch was the perceived lag. -->
+        <KeepAlive>
+          <SchemaTree v-if="!relationsOpen" ref="schemaTree" @open-connections="connectionsOpen = true" @open-relations="relationsOpen = true" />
+          <SourceTree v-else @open-connections="connectionsOpen = true" />
+        </KeepAlive>
       </aside>
       <div
         class="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/50"
         @mousedown="onResizeStart"
       />
       <main class="flex min-w-0 flex-1 overflow-hidden">
-        <RelationsView v-if="relationsOpen" @back="relationsOpen = false" />
-        <WorkspaceView v-else />
+        <KeepAlive>
+          <RelationsView v-if="relationsOpen" @back="relationsOpen = false" />
+          <WorkspaceView v-else />
+        </KeepAlive>
       </main>
     </div>
 

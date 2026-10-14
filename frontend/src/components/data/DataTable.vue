@@ -2,11 +2,16 @@
 /**
  * Virtualized data grid: rows windowed by the viewport, header synced to
  * horizontal scroll. Dense by design (28px rows, mono cells, NULL in
- * italic gray) — the frozen design language for data surfaces.
+ * italic gray) — the frozen design language for data surfaces. Column
+ * widths default to a type heuristic; dragging a header cell's right
+ * edge overrides it (double-click the edge to reset).
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   columns: ResultColumn[]
@@ -15,6 +20,7 @@ const props = defineProps<{
 }>()
 
 const ROW_HEIGHT = 28
+const MIN_COLUMN_WIDTH = 60
 
 const viewport = ref<HTMLElement | null>(null)
 const header = ref<HTMLElement | null>(null)
@@ -30,6 +36,9 @@ const virtualizer = useVirtualizer(
   })),
 )
 
+/** Manual width overrides per column name, set by header-edge drags. */
+const widthOverrides = ref<Record<string, number>>({})
+
 /** Column width by data type: text wide, numbers narrow. */
 function columnWidth(column: ResultColumn): number {
   const type = column.type.toUpperCase()
@@ -39,6 +48,49 @@ function columnWidth(column: ResultColumn): number {
   if (type === 'BIGINT' || type.includes('DECIMAL')) return 130
   return 100
 }
+
+function effectiveWidth(column: ResultColumn): number {
+  return widthOverrides.value[column.name] ?? columnWidth(column)
+}
+
+// Column resize drag. The body cursor is locked for the drag — see the
+// WebView2 cursor workaround in App.vue, which skips flips while locked.
+let resizeColumnName = ''
+let resizeStartX = 0
+let resizeStartWidth = 0
+
+function beginResize(column: ResultColumn, event: MouseEvent): void {
+  event.preventDefault()
+  resizeColumnName = column.name
+  resizeStartX = event.clientX
+  resizeStartWidth = effectiveWidth(column)
+  document.body.dataset.cursorLock = '1'
+  document.body.style.cursor = 'col-resize'
+  document.addEventListener('mousemove', onResizeMove)
+  document.addEventListener('mouseup', endResize)
+}
+
+function onResizeMove(event: MouseEvent): void {
+  if (!resizeColumnName) return
+  widthOverrides.value[resizeColumnName] = Math.max(
+    MIN_COLUMN_WIDTH,
+    resizeStartWidth + event.clientX - resizeStartX,
+  )
+}
+
+function endResize(): void {
+  resizeColumnName = ''
+  delete document.body.dataset.cursorLock
+  document.body.style.cursor = ''
+  document.removeEventListener('mousemove', onResizeMove)
+  document.removeEventListener('mouseup', endResize)
+}
+
+function resetWidth(column: ResultColumn): void {
+  delete widthOverrides.value[column.name]
+}
+
+onBeforeUnmount(endResize)
 
 function onScroll(): void {
   if (header.value && viewport.value) {
@@ -65,8 +117,8 @@ function display(value: unknown): string {
         <div
           v-for="column in columns"
           :key="column.name"
-          class="shrink-0 truncate px-2 font-semibold"
-          :style="{ width: columnWidth(column) + 'px' }"
+          class="relative shrink-0 truncate px-2 font-semibold"
+          :style="{ width: effectiveWidth(column) + 'px' }"
         >
           {{ column.name }}
           <span
@@ -75,13 +127,27 @@ function display(value: unknown): string {
           >
             PK
           </span>
+          <!-- resize handle: drag to override, double-click to reset -->
+          <span
+            class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
+            @mousedown="beginResize(column, $event)"
+            @dblclick.stop="resetWidth(column)"
+          />
         </div>
       </div>
     </div>
 
     <!-- body -->
     <div ref="viewport" class="selectable flex-1 overflow-auto" @scroll.passive="onScroll">
-      <div :style="{ height: virtualizer.getTotalSize() + 'px', position: 'relative' }">
+      <!-- explicit empty state: loaded-and-empty must read differently
+           from still-loading (spinner) and from real NULL cells -->
+      <div
+        v-if="rows.length === 0"
+        class="flex h-full items-center justify-center text-[11px] text-muted-foreground"
+      >
+        {{ t('workspace.noRows') }}
+      </div>
+      <div v-else :style="{ height: virtualizer.getTotalSize() + 'px', position: 'relative' }">
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
@@ -92,7 +158,7 @@ function display(value: unknown): string {
             v-for="(column, columnIndex) in columns"
             :key="column.name"
             class="flex shrink-0 items-center truncate border-l border-border/40 px-2 first:border-l-0"
-            :style="{ width: columnWidth(column) + 'px' }"
+            :style="{ width: effectiveWidth(column) + 'px' }"
             :class="isNullish(rows[virtualRow.index][columnIndex]) ? 'text-muted-foreground/60 italic' : ''"
           >
             {{ display(rows[virtualRow.index][columnIndex]) }}

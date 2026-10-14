@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
  * The schema tree: connections as roots (desktop convention — Navicat
- * style), schemas and tables lazy-load per node. Double-click a table
- * opens it in the workspace.
+ * style), schemas and tables lazy-load per node. Table rows separate
+ * their gestures: the chevron expands columns, a single click selects
+ * (anchor for future row actions), a double-click opens the data view.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import {
@@ -21,6 +22,7 @@ import { listConnections, type ConnConfig } from '@/features/connections/connect
 import { rpcErrorMessage } from '@/lib/errors'
 import { useWorkspaceStore } from '@/stores/workspace'
 import {
+  clearMetadataCache,
   fetchColumns,
   fetchForeignKeys,
   fetchSchemas,
@@ -50,6 +52,21 @@ const schemasByConnection = ref<Record<string, Schema[]>>({})
 const tablesBySchema = ref<Record<string, TableMeta[]>>({})
 const columnsByTable = ref<Record<string, ColumnMeta[]>>({})
 const foreignKeysByTable = ref<Record<string, FK[]>>({})
+
+/** Clicked table row — anchor for future row actions (context menu). */
+const selectedTableKey = ref('')
+
+/** The table whose data is open in the workspace follows the active tab. */
+const activeTableKey = computed(() => {
+  const tab = workspace.activeTab
+  return tab ? tableKey(tab.connectionId, tab.schema, tab.table) : ''
+})
+
+function tableRowClass(key: string): string {
+  if (key === activeTableKey.value) return 'bg-primary/10 text-primary'
+  if (key === selectedTableKey.value) return 'bg-accent'
+  return ''
+}
 
 // Type-to-search (Navicat convention): when the tree is active, typed
 // characters filter nodes; a transient indicator shows the query.
@@ -140,6 +157,7 @@ function fkReference(key: string, column: string): string {
 async function loadConnections(): Promise<void> {
   loadingConnections.value = true
   loadError.value = ''
+  clearMetadataCache()
   try {
     connections.value = await listConnections()
   } catch (error) {
@@ -149,20 +167,108 @@ async function loadConnections(): Promise<void> {
   }
 }
 
+// Hover prefetch (desktop-tool convention): dwelling on a table row for
+// a moment warms the column/FK cache so expanding or opening is instant.
+// The fetchers memoize and dedupe, so this shares one RPC with the later
+// real call.
+const HOVER_PREFETCH_MS = 200
+let prefetchTimer = 0
+
+function schedulePrefetch(connectionId: string, schemaName: string, tableName: string): void {
+  clearTimeout(prefetchTimer)
+  prefetchTimer = window.setTimeout(() => {
+    void fetchColumns(connectionId, schemaName, tableName)
+    void fetchForeignKeys(connectionId, schemaName, tableName)
+  }, HOVER_PREFETCH_MS)
+}
+
+function cancelPrefetch(): void {
+  clearTimeout(prefetchTimer)
+}
+
+onBeforeUnmount(cancelPrefetch)
+
+// Expansion persistence: survives reloads (localStorage, like the
+// workspace tabs). Structured entries instead of flat keys, so the
+// restore never has to parse identifiers back apart.
+interface PersistedExpansion {
+  connections: string[]
+  schemas: { c: string; s: string }[]
+  tables: { c: string; s: string; t: string }[]
+}
+
+const EXPANSION_KEY = 'kingfisher.schemaTree'
+
+function persistExpansion(): void {
+  const persisted: PersistedExpansion = {
+    connections: [...expandedConnections.value],
+    schemas: [...expandedSchemas.value].map((key) => {
+      const [c, s] = key.split(':')
+      return { c, s }
+    }),
+    tables: [...expandedTables.value].map((key) => {
+      const [c, rest] = key.split(':')
+      const dot = rest.indexOf('.')
+      return { c, s: rest.slice(0, dot), t: rest.slice(dot + 1) }
+    }),
+  }
+  localStorage.setItem(EXPANSION_KEY, JSON.stringify(persisted))
+}
+
+/** Loaders shared by toggles and the reload restore; each fetches only
+ *  what is missing and reports errors through the tree banner. */
+async function ensureSchemas(connectionId: string): Promise<boolean> {
+  if (schemasByConnection.value[connectionId]) return true
+  try {
+    schemasByConnection.value[connectionId] = sortSchemas(await fetchSchemas(connectionId))
+    return true
+  } catch (error) {
+    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    return false
+  }
+}
+
+async function ensureTables(connectionId: string, schemaName: string): Promise<boolean> {
+  const key = schemaKey(connectionId, schemaName)
+  if (tablesBySchema.value[key]) return true
+  try {
+    tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
+    return true
+  } catch (error) {
+    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    return false
+  }
+}
+
+async function ensureColumns(
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+): Promise<void> {
+  const key = tableKey(connectionId, schemaName, tableName)
+  if (columnsByTable.value[key]) return
+  try {
+    const [columns, foreignKeys] = await Promise.all([
+      fetchColumns(connectionId, schemaName, tableName),
+      fetchForeignKeys(connectionId, schemaName, tableName),
+    ])
+    columnsByTable.value[key] = columns
+    foreignKeysByTable.value[key] = foreignKeys
+  } catch (error) {
+    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  }
+}
+
 async function toggleConnection(connection: ConnConfig): Promise<void> {
   const expanded = expandedConnections.value
   if (expanded.has(connection.id)) {
     expanded.delete(connection.id)
+    persistExpansion()
     return
   }
   expanded.add(connection.id)
-  if (!schemasByConnection.value[connection.id]) {
-    try {
-      schemasByConnection.value[connection.id] = sortSchemas(await fetchSchemas(connection.id))
-    } catch (error) {
-      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-    }
-  }
+  persistExpansion()
+  await ensureSchemas(connection.id)
 }
 
 async function toggleSchema(connectionId: string, schemaName: string): Promise<void> {
@@ -170,16 +276,12 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   const expanded = expandedSchemas.value
   if (expanded.has(key)) {
     expanded.delete(key)
+    persistExpansion()
     return
   }
   expanded.add(key)
-  if (!tablesBySchema.value[key]) {
-    try {
-      tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
-    } catch (error) {
-      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-    }
-  }
+  persistExpansion()
+  await ensureTables(connectionId, schemaName)
 }
 
 async function toggleTable(
@@ -191,25 +293,51 @@ async function toggleTable(
   const expanded = expandedTables.value
   if (expanded.has(key)) {
     expanded.delete(key)
+    persistExpansion()
     return
   }
   expanded.add(key)
-  if (!columnsByTable.value[key]) {
-    try {
-      const [columns, foreignKeys] = await Promise.all([
-        fetchColumns(connectionId, schemaName, tableName),
-        fetchForeignKeys(connectionId, schemaName, tableName),
-      ])
-      columnsByTable.value[key] = columns
-      foreignKeysByTable.value[key] = foreignKeys
-    } catch (error) {
-      loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-    }
+  persistExpansion()
+  await ensureColumns(connectionId, schemaName, tableName)
+}
+
+/** Restore the persisted expansion level by level — only the expanded
+ *  paths are fetched, exactly what re-clicking them would load. */
+async function restoreExpansion(): Promise<void> {
+  let saved: PersistedExpansion
+  try {
+    saved = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? '') as PersistedExpansion
+  } catch {
+    return
+  }
+
+  const knownConnections = new Set(connections.value.map((connection) => connection.id))
+  for (const connectionId of saved.connections) {
+    if (!knownConnections.has(connectionId)) continue
+    expandedConnections.value.add(connectionId)
+    await ensureSchemas(connectionId)
+  }
+  for (const { c, s } of saved.schemas) {
+    const key = schemaKey(c, s)
+    if (!expandedConnections.value.has(c)) continue
+    expandedSchemas.value.add(key)
+    await ensureTables(c, s)
+  }
+  for (const { c, s, t } of saved.tables) {
+    const schemaKeyOfTable = schemaKey(c, s)
+    if (!expandedSchemas.value.has(schemaKeyOfTable)) continue
+    const loaded = tablesBySchema.value[schemaKeyOfTable] ?? []
+    if (!loaded.some((table) => table.name === t)) continue
+    expandedTables.value.add(tableKey(c, s, t))
+    await ensureColumns(c, s, t)
   }
 }
 
 defineExpose({ reloadConnections: loadConnections })
-onMounted(loadConnections)
+onMounted(async () => {
+  await loadConnections()
+  await restoreExpansion()
+})
 </script>
 
 <template>
@@ -301,17 +429,27 @@ onMounted(loadConnections)
                 <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
                   <button
                     class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-accent"
-                    @click="toggleTable(connection.id, schema.name, table.name)"
+                    :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
+                    @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
                     @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
+                    @mouseenter="schedulePrefetch(connection.id, schema.name, table.name)"
+                    @mouseleave="cancelPrefetch"
                   >
-                    <component
-                      :is="
-                        expandedTables.has(tableKey(connection.id, schema.name, table.name))
-                          ? ChevronDown
-                          : ChevronRight
-                      "
-                      class="size-3 shrink-0 text-muted-foreground"
-                    />
+                    <!-- sole expansion trigger: keeps single-click free for
+                         selection and double-click for opening data -->
+                    <span
+                      class="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-accent"
+                      @click.stop="toggleTable(connection.id, schema.name, table.name)"
+                    >
+                      <component
+                        :is="
+                          expandedTables.has(tableKey(connection.id, schema.name, table.name))
+                            ? ChevronDown
+                            : ChevronRight
+                        "
+                        class="size-3 text-muted-foreground"
+                      />
+                    </span>
                     <TableIcon class="size-3 shrink-0 text-muted-foreground" />
                     <span class="truncate">{{ table.name }}</span>
                     <span v-if="table.kind === 'view'" class="text-[9px] text-info">V</span>
