@@ -2,40 +2,62 @@
 
 export type RelationType = '1:N' | '1:1' | 'N:N'
 
-export const RELATION_TYPES: RelationType[] = ['1:N', '1:1', 'N:N']
+export type Cardinality = '1' | 'N'
+
+/** Mirror of the backend's DeriveType — display only, cards are the truth. */
+export function deriveType(fromCard: Cardinality, toCard: Cardinality): RelationType {
+  if (fromCard === toCard) return fromCard === '1' ? '1:1' : 'N:N'
+  return '1:N'
+}
 
 export interface Relation {
   id: string
-  connection_id: string
+  from_connection_id: string
   from_schema: string
   from_table: string
   from_column: string
+  from_card: Cardinality
+  to_connection_id: string
   to_schema: string
   to_table: string
   to_column: string
+  to_card: Cardinality
+  /** Display-only — the backend derives it from the endpoint cards. */
   type: RelationType
   name: string
   note: string
 }
 
-/**
- * The type is undirected — it only encodes which sides are 1/N, not an
- * orientation. "1:N" means the from side is N, the to side is 1.
- */
-export function sideCardinality(type: RelationType, side: 'from' | 'to'): '1' | 'N' {
-  switch (type) {
-    case '1:1':
-      return '1'
-    case 'N:N':
-      return 'N'
-    default:
-      return side === 'from' ? 'N' : '1'
-  }
+/** A table's location: which connection and schema it lives in. */
+export interface TableRef {
+  connectionId: string
+  schema: string
+  table: string
 }
 
-export function relationTypeOf(fromCard: '1' | 'N', toCard: '1' | 'N'): RelationType {
-  if (fromCard === toCard) return fromCard === '1' ? '1:1' : 'N:N'
-  return '1:N'
+/** Stable canvas card identity — composite, unambiguous across
+ *  instances with same-named tables. Accepts a TableRef or a MetaTable
+ *  (whose table field is called `name`). */
+export function tableRefKey(ref: TableRef | MetaTable): string {
+  const table = 'table' in ref ? ref.table : ref.name
+  return `${ref.connectionId}:${ref.schema}.${table}`
+}
+
+/** The two endpoints of a relation as TableRefs — the single mapping
+ *  site between wire fields and canvas refs. */
+export function relationEndpoints(relation: Relation): [TableRef, TableRef] {
+  return [
+    {
+      connectionId: relation.from_connection_id,
+      schema: relation.from_schema,
+      table: relation.from_table,
+    },
+    {
+      connectionId: relation.to_connection_id,
+      schema: relation.to_schema,
+      table: relation.to_table,
+    },
+  ]
 }
 
 /** A declared FK edge, shown read-only alongside manual relations. */
@@ -53,6 +75,7 @@ export interface MetaColumn {
 }
 
 export interface MetaTable {
+  connectionId: string
   schema: string
   name: string
   columns: MetaColumn[]

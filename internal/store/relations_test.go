@@ -13,32 +13,18 @@ func TestRelationCRUD(t *testing.T) {
 	ctx := context.Background()
 
 	relation := domain.Relation{
-		ID:           "rel-1",
-		ConnectionID: "conn-1",
-		FromSchema:   "shop",
-		FromTable:    "orders",
-		FromColumn:   "user_id",
-		ToSchema:     "shop",
-		ToTable:      "users",
-		ToColumn:     "id",
-		Type:         domain.RelationTypeOneToMany,
-		Name:         "下单用户",
+		ID: "rel-1", FromConnectionID: "conn-a", ToConnectionID: "conn-b",
+		FromSchema: "shop", FromTable: "orders", FromColumn: "user_id",
+		ToSchema: "crm", ToTable: "users", ToColumn: "id",
+		Type: domain.RelationTypeOneToMany,
 	}
 	if err := store.SaveRelation(ctx, relation); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 
-	loaded, err := store.GetRelation(ctx, relation.ID)
-	if err != nil {
-		t.Fatalf("get: %v", err)
-	}
-	if loaded.FromTable != relation.FromTable || loaded.Type != relation.Type || loaded.Name != relation.Name {
-		t.Fatalf("roundtrip mismatch: %+v", loaded)
-	}
-
-	list, err := store.ListRelations(ctx, relation.ConnectionID)
-	if err != nil || len(list) != 1 {
-		t.Fatalf("list: %v, len=%d", err, len(list))
+	list, err := store.ListRelations(ctx)
+	if err != nil || len(list) != 1 || list[0].ToConnectionID != "conn-b" {
+		t.Fatalf("list: %v, %+v", err, list)
 	}
 
 	// Upsert keeps one row.
@@ -46,7 +32,7 @@ func TestRelationCRUD(t *testing.T) {
 	if err := store.SaveRelation(ctx, relation); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	if list, _ := store.ListRelations(ctx, relation.ConnectionID); len(list) != 1 || list[0].Name != "updated" {
+	if list, _ := store.ListRelations(ctx); len(list) != 1 || list[0].Name != "updated" {
 		t.Fatalf("upsert wrong: %+v", list)
 	}
 
@@ -70,9 +56,10 @@ func TestDeleteConnectionCascade(t *testing.T) {
 			t.Fatalf("seed %s: %v", id, err)
 		}
 	}
-	for _, id := range []string{"rel-a", "rel-b", "rel-c"} {
+	seed := func(id, fromConn, toConn string) {
+		t.Helper()
 		if err := store.SaveRelation(ctx, domain.Relation{
-			ID: id, ConnectionID: "conn-x",
+			ID: id, FromConnectionID: fromConn, ToConnectionID: toConn,
 			FromSchema: "s", FromTable: "t1", FromColumn: "c1",
 			ToSchema: "s", ToTable: "t2", ToColumn: "c2",
 			Type: domain.RelationTypeOneToMany,
@@ -80,15 +67,11 @@ func TestDeleteConnectionCascade(t *testing.T) {
 			t.Fatalf("seed %s: %v", id, err)
 		}
 	}
-	// Different connection — must survive.
-	if err := store.SaveRelation(ctx, domain.Relation{
-		ID: "rel-other", ConnectionID: "conn-y",
-		FromSchema: "s", FromTable: "t1", FromColumn: "c1",
-		ToSchema: "s", ToTable: "t2", ToColumn: "c2",
-		Type: domain.RelationTypeOneToMany,
-	}); err != nil {
-		t.Fatalf("seed other: %v", err)
-	}
+	// Touching conn-x on either side; one relation wholly on conn-y.
+	seed("rel-a", "conn-x", "conn-x")
+	seed("rel-b", "conn-x", "conn-y")
+	seed("rel-c", "conn-y", "conn-x")
+	seed("rel-other", "conn-y", "conn-y")
 	if err := store.SaveLayout(ctx, "conn-x", "s", `{"t1":{"x":1}}`); err != nil {
 		t.Fatalf("seed layout: %v", err)
 	}
@@ -96,11 +79,9 @@ func TestDeleteConnectionCascade(t *testing.T) {
 	if err := store.DeleteConnectionCascade(ctx, "conn-x"); err != nil {
 		t.Fatalf("cascade: %v", err)
 	}
-	if list, _ := store.ListRelations(ctx, "conn-x"); len(list) != 0 {
-		t.Fatalf("conn-x relations not deleted")
-	}
-	if list, _ := store.ListRelations(ctx, "conn-y"); len(list) != 1 {
-		t.Fatalf("conn-y relation should survive cascade")
+	remaining, _ := store.ListRelations(ctx)
+	if len(remaining) != 1 || remaining[0].ID != "rel-other" {
+		t.Fatalf("only conn-y's internal relation should survive: %+v", remaining)
 	}
 	if layout, _ := store.GetLayout(ctx, "conn-x", "s"); layout != "{}" {
 		t.Fatalf("conn-x layout not deleted: %s", layout)

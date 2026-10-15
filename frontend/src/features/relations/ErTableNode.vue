@@ -1,36 +1,55 @@
 <script setup lang="ts">
 /**
- * One table card. Click-to-connect: clicking the first column shows its
- * [1]/[N] toggle immediately; clicking the second column creates the
- * relation with the source's current cardinality. Connected columns get
- * hover-revealed quick-edit: degree 1 toggles directly, degree ≥2 shows
- * a count chip opening a per-relation popover.
+ * One table card on the global ER canvas (cards from any instance,
+ * identity is the composite conn:schema.table key). Click-to-connect:
+ * clicking the first column shows its [1]/[N] toggle immediately;
+ * clicking the second column creates the relation with the source's
+ * current cardinality. Connected columns get hover-revealed quick-edit:
+ * degree 1 toggles directly, degree ≥2 shows a count chip opening a
+ * per-relation popover.
  */
 import { computed, ref, watchEffect } from 'vue'
 import { ChevronDown, ChevronRight, KeyRound } from 'lucide-vue-next'
 import {
-  erColumnData,
-  erColumnRelations,
   erExpandedTables,
   setHoveredRelations,
+  useErCardState,
   visibleColumnsOf,
   type ColumnRelation,
 } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
 import ErCardinalityToggle from './ErCardinalityToggle.vue'
-import type { MetaTable } from './relationTypes'
+import { tableRefKey, type MetaTable } from './relationTypes'
+
+/** Card payload: the table plus the canvas-injected column highlight. */
+interface ErTableData extends MetaTable {
+  fkColumns: string[]
+}
 
 const props = defineProps<{ node: { getData: () => unknown } }>()
 
 const { source, clickColumn, setSourceCardinality, updateRelationCard } = useErAuthoring()
 
-const table = ref<MetaTable | null>(null)
+const table = ref<ErTableData | null>(null)
 watchEffect(() => {
-  table.value = props.node.getData() as MetaTable
+  table.value = props.node.getData() as ErTableData
 })
 
-const connectedColumns = computed(() => erColumnData[table.value?.name ?? ''] ?? [])
-const isExpanded = computed(() => erExpandedTables.has(table.value?.name ?? ''))
+// Store-derived card state (shared singleton computed from relations).
+const { connectedColumnsByKey, columnRelationsIndex, connectionLabels } = useErCardState()
+
+/** Instance badge — derived, survives connection renames. */
+const connectionLabel = computed(
+  () => connectionLabels.value[table.value?.connectionId ?? ''] ?? table.value?.connectionId ?? '',
+)
+
+/** Composite canvas identity (stable across same-named tables). */
+const nodeKey = computed(() =>
+  table.value ? tableRefKey(table.value) : '',
+)
+
+const connectedColumns = computed(() => connectedColumnsByKey.value[nodeKey.value] ?? [])
+const isExpanded = computed(() => erExpandedTables.has(nodeKey.value))
 
 const displayColumns = computed(() => {
   if (!table.value) return []
@@ -47,7 +66,7 @@ interface ColumnRow {
 const rows = computed<ColumnRow[]>(() =>
   displayColumns.value.map((column) => ({
     ...column,
-    relations: erColumnRelations[`${table.value?.name}.${column.name}`] ?? [],
+    relations: columnRelationsIndex.value[`${nodeKey.value}.${column.name}`] ?? [],
   })),
 )
 
@@ -57,16 +76,18 @@ const hiddenCount = computed(() => {
 })
 
 const sourceColumn = computed(() => {
-  if (!source.value || source.value.table !== table.value?.name) return null
-  return source.value.column
+  if (!source.value || !table.value) return null
+  if (source.value.connectionId !== table.value.connectionId) return null
+  if (source.value.schema !== table.value.schema) return null
+  return source.value.table === table.value.name ? source.value.column : null
 })
 const sourceCard = computed(() => source.value?.cardinality ?? '1')
 
 function toggleExpand(): void {
-  const name = table.value?.name
-  if (!name) return
-  if (erExpandedTables.has(name)) erExpandedTables.delete(name)
-  else erExpandedTables.add(name)
+  const key = nodeKey.value
+  if (!key) return
+  if (erExpandedTables.has(key)) erExpandedTables.delete(key)
+  else erExpandedTables.add(key)
 }
 
 // Multi-relation popover: fixed-positioned at the click point (escapes the
@@ -84,7 +105,15 @@ function openPopover(column: string, event: MouseEvent): void {
 <template>
   <div v-if="table" class="w-48 overflow-hidden rounded-md border border-border bg-card text-[11px] shadow-1">
     <div class="flex h-7 items-center gap-1 border-b border-border bg-muted/60 px-2 font-mono font-medium">
-      <span class="truncate">{{ table.name }}</span>
+      <span class="truncate" :title="`${connectionLabel} · ${table.schema}`">
+        {{ table.name }}
+      </span>
+      <span
+        class="shrink-0 rounded bg-info/15 px-1 text-[9px] font-semibold text-info"
+        :title="connectionLabel"
+      >
+        {{ connectionLabel }}
+      </span>
       <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">{{ table.columns.length }}</span>
     </div>
 
@@ -97,7 +126,14 @@ function openPopover(column: string, event: MouseEvent): void {
           row.role !== 'other' ? 'bg-primary/15' : '',
           sourceColumn === row.name ? 'bg-primary/25 outline outline-1 outline-primary' : '',
         ]"
-        @click="clickColumn(table.name, row.name)"
+        @click="
+          clickColumn({
+            connectionId: table.connectionId,
+            schema: table.schema,
+            table: table.name,
+            column: row.name,
+          })
+        "
         @mouseenter="setHoveredRelations(row.relations.map((rel) => rel.relationId))"
         @mouseleave="setHoveredRelations([])"
       >
@@ -125,7 +161,7 @@ function openPopover(column: string, event: MouseEvent): void {
         <button
           v-else-if="row.relations.length > 1"
           class="ml-auto shrink-0 cursor-pointer rounded border border-primary/40 px-1 text-[9px] font-semibold leading-4 text-primary opacity-0 hover:bg-primary hover:text-primary-foreground group-hover:opacity-100"
-          :title="row.relations.map((rel) => `${rel.otherTable}.${rel.otherColumn}`).join('\n')"
+          :title="row.relations.map((rel) => `${rel.otherLabel}.${rel.otherTable}.${rel.otherColumn}`).join('\n')"
           @click.stop="openPopover(row.name, $event)"
         >
           ×{{ row.relations.length }}
@@ -151,11 +187,13 @@ function openPopover(column: string, event: MouseEvent): void {
         :style="{ left: `${popoverAt.x}px`, top: `${popoverAt.y}px` }"
       >
         <div
-          v-for="rel in erColumnRelations[`${table.name}.${popoverFor}`]"
+          v-for="rel in columnRelationsIndex[`${nodeKey}.${popoverFor}`]"
           :key="rel.relationId"
           class="flex items-center gap-2"
         >
-          <span class="font-mono text-muted-foreground">→ {{ rel.otherTable }}.{{ rel.otherColumn }}</span>
+          <span class="font-mono text-muted-foreground">
+            → {{ rel.otherLabel }} · {{ rel.otherTable }}.{{ rel.otherColumn }}
+          </span>
           <ErCardinalityToggle
             :value="rel.myCard"
             @select="(card) => updateRelationCard(rel.relationId, rel.side, card)"

@@ -5,8 +5,8 @@ import { rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
+import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
-import SourceTree from '@/features/relations/SourceTree.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { setLocale, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
@@ -111,6 +111,10 @@ onMounted(() => {
 </script>
 
 <template>
+  <!-- ER card components teleport here: they render inside X6 DOM but
+       live in the main app tree (store/i18n context). -->
+  <erTeleport v-if="erTeleport" />
+
   <!-- dev catalog: bypasses the shell on purpose -->
   <UiCatalog v-if="isDevCatalog && UiCatalog" class="h-screen bg-background text-foreground" />
 
@@ -141,12 +145,15 @@ onMounted(() => {
         class="flex shrink-0 flex-col overflow-hidden border-r border-border"
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
-        <!-- KeepAlive: mode switches never destroy tree state (metadata,
-             expansion) — refetching per switch was the perceived lag. -->
-        <KeepAlive>
-          <SchemaTree v-if="!relationsOpen" ref="schemaTree" @open-connections="connectionsOpen = true" @open-relations="relationsOpen = true" />
-          <SourceTree v-else @open-connections="connectionsOpen = true" />
-        </KeepAlive>
+        <!-- The navigation tree is shell-owned chrome: it stays mounted in
+             every mode and adapts its row affordances (relations mode adds
+             canvas checkboxes). -->
+        <SchemaTree
+          ref="schemaTree"
+          :relations-mode="relationsOpen"
+          @open-connections="connectionsOpen = true"
+          @open-relations="relationsOpen = true"
+        />
       </aside>
       <div
         class="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/50"

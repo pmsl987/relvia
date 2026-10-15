@@ -68,12 +68,12 @@ func newTestService(t *testing.T) *Service {
 	return New(storeInstance, resolver)
 }
 
-func seedConnection(t *testing.T, service *Service) string {
+func seedConnection(t *testing.T, service *Service, id string) string {
 	t.Helper()
 	// Store a connection directly (the relation service only reads it).
 	ctx := context.Background()
 	config := domain.ConnConfig{
-		ID: "conn-rel", Name: "Test", Driver: "fake-rel",
+		ID: id, Name: "Test " + id, Driver: "fake-rel",
 		Host: "h", Port: 1, User: "u", Database: "shop",
 	}
 	if err := service.store.SaveConnection(ctx, config); err != nil {
@@ -82,21 +82,21 @@ func seedConnection(t *testing.T, service *Service) string {
 	return config.ID
 }
 
-func validRelation(connectionID string) domain.Relation {
+func validRelation(fromConnectionID, toConnectionID string) domain.Relation {
 	return domain.Relation{
-		ID: "rel-1", ConnectionID: connectionID,
-		FromSchema: "shop", FromTable: "orders", FromColumn: "user_id",
-		ToSchema: "shop", ToTable: "users", ToColumn: "id",
-		Type: domain.RelationTypeOneToMany, Name: "下单用户",
+		ID: "rel-1", FromConnectionID: fromConnectionID, ToConnectionID: toConnectionID,
+		FromSchema: "shop", FromTable: "orders", FromColumn: "user_id", FromCard: "N",
+		ToSchema: "shop", ToTable: "users", ToColumn: "id", ToCard: "1",
+		Name: "下单用户",
 	}
 }
 
 func TestSaveListDelete(t *testing.T) {
 	service := newTestService(t)
-	connectionID := seedConnection(t, service)
+	connectionID := seedConnection(t, service, "conn-rel")
 	ctx := context.Background()
 
-	saved, err := service.Save(ctx, validRelation(connectionID))
+	saved, err := service.Save(ctx, validRelation(connectionID, connectionID))
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestSaveListDelete(t *testing.T) {
 		t.Fatalf("id: %+v", saved)
 	}
 
-	list, err := service.List(ctx, domain.RelationListRequest{ConnectionID: connectionID})
+	list, err := service.List(ctx, domain.RelationListRequest{})
 	if err != nil || len(list) != 1 || list[0].Name != "下单用户" {
 		t.Fatalf("list: %v, %+v", err, list)
 	}
@@ -112,30 +112,30 @@ func TestSaveListDelete(t *testing.T) {
 	if _, err := service.Delete(ctx, domain.RelationDeleteRequest{ID: "rel-1"}); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if list, _ := service.List(ctx, domain.RelationListRequest{ConnectionID: connectionID}); len(list) != 0 {
+	if list, _ := service.List(ctx, domain.RelationListRequest{}); len(list) != 0 {
 		t.Fatalf("not deleted")
 	}
 }
 
-func TestSaveRejectsCrossSchema(t *testing.T) {
+func TestSaveAllowsCrossSchemaAndInstance(t *testing.T) {
 	service := newTestService(t)
-	connectionID := seedConnection(t, service)
+	connA := seedConnection(t, service, "conn-a")
+	connB := seedConnection(t, service, "conn-b")
 
-	relation := validRelation(connectionID)
-	relation.ToSchema = "analytics"
+	// Cross schema AND cross instance: from shop.orders (A) to crm.users (B).
+	relation := validRelation(connA, connB)
+	relation.ToSchema = "crm"
 
-	_, err := service.Save(context.Background(), relation)
-	var coded *domain.Error
-	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeRelationCrossSchema {
-		t.Fatalf("expected relation.cross_schema, got %v", err)
+	if _, err := service.Save(context.Background(), relation); err != nil {
+		t.Fatalf("cross-schema/instance save should pass: %v", err)
 	}
 }
 
 func TestSaveRejectsMissingEndpoint(t *testing.T) {
 	service := newTestService(t)
-	connectionID := seedConnection(t, service)
+	connectionID := seedConnection(t, service, "conn-rel")
 
-	relation := validRelation(connectionID)
+	relation := validRelation(connectionID, connectionID)
 	relation.FromColumn = "nonexistent_column"
 
 	_, err := service.Save(context.Background(), relation)
@@ -145,12 +145,12 @@ func TestSaveRejectsMissingEndpoint(t *testing.T) {
 	}
 }
 
-func TestSaveRejectsInvalidType(t *testing.T) {
+func TestSaveRejectsInvalidCard(t *testing.T) {
 	service := newTestService(t)
-	connectionID := seedConnection(t, service)
+	connectionID := seedConnection(t, service, "conn-rel")
 
-	relation := validRelation(connectionID)
-	relation.Type = "M:N"
+	relation := validRelation(connectionID, connectionID)
+	relation.FromCard = "M"
 
 	_, err := service.Save(context.Background(), relation)
 	var coded *domain.Error
@@ -159,21 +159,38 @@ func TestSaveRejectsInvalidType(t *testing.T) {
 	}
 }
 
+func TestSaveDerivesTypeFromCards(t *testing.T) {
+	service := newTestService(t)
+	connectionID := seedConnection(t, service, "conn-rel")
+
+	// Both "1" cards must derive "1:1" regardless of the client's type.
+	relation := validRelation(connectionID, connectionID)
+	relation.FromCard, relation.ToCard = "1", "1"
+	relation.Type = domain.RelationTypeManyToMany
+
+	saved, err := service.Save(context.Background(), relation)
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if saved.Type != domain.RelationTypeOneToOne {
+		t.Fatalf("type should be derived as 1:1, got %s", saved.Type)
+	}
+}
+
 func TestSaveRejectsDuplicatePair(t *testing.T) {
 	service := newTestService(t)
-	connectionID := seedConnection(t, service)
+	connectionID := seedConnection(t, service, "conn-rel")
 	ctx := context.Background()
 
-	if _, err := service.Save(ctx, validRelation(connectionID)); err != nil {
+	if _, err := service.Save(ctx, validRelation(connectionID, connectionID)); err != nil {
 		t.Fatalf("seed save: %v", err)
 	}
 
 	// Same pair, reversed endpoints: still a duplicate.
-	reversed := validRelation(connectionID)
+	reversed := validRelation(connectionID, connectionID)
 	reversed.ID = "rel-2"
-	reversed.FromSchema, reversed.ToSchema = "shop", "shop"
-	reversed.FromTable, reversed.FromColumn = "users", "id"
-	reversed.ToTable, reversed.ToColumn = "orders", "user_id"
+	reversed.FromSchema, reversed.FromTable, reversed.FromColumn = "shop", "users", "id"
+	reversed.ToSchema, reversed.ToTable, reversed.ToColumn = "shop", "orders", "user_id"
 
 	_, err := service.Save(ctx, reversed)
 	var coded *domain.Error
@@ -181,9 +198,9 @@ func TestSaveRejectsDuplicatePair(t *testing.T) {
 		t.Fatalf("expected relation.duplicate, got %v", err)
 	}
 
-	// Updating the original (same ID, new type) keeps its own row.
-	updated := validRelation(connectionID)
-	updated.Type = domain.RelationTypeOneToOne
+	// Updating the original (same ID, flipped cardinality) keeps its own row.
+	updated := validRelation(connectionID, connectionID)
+	updated.FromCard = "1"
 	if _, err := service.Save(ctx, updated); err != nil {
 		t.Fatalf("update existing: %v", err)
 	}

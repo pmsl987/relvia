@@ -90,6 +90,18 @@ var migrations = []string{
 		positions     TEXT NOT NULL DEFAULT '{}',
 		PRIMARY KEY (connection_id, schema)
 	)`,
+	// 4: relations carry a connection and a cardinality per endpoint —
+	// cross-schema/cross-instance edges, undirected semantics (from/to
+	// is storage order; the cards carry the cardinality). Existing rows
+	// keep their connection on both sides; the cards are backfilled from
+	// the old type convention (from = many side in "1:N").
+	`ALTER TABLE relations RENAME COLUMN connection_id TO from_connection_id`,
+	`ALTER TABLE relations ADD COLUMN to_connection_id TEXT NOT NULL DEFAULT ''`,
+	`UPDATE relations SET to_connection_id = from_connection_id`,
+	`ALTER TABLE relations ADD COLUMN from_card TEXT NOT NULL DEFAULT '1'`,
+	`ALTER TABLE relations ADD COLUMN to_card TEXT NOT NULL DEFAULT '1'`,
+	`UPDATE relations SET from_card = 'N' WHERE type IN ('1:N', 'N:N')`,
+	`UPDATE relations SET to_card = 'N' WHERE type = 'N:N'`,
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

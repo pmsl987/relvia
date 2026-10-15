@@ -6,32 +6,219 @@
  * selection by node position). Drag nodes freely; positions persist.
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { Graph } from '@antv/x6'
 import { register } from '@antv/x6-vue-shape'
+import { EyeOff, Network, Plus, Trash2 } from 'lucide-vue-next'
 import ErTableNode from './ErTableNode.vue'
-import { erColumnData, erExpandedTables, erHoveredRelations, visibleColumnsOf } from './erNodeData'
+import { erExpandedTables, erHoveredRelations, useErCardState, visibleColumnsOf } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
 import { computeTopologicalLayout } from './erLayout'
-import { sideCardinality, type DeclaredFK, type MetaTable, type Relation } from './relationTypes'
+import {
+  relationEndpoints,
+  tableRefKey,
+  type MetaTable,
+  type Relation,
+  type TableRef,
+} from './relationTypes'
 
 const props = defineProps<{
   tables: MetaTable[]
   relations: Relation[]
-  declaredFks: Record<string, DeclaredFK[]>
-  fkColumnsByTable: Record<string, string[]>
   savedPositions?: Record<string, { x: number; y: number }> | null
 }>()
 
 const emit = defineEmits<{
-  connect: [edge: { from_table: string; from_column: string; to_table: string; to_column: string }]
+  connect: [edge: { from: TableRef & { column: string }; to: TableRef & { column: string } }]
   positionsChanged: [positions: Record<string, { x: number; y: number }>]
   deleteRelation: [id: string]
+  hideTable: [key: string]
+  addTables: [refs: TableRef[]]
 }>()
 
 const { cancel: cancelAuthoring } = useErAuthoring()
+const { t } = useI18n()
+const { connectedColumnsByKey } = useErCardState()
+
+/** Composite node identity for every table on the canvas. */
+const keyOf = (table: MetaTable): string => tableRefKey(table)
+
+/** Resolve a node key back to its table (cards are always loaded). */
+function tableByKey(key: string): MetaTable | undefined {
+  return props.tables.find((table) => keyOf(table) === key)
+}
+
+/** Endpoint refs of every relation, indexed by node key — expansion
+ *  resolves neighbors that are not on the canvas yet. */
+function endpointRefs(): Map<string, TableRef> {
+  const map = new Map<string, TableRef>()
+  for (const relation of props.relations) {
+    for (const endpoint of relationEndpoints(relation)) {
+      map.set(tableRefKey(endpoint), endpoint)
+    }
+  }
+  return map
+}
 
 /** Selected manual edge (FK edges are read-only, clicking them deselects). */
 const selectedEdgeId = ref<string | null>(null)
+
+/** Context menu for canvas targets (cards, manual edges), fixed at the
+ *  click point and closed by its backdrop. For cards it also carries the
+ *  relation-driven expansion candidates (not-yet-shown related tables). */
+interface ContextMenu {
+  kind: 'table' | 'edge'
+  target: string
+  x: number
+  y: number
+  direct: string[]
+  whole: string[]
+}
+const contextMenu = ref<ContextMenu | null>(null)
+
+/** Adjacency over the canvas relations: direct neighbors, or the whole
+ *  connected component (BFS), minus what is already on the canvas. */
+function relatedTables(key: string, whole: boolean): string[] {
+  const adjacency = new Map<string, string[]>()
+  const link = (from: string, to: string) => {
+    const list = adjacency.get(from)
+    if (list) list.push(to)
+    else adjacency.set(from, [to])
+  }
+  for (const relation of props.relations) {
+    const [from, to] = relationEndpoints(relation)
+    link(tableRefKey(from), tableRefKey(to))
+    link(tableRefKey(to), tableRefKey(from))
+  }
+  const shown = new Set(props.tables.map((table) => keyOf(table)))
+  const collect = (keys: string[]): string[] =>
+    [...new Set(keys)].filter((candidate) => !shown.has(candidate))
+
+  if (!whole) return collect(adjacency.get(key) ?? [])
+  const visited = new Set([key])
+  const queue = [key]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const next of adjacency.get(current) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next)
+        queue.push(next)
+      }
+    }
+  }
+  return collect([...visited])
+}
+
+function openCardMenu(key: string, event: { clientX: number; clientY: number }): void {
+  contextMenu.value = {
+    kind: 'table',
+    target: key,
+    x: event.clientX,
+    y: event.clientY,
+    direct: relatedTables(key, false),
+    whole: relatedTables(key, true),
+  }
+}
+
+function hideFromCanvas(): void {
+  if (contextMenu.value?.kind !== 'table') return
+  emit('hideTable', contextMenu.value.target)
+  contextMenu.value = null
+}
+
+/** Relation-driven expansion: add related tables around the source card,
+ *  then zoom to fit the grown graph. */
+function addRelated(whole: boolean): void {
+  if (contextMenu.value?.kind !== 'table') return
+  const key = contextMenu.value.target
+  const keys = whole ? contextMenu.value.whole : contextMenu.value.direct
+  contextMenu.value = null
+  if (keys.length === 0) return
+  const refs = endpointRefs()
+  const additions = keys
+    .map((candidate) => refs.get(candidate))
+    .filter((ref): ref is TableRef => ref !== undefined)
+  if (additions.length === 0) return
+
+  // Grid placement to the right of the source card.
+  const source = graph?.getCellById(key) as unknown as { position: () => { x: number; y: number } } | null
+  const base = source?.position() ?? { x: 40, y: 40 }
+  keys.forEach((candidate, index) => {
+    nodePositions.set(candidate, {
+      x: base.x + 240 + Math.floor(index / 5) * 220,
+      y: base.y + (index % 5) * 160,
+    })
+  })
+  emit('addTables', additions)
+}
+
+function removeEdgeFromMenu(): void {
+  if (contextMenu.value?.kind !== 'edge') return
+  emit('deleteRelation', contextMenu.value.target)
+  contextMenu.value = null
+}
+
+/** Zoom so every shown card fits the viewport (cap at 1:1); an empty
+ *  canvas just resets the viewport (X6 scales from a degenerate bbox
+ *  otherwise). */
+function zoomToFit(): void {
+  if (!graph) return
+  if (graph.getCellCount() === 0) {
+    graph.zoomTo(1)
+    graph.centerContent()
+    return
+  }
+  graph.zoomToFit({ maxScale: 1, padding: 48 })
+}
+
+/** Pin a dropped/expanded table to a canvas position; existing nodes
+ *  move immediately (drag-to-reposition), new ones read it at creation. */
+function placeTableAt(key: string, position: { x: number; y: number }): void {
+  nodePositions.set(key, position)
+  const node = graph?.getCellById(key) as unknown as
+    | { setPosition: (p: { x: number; y: number }, options?: unknown) => void }
+    | null
+  node?.setPosition(position)
+}
+
+defineExpose({ zoomToFit, placeTableAt })
+
+// ---- drag-drop from the schema tree ----
+
+const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
+
+const dragDepth = ref(0)
+
+function onDragEnter(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes(TABLE_DRAG_MIME)) return
+  dragDepth.value++
+}
+
+function onDragLeave(): void {
+  dragDepth.value = Math.max(0, dragDepth.value - 1)
+}
+
+function onDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types.includes(TABLE_DRAG_MIME)) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDrop(event: DragEvent): void {
+  dragDepth.value = 0
+  const raw = event.dataTransfer?.getData(TABLE_DRAG_MIME)
+  if (!raw || !graph) return
+  event.preventDefault()
+  let payload: TableRef
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return
+  }
+  const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
+  placeTableAt(tableRefKey(payload), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
+  emit('addTables', [payload])
+}
 
 register({
   shape: 'kingfisher-er-table',
@@ -86,61 +273,40 @@ watch(
 )
 
 interface ErEdge {
-  /** Graph edge id: the relation id, or an fk:-prefixed key for FK edges. */
+  /** Graph edge id: the relation id. */
   id: string
-  from_table: string
-  from_column: string
-  to_table: string
-  to_column: string
-  kind: 'manual' | 'fk'
-  label: string
+  fromKey: string
+  fromColumn: string
+  fromCard: '1' | 'N'
+  toKey: string
+  toColumn: string
+  toCard: '1' | 'N'
 }
-
-const isManualEdge = (id: string): boolean => !id.startsWith('fk:')
 
 function tokenColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
 }
 
-/**
- * Per-side cardinality markers for the edge labels. FK edges (empty label)
- * are implicitly N:1.
- */
-function cardinalityOf(label: string): [string, string] {
-  if (label === '') return ['N', '1']
-  return [sideCardinality(label as Relation['type'], 'from'), sideCardinality(label as Relation['type'], 'to')]
+function relationEndpointKeys(relation: Relation): [string, string] {
+  const [from, to] = relationEndpoints(relation)
+  return [tableRefKey(from), tableRefKey(to)]
 }
 
 function collectEdges(): ErEdge[] {
-  const shown = new Set(props.tables.map((table) => table.name))
+  const shown = new Set(props.tables.map((table) => keyOf(table)))
   const edges: ErEdge[] = []
   for (const relation of props.relations) {
-    if (shown.has(relation.from_table) && shown.has(relation.to_table)) {
+    const [fromKey, toKey] = relationEndpointKeys(relation)
+    if (shown.has(fromKey) && shown.has(toKey)) {
       edges.push({
         id: relation.id,
-        from_table: relation.from_table,
-        from_column: relation.from_column,
-        to_table: relation.to_table,
-        to_column: relation.to_column,
-        kind: 'manual',
-        label: relation.type,
-      })
-    }
-  }
-  for (const [tableKey, fks] of Object.entries(props.declaredFks)) {
-    const tableName = tableKey.split('.')[1]
-    if (!shown.has(tableName)) continue
-    for (const fk of fks) {
-      if (!shown.has(fk.to_table)) continue
-      edges.push({
-        id: `fk:${tableName}.${fk.from_column}->${fk.to_table}.${fk.to_column}`,
-        from_table: tableName,
-        from_column: fk.from_column,
-        to_table: fk.to_table,
-        to_column: fk.to_column,
-        kind: 'fk',
-        label: '',
+        fromKey,
+        fromColumn: relation.from_column,
+        fromCard: relation.from_card,
+        toKey,
+        toColumn: relation.to_column,
+        toCard: relation.to_card,
       })
     }
   }
@@ -187,33 +353,28 @@ function portsSignatureOf(visible: { name: string }[], isExpanded: boolean): str
 function renderEdges(): void {
   if (!graph) return
 
-  // Sync the reactive store so vue-shape node components update their
-  // column highlights (X6 setData is not Vue-reactive).
-  const tablesWithData = new Set(Object.keys(props.fkColumnsByTable))
-  for (const [table, columns] of Object.entries(props.fkColumnsByTable)) {
-    erColumnData[table] = [...columns]
-  }
-  for (const table of Object.keys(erColumnData)) {
-    if (!tablesWithData.has(table)) delete erColumnData[table]
-  }
+  // Connected columns are store-derived — cards and the canvas read the
+  // same computation, no manual mirror to keep in sync.
+  const connectedColumns = connectedColumnsByKey.value
 
   graph.batchUpdate(() => {
+    const tablesByNodeKey = new Map(props.tables.map((table) => [keyOf(table), table]))
     // Node sizes always; ports only when the visible column set changed.
     for (const node of graph!.getNodes()) {
-      const tableName = node.id as string
-      const table = props.tables.find((t) => t.name === tableName)
+      const nodeKey = node.id as string
+      const table = tablesByNodeKey.get(nodeKey)
       if (!table) continue
-      const connected = erColumnData[tableName] ?? []
-      const isExpanded = erExpandedTables.has(tableName)
+      const connected = connectedColumns[nodeKey] ?? []
+      const isExpanded = erExpandedTables.has(nodeKey)
       const visible = visibleColumnsOf(table, connected, isExpanded)
       node.resize(NODE_WIDTH, nodeHeight(visible.length, visible.length < table.columns.length || isExpanded))
 
       const signature = portsSignatureOf(visible, isExpanded)
-      if (portsSignature.get(tableName) === signature) continue
-      portsSignature.set(tableName, signature)
+      if (portsSignature.get(nodeKey) === signature) continue
+      portsSignature.set(nodeKey, signature)
       // Rebuild ports so edge anchors follow re-ordered columns; the
       // setSource pass below re-resolves every edge onto them.
-      updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, table, visible)
+      updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, nodeKey, visible)
     }
 
     const desired = collectEdges()
@@ -224,18 +385,18 @@ function renderEdges(): void {
     const existing = new Map(graph!.getEdges().map((edge) => [edge.id as string, edge]))
 
     const manualColor = tokenColor('--primary', '#2563eb')
-    const mutedColor = tokenColor('--muted-foreground', '#64748b')
 
     for (const edge of desired) {
-      const edgeColor = edge.kind === 'manual' ? manualColor : mutedColor
-      const [sourceCard, targetCard] = cardinalityOf(edge.label)
+      const edgeColor = manualColor
+      const sourceCard = edge.fromCard
+      const targetCard = edge.toCard
       const source = {
-        cell: edge.from_table,
-        port: portFacing(edge.from_table, edge.from_column, edge.to_table, true),
+        cell: edge.fromKey,
+        port: portFacing(edge.fromKey, edge.fromColumn, edge.toKey, true),
       }
       const target = {
-        cell: edge.to_table,
-        port: portFacing(edge.to_table, edge.to_column, edge.from_table, false),
+        cell: edge.toKey,
+        port: portFacing(edge.toKey, edge.toColumn, edge.fromKey, false),
       }
       const labels = [
         {
@@ -263,7 +424,6 @@ function renderEdges(): void {
           line: {
             stroke: edgeColor,
             strokeWidth: 1.5,
-            strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
             cursor: 'pointer',
             // Explicitly kill X6's default arrowheads (undirected edges).
             sourceMarker: { tagName: 'circle', r: 0 },
@@ -294,10 +454,7 @@ function applyEdgeStyles(): void {
 }
 
 /** Build dual-side ports for the VISIBLE columns, at their display row centers. */
-function buildPorts(
-  table: MetaTable,
-  visible: { name: string }[],
-) {
+function buildPorts(nodeKey: string, visible: { name: string }[]) {
   return {
     groups: {
       left: {
@@ -312,8 +469,8 @@ function buildPorts(
     items: visible.flatMap((columnMeta, displayIndex) => {
       const y = CARD_BORDER_WIDTH + HEADER_HEIGHT + displayIndex * ROW_HEIGHT + ROW_CENTER
       return [
-        { id: `${table.name}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
-        { id: `${table.name}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
+        { id: `${nodeKey}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
+        { id: `${nodeKey}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
       ]
     }),
   }
@@ -322,14 +479,14 @@ function buildPorts(
 /** Rebuild a node's ports to match the current visible column positions. */
 function updateNodePorts(
   node: { id: string; removePort: (id: string) => void; addPort: (port: unknown) => void },
-  table: MetaTable,
+  nodeKey: string,
   visible: { name: string }[],
 ): void {
   // Remove all existing ports, then re-add at current positions.
   for (const port of nodePortsOf(node.id)) {
     node.removePort(port)
   }
-  const ports = buildPorts(table, visible)
+  const ports = buildPorts(nodeKey, visible)
   for (const item of ports.items) {
     node.addPort({ ...item, group: item.group })
   }
@@ -345,52 +502,66 @@ function nodePortsOf(nodeId: string): string[] {
 /** Incremental node render: add new, remove stale, update heights + ports in place. */
 function renderNodes(): void {
   if (!graph) return
-  const shownNames = new Set(props.tables.map((table) => table.name))
+  const shownKeys = new Set(props.tables.map((table) => keyOf(table)))
 
-  for (const node of graph.getNodes()) {
-    nodePositions.set(node.id as string, node.getPosition())
-    if (!shownNames.has(node.id as string)) {
-      portsSignature.delete(node.id as string)
-      node.remove()
+  graph.batchUpdate(() => {
+    for (const node of graph!.getNodes()) {
+      nodePositions.set(node.id as string, node.getPosition())
+      if (!shownKeys.has(node.id as string)) {
+        portsSignature.delete(node.id as string)
+        // Detach connected edges before the node: the cascade inside
+        // node disposal leaves orphaned edge views (the same ghost
+        // class as bulk edge destroy).
+        for (const edge of graph!.getConnectedEdges(node)) edge.remove()
+        node.remove()
+      }
     }
-  }
+    addOrUpdateNodes()
+  })
+}
 
-  const existing = new Map(graph.getNodes().map((node) => [node.id as string, node]))
+function addOrUpdateNodes(): void {
+  const existing = new Map(graph!.getNodes().map((node) => [node.id as string, node]))
 
   // Topological positions: computed once per render, used as fallback for
   // new nodes without saved positions. Priority: saved > topological > grid.
-  const topological = computeTopologicalLayout(props.tables, collectEdges())
+  const topological = computeTopologicalLayout(
+    props.tables.map((table) => ({ name: keyOf(table) })),
+    collectEdges().map((edge) => ({ from_table: edge.fromKey, to_table: edge.toKey })),
+  )
 
   props.tables.forEach((table, index) => {
-    const connected = erColumnData[table.name] ?? []
-    const isExpanded = erExpandedTables.has(table.name)
+    const nodeKey = keyOf(table)
+    const connected = connectedColumnsByKey.value[nodeKey] ?? []
+    const isExpanded = erExpandedTables.has(nodeKey)
     const visible = visibleColumnsOf(table, connected, isExpanded)
     const hasMore = visible.length < table.columns.length || isExpanded
     const height = nodeHeight(visible.length, hasMore)
+    const data = { ...table, fkColumns: connected }
 
-    const node = existing.get(table.name)
+    const node = existing.get(nodeKey)
     if (node) {
-      node.setData({ ...table, fkColumns: connected })
+      node.setData(data)
       node.resize(NODE_WIDTH, height)
       return
     }
-    const saved = nodePositions.get(table.name)
-    const topo = topological.get(table.name)
+    const saved = nodePositions.get(nodeKey)
+    const topo = topological.get(nodeKey)
     const gridCols = props.tables.length > 20 ? 8 : 3
     const gridColumn = index % gridCols
     const gridRow = Math.floor(index / gridCols)
     graph!.addNode({
       shape: 'kingfisher-er-table',
-      id: table.name,
+      id: nodeKey,
       x: saved?.x ?? topo?.x ?? 20 + gridColumn * 220,
       y: saved?.y ?? topo?.y ?? 20 + gridRow * 280,
       width: NODE_WIDTH,
       height,
       zIndex: 10,
-      data: { ...table, fkColumns: connected },
-      ports: buildPorts(table, visible),
+      data,
+      ports: buildPorts(nodeKey, visible),
     })
-    portsSignature.set(table.name, portsSignatureOf(visible, isExpanded))
+    portsSignature.set(nodeKey, portsSignatureOf(visible, isExpanded))
   })
 }
 
@@ -399,14 +570,20 @@ function render(): void {
   renderEdges()
 }
 
+/** Resolve a drag-connected port back to a structured column target. */
 function portTarget(endpoint: unknown) {
   const portId = (endpoint as { port?: unknown }).port
   const id = typeof portId === 'string' ? portId : (portId as { id?: string } | null)?.id
   if (!id) return null
-  // Strip the @L/@R suffix for the table.column identity.
+  // Strip the @L/@R suffix; the column is the segment after the last dot
+  // (node keys contain colons and dots of their own).
   const clean = id.replace(/@[LR]$/, '')
-  const [table, column] = clean.split('.')
-  return table && column ? { table, column } : null
+  const dot = clean.lastIndexOf('.')
+  if (dot < 0) return null
+  const table = tableByKey(clean.slice(0, dot))
+  const column = clean.slice(dot + 1)
+  if (!table || !column) return null
+  return { connectionId: table.connectionId, schema: table.schema, table: table.name, column }
 }
 
 let themeObserver: MutationObserver | null = null
@@ -426,13 +603,27 @@ function onNodeMoved(): void {
 /** Re-select each edge's facing port in place — never remove/re-add,
  *  X6 can leave ghost paths behind when edges are removed right after a
  *  node drag. */
+/** Parse an edge terminal back into node key + column (port ids are
+ *  `${nodeKey}.${column}@L/R`; node keys contain their own dots). A
+ *  coordinate-anchored (broken) terminal yields null — the next
+ *  reconcile re-anchors it. */
+function portEndpointOf(terminal: unknown): { cell: string; column: string } | null {
+  const portId = (terminal as { port?: unknown } | null)?.port
+  const id = typeof portId === 'string' ? portId : (portId as { id?: string } | null)?.id
+  if (!id) return null
+  const clean = id.replace(/@[LR]$/, '')
+  const dot = clean.lastIndexOf('.')
+  if (dot < 0) return null
+  return { cell: clean.slice(0, dot), column: clean.slice(dot + 1) }
+}
+
 function rerouteEdges(): void {
   for (const edge of graph?.getEdges() ?? []) {
-    const source = portTarget(edge.getSource())
-    const target = portTarget(edge.getTarget())
+    const source = portEndpointOf(edge.getSource())
+    const target = portEndpointOf(edge.getTarget())
     if (!source || !target) continue
-    edge.setSource({ cell: source.table, port: portFacing(source.table, source.column, target.table, true) })
-    edge.setTarget({ cell: target.table, port: portFacing(target.table, target.column, source.table, false) })
+    edge.setSource({ cell: source.cell, port: portFacing(source.cell, source.column, target.cell, true) })
+    edge.setTarget({ cell: target.cell, port: portFacing(target.cell, target.column, source.cell, false) })
   }
 }
 
@@ -473,29 +664,46 @@ onMounted(() => {
     const target = portTarget(newEdge.getTarget())
     newEdge.remove()
     if (source && target) {
-      emit('connect', {
-        from_table: source.table,
-        from_column: source.column,
-        to_table: target.table,
-        to_column: target.column,
-      })
+      emit('connect', { from: source, to: target })
     }
   })
 
   // Re-route edges when a node settles after dragging (port side flips).
   graph.on('node:moved', onNodeMoved)
 
-  // Click an edge to select it (manual edges only — FKs are read-only);
-  // clicking the blank cancels authoring and clears the selection.
+  // Click an edge to select it; clicking the blank cancels authoring and
+  // clears the selection.
   graph.on('edge:click', ({ edge }) => {
-    selectedEdgeId.value = isManualEdge(edge.id as string) ? (edge.id as string) : null
+    selectedEdgeId.value = edge.id as string
     applyEdgeStyles()
   })
   graph.on('blank:click', () => {
     selectedEdgeId.value = null
+    contextMenu.value = null
     cancelAuthoring()
     applyEdgeStyles()
   })
+
+  // Right-click a card for hide-from-canvas and relation-driven
+  // expansion, an edge for removal; right-click also selects the edge.
+  // Double-clicking the blank zooms to fit (cards far apart are hard to
+  // locate otherwise).
+  graph.on('node:contextmenu', ({ node, e }) => {
+    openCardMenu(node.id as string, e)
+  })
+  graph.on('edge:contextmenu', ({ edge, e }) => {
+    selectedEdgeId.value = edge.id as string
+    applyEdgeStyles()
+    contextMenu.value = {
+      kind: 'edge',
+      target: edge.id as string,
+      x: e.clientX,
+      y: e.clientY,
+      direct: [],
+      whole: [],
+    }
+  })
+  graph.on('blank:dblclick', zoomToFit)
 
   // Delete removes the selected relation; Esc clears the selection.
   document.addEventListener('keydown', onKeydown)
@@ -507,13 +715,13 @@ onMounted(() => {
 })
 
 watch(
-  () => [props.relations, props.declaredFks],
+  () => props.relations,
   renderEdges,
   { deep: true },
 )
 
 watch(
-  () => [props.tables, props.fkColumnsByTable],
+  () => props.tables,
   render,
   { deep: true },
 )
@@ -541,5 +749,65 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="container" class="h-full w-full bg-background" />
+  <div
+    ref="container"
+    class="h-full w-full bg-background"
+    :class="dragDepth > 0 ? 'outline-2 outline-dashed outline-primary/50 outline-offset-[-2px]' : ''"
+    @dragenter="onDragEnter"
+    @dragleave="onDragLeave"
+    @dragover="onDragOver"
+    @drop="onDrop"
+  >
+    <Teleport to="body">
+      <div
+        v-if="contextMenu"
+        class="fixed inset-0 z-40"
+        @click="contextMenu = null"
+        @contextmenu.prevent="contextMenu = null"
+      />
+      <div
+        v-if="contextMenu"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-[11px] shadow-2"
+        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      >
+        <template v-if="contextMenu.kind === 'table'">
+          <button
+            v-if="contextMenu.direct.length > 0"
+            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+            @click="addRelated(false)"
+          >
+            <Plus class="size-3" />
+            {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
+          </button>
+          <button
+            v-if="contextMenu.whole.length > 0"
+            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+            @click="addRelated(true)"
+          >
+            <Network class="size-3" />
+            {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
+          </button>
+          <div
+            v-if="contextMenu.direct.length > 0 || contextMenu.whole.length > 0"
+            class="my-0.5 border-t border-border/60"
+          />
+          <button
+            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-error hover:bg-error/10"
+            @click="hideFromCanvas"
+          >
+            <EyeOff class="size-3" />
+            {{ t('relations.hideTable') }}
+          </button>
+        </template>
+        <button
+          v-else
+          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-error hover:bg-error/10"
+          @click="removeEdgeFromMenu"
+        >
+          <Trash2 class="size-3" />
+          {{ t('relations.removeEdge') }}
+        </button>
+      </div>
+    </Teleport>
+  </div>
 </template>

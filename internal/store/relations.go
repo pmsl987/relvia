@@ -10,13 +10,13 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-const relationColumns = `id, connection_id, from_schema, from_table, from_column, to_schema, to_table, to_column, type, name, note`
+const relationColumns = `id, from_connection_id, from_schema, from_table, from_column, from_card,
+	to_connection_id, to_schema, to_table, to_column, to_card, type, name, note`
 
-// ListRelations returns all manual relations of one connection.
-func (s *Store) ListRelations(ctx context.Context, connectionID string) ([]domain.Relation, error) {
+// ListRelations returns all manual relations (the canvas is global).
+func (s *Store) ListRelations(ctx context.Context) ([]domain.Relation, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+relationColumns+` FROM relations WHERE connection_id = ? ORDER BY from_table, from_column`,
-		connectionID)
+		`SELECT `+relationColumns+` FROM relations ORDER BY from_table, from_column`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list relations: %w", err)
 	}
@@ -49,23 +49,28 @@ func (s *Store) GetRelation(ctx context.Context, id string) (domain.Relation, er
 func (s *Store) SaveRelation(ctx context.Context, relation domain.Relation) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO relations (id, connection_id, from_schema, from_table, from_column,
-			to_schema, to_table, to_column, type, name, note, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO relations (id, from_connection_id, from_schema, from_table, from_column, from_card,
+			to_connection_id, to_schema, to_table, to_column, to_card, type, name, note, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
+			from_connection_id = excluded.from_connection_id,
 			from_schema = excluded.from_schema,
 			from_table = excluded.from_table,
 			from_column = excluded.from_column,
+			from_card = excluded.from_card,
+			to_connection_id = excluded.to_connection_id,
 			to_schema = excluded.to_schema,
 			to_table = excluded.to_table,
 			to_column = excluded.to_column,
+			to_card = excluded.to_card,
 			type = excluded.type,
 			name = excluded.name,
 			note = excluded.note,
 			updated_at = excluded.updated_at`,
-		relation.ID, relation.ConnectionID,
-		relation.FromSchema, relation.FromTable, relation.FromColumn,
-		relation.ToSchema, relation.ToTable, relation.ToColumn,
+		relation.ID, relation.FromConnectionID,
+		relation.FromSchema, relation.FromTable, relation.FromColumn, relation.FromCard,
+		relation.ToConnectionID,
+		relation.ToSchema, relation.ToTable, relation.ToColumn, relation.ToCard,
 		string(relation.Type), relation.Name, relation.Note, now, now)
 	if err != nil {
 		return fmt.Errorf("store: save relation: %w", err)
@@ -90,9 +95,9 @@ func (s *Store) DeleteRelation(ctx context.Context, id string) error {
 func scanRelation(row rowScanner) (domain.Relation, error) {
 	var relation domain.Relation
 	var relationType string
-	if err := row.Scan(&relation.ID, &relation.ConnectionID,
-		&relation.FromSchema, &relation.FromTable, &relation.FromColumn,
-		&relation.ToSchema, &relation.ToTable, &relation.ToColumn,
+	if err := row.Scan(&relation.ID,
+		&relation.FromConnectionID, &relation.FromSchema, &relation.FromTable, &relation.FromColumn, &relation.FromCard,
+		&relation.ToConnectionID, &relation.ToSchema, &relation.ToTable, &relation.ToColumn, &relation.ToCard,
 		&relationType, &relation.Name, &relation.Note); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return relation, err

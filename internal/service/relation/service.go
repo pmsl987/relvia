@@ -1,6 +1,8 @@
 // Package relation manages manual column-level relations: CRUD with
-// same-schema validation and endpoint existence checks. Stale relations
-// (target table/column dropped) are detected lazily at lookup time.
+// per-endpoint existence checks (each endpoint is validated against its
+// own connection; cross-schema and cross-instance edges are allowed).
+// Stale relations (target table/column dropped) are detected lazily at
+// lookup time.
 package relation
 
 import (
@@ -10,6 +12,9 @@ import (
 	"github.com/ykan821/kingfisher/internal/service/connector"
 	"github.com/ykan821/kingfisher/internal/store"
 )
+
+// canvasLayoutKey addresses the single global ER canvas layout row.
+const canvasLayoutKey = "_canvas"
 
 // Service orchestrates relation persistence and validation.
 type Service struct {
@@ -22,21 +27,24 @@ func New(store *store.Store, resolver *connector.Resolver) *Service {
 	return &Service{store: store, resolver: resolver}
 }
 
-// List returns all manual relations of a connection.
+// List returns all manual relations (the canvas is global).
 func (service *Service) List(ctx context.Context, request domain.RelationListRequest) ([]domain.Relation, error) {
-	return service.store.ListRelations(ctx, request.ConnectionID)
+	return service.store.ListRelations(ctx)
 }
 
 // Save creates or updates a relation. Validates:
-//  1. Same schema (v1 constraint, D15)
-//  2. Type is one of the known cardinalities
-//  3. At most one relation per (unordered) column pair — updates keep
+//  1. Every endpoint field is present, cards are "1" or "N"
+//  2. At most one relation per (unordered) endpoint pair — updates keep
 //     their own row
-//  4. Both endpoints exist in the live database metadata
+//  3. Both endpoints exist in their own connection's live metadata
+//
+// Type is derived from the cards and never taken from the client.
 func (service *Service) Save(ctx context.Context, relation domain.Relation) (domain.Relation, error) {
 	if err := service.validate(relation); err != nil {
 		return domain.Relation{}, err
 	}
+	// Type is derived from the endpoint cards — clients never set it.
+	relation.Type = domain.DeriveType(relation.FromCard, relation.ToCard)
 	if err := service.validateUnique(ctx, relation); err != nil {
 		return domain.Relation{}, err
 	}
@@ -57,15 +65,16 @@ func (service *Service) Delete(ctx context.Context, request domain.RelationDelet
 	return struct{}{}, nil
 }
 
-// Layout reads or writes the ER canvas positions JSON (get/put combined).
+// Layout reads or writes the global ER canvas positions JSON (get/put
+// combined).
 func (service *Service) Layout(ctx context.Context, request domain.RelationLayoutRequest) (domain.RelationLayoutResponse, error) {
 	if request.Positions != "" {
-		if err := service.store.SaveLayout(ctx, request.ConnectionID, request.Schema, request.Positions); err != nil {
+		if err := service.store.SaveLayout(ctx, canvasLayoutKey, canvasLayoutKey, request.Positions); err != nil {
 			return domain.RelationLayoutResponse{}, err
 		}
 		return domain.RelationLayoutResponse{Positions: request.Positions}, nil
 	}
-	positions, err := service.store.GetLayout(ctx, request.ConnectionID, request.Schema)
+	positions, err := service.store.GetLayout(ctx, canvasLayoutKey, canvasLayoutKey)
 	if err != nil {
 		return domain.RelationLayoutResponse{}, err
 	}
@@ -73,10 +82,10 @@ func (service *Service) Layout(ctx context.Context, request domain.RelationLayou
 }
 
 // validateUnique rejects a second relation between the same unordered
-// column pair. The pair is schema-qualified (same-schema constraint makes
-// one schema per relation) and normalized by sorting both endpoints.
+// endpoint pair; the pair is connection-qualified and normalized by
+// sorting both endpoints.
 func (service *Service) validateUnique(ctx context.Context, relation domain.Relation) error {
-	existing, err := service.store.ListRelations(ctx, relation.ConnectionID)
+	existing, err := service.store.ListRelations(ctx)
 	if err != nil {
 		return err
 	}
@@ -94,12 +103,12 @@ func (service *Service) validateUnique(ctx context.Context, relation domain.Rela
 	return nil
 }
 
-// endpointPair returns the sorted, schema-qualified column pair as the
+// endpointPair returns the sorted, fully qualified endpoint pair as the
 // relation's identity for uniqueness checks.
 func endpointPair(relation domain.Relation) [2]string {
 	pair := [2]string{
-		relation.FromSchema + "." + relation.FromTable + "." + relation.FromColumn,
-		relation.FromSchema + "." + relation.ToTable + "." + relation.ToColumn,
+		relation.FromConnectionID + "." + relation.FromSchema + "." + relation.FromTable + "." + relation.FromColumn,
+		relation.ToConnectionID + "." + relation.ToSchema + "." + relation.ToTable + "." + relation.ToColumn,
 	}
 	if pair[0] > pair[1] {
 		pair[0], pair[1] = pair[1], pair[0]
@@ -116,70 +125,64 @@ func (service *Service) validate(relation domain.Relation) error {
 	switch {
 	case relation.ID == "":
 		return invalid("id")
-	case relation.ConnectionID == "":
-		return invalid("connection_id")
+	case relation.FromConnectionID == "":
+		return invalid("from_connection_id")
 	case relation.FromSchema == "":
 		return invalid("from_schema")
 	case relation.FromTable == "":
 		return invalid("from_table")
 	case relation.FromColumn == "":
 		return invalid("from_column")
+	case relation.ToConnectionID == "":
+		return invalid("to_connection_id")
+	case relation.ToSchema == "":
+		return invalid("to_schema")
 	case relation.ToTable == "":
 		return invalid("to_table")
 	case relation.ToColumn == "":
 		return invalid("to_column")
 	}
 
-	if relation.FromSchema != relation.ToSchema {
-		return domain.NewError(domain.ErrCodeRelationCrossSchema,
-			map[string]any{
-				"from_schema": relation.FromSchema,
-				"to_schema":   relation.ToSchema,
-			},
-			"cross-schema relations are not supported in v1")
-	}
-
-	switch relation.Type {
-	case domain.RelationTypeOneToMany, domain.RelationTypeOneToOne, domain.RelationTypeManyToMany:
+	switch relation.FromCard {
+	case "1", "N":
 	default:
-		return invalid("type")
+		return invalid("from_card")
+	}
+	switch relation.ToCard {
+	case "1", "N":
+	default:
+		return invalid("to_card")
 	}
 
 	return nil
 }
 
-// validateEndpoints checks that both the from and to columns exist in the
-// live database metadata. The connection must be reachable.
+// validateEndpoints checks that both endpoints exist in the live
+// metadata of their own connection. Connections must be reachable.
 func (service *Service) validateEndpoints(ctx context.Context, relation domain.Relation) error {
-	conn, err := service.resolver.Connect(ctx, relation.ConnectionID)
-	if err != nil {
-		return err // conn.not_found or credential error from resolver
+	endpoints := []struct {
+		kind, connectionID, schema, table, column string
+	}{
+		{"from", relation.FromConnectionID, relation.FromSchema, relation.FromTable, relation.FromColumn},
+		{"to", relation.ToConnectionID, relation.ToSchema, relation.ToTable, relation.ToColumn},
 	}
-
-	fromColumns, err := conn.Columns(ctx, relation.FromSchema, relation.FromTable)
-	if err != nil {
-		return domain.NewError(domain.ErrCodeRelationEndpoint,
-			map[string]any{"endpoint": "from", "table": relation.FromTable},
-			err.Error())
+	for _, endpoint := range endpoints {
+		conn, err := service.resolver.Connect(ctx, endpoint.connectionID)
+		if err != nil {
+			return err // conn.not_found or credential error from resolver
+		}
+		columns, err := conn.Columns(ctx, endpoint.schema, endpoint.table)
+		if err != nil {
+			return domain.NewError(domain.ErrCodeRelationEndpoint,
+				map[string]any{"endpoint": endpoint.kind, "table": endpoint.table},
+				err.Error())
+		}
+		if !columnExists(columns, endpoint.column) {
+			return domain.NewError(domain.ErrCodeRelationEndpoint,
+				map[string]any{"endpoint": endpoint.kind, "column": endpoint.column},
+				"column not found")
+		}
 	}
-	if !columnExists(fromColumns, relation.FromColumn) {
-		return domain.NewError(domain.ErrCodeRelationEndpoint,
-			map[string]any{"endpoint": "from", "column": relation.FromColumn},
-			"column not found")
-	}
-
-	toColumns, err := conn.Columns(ctx, relation.ToSchema, relation.ToTable)
-	if err != nil {
-		return domain.NewError(domain.ErrCodeRelationEndpoint,
-			map[string]any{"endpoint": "to", "table": relation.ToTable},
-			err.Error())
-	}
-	if !columnExists(toColumns, relation.ToColumn) {
-		return domain.NewError(domain.ErrCodeRelationEndpoint,
-			map[string]any{"endpoint": "to", "column": relation.ToColumn},
-			"column not found")
-	}
-
 	return nil
 }
 

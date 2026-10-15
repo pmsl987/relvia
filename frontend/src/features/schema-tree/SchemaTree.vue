@@ -21,6 +21,8 @@ import {
 import { listConnections, type ConnConfig } from '@/features/connections/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useRelationsStore } from '@/stores/relations'
+import { tableRefKey } from '@/features/relations/relationTypes'
 import {
   clearMetadataCache,
   fetchColumns,
@@ -37,8 +39,14 @@ import {
 
 const emit = defineEmits<{ 'open-connections': []; 'open-relations': [] }>()
 
+// Relations mode adapts row affordances: table rows become draggable
+// onto the ER canvas and carry an on-canvas marker. Workspace behavior
+// (select on click, open data on dblclick) is unchanged.
+const props = defineProps<{ relationsMode?: boolean }>()
+
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
+const relationsStore = useRelationsStore()
 
 const connections = ref<ConnConfig[]>([])
 const loadingConnections = ref(true)
@@ -66,6 +74,32 @@ function tableRowClass(key: string): string {
   if (key === activeTableKey.value) return 'bg-primary/10 text-primary'
   if (key === selectedTableKey.value) return 'bg-accent'
   return ''
+}
+
+/** Relations affordances apply to every connection (global canvas). */
+function isRelationsScope(): boolean {
+  return !!props.relationsMode
+}
+
+/** Drag a table onto the ER canvas (relations mode's add gesture). */
+const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
+
+function onDragStart(connectionId: string, schemaName: string, tableName: string, event: DragEvent): void {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData(
+    TABLE_DRAG_MIME,
+    JSON.stringify({ connectionId, schema: schemaName, table: tableName }),
+  )
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
+function isTableShown(connectionId: string, schemaName: string, tableName: string): boolean {
+  return (
+    isRelationsScope() &&
+    relationsStore.shownKeySet.has(
+      tableRefKey({ connectionId, schema: schemaName, table: tableName }),
+    )
+  )
 }
 
 // Type-to-search (Navicat convention): when the tree is active, typed
@@ -430,8 +464,10 @@ onMounted(async () => {
                   <button
                     class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-accent"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
+                    :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
                     @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
+                    @dragstart="onDragStart(connection.id, schema.name, table.name, $event)"
                     @mouseenter="schedulePrefetch(connection.id, schema.name, table.name)"
                     @mouseleave="cancelPrefetch"
                   >
@@ -452,6 +488,11 @@ onMounted(async () => {
                     </span>
                     <TableIcon class="size-3 shrink-0 text-muted-foreground" />
                     <span class="truncate">{{ table.name }}</span>
+                    <!-- passive marker: this table is on the ER canvas -->
+                    <span
+                      v-if="isTableShown(connection.id, schema.name, table.name)"
+                      class="size-1.5 shrink-0 rounded-full bg-primary"
+                    />
                     <span v-if="table.kind === 'view'" class="text-[9px] text-info">V</span>
                     <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">
                       {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}

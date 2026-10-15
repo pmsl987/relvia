@@ -1,29 +1,31 @@
 /**
- * Reactive bridge + shared column-truncation logic between the X6 canvas
- * and the vue-shape node components. Columns stay in original schema
- * order — no automatic reordering, no jumping when connections change.
+ * Canvas-side card state. Everything a card needs beyond its structural
+ * snapshot is DERIVED from the relations store (single source of truth)
+ * — never manually synced. The derivations are built once (lazy
+ * singleton) and shared by every card and the canvas itself.
+ *
+ * Remaining write-state, by design: erExpandedTables (UI collapse state)
+ * and erHoveredRelations (transient hover emphasis) — both are genuinely
+ * user-owned session state, not projections of store data.
  */
-import { reactive } from 'vue'
-import type { MetaTable } from './relationTypes'
+import { computed, reactive } from 'vue'
+import type { ComputedRef } from 'vue'
+import { useRelationsStore } from '@/stores/relations'
+import { relationEndpoints, tableRefKey, type TableRef } from './relationTypes'
 
-/** Connected-column names per table (manual relations + declared FKs). */
-export const erColumnData = reactive<Record<string, string[]>>({})
-
-/** One edge of a column's relation list (see erColumnRelations). */
+/** One edge of a column's relation list (see columnRelationsIndex). */
 export interface ColumnRelation {
   relationId: string
   otherTable: string
   otherColumn: string
+  /** Instance label of the other endpoint (cross-instance edges). */
+  otherLabel: string
   side: 'from' | 'to'
   myCard: '1' | 'N'
 }
 
-/**
- * Relations per column, keyed "table.column". Backs the persistent
- * quick-edit toggles: degree 1 → direct [1]/[N], degree ≥2 → count chip
- * opening a per-relation popover. Synced from the relations list.
- */
-export const erColumnRelations = reactive<Record<string, ColumnRelation[]>>({})
+/** Per-card expanded state (module-level: survives canvas re-renders). */
+export const erExpandedTables = reactive(new Set<string>())
 
 /** Relation ids whose edges are highlighted (the hovered column row). */
 export const erHoveredRelations = reactive(new Set<string>())
@@ -32,9 +34,6 @@ export function setHoveredRelations(ids: string[]): void {
   erHoveredRelations.clear()
   for (const id of ids) erHoveredRelations.add(id)
 }
-
-/** Per-card expanded state (module-level: survives canvas re-renders). */
-export const erExpandedTables = reactive(new Set<string>())
 
 export const COLUMN_SHOW_LIMIT = 10
 
@@ -50,7 +49,7 @@ export interface DisplayColumn {
  * included; non-connected fill remaining slots up to COLUMN_SHOW_LIMIT.
  */
 export function visibleColumnsOf(
-  table: MetaTable,
+  table: { columns: { name: string; is_primary: boolean }[] },
   connectedColumns: string[],
   isExpanded: boolean,
 ): DisplayColumn[] {
@@ -90,4 +89,67 @@ export function visibleColumnsOf(
   }
 
   return shown
+}
+
+interface CardState {
+  /** Composite node key → connected column names. */
+  connectedColumnsByKey: ComputedRef<Record<string, string[]>>
+  /** `${nodeKey}.${column}` → the column's relations (quick-edit index). */
+  columnRelationsIndex: ComputedRef<Record<string, ColumnRelation[]>>
+  /** Connection id → display label. */
+  connectionLabels: ComputedRef<Record<string, string>>
+}
+
+/** Lazy singleton: built on first use, when pinia is guaranteed active. */
+let cardState: CardState | null = null
+
+/** Store-derived card state shared by the canvas and every card. */
+export function useErCardState(): CardState {
+  if (cardState) return cardState
+  const store = useRelationsStore()
+
+  cardState = {
+    connectedColumnsByKey: computed(() => {
+      const map: Record<string, string[]> = {}
+      const note = (ref: TableRef, column: string) => {
+        ;(map[tableRefKey(ref)] ??= []).push(column)
+      }
+      for (const relation of store.relations) {
+        const [from, to] = relationEndpoints(relation)
+        note(from, relation.from_column)
+        note(to, relation.to_column)
+      }
+      return map
+    }),
+
+    columnRelationsIndex: computed(() => {
+      const labels = store.connectionNameById
+      const index: Record<string, ColumnRelation[]> = {}
+      for (const relation of store.relations) {
+        const [from, to] = relationEndpoints(relation)
+        const push = (
+          mine: TableRef,
+          mineColumn: string,
+          other: TableRef,
+          otherColumn: string,
+          side: 'from' | 'to',
+        ) => {
+          ;(index[`${tableRefKey(mine)}.${mineColumn}`] ??= []).push({
+            relationId: relation.id,
+            otherTable: other.table,
+            otherColumn,
+            otherLabel: labels[other.connectionId] ?? other.connectionId,
+            side,
+            myCard: side === 'from' ? relation.from_card : relation.to_card,
+          })
+        }
+        push(from, relation.from_column, to, relation.to_column, 'from')
+        push(to, relation.to_column, from, relation.from_column, 'to')
+      }
+      return index
+    }),
+
+    connectionLabels: computed(() => store.connectionNameById),
+  }
+  return cardState
 }

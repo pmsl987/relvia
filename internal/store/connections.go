@@ -107,7 +107,8 @@ func (s *Store) DeleteConnectionCascade(ctx context.Context, id string) error {
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM relations WHERE connection_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM relations WHERE from_connection_id = ? OR to_connection_id = ?`, id, id); err != nil {
 		return fmt.Errorf("store: cascade relations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM relation_layouts WHERE connection_id = ?`, id); err != nil {

@@ -6,7 +6,10 @@
  */
 import { ref } from 'vue'
 
+/** A column's full location — instances can share table names. */
 export interface AuthoringTarget {
+  connectionId: string
+  schema: string
   table: string
   column: string
 }
@@ -31,17 +34,22 @@ export function onErUpdate(
   updateHandler = handler
 }
 
-function clickColumn(table: string, column: string): void {
+function clickColumn(target: AuthoringTarget): void {
   if (!source.value) {
-    source.value = { table, column, cardinality: '1' }
+    source.value = { ...target, cardinality: '1' }
     return
   }
-  if (source.value.table === table && source.value.column === column) {
+  if (
+    source.value.connectionId === target.connectionId &&
+    source.value.schema === target.schema &&
+    source.value.table === target.table &&
+    source.value.column === target.column
+  ) {
     source.value = null
     return
   }
-  const src = { table: source.value.table, column: source.value.column }
-  connectHandler?.(src, source.value.cardinality, { table, column })
+  const src = { ...source.value }
+  connectHandler?.(src, source.value.cardinality, target)
   source.value = null
 }
 
