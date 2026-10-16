@@ -24,23 +24,44 @@ import {
 
 const SHOWN_KEY = 'kingfisher.relations.shown'
 
+/** A pinned working-set entry: the card ref (so a reload can re-fetch
+ *  metadata and deleted connections can be pruned) plus its columns. */
+export interface PinnedCard {
+  ref: TableRef
+  columns: string[]
+}
+
+interface PersistedCanvas {
+  refs?: TableRef[]
+  pinned?: Record<string, PinnedCard | string[]>
+}
+
 /** Persisted as refs (not keys): a reload must be able to re-fetch the
- *  selection's metadata, and keys cannot be parsed back reliably. */
-function loadPersistedShown(): TableRef[] | null {
+ *  selection's metadata, and keys cannot be parsed back reliably.
+ *  Legacy array-shaped pin values (pre-ref format) are dropped. */
+function loadPersistedCanvas(): { refs: TableRef[] | null; pinned: Record<string, PinnedCard> } {
   try {
     const raw = localStorage.getItem(SHOWN_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as { refs?: TableRef[] }
-    return Array.isArray(parsed.refs) ? parsed.refs : null
+    if (!raw) return { refs: null, pinned: {} }
+    const parsed = JSON.parse(raw) as PersistedCanvas
+    const pinned: Record<string, PinnedCard> = {}
+    for (const [key, value] of Object.entries(parsed.pinned ?? {})) {
+      if (Array.isArray(value)) continue // legacy format — dropped
+      pinned[key] = value
+    }
+    return { refs: Array.isArray(parsed.refs) ? parsed.refs : null, pinned }
   } catch {
-    return null
+    return { refs: null, pinned: {} }
   }
 }
 
-function persistShown(refs: TableRef[] | null): void {
-  if (refs === null) localStorage.removeItem(SHOWN_KEY)
-  else localStorage.setItem(SHOWN_KEY, JSON.stringify({ refs }))
+function persistShown(refs: TableRef[] | null, pinned: Record<string, PinnedCard>): void {
+  if (refs === null && Object.keys(pinned).length === 0) localStorage.removeItem(SHOWN_KEY)
+  else localStorage.setItem(SHOWN_KEY, JSON.stringify({ refs, pinned }))
 }
+
+/** Read once per store creation. */
+const persisted = loadPersistedCanvas()
 
 export const useRelationsStore = defineStore('relations', {
   state: () => ({
@@ -55,7 +76,10 @@ export const useRelationsStore = defineStore('relations', {
      *  distinguishes them from stale relations). */
     failedKeys: [] as string[],
     /** Explicit canvas selection; null = relation-derived. */
-    explicitShown: loadPersistedShown(),
+    explicitShown: persisted.refs,
+    /** Working set: pinned columns per card key (survive relation
+     *  removal — pinning is intent, not an edge). */
+    pinnedColumns: persisted.pinned,
     /** @internal in-flight ensureTables promises (singleflight). */
     pendingTables: {} as Record<string, Promise<void>>,
   }),
@@ -65,10 +89,23 @@ export const useRelationsStore = defineStore('relations', {
       return new Map(state.tables.map((table) => [tableRefKey(table), table]))
     },
 
-    /** The selection as refs: explicit, or every relation endpoint. */
+    /** The selection as refs: explicit, or relation endpoints UNION the
+     *  tables carrying pins (a pin shows its card without freezing the
+     *  derived selection — deleting a relation still removes its tables
+     *  unless a pin holds them). */
     shownRefs(state): TableRef[] {
-      if (state.explicitShown) return state.explicitShown
-      return state.relations.flatMap(relationEndpoints)
+      const byKey = new Map<string, TableRef>()
+      for (const card of Object.values(state.pinnedColumns)) {
+        byKey.set(tableRefKey(card.ref), card.ref)
+      }
+      if (state.explicitShown) {
+        for (const ref of state.explicitShown) byKey.set(tableRefKey(ref), ref)
+        return [...byKey.values()]
+      }
+      for (const ref of state.relations.flatMap(relationEndpoints)) {
+        byKey.set(tableRefKey(ref), ref)
+      }
+      return [...byKey.values()]
     },
 
     /** Composite keys of the selection (tree markers). */
@@ -94,6 +131,10 @@ export const useRelationsStore = defineStore('relations', {
   },
 
   actions: {
+    persistCanvas(): void {
+      persistShown(this.explicitShown, this.pinnedColumns)
+    },
+
     /** Boot the canvas: connections + relations + the metadata of every
      *  table the canvas may show (relation endpoints AND the persisted
      *  selection — a no-relation canvas still restores its cards). */
@@ -104,12 +145,19 @@ export const useRelationsStore = defineStore('relations', {
         const [connections, relations] = await Promise.all([listConnections(), listRelations()])
         this.connections = connections
         this.relations = relations
-        // Drop persisted selections of deleted connections.
+        // Drop persisted selections and pins of deleted connections.
+        const knownConnections = new Set(connections.map((connection) => connection.id))
         if (this.explicitShown) {
-          const known = new Set(connections.map((connection) => connection.id))
-          this.explicitShown = this.explicitShown.filter((ref) => known.has(ref.connectionId))
+          this.explicitShown = this.explicitShown.filter((ref) => knownConnections.has(ref.connectionId))
         }
-        await this.ensureTables([...relations.flatMap(relationEndpoints), ...(this.explicitShown ?? [])])
+        for (const [key, card] of Object.entries(this.pinnedColumns)) {
+          if (!knownConnections.has(card.ref.connectionId)) delete this.pinnedColumns[key]
+        }
+        await this.ensureTables([
+          ...relations.flatMap(relationEndpoints),
+          ...(this.explicitShown ?? []),
+          ...Object.values(this.pinnedColumns).map((card) => card.ref),
+        ])
       } catch (error) {
         console.error('[relation] load failed:', error)
         this.loadError = String(error)
@@ -162,19 +210,52 @@ export const useRelationsStore = defineStore('relations', {
       const byKey = new Map(this.shownRefs.map((ref) => [tableRefKey(ref), ref]))
       for (const ref of refs) byKey.set(tableRefKey(ref), ref)
       this.explicitShown = [...byKey.values()]
-      persistShown(this.explicitShown)
+      this.persistCanvas()
+    },
+
+    /** Pin columns onto their cards (drag from the tree, row menu). The
+     *  derived selection model is untouched — a pin shows its card via
+     *  the shownRefs union, never by freezing the current endpoints into
+     *  an explicit list. An explicit selection only absorbs the pinned
+     *  table itself. */
+    async pinColumns(items: { ref: TableRef; columns: string[] }[]): Promise<void> {
+      if (items.length === 0) return
+      await this.ensureTables(items.map((item) => item.ref))
+      if (this.explicitShown) {
+        const byKey = new Map(this.explicitShown.map((ref) => [tableRefKey(ref), ref]))
+        for (const item of items) byKey.set(tableRefKey(item.ref), item.ref)
+        this.explicitShown = [...byKey.values()]
+      }
+      for (const { ref, columns } of items) {
+        const key = tableRefKey(ref)
+        const card = this.pinnedColumns[key] ?? { ref, columns: [] }
+        card.columns = [...new Set([...card.columns, ...columns])]
+        this.pinnedColumns[key] = card
+      }
+      this.persistCanvas()
+    },
+
+    /** Remove a column from the working set (stays visible while an edge
+     *  touches it — connected columns live with their edges). */
+    unpinColumn(ref: TableRef, column: string): void {
+      const key = tableRefKey(ref)
+      const card = this.pinnedColumns[key]
+      if (!card) return
+      card.columns = card.columns.filter((pinned) => pinned !== column)
+      if (card.columns.length === 0) delete this.pinnedColumns[key]
+      this.persistCanvas()
     },
 
     hideTable(key: string): void {
       // Hiding from a derived selection materializes the explicit one.
       this.explicitShown = this.shownRefs.filter((ref) => tableRefKey(ref) !== key)
-      persistShown(this.explicitShown)
+      this.persistCanvas()
     },
 
     /** Drop the explicit selection — back to the relation-derived default. */
     resetShown(): void {
       this.explicitShown = null
-      persistShown(null)
+      this.persistCanvas()
     },
 
     upsertRelation(relation: Relation): void {

@@ -332,6 +332,7 @@ async function clearRelations(): Promise<void> {
           @delete-relation="removeRelation"
           @hide-table="relationsStore.hideTable"
           @add-tables="addTables"
+          @pin-columns="relationsStore.pinColumns"
           @connect="connectColumns($event.from, '1', $event.to)"
         />
       </div>

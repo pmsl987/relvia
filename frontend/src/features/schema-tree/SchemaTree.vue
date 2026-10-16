@@ -23,6 +23,7 @@ import { rpcErrorMessage } from '@/lib/errors'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { tableRefKey } from '@/features/relations/relationTypes'
+import { useErCardState } from '@/features/relations/erNodeData'
 import {
   clearMetadataCache,
   fetchColumns,
@@ -47,6 +48,7 @@ const props = defineProps<{ relationsMode?: boolean }>()
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
 const relationsStore = useRelationsStore()
+const { connectedColumnSets, pinnedColumnSets } = useErCardState()
 
 const connections = ref<ConnConfig[]>([])
 const loadingConnections = ref(true)
@@ -81,8 +83,10 @@ function isRelationsScope(): boolean {
   return !!props.relationsMode
 }
 
-/** Drag a table onto the ER canvas (relations mode's add gesture). */
+/** Drag a table onto the ER canvas (relations mode's add gesture), or a
+ *  single column to pin it onto its card (working set). */
 const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
+const COLUMN_DRAG_MIME = 'application/x-kingfisher-column'
 
 function onDragStart(connectionId: string, schemaName: string, tableName: string, event: DragEvent): void {
   if (!event.dataTransfer) return
@@ -93,12 +97,39 @@ function onDragStart(connectionId: string, schemaName: string, tableName: string
   event.dataTransfer.effectAllowed = 'copy'
 }
 
+function onColumnDragStart(
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+  columnName: string,
+  event: DragEvent,
+): void {
+  if (!event.dataTransfer) return
+  event.dataTransfer.setData(
+    COLUMN_DRAG_MIME,
+    JSON.stringify({ connectionId, schema: schemaName, table: tableName, column: columnName }),
+  )
+  event.dataTransfer.effectAllowed = 'copy'
+}
+
 function isTableShown(connectionId: string, schemaName: string, tableName: string): boolean {
   return (
     isRelationsScope() &&
     relationsStore.shownKeySet.has(
       tableRefKey({ connectionId, schema: schemaName, table: tableName }),
     )
+  )
+}
+
+/** Working-set membership: pinned or a relation endpoint (PK columns and
+ *  inspect-mode rows render on cards structurally — deliberately NOT
+ *  marked; the dot answers "did I put this column in play?"). */
+function isColumnInWorkingSet(connectionId: string, schemaName: string, tableName: string, columnName: string): boolean {
+  if (!isTableShown(connectionId, schemaName, tableName)) return false
+  const key = tableRefKey({ connectionId, schema: schemaName, table: tableName })
+  return (
+    pinnedColumnSets.value[key]?.has(columnName) === true ||
+    connectedColumnSets.value[key]?.has(columnName) === true
   )
 }
 
@@ -508,8 +539,17 @@ onMounted(async () => {
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
                       :key="column.name"
                       class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
+                      :draggable="isRelationsScope()"
+                      @dragstart="
+                        onColumnDragStart(connection.id, schema.name, table.name, column.name, $event)
+                      "
                     >
                       <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
+                      <!-- working-set marker: pinned or connected -->
+                      <span
+                        v-if="isColumnInWorkingSet(connection.id, schema.name, table.name, column.name)"
+                        class="size-1.5 shrink-0 rounded-full bg-primary"
+                      />
                       <span
                         v-if="column.is_primary"
                         class="inline-flex items-center rounded bg-primary/15 px-1 text-[9px] font-semibold text-primary"

@@ -45,6 +45,8 @@ export default {
     removeEdge: '移除关系',
     addRelated: '添加关联表（{count}）',
     addConnected: '展开关联图（{count}）',
+    pin: '钉选',
+    unpin: '移除钉选',
     clear: '清空关系',
     clearConfirmTitle: '清空关系',
     clearConfirmBody: '将删除全部 {count} 条关系（含跨实例与失效关系），删除后不可恢复。',

@@ -10,7 +10,7 @@
  */
 import { computed, reactive } from 'vue'
 import type { ComputedRef } from 'vue'
-import { useRelationsStore } from '@/stores/relations'
+import { useRelationsStore, type PinnedCard } from '@/stores/relations'
 import { relationEndpoints, tableRefKey, type TableRef } from './relationTypes'
 
 /** One edge of a column's relation list (see columnRelationsIndex). */
@@ -24,7 +24,8 @@ export interface ColumnRelation {
   myCard: '1' | 'N'
 }
 
-/** Per-card expanded state (module-level: survives canvas re-renders). */
+/** Per-card INSPECT mode (show all columns temporarily); module-level,
+ *  survives canvas re-renders. Normal mode shows the working set. */
 export const erExpandedTables = reactive(new Set<string>())
 
 /** Relation ids whose edges are highlighted (the hovered column row). */
@@ -35,8 +36,6 @@ export function setHoveredRelations(ids: string[]): void {
   for (const id of ids) erHoveredRelations.add(id)
 }
 
-export const COLUMN_SHOW_LIMIT = 10
-
 export interface DisplayColumn {
   name: string
   is_primary: boolean
@@ -44,56 +43,45 @@ export interface DisplayColumn {
 }
 
 /**
- * Columns visible on a card, in original schema order (stable — no
- * reordering when connections change). PK + connected columns are always
- * included; non-connected fill remaining slots up to COLUMN_SHOW_LIMIT.
+ * Working-set card: visible columns = PK ∪ relation endpoints ∪ pinned,
+ * in schema order (stable — no reordering when connections change).
+ * Inspect mode shows everything. The card starts minimal — the canvas is
+ * a workbench of connections, not a structural browser (the tree is).
  */
 export function visibleColumnsOf(
   table: { columns: { name: string; is_primary: boolean }[] },
   connectedColumns: string[],
-  isExpanded: boolean,
+  pinnedColumns: string[],
+  inspect: boolean,
 ): DisplayColumn[] {
-  if (isExpanded) {
+  const connected = new Set(connectedColumns)
+
+  if (inspect) {
     return table.columns.map((column) => ({
       name: column.name,
       is_primary: column.is_primary,
-      role: (column.is_primary ? 'pk' : connectedColumns.includes(column.name) ? 'connected' : 'other') as DisplayColumn['role'],
+      role: (column.is_primary ? 'pk' : connected.has(column.name) ? 'connected' : 'other') as DisplayColumn['role'],
     }))
   }
 
-  const connected = new Set(connectedColumns)
-
-  // Identify must-show columns (PK + connected) for the slot budget.
-  const mustShow = new Set<string>()
-  for (const column of table.columns) {
-    if (column.is_primary || connected.has(column.name)) {
-      mustShow.add(column.name)
-    }
-  }
-
-  // Walk in schema order: must-show always included, others fill slots.
-  const otherLimit = Math.max(0, COLUMN_SHOW_LIMIT - mustShow.size)
-  let otherShown = 0
-  const shown: DisplayColumn[] = []
-  for (const column of table.columns) {
-    if (mustShow.has(column.name)) {
-      shown.push({
-        name: column.name,
-        is_primary: column.is_primary,
-        role: column.is_primary ? 'pk' : 'connected',
-      })
-    } else if (otherShown < otherLimit) {
-      shown.push({ name: column.name, is_primary: false, role: 'other' })
-      otherShown++
-    }
-  }
-
-  return shown
+  const wanted = new Set([...connectedColumns, ...pinnedColumns])
+  return table.columns
+    .filter((column) => column.is_primary || wanted.has(column.name))
+    .map((column) => ({
+      name: column.name,
+      is_primary: column.is_primary,
+      role: (column.is_primary ? 'pk' : connected.has(column.name) ? 'connected' : 'other') as DisplayColumn['role'],
+    }))
 }
 
 interface CardState {
   /** Composite node key → connected column names. */
   connectedColumnsByKey: ComputedRef<Record<string, string[]>>
+  /** Composite node key → pinned card (working set). */
+  pinnedColumnsByKey: ComputedRef<Record<string, PinnedCard>>
+  /** Composite node key → set variants for O(1) row checks (tree). */
+  connectedColumnSets: ComputedRef<Record<string, Set<string>>>
+  pinnedColumnSets: ComputedRef<Record<string, Set<string>>>
   /** `${nodeKey}.${column}` → the column's relations (quick-edit index). */
   columnRelationsIndex: ComputedRef<Record<string, ColumnRelation[]>>
   /** Connection id → display label. */
@@ -120,6 +108,24 @@ export function useErCardState(): CardState {
         note(to, relation.to_column)
       }
       return map
+    }),
+
+    pinnedColumnsByKey: computed(() => store.pinnedColumns),
+
+    connectedColumnSets: computed(() => {
+      const sets: Record<string, Set<string>> = {}
+      for (const [key, columns] of Object.entries(cardState!.connectedColumnsByKey.value)) {
+        sets[key] = new Set(columns)
+      }
+      return sets
+    }),
+
+    pinnedColumnSets: computed(() => {
+      const sets: Record<string, Set<string>> = {}
+      for (const [key, card] of Object.entries(cardState!.pinnedColumnsByKey.value)) {
+        sets[key] = new Set(card.columns)
+      }
+      return sets
     }),
 
     columnRelationsIndex: computed(() => {

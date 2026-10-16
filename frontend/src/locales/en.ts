@@ -45,6 +45,8 @@ export default {
     removeEdge: 'Remove relation',
     addRelated: 'Add related tables ({count})',
     addConnected: 'Expand relation graph ({count})',
+    pin: 'Pin column',
+    unpin: 'Unpin column',
     clear: 'Clear all',
     clearConfirmTitle: 'Clear relations',
     clearConfirmBody: 'This permanently deletes all {count} relation(s), including cross-instance and stale ones.',

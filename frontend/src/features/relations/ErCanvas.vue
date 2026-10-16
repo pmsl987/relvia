@@ -34,11 +34,12 @@ const emit = defineEmits<{
   deleteRelation: [id: string]
   hideTable: [key: string]
   addTables: [refs: TableRef[]]
+  pinColumns: [items: { ref: TableRef; columns: string[] }[]]
 }>()
 
 const { cancel: cancelAuthoring } = useErAuthoring()
 const { t } = useI18n()
-const { connectedColumnsByKey } = useErCardState()
+const { connectedColumnsByKey, pinnedColumnsByKey } = useErCardState()
 
 /** Composite node identity for every table on the canvas. */
 const keyOf = (table: MetaTable): string => tableRefKey(table)
@@ -149,6 +150,7 @@ function addRelated(whole: boolean): void {
       y: base.y + (index % 5) * 160,
     })
   })
+  emitPositions()
   emit('addTables', additions)
 }
 
@@ -172,13 +174,16 @@ function zoomToFit(): void {
 }
 
 /** Pin a dropped/expanded table to a canvas position; existing nodes
- *  move immediately (drag-to-reposition), new ones read it at creation. */
+ *  move immediately (drag-to-reposition), new ones read it at creation.
+ *  Every placement persists — only canvas drags used to reach the
+ *  debounced save, so drops were lost on reload. */
 function placeTableAt(key: string, position: { x: number; y: number }): void {
   nodePositions.set(key, position)
   const node = graph?.getCellById(key) as unknown as
     | { setPosition: (p: { x: number; y: number }, options?: unknown) => void }
     | null
   node?.setPosition(position)
+  emitPositions()
 }
 
 defineExpose({ zoomToFit, placeTableAt })
@@ -186,38 +191,74 @@ defineExpose({ zoomToFit, placeTableAt })
 // ---- drag-drop from the schema tree ----
 
 const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
+const COLUMN_DRAG_MIME = 'application/x-kingfisher-column'
 
 const dragDepth = ref(0)
 
+/** Canvas drops accept whole tables and single columns (pin onto
+ *  the working set). */
+function isCanvasDrag(event: DragEvent): boolean {
+  const types = event.dataTransfer?.types
+  return !!types?.includes(TABLE_DRAG_MIME) || !!types?.includes(COLUMN_DRAG_MIME)
+}
+
 function onDragEnter(event: DragEvent): void {
-  if (!event.dataTransfer?.types.includes(TABLE_DRAG_MIME)) return
+  if (!isCanvasDrag(event)) return
   dragDepth.value++
+  syncDragCursor()
 }
 
 function onDragLeave(): void {
   dragDepth.value = Math.max(0, dragDepth.value - 1)
+  syncDragCursor()
+}
+
+/** Visible drag affordance: a copy cursor while a drop is possible (the
+ *  app-shell cursor flip is locked meanwhile — see App.vue). */
+function syncDragCursor(): void {
+  if (dragDepth.value > 0) {
+    document.body.dataset.cursorLock = 'drag'
+    document.body.style.cursor = 'copy'
+  } else {
+    delete document.body.dataset.cursorLock
+    document.body.style.cursor = ''
+  }
 }
 
 function onDragOver(event: DragEvent): void {
-  if (!event.dataTransfer?.types.includes(TABLE_DRAG_MIME)) return
+  if (!isCanvasDrag(event)) return
   event.preventDefault()
-  event.dataTransfer.dropEffect = 'copy'
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
 }
 
 function onDrop(event: DragEvent): void {
   dragDepth.value = 0
-  const raw = event.dataTransfer?.getData(TABLE_DRAG_MIME)
-  if (!raw || !graph) return
-  event.preventDefault()
-  let payload: TableRef
+  syncDragCursor()
+  if (!graph) return
+  const data = event.dataTransfer
+  if (!data) return
   try {
-    payload = JSON.parse(raw)
+    const tableRaw = data.getData(TABLE_DRAG_MIME)
+    if (tableRaw) {
+      event.preventDefault()
+      const payload = JSON.parse(tableRaw) as TableRef
+      const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
+      placeTableAt(tableRefKey(payload), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
+      emit('addTables', [payload])
+      return
+    }
+    const columnRaw = data.getData(COLUMN_DRAG_MIME)
+    if (columnRaw) {
+      event.preventDefault()
+      const payload = JSON.parse(columnRaw) as TableRef & { column: string }
+      const { column, ...ref } = payload
+      const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
+      placeTableAt(tableRefKey(ref), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
+      emit('pinColumns', [{ ref, columns: [column] }])
+    }
   } catch {
-    return
+    // Foreign payload — ignore.
   }
-  const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
-  placeTableAt(tableRefKey(payload), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
-  emit('addTables', [payload])
 }
 
 register({
@@ -340,8 +381,14 @@ function portFacing(
 /** Visible-column signature per node — ports rebuild only when it changes. */
 const portsSignature = new Map<string, string>()
 
-function portsSignatureOf(visible: { name: string }[], isExpanded: boolean): string {
-  return JSON.stringify([visible.map((column) => column.name), isExpanded])
+function portsSignatureOf(
+  visible: { name: string }[],
+  isExpanded: boolean,
+  hasMore: boolean,
+): string {
+  // hasMore matters: the anchor pair sits on the footer row, so a metadata
+  // refresh that only changes the hidden count must still rebuild.
+  return JSON.stringify([visible.map((column) => column.name), isExpanded, hasMore])
 }
 
 /**
@@ -359,17 +406,26 @@ function renderEdges(): void {
 
   graph.batchUpdate(() => {
     const tablesByNodeKey = new Map(props.tables.map((table) => [keyOf(table), table]))
+    // Per-node visible column sets — edge terminals whose column is
+    // folded away anchor to the collapse row instead.
+    const visibleColumnsByNode = new Map<string, Set<string>>()
     // Node sizes always; ports only when the visible column set changed.
     for (const node of graph!.getNodes()) {
       const nodeKey = node.id as string
       const table = tablesByNodeKey.get(nodeKey)
       if (!table) continue
       const connected = connectedColumns[nodeKey] ?? []
+      const pinned = pinnedColumnsByKey.value[nodeKey]?.columns ?? []
       const isExpanded = erExpandedTables.has(nodeKey)
-      const visible = visibleColumnsOf(table, connected, isExpanded)
-      node.resize(NODE_WIDTH, nodeHeight(visible.length, visible.length < table.columns.length || isExpanded))
+      const visible = visibleColumnsOf(table, connected, pinned, isExpanded)
+      const hasMore = visible.length < table.columns.length || isExpanded
+      visibleColumnsByNode.set(
+        nodeKey,
+        new Set(visible.map((column) => column.name)),
+      )
+      node.resize(NODE_WIDTH, nodeHeight(visible.length, hasMore))
 
-      const signature = portsSignatureOf(visible, isExpanded)
+      const signature = portsSignatureOf(visible, isExpanded, hasMore)
       if (portsSignature.get(nodeKey) === signature) continue
       portsSignature.set(nodeKey, signature)
       // Rebuild ports so edge anchors follow re-ordered columns; the
@@ -386,17 +442,24 @@ function renderEdges(): void {
 
     const manualColor = tokenColor('--primary', '#2563eb')
 
+    // Column-precise anchor when the column is visible; the collapse-row
+    // anchor when it is folded away (edges converge on "+N more").
+    const anchorColumnOf = (nodeKey: string, column: string): string => {
+      const visible = visibleColumnsByNode.get(nodeKey)
+      return visible?.has(column) ? column : COLLAPSE_ANCHOR
+    }
+
     for (const edge of desired) {
       const edgeColor = manualColor
       const sourceCard = edge.fromCard
       const targetCard = edge.toCard
       const source = {
         cell: edge.fromKey,
-        port: portFacing(edge.fromKey, edge.fromColumn, edge.toKey, true),
+        port: portFacing(edge.fromKey, anchorColumnOf(edge.fromKey, edge.fromColumn), edge.toKey, true),
       }
       const target = {
         cell: edge.toKey,
-        port: portFacing(edge.toKey, edge.toColumn, edge.fromKey, false),
+        port: portFacing(edge.toKey, anchorColumnOf(edge.toKey, edge.toColumn), edge.fromKey, false),
       }
       const labels = [
         {
@@ -453,7 +516,12 @@ function applyEdgeStyles(): void {
   }
 }
 
-/** Build dual-side ports for the VISIBLE columns, at their display row centers. */
+/** Collapse-row anchor id suffix: edges to hidden columns converge
+ *  here while the card is folded (overview mode). */
+const COLLAPSE_ANCHOR = '@collapse'
+
+/** Build dual-side ports for the VISIBLE columns at their display row
+ *  centers, plus the collapse-row anchor when the footer exists. */
 function buildPorts(nodeKey: string, visible: { name: string }[]) {
   return {
     groups: {
@@ -466,29 +534,59 @@ function buildPorts(nodeKey: string, visible: { name: string }[]) {
         attrs: { circle: { r: 2, magnet: true, stroke: 'transparent', fill: 'transparent' } },
       },
     },
-    items: visible.flatMap((columnMeta, displayIndex) => {
-      const y = CARD_BORDER_WIDTH + HEADER_HEIGHT + displayIndex * ROW_HEIGHT + ROW_CENTER
-      return [
-        { id: `${nodeKey}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
-        { id: `${nodeKey}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
-      ]
-    }),
+    items: [
+      ...visible.flatMap((columnMeta, displayIndex) => {
+        const y = CARD_BORDER_WIDTH + HEADER_HEIGHT + displayIndex * ROW_HEIGHT + ROW_CENTER
+        return [
+          { id: `${nodeKey}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
+          { id: `${nodeKey}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
+        ]
+      }),
+      // Anchor pair, target-only (magnet off — no manual edge starts
+      // here). Emitted even without a footer: stale endpoints (columns
+      // gone from metadata) still need a landing spot below the last row.
+      {
+        id: `${nodeKey}.${COLLAPSE_ANCHOR}@L`,
+        group: 'left',
+        args: { x: 10, y: CARD_BORDER_WIDTH + HEADER_HEIGHT + visible.length * ROW_HEIGHT + COLLAPSE_ROW_HEIGHT / 2 },
+        attrs: { circle: { magnet: false } },
+      },
+      {
+        id: `${nodeKey}.${COLLAPSE_ANCHOR}@R`,
+        group: 'right',
+        args: { x: NODE_WIDTH - 10, y: CARD_BORDER_WIDTH + HEADER_HEIGHT + visible.length * ROW_HEIGHT + COLLAPSE_ROW_HEIGHT / 2 },
+        attrs: { circle: { magnet: false } },
+      },
+    ],
   }
 }
 
 /** Rebuild a node's ports to match the current visible column positions. */
 function updateNodePorts(
-  node: { id: string; removePort: (id: string) => void; addPort: (port: unknown) => void },
+  node: {
+    id: string
+    removePort: (id: string) => void
+    addPort: (port: unknown) => void
+    setPortProp?: (id: string, path: string, value: unknown) => void
+  },
   nodeKey: string,
   visible: { name: string }[],
 ): void {
-  // Remove all existing ports, then re-add at current positions.
+  // Reconcile by port id: deleting a port an edge still references drops
+  // that edge's terminal to a coordinate (the ghost-line regression) —
+  // so ports are MOVED in place, removed only when truly gone.
+  const desired = buildPorts(nodeKey, visible).items
+  const desiredById = new Map(desired.map((item) => [item.id, item]))
   for (const port of nodePortsOf(node.id)) {
-    node.removePort(port)
+    if (!desiredById.has(port)) node.removePort(port)
   }
-  const ports = buildPorts(nodeKey, visible)
-  for (const item of ports.items) {
-    node.addPort({ ...item, group: item.group })
+  const existing = new Set(nodePortsOf(node.id))
+  for (const item of desired) {
+    if (existing.has(item.id)) {
+      node.setPortProp?.(item.id, 'args', item.args)
+    } else {
+      node.addPort({ ...item, group: item.group })
+    }
   }
 }
 
@@ -516,11 +614,17 @@ function renderNodes(): void {
         node.remove()
       }
     }
-    addOrUpdateNodes()
+    const unplaced = addOrUpdateNodes()
+    // Nodes that landed on the topological/grid fallback may sit outside
+    // the viewport — frame them once instead of making the user hunt.
+    if (unplaced > 0) requestAnimationFrame(() => zoomToFit())
   })
 }
 
-function addOrUpdateNodes(): void {
+/** Returns how many nodes were created without a placement basis
+ *  (no saved/dropped position — topological or grid fallback). */
+function addOrUpdateNodes(): number {
+  let unplaced = 0
   const existing = new Map(graph!.getNodes().map((node) => [node.id as string, node]))
 
   // Topological positions: computed once per render, used as fallback for
@@ -533,8 +637,9 @@ function addOrUpdateNodes(): void {
   props.tables.forEach((table, index) => {
     const nodeKey = keyOf(table)
     const connected = connectedColumnsByKey.value[nodeKey] ?? []
+    const pinned = pinnedColumnsByKey.value[nodeKey]?.columns ?? []
     const isExpanded = erExpandedTables.has(nodeKey)
-    const visible = visibleColumnsOf(table, connected, isExpanded)
+    const visible = visibleColumnsOf(table, connected, pinned, isExpanded)
     const hasMore = visible.length < table.columns.length || isExpanded
     const height = nodeHeight(visible.length, hasMore)
     const data = { ...table, fkColumns: connected }
@@ -546,6 +651,7 @@ function addOrUpdateNodes(): void {
       return
     }
     const saved = nodePositions.get(nodeKey)
+    if (!saved) unplaced++
     const topo = topological.get(nodeKey)
     const gridCols = props.tables.length > 20 ? 8 : 3
     const gridColumn = index % gridCols
@@ -561,8 +667,9 @@ function addOrUpdateNodes(): void {
       data,
       ports: buildPorts(nodeKey, visible),
     })
-    portsSignature.set(nodeKey, portsSignatureOf(visible, isExpanded))
+    portsSignature.set(nodeKey, portsSignatureOf(visible, isExpanded, hasMore))
   })
+  return unplaced
 }
 
 function render(): void {
@@ -588,16 +695,23 @@ function portTarget(endpoint: unknown) {
 
 let themeObserver: MutationObserver | null = null
 
-// Re-route edges when nodes are dragged (port side may need to flip);
-// also emit positions for debounced persistence.
-function onNodeMoved(): void {
-  rerouteEdges()
+/** Snapshot every position: pending placements (drops/expansions for
+ *  nodes not yet rendered) overlaid by the graph's live positions. */
+function emitPositions(): void {
   const positions: Record<string, { x: number; y: number }> = {}
+  for (const [key, position] of nodePositions) positions[key] = position
   for (const node of graph?.getNodes() ?? []) {
     const position = node.getPosition()
     positions[node.id as string] = { x: position.x, y: position.y }
   }
   emit('positionsChanged', positions)
+}
+
+// Re-route edges when nodes are dragged (port side may need to flip);
+// also persist positions.
+function onNodeMoved(): void {
+  rerouteEdges()
+  emitPositions()
 }
 
 /** Re-select each edge's facing port in place — never remove/re-add,
@@ -655,7 +769,11 @@ onMounted(() => {
         }),
     },
     mousewheel: { enabled: true, modifiers: 'ctrl', factor: 1.1, maxScale: 2, minScale: 0.4 },
+    // Pan within the content bounding box (desktop ER-tool convention):
+    // the blank beyond the cards is infinite — unrestricted panning was
+    // how cards got "lost". The range grows as content grows.
     panning: { enabled: true },
+    translating: { restrict: true },
   })
 
   graph.on('edge:connected', (payload) => {
@@ -720,6 +838,14 @@ watch(
   { deep: true },
 )
 
+// Folding/unfolding a card changes its row layout — resize and re-anchor
+// ports immediately (previously nothing re-synced the canvas here, so
+// edges kept pointing at rows that no longer existed).
+watch(erExpandedTables, render, { deep: true })
+
+// Pinning a column grows its card (row appears → height + port).
+watch(pinnedColumnsByKey, render, { deep: true })
+
 watch(
   () => props.tables,
   render,
@@ -742,6 +868,8 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onBeforeUnmount(() => {
+  dragDepth.value = 0
+  syncDragCursor()
   document.removeEventListener('keydown', onKeydown)
   themeObserver?.disconnect()
   graph?.dispose()
@@ -751,7 +879,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="container"
-    class="h-full w-full bg-background"
+    class="relative h-full w-full bg-background"
     :class="dragDepth > 0 ? 'outline-2 outline-dashed outline-primary/50 outline-offset-[-2px]' : ''"
     @dragenter="onDragEnter"
     @dragleave="onDragLeave"

@@ -9,7 +9,9 @@
  * per-relation popover.
  */
 import { computed, ref, watchEffect } from 'vue'
-import { ChevronDown, ChevronRight, KeyRound } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
+import { ChevronDown, ChevronRight, KeyRound, Pin, PinOff } from 'lucide-vue-next'
+import { useRelationsStore } from '@/stores/relations'
 import {
   erExpandedTables,
   setHoveredRelations,
@@ -29,6 +31,8 @@ interface ErTableData extends MetaTable {
 const props = defineProps<{ node: { getData: () => unknown } }>()
 
 const { source, clickColumn, setSourceCardinality, updateRelationCard } = useErAuthoring()
+const relationsStore = useRelationsStore()
+const { t } = useI18n()
 
 const table = ref<ErTableData | null>(null)
 watchEffect(() => {
@@ -36,7 +40,8 @@ watchEffect(() => {
 })
 
 // Store-derived card state (shared singleton computed from relations).
-const { connectedColumnsByKey, columnRelationsIndex, connectionLabels } = useErCardState()
+const { connectedColumnsByKey, pinnedColumnsByKey, columnRelationsIndex, connectionLabels } =
+  useErCardState()
 
 /** Instance badge — derived, survives connection renames. */
 const connectionLabel = computed(
@@ -51,9 +56,16 @@ const nodeKey = computed(() =>
 const connectedColumns = computed(() => connectedColumnsByKey.value[nodeKey.value] ?? [])
 const isExpanded = computed(() => erExpandedTables.has(nodeKey.value))
 
+const pinnedColumns = computed(() => pinnedColumnsByKey.value[nodeKey.value]?.columns ?? [])
+
 const displayColumns = computed(() => {
   if (!table.value) return []
-  return visibleColumnsOf(table.value, connectedColumns.value, isExpanded.value)
+  return visibleColumnsOf(
+    table.value,
+    connectedColumns.value,
+    pinnedColumns.value,
+    isExpanded.value,
+  )
 })
 
 interface ColumnRow {
@@ -100,6 +112,36 @@ function openPopover(column: string, event: MouseEvent): void {
   popoverAt.value = { x: rect.right, y: rect.bottom + 4 }
   popoverFor.value = column
 }
+
+// Row context menu: pin/unpin the working set (the inverse of dragging a
+// column in, and a way to pin spotted columns during inspect).
+const rowMenuFor = ref<string | null>(null)
+const rowMenuAt = ref({ x: 0, y: 0 })
+
+function openRowMenu(column: string, event: MouseEvent): void {
+  rowMenuAt.value = { x: event.clientX, y: event.clientY }
+  rowMenuFor.value = column
+}
+
+function isPinned(column: string): boolean {
+  return pinnedColumns.value.includes(column)
+}
+
+/** Menu target state, computed once (the template reads it twice). */
+const menuColumnPinned = computed(() => isPinned(rowMenuFor.value ?? ''))
+
+function togglePin(): void {
+  if (!table.value || !rowMenuFor.value) return
+  const ref = {
+    connectionId: table.value.connectionId,
+    schema: table.value.schema,
+    table: table.value.name,
+  }
+  const column = rowMenuFor.value
+  rowMenuFor.value = null
+  if (isPinned(column)) relationsStore.unpinColumn(ref, column)
+  else void relationsStore.pinColumns([{ ref, columns: [column] }])
+}
 </script>
 
 <template>
@@ -136,6 +178,7 @@ function openPopover(column: string, event: MouseEvent): void {
         "
         @mouseenter="setHoveredRelations(row.relations.map((rel) => rel.relationId))"
         @mouseleave="setHoveredRelations([])"
+        @contextmenu.prevent.stop="openRowMenu(row.name, $event)"
       >
         <span v-if="row.role === 'connected'" class="size-1 shrink-0 rounded-full bg-primary" />
         <span :class="row.is_primary ? 'font-semibold' : ''">{{ row.name }}</span>
@@ -180,6 +223,27 @@ function openPopover(column: string, event: MouseEvent): void {
     </button>
 
     <Teleport to="body">
+      <div
+        v-if="rowMenuFor"
+        class="fixed inset-0 z-40"
+        @click="rowMenuFor = null"
+        @contextmenu.prevent="rowMenuFor = null"
+      />
+      <div
+        v-if="rowMenuFor"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-[11px] shadow-2"
+        :style="{ left: `${rowMenuAt.x}px`, top: `${rowMenuAt.y}px` }"
+      >
+        <button
+          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+          @click="togglePin"
+        >
+          <PinOff v-if="menuColumnPinned" class="size-3" />
+          <Pin v-else class="size-3" />
+          {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
+        </button>
+      </div>
+
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />
       <div
         v-if="popoverFor"
