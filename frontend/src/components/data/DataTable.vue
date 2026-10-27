@@ -6,7 +6,7 @@
  * widths default to a type heuristic; dragging a header cell's right
  * edge overrides it (double-click the edge to reset).
  */
-import { computed, onActivated, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
@@ -19,19 +19,13 @@ const props = defineProps<{
   primaryKey?: string
   /** Columns that are relation endpoints (FK-style cells). */
   fkColumns?: string[]
-  /** Rows matching the cross-table selection (relation-linked). */
-  matchedRowIndexes?: number[]
-  /** The row that IS the selection source (same tab). */
-  selectedRowIndex?: number | null
 }>()
 
 const emit = defineEmits<{
-  rowClick: [row: unknown[], index: number]
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
 }>()
 
 const ROW_HEIGHT = 28
-const matchedSet = computed(() => new Set(props.matchedRowIndexes ?? []))
 const fkSet = computed(() => new Set(props.fkColumns ?? []))
 
 /** A cell whose column participates in a relation: right-click opens the
@@ -46,25 +40,6 @@ function onCellContext(
   if (column !== props.primaryKey && !fkSet.value.has(column)) return
   emit('endpointMenu', { column, value, rowIndex, event })
 }
-/** Center the first matching row (prototype scrollIntoView). */
-function scrollToFirstMatch(): void {
-  const first = props.matchedRowIndexes?.[0]
-  if (first !== undefined) virtualizer.value?.scrollToIndex(first, { align: 'center' })
-}
-
-// Live case: matches appear while this tab is visible.
-watch(
-  () => props.matchedRowIndexes,
-  (matched, previous) => {
-    if (matched && matched.length > 0 && (previous?.length ?? 0) === 0) {
-      scrollToFirstMatch()
-    }
-  },
-)
-
-// Cached case: a jump while this tab was detached scrolled a detached
-// DOM node (no-op); re-scroll when the tab becomes visible again.
-onActivated(scrollToFirstMatch)
 
 const MIN_COLUMN_WIDTH = 60
 
@@ -72,15 +47,26 @@ const viewport = ref<HTMLElement | null>(null)
 const header = ref<HTMLElement | null>(null)
 
 // Computed options: the row count changes with every page load, and the
-// adapter only re-syncs when the options are reactive.
+// adapter only re-syncs when the options are reactive. Overscan covers
+// the mount-after-paint gap: a wheel jump of N px renders N/28px of rows
+// BEFORE the browser paints the new position — too small and the edges
+// flash white.
 const virtualizer = useVirtualizer(
   computed(() => ({
     count: props.rows.length,
     getScrollElement: () => viewport.value,
     estimateSize: () => ROW_HEIGHT,
-    overscan: 8,
+    overscan: 20,
   })),
 )
+
+// Sometimes the initial window calculation runs before the layout or
+// scroll state is final (fresh mount, KeepAlive re-attach), leaving a
+// blank band that only the next scroll fixes — force one recalculation
+// once everything has settled. Same entry point the adapter itself uses
+// for options changes; a no-op when state was already correct.
+onMounted(() => requestAnimationFrame(() => virtualizer.value?._willUpdate()))
+onActivated(() => virtualizer.value?._willUpdate())
 
 /** Manual width overrides per column name, set by header-edge drags. */
 const widthOverrides = ref<Record<string, number>>({})
@@ -197,15 +183,8 @@ function display(value: unknown): string {
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-max cursor-pointer font-mono text-[11px] hover:bg-accent/40"
+          class="absolute left-0 top-0 flex w-max font-mono text-[11px]"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
-          :class="[
-            selectedRowIndex === virtualRow.index
-              ? 'bg-primary/20 outline outline-1 outline-primary'
-              : '',
-            matchedSet.has(virtualRow.index) ? 'bg-primary/10' : '',
-          ]"
-          @click="emit('rowClick', rows[virtualRow.index], virtualRow.index)"
         >
           <div
             v-for="(column, columnIndex) in columns"

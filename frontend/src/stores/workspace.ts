@@ -11,17 +11,6 @@ export interface TableTab {
   table: string
 }
 
-/** The row clicked in the active tab — the source of cross-table
- *  highlighting: related tabs highlight rows whose edge column value
- *  matches one of these values. */
-export interface RowSelection {
-  connId: string
-  schema: string
-  table: string
-  rowIndex: number
-  values: Record<string, string>
-}
-
 const STORAGE_KEY = 'kingfisher.workspace'
 
 interface PersistedState {
@@ -42,12 +31,10 @@ function loadPersisted(): PersistedState {
 
 export const useWorkspaceStore = defineStore('workspace', {
   state: (): PersistedState & {
-    rowSelection: RowSelection | null
     navigationStack: string[]
     tabFilters: Record<string, string>
   } => ({
     ...loadPersisted(),
-    rowSelection: null, // transient — never persisted
     navigationStack: [], // tab back-history for the mouse back button
     tabFilters: {}, // jump-injected filters, one-shot per tab
   }),
@@ -96,14 +83,6 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     clearTabFilter(tabId: string): void {
       delete this.tabFilters[tabId]
-    },
-
-    setRowSelection(selection: RowSelection): void {
-      this.rowSelection = selection
-    },
-
-    clearRowSelection(): void {
-      this.rowSelection = null
     },
 
     /** Open a table tab (or activate it when already open). */

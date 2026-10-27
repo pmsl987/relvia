@@ -50,77 +50,6 @@ const isSelf = (endpoint: ColumnEndpoint): boolean =>
   endpoint.schema === props.tab.schema &&
   endpoint.table === props.tab.table
 
-/** The clicked row becomes the selection source; clicking it again
- *  clears the selection. */
-function onRowClick(row: unknown[], index: number): void {
-  const selection = workspace.rowSelection
-  if (
-    selection &&
-    selection.connId === props.tab.connectionId &&
-    selection.schema === props.tab.schema &&
-    selection.table === props.tab.table &&
-    selection.rowIndex === index
-  ) {
-    workspace.clearRowSelection()
-    return
-  }
-  const values: Record<string, string> = {}
-  if (result.value) {
-    result.value.columns.forEach((column, columnIndex) => {
-      const cell = row[columnIndex]
-      values[column.name] = cell === null || cell === undefined ? '' : String(cell)
-    })
-  }
-  workspace.setRowSelection({
-    connId: props.tab.connectionId,
-    schema: props.tab.schema,
-    table: props.tab.table,
-    rowIndex: index,
-    values,
-  })
-}
-
-/** Rows in THIS table whose edge-column value matches the selection
- *  source's value — the cross-table highlight. */
-const matchedRowIndexes = computed(() => {
-  const selection = workspace.rowSelection
-  const res = result.value
-  if (!selection || !res) return []
-  if (
-    selection.connId === props.tab.connectionId &&
-    selection.schema === props.tab.schema &&
-    selection.table === props.tab.table
-  ) {
-    return [] // the source tab shows its own selected row instead
-  }
-
-  const matches = new Set<number>()
-  for (const pair of relationsStore.columnPairs) {
-    // One endpoint is this table; the other must be the selection's.
-    const mine = isSelf(pair.right) ? pair.right : isSelf(pair.left) ? pair.left : null
-    if (!mine) continue
-    const source = mine === pair.left ? pair.right : pair.left
-    if (
-      source.connectionId !== selection.connId ||
-      source.schema !== selection.schema ||
-      source.table !== selection.table
-    ) {
-      continue
-    }
-    const expected = selection.values[source.column]
-    if (expected === undefined) continue
-    const columnIndex = res.columns.findIndex((column) => column.name === mine.column)
-    if (columnIndex < 0) continue
-    res.rows.forEach((row, rowIndex) => {
-      const cell = row[columnIndex]
-      if (cell !== null && cell !== undefined && String(cell) === expected) {
-        matches.add(rowIndex)
-      }
-    })
-  }
-  return [...matches]
-})
-
 /** Columns of this table that are relation endpoints (FK-style cells). */
 const fkColumns = computed(() => {
   const names = new Set<string>()
@@ -131,10 +60,9 @@ const fkColumns = computed(() => {
   return [...names]
 })
 
-// Endpoint jump menu (prototype pk-relation-menu, generalized): lists the
-// tables reachable from the right-clicked column; clicking opens the
-// target tab and makes the clicked row the selection source, so the
-// target's matching rows highlight (and auto-scroll into view).
+// Endpoint jump menu (prototype pk-relation-menu, generalized): lists
+// the tables reachable from the right-clicked column; clicking opens
+// the target tab filtered to the clicked value.
 interface JumpTarget {
   label: string
   connectionId: string
@@ -143,16 +71,9 @@ interface JumpTarget {
   column: string
   value: string
 }
-const jumpMenu = ref<{ targets: JumpTarget[]; values: Record<string, string>; rowIndex: number; x: number; y: number } | null>(
-  null,
-)
+const jumpMenu = ref<{ targets: JumpTarget[]; x: number; y: number } | null>(null)
 
-function onEndpointMenu(payload: {
-  column: string
-  value: unknown
-  rowIndex: number
-  event: MouseEvent
-}): void {
+function onEndpointMenu(payload: { column: string; value: unknown; event: MouseEvent }): void {
   const targets: JumpTarget[] = []
   for (const pair of relationsStore.columnPairs) {
     const mine = isSelf(pair.left) ? pair.left : isSelf(pair.right) ? pair.right : null
@@ -172,15 +93,7 @@ function onEndpointMenu(payload: {
     }
   }
   if (targets.length === 0) return
-  const values: Record<string, string> = {}
-  if (result.value) {
-    const row = result.value.rows[payload.rowIndex] ?? []
-    result.value.columns.forEach((column, columnIndex) => {
-      const cell = row[columnIndex]
-      values[column.name] = cell === null || cell === undefined ? '' : String(cell)
-    })
-  }
-  jumpMenu.value = { targets, values, rowIndex: payload.rowIndex, x: payload.event.clientX, y: payload.event.clientY }
+  jumpMenu.value = { targets, x: payload.event.clientX, y: payload.event.clientY }
 }
 
 // Jump injection: replace this tab's WHERE text (the bar is controlled —
@@ -197,19 +110,10 @@ watch(
 )
 
 function jumpTo(target: JumpTarget): void {
-  const menu = jumpMenu.value
   jumpMenu.value = null
-  if (!menu) return
-  workspace.setRowSelection({
-    connId: props.tab.connectionId,
-    schema: props.tab.schema,
-    table: props.tab.table,
-    rowIndex: menu.rowIndex,
-    values: menu.values,
-  })
   // The jump filters the target so the matching row is guaranteed to be
-  // in the result (value-match highlighting only sees the loaded page).
-  // The WHERE bar renders the condition — visible and editable.
+  // in the result. The WHERE bar renders the condition — visible and
+  // editable.
   if (target.value !== '') {
     workspace.setTabFilter(
       `${target.connectionId}:${target.schema}.${target.table}`,
@@ -218,20 +122,6 @@ function jumpTo(target: JumpTarget): void {
   }
   workspace.openTable(target.connectionId, target.schema, target.table)
 }
-
-/** The selection row, when it lives in this tab. */
-const selectedRowIndex = computed(() => {
-  const selection = workspace.rowSelection
-  if (
-    !selection ||
-    selection.connId !== props.tab.connectionId ||
-    selection.schema !== props.tab.schema ||
-    selection.table !== props.tab.table
-  ) {
-    return null
-  }
-  return selection.rowIndex < (result.value?.rows.length ?? 0) ? selection.rowIndex : null
-})
 
 // In-flight query tracking: the id lets the stop button abort the exact
 // query (query.cancel), the elapsed clock tells the user it is worth
@@ -381,9 +271,6 @@ function hasNext(): boolean {
         :rows="result.rows"
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
-        :matched-row-indexes="matchedRowIndexes"
-        :selected-row-index="selectedRowIndex"
-        @row-click="onRowClick"
         @endpoint-menu="onEndpointMenu"
       />
       <!-- user aborted: quiet state, not the red error panel -->
