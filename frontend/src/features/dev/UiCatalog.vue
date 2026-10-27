@@ -10,11 +10,13 @@ import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import { GitBranch, KeyRound, Table as TableIcon } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const dialogOpen = ref(false)
+const overlayOpen = ref(false)
 const sampleText = ref('sample')
 </script>
 
@@ -75,6 +77,19 @@ const sampleText = ref('sample')
         <TableIcon class="size-3" />
         <span class="text-[10px]">size-3 树/行内</span>
       </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Overlay
+      </h2>
+      <div class="relative mb-2 flex h-24 items-center justify-center rounded-md border border-border text-xs text-muted-foreground">
+        content beneath
+        <UiOverlay v-if="overlayOpen">
+          <span class="text-xs text-muted-foreground">overlay content</span>
+        </UiOverlay>
+      </div>
+      <UiButton variant="default" size="sm" @click="overlayOpen = !overlayOpen">toggle overlay</UiButton>
     </section>
 
     <section>

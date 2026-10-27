@@ -327,6 +327,7 @@ async function clearRelations(): Promise<void> {
           ref="erCanvas"
           :tables="relationsStore.shownTables"
           :relations="allRelations"
+          :fk-edges="relationsStore.fkEdges"
           :saved-positions="savedPositions"
           @positions-changed="onPositionsChanged"
           @delete-relation="removeRelation"

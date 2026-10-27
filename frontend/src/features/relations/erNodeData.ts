@@ -11,7 +11,7 @@
 import { computed, reactive } from 'vue'
 import type { ComputedRef } from 'vue'
 import { useRelationsStore, type PinnedCard } from '@/stores/relations'
-import { relationEndpoints, tableRefKey, type TableRef } from './relationTypes'
+import { lookupEndpointRefs, relationEndpoints, tableRefKey, type TableRef } from './relationTypes'
 
 /** One edge of a column's relation list (see columnRelationsIndex). */
 export interface ColumnRelation {
@@ -106,6 +106,12 @@ export function useErCardState(): CardState {
         const [from, to] = relationEndpoints(relation)
         note(from, relation.from_column)
         note(to, relation.to_column)
+      }
+      // Declared FK endpoints join the working set (their edges show too).
+      for (const edge of store.fkEdges) {
+        const [from, to] = lookupEndpointRefs(edge)
+        note(from, edge.from_column)
+        note(to, edge.to_column)
       }
       return map
     }),

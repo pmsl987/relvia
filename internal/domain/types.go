@@ -143,6 +143,35 @@ func DeriveType(fromCard, toCard string) RelationType {
 // RelationListRequest asks for all relations (the canvas is global).
 type RelationListRequest struct{}
 
+// RelationLookupRequest asks for the unified edge set (manual relations
+// ∪ declared foreign keys, canvas-global).
+type RelationLookupRequest struct{}
+
+// LookupEdge is one edge of the unified set: a manual relation or a
+// declared foreign key. FK edges carry the owning connection on both
+// endpoints; a manual relation overrides an FK on the same column pair
+// (user intent wins), the service deduplicates before returning.
+type LookupEdge struct {
+	Source string `json:"source"` // "manual" | "fk"
+
+	// Manual-relation fields (empty on FK edges).
+	ID       string       `json:"id,omitempty"`
+	Type     RelationType `json:"type,omitempty"`
+	Name     string       `json:"name,omitempty"`
+	FromCard string       `json:"from_card,omitempty"`
+	ToCard   string       `json:"to_card,omitempty"`
+
+	// Endpoints (both kinds); FK edges are implicitly N (from) : 1 (to).
+	FromConnectionID string `json:"from_connection_id"`
+	FromSchema       string `json:"from_schema"`
+	FromTable        string `json:"from_table"`
+	FromColumn       string `json:"from_column"`
+	ToConnectionID   string `json:"to_connection_id"`
+	ToSchema         string `json:"to_schema"`
+	ToTable          string `json:"to_table"`
+	ToColumn         string `json:"to_column"`
+}
+
 // RelationDeleteRequest names a relation by ID.
 type RelationDeleteRequest struct {
 	ID string `json:"id"`
@@ -185,10 +214,16 @@ const MaxPageLimit = 1000
 // QuerySpec is a structured, dialect-neutral query: the filter travels as
 // an AST; rendering and parameterization happen inside the driver.
 type QuerySpec struct {
-	ConnID       string      `json:"conn_id"`
-	Schema       string      `json:"schema"`
-	Table        string      `json:"table"`
-	Columns      []string    `json:"columns,omitempty"`
+	ConnID  string   `json:"conn_id"`
+	Schema  string   `json:"schema"`
+	Table   string   `json:"table"`
+	Columns []string `json:"columns,omitempty"`
+	// Where is raw WHERE text, spliced verbatim into the SELECT
+	// template (Navicat model). Channel-level controls apply: the table
+	// identifier is quoted server-side, LIMIT/OFFSET are clamped, and
+	// stacked statements are rejected by the driver (multiStatements
+	// off). Takes precedence over Filter.
+	Where        string      `json:"where,omitempty"`
 	Filter       FilterNode  `json:"filter,omitempty"`
 	Order        []OrderTerm `json:"order,omitempty"`
 	Page         Page        `json:"page"`
@@ -204,6 +239,7 @@ func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
 		Schema       string          `json:"schema"`
 		Table        string          `json:"table"`
 		Columns      []string        `json:"columns"`
+		Where        string          `json:"where"`
 		Filter       json.RawMessage `json:"filter"`
 		Order        []OrderTerm     `json:"order"`
 		Page         Page            `json:"page"`
@@ -217,6 +253,7 @@ func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
 	spec.Schema = wire.Schema
 	spec.Table = wire.Table
 	spec.Columns = wire.Columns
+	spec.Where = wire.Where
 	spec.Order = wire.Order
 	spec.Page = wire.Page
 	spec.QueryID = wire.QueryID
@@ -245,4 +282,8 @@ type Result struct {
 	Total     *int64         `json:"total,omitempty"`
 	Page      Page           `json:"page"`
 	ElapsedMs int64          `json:"elapsed_ms"`
+	// Sql is the exact statement the driver executed (the assembler is
+	// server-side; the client only ever sees fragments). Placeholders
+	// appear as "?" when the structured-filter path carried values.
+	Sql string `json:"sql,omitempty"`
 }

@@ -28,7 +28,7 @@ const workspace = useWorkspaceStore()
             ? 'border-border bg-card text-foreground'
             : 'border-transparent text-muted-foreground hover:bg-accent/50'
         "
-        @click="workspace.activeTabId = tab.id"
+        @click="workspace.activateTab(tab.id)"
       >
         {{ tab.schema }}.{{ tab.table }}
         <span

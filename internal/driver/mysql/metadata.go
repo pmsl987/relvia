@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -90,6 +91,29 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 	return columns, rows.Err()
 }
 
+// AllForeignKeys lists every foreign key of the instance (user schemas
+// only, single round trip). Composite foreign keys yield one row per
+// column.
+func (conn *Conn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT kcu.constraint_name,
+		       kcu.table_schema, kcu.table_name, kcu.column_name,
+		       kcu.referenced_table_schema, kcu.referenced_table_name, kcu.referenced_column_name
+		FROM information_schema.key_column_usage kcu
+		JOIN information_schema.referential_constraints rc
+		  ON kcu.constraint_schema = rc.constraint_schema
+		 AND kcu.constraint_name = rc.constraint_name
+		WHERE kcu.referenced_table_name IS NOT NULL
+		  AND kcu.table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
+		ORDER BY kcu.table_schema, kcu.table_name, kcu.constraint_name, kcu.ordinal_position`)
+	if err != nil {
+		return nil, fmt.Errorf("mysql: list all foreign keys: %w", err)
+	}
+	defer rows.Close()
+
+	return scanForeignKeys(rows)
+}
+
 // ForeignKeys lists the foreign key column edges of one table. Composite
 // foreign keys yield one row per column.
 func (conn *Conn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
@@ -109,6 +133,10 @@ func (conn *Conn) ForeignKeys(ctx context.Context, schema, table string) ([]doma
 	}
 	defer rows.Close()
 
+	return scanForeignKeys(rows)
+}
+
+func scanForeignKeys(rows *sql.Rows) ([]domain.FK, error) {
 	foreignKeys := make([]domain.FK, 0)
 	for rows.Next() {
 		var foreignKey domain.FK

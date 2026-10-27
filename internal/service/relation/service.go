@@ -57,6 +57,89 @@ func (service *Service) Save(ctx context.Context, relation domain.Relation) (dom
 	return relation, nil
 }
 
+// Lookup returns the unified edge set: every manual relation plus the
+// declared foreign keys of every reachable connection. A manual relation
+// overrides an FK on the same column pair (user intent wins). A
+// connection that cannot be reached contributes no FK edges (the view
+// surfaces reachability separately).
+func (service *Service) Lookup(ctx context.Context, request domain.RelationLookupRequest) ([]domain.LookupEdge, error) {
+	manual, err := service.store.ListRelations(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	edges := make([]domain.LookupEdge, 0, len(manual))
+	manualPairs := make(map[string]bool, len(manual))
+	for _, relation := range manual {
+		edges = append(edges, domain.LookupEdge{
+			Source: "manual",
+			ID:     relation.ID, Type: relation.Type, Name: relation.Name,
+			FromCard: relation.FromCard, ToCard: relation.ToCard,
+			FromConnectionID: relation.FromConnectionID,
+			FromSchema:       relation.FromSchema,
+			FromTable:        relation.FromTable,
+			FromColumn:       relation.FromColumn,
+			ToConnectionID:   relation.ToConnectionID,
+			ToSchema:         relation.ToSchema,
+			ToTable:          relation.ToTable,
+			ToColumn:         relation.ToColumn,
+		})
+		manualPairs[edgePairKey(relation.FromConnectionID, relation.FromSchema, relation.FromTable, relation.FromColumn,
+			relation.ToConnectionID, relation.ToSchema, relation.ToTable, relation.ToColumn)] = true
+	}
+
+	connections, err := service.store.ListConnections(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, connection := range connections {
+		conn, err := service.resolver.Connect(ctx, connection.ID)
+		if err != nil {
+			// Unreachable connection: its manual edges still show, its
+			// declared FKs do not (no metadata source).
+			continue
+		}
+		foreignKeys, err := conn.AllForeignKeys(ctx)
+		if err != nil {
+			return nil, domain.NewError(domain.ErrCodeRelationEndpoint,
+				map[string]any{"connection": connection.ID}, err.Error())
+		}
+		for _, foreignKey := range foreignKeys {
+			key := edgePairKey(connection.ID, foreignKey.Schema, foreignKey.Table, foreignKey.Column,
+				connection.ID, foreignKey.RefSchema, foreignKey.RefTable, foreignKey.RefColumn)
+			if manualPairs[key] {
+				continue // manual relation wins on the same pair
+			}
+			edges = append(edges, domain.LookupEdge{
+				Source: "fk",
+				// FK side is the many (N) side by construction.
+				FromConnectionID: connection.ID,
+				FromSchema:       foreignKey.Schema,
+				FromTable:        foreignKey.Table,
+				FromColumn:       foreignKey.Column,
+				ToConnectionID:   connection.ID,
+				ToSchema:         foreignKey.RefSchema,
+				ToTable:          foreignKey.RefTable,
+				ToColumn:         foreignKey.RefColumn,
+			})
+		}
+	}
+	return edges, nil
+}
+
+// edgePairKey builds the unordered, connection-qualified endpoint-pair
+// identity shared by lookup dedup.
+func edgePairKey(fromConn, fromSchema, fromTable, fromColumn,
+	toConn, toSchema, toTable, toColumn string,
+) string {
+	left := fromConn + "." + fromSchema + "." + fromTable + "." + fromColumn
+	right := toConn + "." + toSchema + "." + toTable + "." + toColumn
+	if left > right {
+		left, right = right, left
+	}
+	return left + "|" + right
+}
+
 // Delete removes a relation by ID.
 func (service *Service) Delete(ctx context.Context, request domain.RelationDeleteRequest) (struct{}, error) {
 	if err := service.store.DeleteRelation(ctx, request.ID); err != nil {

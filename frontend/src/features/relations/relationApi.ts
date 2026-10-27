@@ -1,6 +1,6 @@
 /** Real RPC API for relation management + the global ER canvas layout. */
 import { rpc } from '@/api/rpc'
-import type { Relation } from './relationTypes'
+import type { LookupEdge, Relation } from './relationTypes'
 
 // ---- Relation CRUD ----
 
@@ -15,6 +15,14 @@ export function saveRelation(relation: Relation): Promise<Relation> {
 
 export function deleteRelation(id: string): Promise<unknown> {
   return rpc('relation.delete', { id })
+}
+
+// ---- Unified edge source (manual relations ∪ declared FKs) ----
+
+/** Manual edges plus declared foreign keys; manual wins on pair
+ *  collisions, unreachable connections contribute no FKs. */
+export function lookupEdges(): Promise<LookupEdge[]> {
+  return rpc<LookupEdge[]>('relation.lookup', {})
 }
 
 // ---- ER canvas layout (global, get/put combined) ----

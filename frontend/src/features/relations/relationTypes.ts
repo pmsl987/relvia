@@ -60,12 +60,38 @@ export function relationEndpoints(relation: Relation): [TableRef, TableRef] {
   ]
 }
 
-/** A declared FK edge, shown read-only alongside manual relations. */
-export interface DeclaredFK {
+/** One edge of the unified set: a manual relation or a declared FK. */
+export interface LookupEdge {
+  source: 'manual' | 'fk'
+  id?: string
+  type?: RelationType
+  name?: string
+  from_card?: Cardinality
+  to_card?: Cardinality
+  from_connection_id: string
+  from_schema: string
+  from_table: string
   from_column: string
+  to_connection_id: string
   to_schema: string
   to_table: string
   to_column: string
+}
+
+/** An FK edge's endpoints as TableRefs (implicitly N from, 1 to). */
+export function lookupEndpointRefs(edge: LookupEdge): [TableRef, TableRef] {
+  return [
+    {
+      connectionId: edge.from_connection_id,
+      schema: edge.from_schema,
+      table: edge.from_table,
+    },
+    {
+      connectionId: edge.to_connection_id,
+      schema: edge.to_schema,
+      table: edge.to_table,
+    },
+  ]
 }
 
 /** Column metadata used by the authoring form and inference. */

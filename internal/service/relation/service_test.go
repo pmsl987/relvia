@@ -33,6 +33,17 @@ func (fakeRelationConn) Columns(ctx context.Context, schema, table string) ([]do
 	}
 	return []domain.ColumnMeta{}, nil
 }
+func (fakeRelationConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return []domain.FK{
+		// Duplicates the seeded manual pair (shop.orders.user_id -> shop.users.id).
+		{Name: "fk_orders_user", Schema: "shop", Table: "orders", Column: "user_id",
+			RefSchema: "shop", RefTable: "users", RefColumn: "id"},
+		// Independent edge.
+		{Name: "fk_lines_order", Schema: "shop", Table: "order_lines", Column: "order_id",
+			RefSchema: "shop", RefTable: "orders", RefColumn: "order_id"},
+	}, nil
+}
+
 func (fakeRelationConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
 	return nil, nil
 }
@@ -203,5 +214,39 @@ func TestSaveRejectsDuplicatePair(t *testing.T) {
 	updated.FromCard = "1"
 	if _, err := service.Save(ctx, updated); err != nil {
 		t.Fatalf("update existing: %v", err)
+	}
+}
+
+func TestLookupMergesManualAndForeignKeys(t *testing.T) {
+	service := newTestService(t)
+	connectionID := seedConnection(t, service, "conn-rel")
+	ctx := context.Background()
+
+	if _, err := service.Save(ctx, validRelation(connectionID, connectionID)); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+
+	edges, err := service.Lookup(ctx, domain.RelationLookupRequest{})
+	if err != nil {
+		t.Fatalf("lookup: %v", err)
+	}
+	manualCount, fkCount := 0, 0
+	for _, edge := range edges {
+		switch edge.Source {
+		case "manual":
+			manualCount++
+		case "fk":
+			// The FK duplicating the manual pair must be suppressed.
+			if edge.FromTable == "orders" && edge.FromColumn == "user_id" {
+				t.Fatalf("fk duplicating manual pair should be suppressed: %+v", edge)
+			}
+			if edge.FromTable != "order_lines" {
+				t.Fatalf("unexpected fk edge: %+v", edge)
+			}
+			fkCount++
+		}
+	}
+	if manualCount != 1 || fkCount != 1 {
+		t.Fatalf("expected 1 manual + 1 fk edge, got %d/%d: %+v", manualCount, fkCount, edges)
 	}
 }

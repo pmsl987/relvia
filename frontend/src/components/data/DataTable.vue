@@ -6,7 +6,7 @@
  * widths default to a type heuristic; dragging a header cell's right
  * edge overrides it (double-click the edge to reset).
  */
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
@@ -17,9 +17,55 @@ const props = defineProps<{
   columns: ResultColumn[]
   rows: unknown[][]
   primaryKey?: string
+  /** Columns that are relation endpoints (FK-style cells). */
+  fkColumns?: string[]
+  /** Rows matching the cross-table selection (relation-linked). */
+  matchedRowIndexes?: number[]
+  /** The row that IS the selection source (same tab). */
+  selectedRowIndex?: number | null
+}>()
+
+const emit = defineEmits<{
+  rowClick: [row: unknown[], index: number]
+  endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
 }>()
 
 const ROW_HEIGHT = 28
+const matchedSet = computed(() => new Set(props.matchedRowIndexes ?? []))
+const fkSet = computed(() => new Set(props.fkColumns ?? []))
+
+/** A cell whose column participates in a relation: right-click opens the
+ *  jump menu (prototype's pk-relation-menu, generalized to any endpoint
+ *  column). */
+function onCellContext(
+  event: MouseEvent,
+  column: string,
+  value: unknown,
+  rowIndex: number,
+): void {
+  if (column !== props.primaryKey && !fkSet.value.has(column)) return
+  emit('endpointMenu', { column, value, rowIndex, event })
+}
+/** Center the first matching row (prototype scrollIntoView). */
+function scrollToFirstMatch(): void {
+  const first = props.matchedRowIndexes?.[0]
+  if (first !== undefined) virtualizer.value?.scrollToIndex(first, { align: 'center' })
+}
+
+// Live case: matches appear while this tab is visible.
+watch(
+  () => props.matchedRowIndexes,
+  (matched, previous) => {
+    if (matched && matched.length > 0 && (previous?.length ?? 0) === 0) {
+      scrollToFirstMatch()
+    }
+  },
+)
+
+// Cached case: a jump while this tab was detached scrolled a detached
+// DOM node (no-op); re-scroll when the tab becomes visible again.
+onActivated(scrollToFirstMatch)
+
 const MIN_COLUMN_WIDTH = 60
 
 const viewport = ref<HTMLElement | null>(null)
@@ -104,7 +150,7 @@ function isNullish(value: unknown): boolean {
 
 function display(value: unknown): string {
   if (isNullish(value)) return 'NULL'
-  if (value === '') return "''"
+  if (value === '') return ''
   return String(value)
 }
 </script>
@@ -113,7 +159,7 @@ function display(value: unknown): string {
   <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
     <!-- header (synced to body horizontal scroll) -->
     <div class="overflow-hidden border-b border-border bg-muted/50">
-      <div ref="header" class="flex w-max font-mono text-[11px] leading-7">
+      <div ref="header" class="flex w-max font-mono text-xs font-bold leading-7 text-foreground">
         <div
           v-for="column in columns"
           :key="column.name"
@@ -151,15 +197,33 @@ function display(value: unknown): string {
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-max font-mono text-[11px] hover:bg-accent/40"
+          class="absolute left-0 top-0 flex w-max cursor-pointer font-mono text-[11px] hover:bg-accent/40"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
+          :class="[
+            selectedRowIndex === virtualRow.index
+              ? 'bg-primary/20 outline outline-1 outline-primary'
+              : '',
+            matchedSet.has(virtualRow.index) ? 'bg-primary/10' : '',
+          ]"
+          @click="emit('rowClick', rows[virtualRow.index], virtualRow.index)"
         >
           <div
             v-for="(column, columnIndex) in columns"
             :key="column.name"
             class="flex shrink-0 items-center truncate border-l border-border/40 px-2 first:border-l-0"
             :style="{ width: effectiveWidth(column) + 'px' }"
-            :class="isNullish(rows[virtualRow.index][columnIndex]) ? 'text-muted-foreground/60 italic' : ''"
+            :class="[
+              isNullish(rows[virtualRow.index][columnIndex]) ? 'text-muted-foreground/60 italic' : '',
+              column.name === primaryKey
+                ? 'font-semibold underline decoration-dotted underline-offset-2'
+                : '',
+              fkSet.has(column.name)
+                ? 'text-primary underline decoration-dashed underline-offset-2'
+                : '',
+            ]"
+            @contextmenu.prevent.stop="
+              onCellContext($event, column.name, rows[virtualRow.index][columnIndex], virtualRow.index)
+            "
           >
             {{ display(rows[virtualRow.index][columnIndex]) }}
           </div>

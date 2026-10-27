@@ -11,6 +11,17 @@ export interface TableTab {
   table: string
 }
 
+/** The row clicked in the active tab — the source of cross-table
+ *  highlighting: related tabs highlight rows whose edge column value
+ *  matches one of these values. */
+export interface RowSelection {
+  connId: string
+  schema: string
+  table: string
+  rowIndex: number
+  values: Record<string, string>
+}
+
 const STORAGE_KEY = 'kingfisher.workspace'
 
 interface PersistedState {
@@ -30,7 +41,16 @@ function loadPersisted(): PersistedState {
 }
 
 export const useWorkspaceStore = defineStore('workspace', {
-  state: (): PersistedState => loadPersisted(),
+  state: (): PersistedState & {
+    rowSelection: RowSelection | null
+    navigationStack: string[]
+    tabFilters: Record<string, string>
+  } => ({
+    ...loadPersisted(),
+    rowSelection: null, // transient — never persisted
+    navigationStack: [], // tab back-history for the mouse back button
+    tabFilters: {}, // jump-injected filters, one-shot per tab
+  }),
 
   getters: {
     activeTab(state): TableTab | undefined {
@@ -50,6 +70,42 @@ export const useWorkspaceStore = defineStore('workspace', {
       )
     },
 
+    /** Activate a tab, recording the previous one for back navigation. */
+    activateTab(tabId: string): void {
+      if (tabId === this.activeTabId) return
+      if (this.activeTabId) this.navigationStack.push(this.activeTabId)
+      this.activeTabId = tabId
+      this.persist() // without this, a reload restores a stale active tab
+    },
+
+    /** Mouse-back navigation: pop the tab history. Returns the tab to
+     *  activate, or null when there is nowhere to go back to. */
+    backTab(): string | null {
+      while (this.navigationStack.length > 0) {
+        const candidate = this.navigationStack.pop() as string
+        if (this.tabs.some((tab) => tab.id === candidate)) return candidate
+      }
+      return null
+    },
+
+    /** One-shot WHERE text for a tab (endpoint jump): consumed by the
+     *  tab on arrival and replaced wholesale. */
+    setTabFilter(tabId: string, whereText: string): void {
+      this.tabFilters[tabId] = whereText
+    },
+
+    clearTabFilter(tabId: string): void {
+      delete this.tabFilters[tabId]
+    },
+
+    setRowSelection(selection: RowSelection): void {
+      this.rowSelection = selection
+    },
+
+    clearRowSelection(): void {
+      this.rowSelection = null
+    },
+
     /** Open a table tab (or activate it when already open). */
     openTable(connectionId: string, schema: string, table: string): void {
       const id = `${connectionId}:${schema}.${table}`
@@ -57,7 +113,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!existing) {
         this.tabs.push({ id, connectionId, schema, table })
       }
-      this.activeTabId = id
+      this.activateTab(id)
       this.persist()
     },
 

@@ -23,9 +23,17 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "schema and table are required"}, "")
 	}
-	where, args, err := filter.RenderMySQL(spec.Filter)
-	if err != nil {
-		return domain.Result{}, err
+	var where string
+	var args []any
+	var executedSql string
+	if raw := strings.TrimSpace(spec.Where); raw != "" {
+		where = raw // verbatim; channel controls see QuerySpec.Where
+	} else {
+		var err error
+		where, args, err = filter.RenderMySQL(spec.Filter)
+		if err != nil {
+			return domain.Result{}, err
+		}
 	}
 
 	limit := spec.Page.Limit
@@ -50,6 +58,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		query += " ORDER BY " + orderBy
 	}
 	query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+	executedSql = query
 
 	started := time.Now()
 	rows, err := conn.db.QueryContext(ctx, query, args...)
@@ -63,6 +72,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if err != nil {
 		return domain.Result{}, err
 	}
+	result.Sql = executedSql
 	if spec.IncludeTotal {
 		total, err := conn.countRows(ctx, spec, where, args)
 		if err != nil {

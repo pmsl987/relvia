@@ -11,6 +11,7 @@ import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { setLocale, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { useRelationsStore } from '@/stores/relations'
 
 const { t, locale } = useI18n()
 const { theme, toggle: toggleTheme } = useTheme()
@@ -73,6 +74,10 @@ onUnmounted(() => {
 })
 
 const backendVersion = ref('')
+// Relations + declared FKs feed cross-table highlighting in the
+// workspace — load once at startup (cheap; no table metadata).
+const relationsStore = useRelationsStore()
+onMounted(() => void relationsStore.loadEdges())
 onMounted(async () => {
   try {
     backendVersion.value = (await rpc<{ version: string }>('system.ping')).version
@@ -89,6 +94,19 @@ onMounted(() => {
   document.addEventListener('contextmenu', (event) => {
     if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
     event.preventDefault()
+  })
+})
+
+// History sentinel: the app is a SPA with one URL, so the mouse back
+// button would otherwise leave the app. One pushed state + re-pushing on
+// popstate turns "back" into app navigation (previous table tab) and
+// swallows it when there is none.
+onMounted(() => {
+  window.history.pushState({ kingfisher: true }, '')
+  window.addEventListener('popstate', () => {
+    const backTabId = workspace.backTab()
+    if (backTabId) workspace.activateTab(backTabId)
+    window.history.pushState({ kingfisher: true }, '')
   })
 })
 

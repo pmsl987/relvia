@@ -27,6 +27,10 @@ func (fakeConn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, 
 func (fakeConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	return nil, nil
 }
+func (fakeConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return nil, nil
+}
+
 func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
 	return nil, nil
 }

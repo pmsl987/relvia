@@ -1,208 +1,369 @@
 <script setup lang="ts">
 /**
- * The smart filter bar: conditions as chips, built into a filter AST for
- * query.exec. v1 operators per prototype: eq / ne / like / in.
+ * Free-WHERE filter bar. The tab (TableTab) owns the text; the parser
+ * feeds two non-blocking hints — token colors behind the input and the
+ * unknown-column squiggle (unparseable text is simply unchecked).
  */
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Plus, X } from 'lucide-vue-next'
-import UiButton from '@/components/ui/UiButton.vue'
-import UiInput from '@/components/ui/UiInput.vue'
-import UiPopover from '@/components/ui/UiPopover.vue'
+import { KeyRound, Link2, Play } from 'lucide-vue-next'
+import {
+  highlightSpans,
+  insideStringLiteral,
+  validateWhere,
+  type HighlightSpan,
+  type ParseFailure,
+} from './whereParser'
 import type { ColumnMeta } from '@/features/schema-tree/schemaTree'
 
-/** One committed filter condition. */
-interface Condition {
-  id: number
-  column: string
-  op: 'eq' | 'ne' | 'like' | 'in'
-  value: string
-}
-
-const props = defineProps<{ columns: ColumnMeta[] }>()
-const emit = defineEmits<{ execute: [filter: unknown | undefined] }>()
+const props = defineProps<{
+  /** The tab-owned WHERE text — this bar is controlled. */
+  text: string
+  /** Column metadata of this table (completion + existence check). */
+  columns: ColumnMeta[]
+  /** Relation-endpoint column names of THIS table (link icon). */
+  relationColumns: string[]
+}>()
+const emit = defineEmits<{
+  /** Commit the (possibly edited) text and run — Enter, clear. */
+  run: [text: string]
+}>()
 
 const { t } = useI18n()
 
-const OPERATORS = [
-  { value: 'eq', label: 'filter.opEq' },
-  { value: 'ne', label: 'filter.opNe' },
-  { value: 'like', label: 'filter.opLike' },
-  { value: 'in', label: 'filter.opIn' },
-] as const
+const draft = ref(props.text)
+watch(
+  () => props.text,
+  (text) => {
+    draft.value = text
+    dismissCompletion() // injected text resets the suggestion session
+  },
+)
 
-const conditions = ref<Condition[]>([])
-const columnPickerOpen = ref(false)
-const columnSearch = ref('')
+const columnSet = computed(() => new Set(props.columns.map((column) => column.name)))
+const relationSet = computed(() => new Set(props.relationColumns))
 
-/** The condition being edited inline: one state, one shape. */
-interface DraftCondition {
-  column: string
-  op: Condition['op']
-  value: string
+// --- syntax highlight: transparent input text over a colored backdrop
+// (same font/padding → mono glyphs align exactly) ---
+const composing = ref(false)
+const backdropEl = ref<HTMLElement | null>(null)
+const highlightSegments = computed(() => highlightSpans(draft.value))
+const parseError = computed<ParseFailure | null>(() => validateWhere(draft.value))
+
+/** Token → color: language words colored, identifiers stay neutral
+ *  (they are data, not syntax); unknown ones get the spell-check
+ *  squiggle — but only on text we fully parsed (idents inside a
+ *  subquery are not ours to judge). */
+function spanClass(span: HighlightSpan): string {
+  if (span.kind === 'keyword') return 'text-primary'
+  if (span.kind === 'string') return 'text-success'
+  if (span.kind === 'number') return 'text-warning'
+  if (span.kind === 'op') return 'text-muted-foreground'
+  if (span.kind === 'ident' && !parseError.value) {
+    const name = span.text.replace(/^`|`$/g, '')
+    if (!columnSet.value.has(name)) {
+      return 'underline decoration-error decoration-wavy underline-offset-2'
+    }
+  }
+  return ''
 }
 
-const draft = ref<DraftCondition | null>(null)
-const opPickerOpen = ref(false)
-const draftValueInput = ref<HTMLInputElement | null>(null)
-
-function focusDraftInput(): void {
-  void nextTick(() => draftValueInput.value?.focus())
+/** The input scrolls internally when the text overflows; the backdrop
+ *  layer follows. */
+function syncBackdropScroll(event: Event): void {
+  const el = event.target as HTMLInputElement
+  if (backdropEl.value) {
+    backdropEl.value.style.transform = `translateX(${-el.scrollLeft}px)`
+  }
 }
 
-let nextConditionId = 1
+const inputEl = ref<HTMLInputElement | null>(null)
+const listEl = ref<HTMLElement | null>(null)
 
-const visibleColumns = computed(() => {
-  const keyword = columnSearch.value.trim().toLowerCase()
-  if (!keyword) return props.columns
-  return props.columns.filter((column) => column.name.toLowerCase().includes(keyword))
+/** Completion session state — one concept, one shape (the popup's word
+ *  fragment, keyboard highlight, and stage flags change together). */
+const completion = reactive({
+  /** Identifier fragment under the caret ('' while inside strings). */
+  word: '',
+  /** Highlighted popup item; -1 = none (fresh focus means Enter=RUN). */
+  highlighted: 0,
+  /** Focus-on-empty opened the full column list. */
+  forceOpen: false,
+  /** Caret right after a known column → operator suggestions. */
+  afterColumn: false,
+  /** Caret in a value position (after = / , / LIKE / IN / BETWEEN). */
+  inValue: false,
 })
 
-const operatorLabel = (op: Condition['op']): string => {
-  const entry = OPERATORS.find((candidate) => candidate.value === op)
-  return entry ? t(entry.label) : op
+// Query the item by data-index after patch, NOT via a per-item :ref —
+// when the highlight moves, the old item's ref unbind fires fn(null)
+// AFTER the new item's bind when moving up, nulling the value and
+// silently killing the scroll.
+watch(
+  () => completion.highlighted,
+  () => {
+    listEl.value
+      ?.querySelector<HTMLElement>(`[data-index="${completion.highlighted}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  },
+  { flush: 'post' },
+)
+
+const OPERATORS = [
+  { insert: '=', label: 'filter.opEq' },
+  { insert: '!=', label: 'filter.opNe' },
+  { insert: '>', label: 'filter.opGt' },
+  { insert: '>=', label: 'filter.opGe' },
+  { insert: '<', label: 'filter.opLt' },
+  { insert: '<=', label: 'filter.opLe' },
+  { insert: 'LIKE', label: 'filter.opLike' },
+  { insert: 'IN', label: 'filter.opIn' },
+  { insert: 'BETWEEN', label: 'filter.opBetween' },
+  { insert: 'IS NULL', label: 'filter.opIsNull' },
+] as const
+
+const OPERATOR_KEYWORDS = new Set(['AND', 'OR', 'NOT', 'LIKE', 'IN', 'BETWEEN', 'IS', 'NULL', 'SELECT', 'ON'])
+
+/** Operator stage: caret right after a KNOWN column with no operator
+ *  between that column and the caret (a bare word after an operator is
+ *  a value being typed — no suggestions there). */
+function detectOperatorStage(before: string): boolean {
+  const identifier = /([A-Za-z_][A-Za-z0-9_]*|`[^`]+`)\s*$/.exec(before)
+  if (!identifier) return false
+  const name = identifier[1].replace(/^`|`$/g, '')
+  if (OPERATOR_KEYWORDS.has(name.toUpperCase())) return false
+  if (!columnSet.value.has(name)) return false
+  const preceding = before.slice(0, identifier.index).trimEnd()
+  const lastToken = preceding.split(/\s+/).pop() ?? ''
+  return !/[=<>!,(]$/.test(lastToken)
 }
 
-function beginDraft(column: string): void {
-  columnPickerOpen.value = false
-  columnSearch.value = ''
-  draft.value = { column, op: 'eq', value: '' }
-  focusDraftInput()
+/** Operators, filtered by the fragment when one is being typed
+ *  (…date BETW… narrows to BETWEEN). */
+const operatorMatches = computed(() => {
+  if (!completion.afterColumn) return []
+  const fragment = completion.word.toUpperCase()
+  if (fragment === '') return OPERATORS
+  return OPERATORS.filter((operator) => operator.insert.startsWith(fragment))
+})
+
+const columnMatches = computed<ColumnMeta[]>(() => {
+  const word = completion.word.toLowerCase()
+  if (completion.forceOpen) return props.columns
+  if (word === '') return []
+  return props.columns.filter((column) => column.name.toLowerCase().includes(word))
+})
+
+/** Identifier fragment under the caret; off inside string literals. */
+function syncCompletion(event: Event): void {
+  const el = event.target as HTMLInputElement
+  const caret = el.selectionStart ?? 0
+  const before = el.value.slice(0, caret)
+  const inString = insideStringLiteral(before)
+  const word = inString ? '' : /[`]?[A-Za-z_][A-Za-z0-9_]*$/.exec(before)?.[0] ?? ''
+  completion.word = word
+  if (word !== '') completion.forceOpen = false
+  const prefix = before.slice(0, caret - word.length).trimEnd()
+  // A fragment right after an operator/comma/LIKE/IN/BETWEEN is a VALUE
+  // being typed — suggesting columns there is noise, not help.
+  completion.inValue =
+    word !== '' && (/[=<>!,]$/.test(prefix) || /\b(LIKE|IN|BETWEEN)$/i.test(prefix))
+  // Operator stage: caret right after a known column, OR typing an
+  // operator keyword that follows one (…date BETW…).
+  completion.afterColumn =
+    !inString && !completion.inValue && detectOperatorStage(word === '' ? before : prefix)
 }
 
-function setOperator(op: Condition['op']): void {
-  if (draft.value) draft.value.op = op
-  opPickerOpen.value = false
-  focusDraftInput()
-}
+// A new fragment restarts the selection; moving within it does not.
+watch(
+  () => completion.word,
+  () => {
+    completion.highlighted = 0
+  },
+)
 
-/** Commit the draft as a chip. */
-function commitDraft(): void {
-  if (!draft.value || draft.value.value.trim() === '') return
-  conditions.value.push({ ...draft.value, id: nextConditionId++, value: draft.value.value.trim() })
-  draft.value = null
-  execute()
-}
-
-function cancelDraft(): void {
-  draft.value = null
-}
-
-function removeCondition(id: number): void {
-  conditions.value = conditions.value.filter((condition) => condition.id !== id)
-  execute()
-}
-
-function editCondition(condition: Condition): void {
-  removeCondition(condition.id)
-  draft.value = { column: condition.column, op: condition.op, value: condition.value }
-  focusDraftInput()
-}
-
-function reset(): void {
-  conditions.value = []
-  draft.value = null
-  execute()
-}
-
-/** Build the wire AST (v1: all parts AND-combined) and execute. */
-function execute(): void {
-  if (conditions.value.length === 0) {
-    emit('execute', undefined)
-    return
+/** First focus on an empty input opens the full column list — with
+ *  nothing preselected: Enter means RUN here, not "take a column". */
+function onFocusOpen(event: FocusEvent): void {
+  const el = event.target as HTMLInputElement
+  if (el.value === '') {
+    completion.forceOpen = true
+    completion.word = ''
+    completion.highlighted = -1
+  } else {
+    syncCompletion(event)
   }
-  emit('execute', {
-    kind: 'logical',
-    op: 'and',
-    parts: conditions.value.map((condition) => ({
-      kind: 'compare',
-      column: condition.column,
-      op: condition.op,
-      value: condition.op === 'in' ? condition.value.split(',').map((part) => part.trim()) : condition.value,
-    })),
+}
+
+function complete(name: string, isOperator = false): void {
+  const el = inputEl.value
+  if (!el || (completion.word === '' && !completion.forceOpen && !isOperator)) return
+  const caret = el.selectionStart ?? 0
+  // Replace the typed fragment — an operator picked with a fragment
+  // active (BETW → BETWEEN) must not append after it.
+  const start = caret - completion.word.length
+  const inserted = isOperator ? name + ' ' : name
+  dismissCompletion()
+  draft.value = draft.value.slice(0, start) + inserted + draft.value.slice(caret)
+  void nextTick(() => {
+    el.focus()
+    const after = start + inserted.length
+    el.setSelectionRange(after, after)
   })
 }
 
-function chipText(condition: Condition): string {
-  const value = condition.op === 'in' ? `(${condition.value})` : `'${condition.value}'`
-  const operator = condition.op === 'eq' ? '=' : condition.op === 'ne' ? '≠' : condition.op === 'like' ? '~' : '∈'
-  return `${condition.column} ${operator} ${value}`
+/** Close the suggestion popup — leaving or committing the input ends
+ *  the session (Esc, blur, run, complete, text injection). */
+function dismissCompletion(): void {
+  completion.word = ''
+  completion.forceOpen = false
+  completion.afterColumn = false
+}
+
+function run(): void {
+  dismissCompletion() // committing the text ends the suggestion session
+  emit('run', draft.value.trim())
+}
+
+/** Suggestions are up (and their keys are theirs to take). */
+const completionActive = computed(
+  () =>
+    !completion.inValue &&
+    (completion.afterColumn ? operatorMatches.value.length : columnMatches.value.length) > 0,
+)
+
+function onKeydown(event: KeyboardEvent): void {
+  if (completionActive.value) {
+    const matchCount = completion.afterColumn
+      ? operatorMatches.value.length
+      : columnMatches.value.length
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (completion.highlighted < 0) {
+        completion.highlighted = event.key === 'ArrowDown' ? 0 : matchCount - 1
+      } else {
+        completion.highlighted =
+          (completion.highlighted + (event.key === 'ArrowDown' ? 1 : -1) + matchCount) % matchCount
+      }
+      return
+    }
+    // With nothing highlighted (fresh focus popup), Enter falls through
+    // to run and Tab keeps its native focus move.
+    if (completion.highlighted >= 0 && (event.key === 'Tab' || event.key === 'Enter')) {
+      event.preventDefault()
+      const picked = completion.afterColumn
+        ? operatorMatches.value[completion.highlighted]!.insert
+        : columnMatches.value[completion.highlighted]!.name
+      // Accept only when it would change the text — a fully typed name
+      // means Enter wants to RUN, not "complete" into itself.
+      if (picked !== completion.word) {
+        if (completion.afterColumn) complete(picked, true)
+        else complete(picked)
+      } else {
+        run()
+      }
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      dismissCompletion()
+      return
+    }
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    run()
+  }
 }
 </script>
 
 <template>
-  <div class="flex min-h-8 items-center gap-1 px-2 py-1">
-    <!-- committed chips -->
+  <div class="flex min-h-8 items-center gap-2 px-2 py-1">
+    <div class="min-w-0 flex-1">
+      <div class="relative">
+        <div class="relative flex min-h-7 items-center rounded-sm border border-border bg-background px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
+          <input
+            ref="inputEl"
+            v-model="draft"
+            class="h-6 min-w-0 flex-1 bg-transparent font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
+            :class="composing ? 'text-foreground' : 'text-transparent'"
+            :placeholder="t('filter.wherePlaceholder')"
+            spellcheck="false"
+            @keydown="onKeydown"
+            @input="syncCompletion"
+            @click="syncCompletion"
+            @focus="onFocusOpen"
+            @blur="dismissCompletion"
+            @scroll="syncBackdropScroll"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
+          />
+          <!-- colored backdrop: mirrors the input's font and padding so
+               the mono glyphs align; hidden during IME composition -->
+          <div
+            v-if="!composing && draft !== ''"
+            ref="backdropEl"
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-y-0 left-1.5 right-1.5 flex items-center overflow-hidden font-mono text-xs whitespace-pre"
+          >
+            <span v-for="(span, index) in highlightSegments" :key="index" :class="spanClass(span)">{{ span.text }}</span>
+          </div>
+        </div>
+
+        <div
+          v-if="completionActive"
+          class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover py-1 text-xs shadow-2"
+        >
+          <div class="border-b border-border px-2 py-1 text-[10px] text-muted-foreground">
+            {{ t(completion.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
+          </div>
+          <div ref="listEl" class="max-h-56 overflow-auto">
+            <!-- operator items (after a known column) -->
+            <template v-if="completion.afterColumn">
+              <button
+                v-for="(operator, index) in operatorMatches"
+                :key="operator.insert"
+                :data-index="index"
+                class="flex w-full cursor-pointer items-center gap-2 px-2 py-1 text-left font-mono hover:bg-accent"
+                :class="index === completion.highlighted ? 'bg-accent' : ''"
+                @mousedown.prevent="complete(operator.insert, true)"
+                @mousemove="completion.highlighted = index"
+              >
+                <span class="font-semibold">{{ operator.insert }}</span>
+                <span class="ml-auto text-[10px] text-muted-foreground">{{ t(operator.label) }}</span>
+              </button>
+            </template>
+            <!-- column items -->
+            <template v-else>
+              <button
+                v-for="(column, index) in columnMatches"
+                :key="column.name"
+                :data-index="index"
+                class="flex w-full cursor-pointer items-center gap-2 px-2 py-1 text-left hover:bg-accent"
+                :class="index === completion.highlighted ? 'bg-accent' : ''"
+                @mousedown.prevent="complete(column.name)"
+                @mousemove="completion.highlighted = index"
+              >
+                <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
+                <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
+                <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
+                <span class="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{{ column.type }}</span>
+              </button>
+            </template>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- run: explicit execution, same as Enter -->
     <button
-      v-for="condition in conditions"
-      :key="condition.id"
-      class="group inline-flex h-5 cursor-pointer items-center gap-1 rounded-sm border border-primary/30 bg-primary/10 px-1.5 font-mono text-xs text-primary"
-      :title="t('filter.editChip')"
-      @click="editCondition(condition)"
+      class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-transparent px-2 text-xs text-primary hover:border-primary/40 hover:bg-primary/5"
+      :title="t('filter.run')"
+      @mousedown.prevent
+      @click="run"
     >
-      <span>{{ chipText(condition) }}</span>
-      <span class="rounded p-0.5 opacity-0 hover:bg-primary/20 group-hover:opacity-100" @click.stop="removeCondition(condition.id)">
-        <X class="size-2.5" />
-      </span>
+      <Play class="size-3" />
+      <span>{{ t('filter.run') }}</span>
     </button>
-
-    <!-- draft: column [op] [value] -->
-    <div v-if="draft" class="flex h-5 items-center gap-1 rounded-sm border border-primary/50 bg-primary/5 px-1 font-mono text-xs">
-      <span class="text-primary">{{ draft.column }}</span>
-      <UiPopover v-model:open="opPickerOpen" width="7rem">
-        <template #trigger>
-          <button class="cursor-pointer rounded bg-primary/10 px-1 text-primary underline decoration-dotted">
-            {{ operatorLabel(draft.op) }}
-          </button>
-        </template>
-        <button
-          v-for="op in OPERATORS"
-          :key="op.value"
-          class="flex w-full cursor-pointer items-center px-2 py-1 text-left hover:bg-accent"
-          @click="setOperator(op.value)"
-        >
-          {{ t(op.label) }}
-        </button>
-      </UiPopover>
-      <input
-        ref="draftValueInput"
-        v-model="draft.value"
-        class="w-28 bg-transparent font-mono text-xs outline-none placeholder:text-muted-foreground/50"
-        :placeholder="t('filter.valuePlaceholder')"
-        @keydown.enter.prevent="commitDraft"
-        @keydown.esc.prevent="cancelDraft"
-        @blur="commitDraft"
-      />
-    </div>
-
-    <!-- add condition -->
-    <UiPopover v-if="!draft" v-model:open="columnPickerOpen" width="14rem">
-      <template #trigger>
-        <UiButton variant="ghost" size="sm" class="text-muted-foreground">
-          <Plus class="size-3" />
-          {{ t('filter.addCondition') }}
-        </UiButton>
-      </template>
-      <div class="p-1">
-        <UiInput v-model="columnSearch" :placeholder="t('filter.searchColumn')" compact />
-      </div>
-      <div class="max-h-56 overflow-auto">
-        <button
-          v-for="column in visibleColumns"
-          :key="column.name"
-          class="flex w-full cursor-pointer items-center gap-1 px-2 py-1 text-left font-mono hover:bg-accent"
-          @click="beginDraft(column.name)"
-        >
-          <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
-          <span class="ml-auto text-[10px] text-muted-foreground">{{ column.type }}</span>
-        </button>
-      </div>
-    </UiPopover>
-
-    <div class="ml-auto flex items-center gap-1" v-if="conditions.length > 0">
-      <UiButton variant="ghost" size="sm" class="text-muted-foreground" @click="reset">
-        {{ t('filter.reset') }}
-      </UiButton>
-    </div>
   </div>
 </template>

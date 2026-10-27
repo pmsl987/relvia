@@ -15,8 +15,10 @@ import { erExpandedTables, erHoveredRelations, useErCardState, visibleColumnsOf 
 import { useErAuthoring } from './erAuthoring'
 import { computeTopologicalLayout } from './erLayout'
 import {
+  lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
+  type LookupEdge,
   type MetaTable,
   type Relation,
   type TableRef,
@@ -25,6 +27,8 @@ import {
 const props = defineProps<{
   tables: MetaTable[]
   relations: Relation[]
+  /** Declared FK edges — dashed, read-only. */
+  fkEdges: LookupEdge[]
   savedPositions?: Record<string, { x: number; y: number }> | null
 }>()
 
@@ -314,7 +318,7 @@ watch(
 )
 
 interface ErEdge {
-  /** Graph edge id: the relation id. */
+  /** Graph edge id: the relation id, or fk:-prefixed for FK edges. */
   id: string
   fromKey: string
   fromColumn: string
@@ -322,7 +326,10 @@ interface ErEdge {
   toKey: string
   toColumn: string
   toCard: '1' | 'N'
+  kind: 'manual' | 'fk'
 }
+
+const isManualEdge = (id: string): boolean => !id.startsWith('fk:')
 
 function tokenColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -348,6 +355,24 @@ function collectEdges(): ErEdge[] {
         toKey,
         toColumn: relation.to_column,
         toCard: relation.to_card,
+        kind: 'manual',
+      })
+    }
+  }
+  for (const edge of props.fkEdges) {
+    const [from, to] = lookupEndpointRefs(edge)
+    const fromKey = tableRefKey(from)
+    const toKey = tableRefKey(to)
+    if (shown.has(fromKey) && shown.has(toKey)) {
+      edges.push({
+        id: `fk:${edge.from_connection_id}.${edge.from_table}.${edge.from_column}-${edge.to_table}.${edge.to_column}`,
+        fromKey,
+        fromColumn: edge.from_column,
+        fromCard: 'N', // FK side is the many side by construction
+        toKey,
+        toColumn: edge.to_column,
+        toCard: '1',
+        kind: 'fk',
       })
     }
   }
@@ -440,7 +465,6 @@ function renderEdges(): void {
     }
     const existing = new Map(graph!.getEdges().map((edge) => [edge.id as string, edge]))
 
-    const manualColor = tokenColor('--primary', '#2563eb')
 
     // Column-precise anchor when the column is visible; the collapse-row
     // anchor when it is folded away (edges converge on "+N more").
@@ -449,8 +473,10 @@ function renderEdges(): void {
       return visible?.has(column) ? column : COLLAPSE_ANCHOR
     }
 
+    const manualColor = tokenColor('--primary', '#2563eb')
+    const mutedColor = tokenColor('--muted-foreground', '#64748b')
     for (const edge of desired) {
-      const edgeColor = manualColor
+      const edgeColor = edge.kind === 'manual' ? manualColor : mutedColor
       const sourceCard = edge.fromCard
       const targetCard = edge.toCard
       const source = {
@@ -487,7 +513,8 @@ function renderEdges(): void {
           line: {
             stroke: edgeColor,
             strokeWidth: 1.5,
-            cursor: 'pointer',
+            strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
+            cursor: edge.kind === 'manual' ? 'pointer' : 'default',
             // Explicitly kill X6's default arrowheads (undirected edges).
             sourceMarker: { tagName: 'circle', r: 0 },
             targetMarker: { tagName: 'circle', r: 0 },
@@ -792,7 +819,8 @@ onMounted(() => {
   // Click an edge to select it; clicking the blank cancels authoring and
   // clears the selection.
   graph.on('edge:click', ({ edge }) => {
-    selectedEdgeId.value = edge.id as string
+    // FK edges are read-only — clicking them clears the selection.
+    selectedEdgeId.value = isManualEdge(edge.id as string) ? (edge.id as string) : null
     applyEdgeStyles()
   })
   graph.on('blank:click', () => {
@@ -810,6 +838,7 @@ onMounted(() => {
     openCardMenu(node.id as string, e)
   })
   graph.on('edge:contextmenu', ({ edge, e }) => {
+    if (!isManualEdge(edge.id as string)) return
     selectedEdgeId.value = edge.id as string
     applyEdgeStyles()
     contextMenu.value = {
@@ -833,7 +862,7 @@ onMounted(() => {
 })
 
 watch(
-  () => props.relations,
+  () => [props.relations, props.fkEdges],
   renderEdges,
   { deep: true },
 )

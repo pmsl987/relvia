@@ -13,14 +13,24 @@
 import { defineStore } from 'pinia'
 import { listConnections, type ConnConfig } from '@/features/connections/connection'
 import { fetchColumns } from '@/features/schema-tree/schemaTree'
-import { listRelations } from '@/features/relations/relationApi'
+import { listRelations, lookupEdges } from '@/features/relations/relationApi'
 import {
+  lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
+  type LookupEdge,
   type MetaTable,
   type Relation,
   type TableRef,
 } from '@/features/relations/relationTypes'
+
+/** One endpoint of a column pair: a fully qualified column. */
+export interface ColumnEndpoint {
+  connectionId: string
+  schema: string
+  table: string
+  column: string
+}
 
 const SHOWN_KEY = 'kingfisher.relations.shown'
 
@@ -69,6 +79,8 @@ export const useRelationsStore = defineStore('relations', {
     /** Tables known to the canvas (relation endpoints + user additions). */
     tables: [] as MetaTable[],
     relations: [] as Relation[],
+    /** Declared FK edges (manual duplicates suppressed backend-side). */
+    fkEdges: [] as LookupEdge[],
     loading: true,
     /** Load failure of the last loadAll — surfaced by the view. */
     loadError: '',
@@ -122,6 +134,27 @@ export const useRelationsStore = defineStore('relations', {
       return Object.fromEntries(state.connections.map((connection) => [connection.id, connection.name]))
     },
 
+    /** Every edge (manual ∪ declared FK) as a column pair — the shared
+     *  source for cross-table matching and navigation. */
+    columnPairs(state): { left: ColumnEndpoint; right: ColumnEndpoint }[] {
+      const pairs: { left: ColumnEndpoint; right: ColumnEndpoint }[] = []
+      for (const relation of state.relations) {
+        const [from, to] = relationEndpoints(relation)
+        pairs.push({
+          left: { ...from, column: relation.from_column },
+          right: { ...to, column: relation.to_column },
+        })
+      }
+      for (const edge of state.fkEdges) {
+        const [from, to] = lookupEndpointRefs(edge)
+        pairs.push({
+          left: { ...from, column: edge.from_column },
+          right: { ...to, column: edge.to_column },
+        })
+      }
+      return pairs
+    },
+
     shownTables(): MetaTable[] {
       const byKey = this.tableByKey
       return this.shownRefs
@@ -142,11 +175,9 @@ export const useRelationsStore = defineStore('relations', {
       this.loading = true
       this.loadError = ''
       try {
-        const [connections, relations] = await Promise.all([listConnections(), listRelations()])
-        this.connections = connections
-        this.relations = relations
+        await this.loadEdges()
         // Drop persisted selections and pins of deleted connections.
-        const knownConnections = new Set(connections.map((connection) => connection.id))
+        const knownConnections = new Set(this.connections.map((connection) => connection.id))
         if (this.explicitShown) {
           this.explicitShown = this.explicitShown.filter((ref) => knownConnections.has(ref.connectionId))
         }
@@ -154,7 +185,7 @@ export const useRelationsStore = defineStore('relations', {
           if (!knownConnections.has(card.ref.connectionId)) delete this.pinnedColumns[key]
         }
         await this.ensureTables([
-          ...relations.flatMap(relationEndpoints),
+          ...this.relations.flatMap(relationEndpoints),
           ...(this.explicitShown ?? []),
           ...Object.values(this.pinnedColumns).map((card) => card.ref),
         ])
@@ -164,6 +195,19 @@ export const useRelationsStore = defineStore('relations', {
       } finally {
         this.loading = false
       }
+    },
+
+    /** Relations + declared FKs only (no table metadata) — enough for
+     *  cross-table matching in the workspace; cheap to call at startup. */
+    async loadEdges(): Promise<void> {
+      const [connections, relations, edges] = await Promise.all([
+        listConnections(),
+        listRelations(),
+        lookupEdges(),
+      ])
+      this.connections = connections
+      this.relations = relations
+      this.fkEdges = edges.filter((edge) => edge.source === 'fk')
     },
 
     async loadRelations(): Promise<void> {

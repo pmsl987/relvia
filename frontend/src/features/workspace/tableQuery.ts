@@ -19,12 +19,16 @@ export interface QueryResult {
   total?: number
   page: Page
   elapsed_ms: number
+  /** The exact statement the server executed. */
+  sql?: string
 }
 
 export interface QueryParams {
   conn_id: string
   schema: string
   table: string
+  /** Raw WHERE text, spliced verbatim server-side. */
+  where?: string
   filter?: unknown
   order?: { column: string; dir: 'asc' | 'desc' }[]
   page: Page
@@ -34,4 +38,9 @@ export interface QueryParams {
 
 export function executeQuery(params: QueryParams): Promise<QueryResult> {
   return rpc<QueryResult>('query.exec', params)
+}
+
+/** Abort an in-flight query (no-op when it already finished). */
+export function cancelQuery(queryId: string): Promise<unknown> {
+  return rpc('query.cancel', { query_id: queryId })
 }
