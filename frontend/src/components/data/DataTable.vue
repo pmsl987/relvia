@@ -6,7 +6,7 @@
  * widths default to a type heuristic; dragging a header cell's right
  * edge overrides it (double-click the edge to reset).
  */
-import { computed, onActivated, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
@@ -23,6 +23,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
+  /** Projection of the focused cell for the preview panel (null = none). */
+  cellFocus: [cell: { column: string; type: string; value: unknown } | null]
 }>()
 
 const ROW_HEIGHT = 28
@@ -139,6 +141,106 @@ function display(value: unknown): string {
   if (value === '') return ''
   return String(value)
 }
+
+// --- cell focus: the single focused cell renders as an input covering
+// the whole cell — caret sits at the end, text is selectable (Ctrl+A/C
+// copies the full value, immune to the cell's truncate), long values
+// scroll inside. Editing is blocked at beforeinput until the editing
+// feature lands (readonly would hide the caret, which is the point of
+// this state). Up/Down and Tab walk the grid; left/right stay with the
+// caret. The edit entries (dblclick / F2 / Enter) stay reserved. ---
+const focusedCell = ref<{ row: number; column: number } | null>(null)
+
+/** Style shared by the plain cell and its focused input — the NULL
+ *  treatment and PK/FK decoration must read identically in both. */
+function cellClasses(column: string, value: unknown): string[] {
+  return [
+    isNullish(value) ? 'text-muted-foreground/60 italic' : '',
+    column === props.primaryKey
+      ? 'font-semibold underline decoration-dotted underline-offset-2'
+      : '',
+    fkSet.value.has(column)
+      ? 'text-primary underline decoration-dashed underline-offset-2'
+      : '',
+  ]
+}
+
+function focusCell(row: number, column: number): void {
+  const current = focusedCell.value
+  // Re-clicking the focused cell keeps the user's caret/selection — the
+  // swap-in would otherwise re-select and wipe it.
+  if (current && current.row === row && current.column === column) return
+  focusedCell.value = { row, column }
+}
+
+// On every focus change: project the cell for the preview panel, then
+// focus the swapped-in input with the caret at the end (container query,
+// not a per-item ref — virtual rows remount and would null it; same
+// lesson as the FilterBar popup).
+watch(focusedCell, (cell) => {
+  if (!cell) {
+    emit('cellFocus', null)
+    return
+  }
+  const column = props.columns[cell.column]
+  emit('cellFocus', {
+    column: column?.name ?? '',
+    type: column?.type ?? '',
+    value: props.rows[cell.row]?.[cell.column],
+  })
+  void nextTick(() => {
+    const input = viewport.value?.querySelector<HTMLInputElement>(
+      `[data-cell="${cell.row},${cell.column}"] input`,
+    )
+    if (!input) return
+    input.focus()
+    const end = input.value.length
+    input.setSelectionRange(end, end)
+  })
+})
+
+// Rows replaced (new page / refresh): the stored coordinates no longer
+// point at what the user clicked.
+watch(
+  () => props.rows,
+  () => {
+    focusedCell.value = null
+  },
+)
+
+function moveFocus(rowDelta: number, columnDelta: number): void {
+  const cell = focusedCell.value
+  if (!cell) return
+  const row = Math.min(props.rows.length - 1, Math.max(0, cell.row + rowDelta))
+  const column = Math.min(
+    props.columns.length - 1,
+    Math.max(0, cell.column + columnDelta),
+  )
+  focusedCell.value = { row, column }
+  void nextTick(() => {
+    viewport.value
+      ?.querySelector(`[data-cell="${row},${column}"]`)
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+}
+
+function onFocusedKeydown(event: KeyboardEvent): void {
+  if (!focusedCell.value) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    focusedCell.value = null
+    return
+  }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
+    return
+  }
+  if (event.key === 'Tab') {
+    event.preventDefault() // grid navigation, not focus-chain walking
+    moveFocus(0, event.shiftKey ? -1 : 1)
+  }
+}
 </script>
 
 <template>
@@ -159,7 +261,7 @@ function display(value: unknown): string {
           >
             PK
           </span>
-          <!-- resize handle: drag to override, double-click to reset -->
+          <!-- resize handle: drag to resize, double-click to reset -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
             @mousedown="beginResize(column, $event)"
@@ -189,22 +291,28 @@ function display(value: unknown): string {
           <div
             v-for="(column, columnIndex) in columns"
             :key="column.name"
-            class="flex shrink-0 items-center truncate border-l border-border/40 px-2 first:border-l-0"
+            class="relative flex shrink-0 items-center truncate border-l border-border/40 px-2 first:border-l-0"
             :style="{ width: effectiveWidth(column) + 'px' }"
-            :class="[
-              isNullish(rows[virtualRow.index][columnIndex]) ? 'text-muted-foreground/60 italic' : '',
-              column.name === primaryKey
-                ? 'font-semibold underline decoration-dotted underline-offset-2'
-                : '',
-              fkSet.has(column.name)
-                ? 'text-primary underline decoration-dashed underline-offset-2'
-                : '',
-            ]"
+            :class="cellClasses(column.name, rows[virtualRow.index][columnIndex])"
+            :data-cell="`${virtualRow.index},${columnIndex}`"
+            @click="focusCell(virtualRow.index, columnIndex)"
             @contextmenu.prevent.stop="
               onCellContext($event, column.name, rows[virtualRow.index][columnIndex], virtualRow.index)
             "
           >
-            {{ display(rows[virtualRow.index][columnIndex]) }}
+            <input
+              v-if="
+                focusedCell &&
+                focusedCell.row === virtualRow.index &&
+                focusedCell.column === columnIndex
+              "
+              :value="display(rows[virtualRow.index][columnIndex])"
+              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-[11px] outline-none ring-1 ring-primary ring-inset"
+              spellcheck="false"
+              @beforeinput.prevent
+              @keydown="onFocusedKeydown"
+            />
+            <template v-else>{{ display(rows[virtualRow.index][columnIndex]) }}</template>
           </div>
         </div>
       </div>

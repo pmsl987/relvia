@@ -13,6 +13,10 @@ export default {
     cancelled: '已取消查询',
     rows: '{count} 行',
     total: '共 {count}',
+    preview: '预览',
+    previewHint: '点击单元格查看完整值',
+    previewCollapse: '收起预览',
+    previewExpand: '展开预览',
   },
   schemaTree: {
     sectionTitle: '连接',

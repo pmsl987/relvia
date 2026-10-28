@@ -11,6 +11,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
+import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import { GitBranch, KeyRound, Table as TableIcon } from 'lucide-vue-next'
 
@@ -90,6 +91,17 @@ const sampleText = ref('sample')
         </UiOverlay>
       </div>
       <UiButton variant="default" size="sm" @click="overlayOpen = !overlayOpen">toggle overlay</UiButton>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Resize handle
+      </h2>
+      <div class="flex h-16 items-stretch gap-0 rounded-md border border-border">
+        <div class="flex w-40 items-center justify-center text-xs text-muted-foreground">panel</div>
+        <UiResizeHandle direction="col" />
+        <div class="flex w-40 items-center justify-center text-xs text-muted-foreground">panel</div>
+      </div>
     </section>
 
     <section>

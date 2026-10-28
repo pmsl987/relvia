@@ -115,6 +115,14 @@
   background: transparent;
 }
 
+/* Desktop convention: keyboard navigation draws no focus outline —
+   mouse is the primary input. Inputs keep their own focus styling
+   (caret, focus-within ring), which is interaction feedback, not
+   navigation chrome. */
+*:focus-visible {
+  outline: none;
+}
+
 /* Desktop convention: no text selection except in data areas.
    Opt back in with class="selectable" on data-bearing components. */
 *,

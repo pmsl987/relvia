@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue
 import { useI18n } from 'vue-i18n'
 import { rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
@@ -173,10 +174,7 @@ onMounted(() => {
           @open-relations="relationsOpen = true"
         />
       </aside>
-      <div
-        class="w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary/50"
-        @mousedown="onResizeStart"
-      />
+      <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
       <main class="flex min-w-0 flex-1 overflow-hidden">
         <KeepAlive>
           <RelationsView v-if="relationsOpen" @back="relationsOpen = false" />

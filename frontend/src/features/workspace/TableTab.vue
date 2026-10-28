@@ -18,6 +18,7 @@ import { rpcErrorMessage } from '@/lib/errors'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import { useRelationsStore, type ColumnEndpoint } from '@/stores/relations'
 import FilterBar from './FilterBar.vue'
+import CellPreview from './CellPreview.vue'
 import { toSqlLiteral } from './whereParser'
 import { cancelQuery, executeQuery, type QueryResult } from './tableQuery'
 
@@ -39,6 +40,11 @@ function onFilterRun(text: string): void {
   whereText.value = text
   void load(0)
 }
+
+/** Focused-cell projection feeding the bottom preview panel. */
+const previewCell = ref<{ column: string; type: string; value: unknown } | null>(
+  null,
+)
 
 const primaryKey = ref<string | undefined>(undefined)
 
@@ -272,6 +278,7 @@ function hasNext(): boolean {
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
         @endpoint-menu="onEndpointMenu"
+        @cell-focus="previewCell = $event"
       />
       <!-- user aborted: quiet state, not the red error panel -->
       <div v-else-if="cancelled" class="flex flex-1 items-center justify-center">
@@ -285,6 +292,9 @@ function hasNext(): boolean {
         </div>
       </div>
     </div>
+
+    <!-- focused-cell value preview: long TEXT/JSON readable in full -->
+    <CellPreview v-if="result" :cell="previewCell" />
 
     <!-- pagination footer: stats + SQL, only with data -->
     <div

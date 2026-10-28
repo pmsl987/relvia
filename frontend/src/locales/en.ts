@@ -13,6 +13,10 @@ export default {
     cancelled: 'Query cancelled',
     rows: '{count} rows',
     total: 'total {count}',
+    preview: 'Preview',
+    previewHint: 'Click a cell to inspect its full value',
+    previewCollapse: 'Collapse preview',
+    previewExpand: 'Expand preview',
   },
   schemaTree: {
     sectionTitle: 'Connections',
