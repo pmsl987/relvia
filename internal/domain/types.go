@@ -12,6 +12,14 @@ type Pong struct {
 	Version string `json:"version"`
 }
 
+// MemoryStats is the process memory usage reported by system.Memory.
+type MemoryStats struct {
+	// RssBytes is the OS view of the resident set (0 when the platform
+	// reader is unimplemented).
+	RssBytes  uint64 `json:"rss_bytes"`
+	HeapBytes uint64 `json:"heap_bytes"`
+}
+
 // TableKind distinguishes base tables from views.
 type TableKind string
 

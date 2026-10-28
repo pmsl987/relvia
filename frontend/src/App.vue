@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { rpc } from '@/api/rpc'
+import { isDesktop, rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
@@ -86,6 +86,48 @@ onMounted(async () => {
     backendVersion.value = ''
   }
 })
+
+// Footer memory readout: the Go process's resident set (desktop only —
+// in the web form the server process is remote) plus the JS heap, on a
+// slow poll.
+interface MemoryStats {
+  rss_bytes: number
+  heap_bytes: number
+}
+
+const backendMemory = ref('')
+const jsMemory = ref('')
+let memoryTimer: number | undefined
+
+function formatBytes(bytes: number): string {
+  if (bytes <= 0) return ''
+  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB'
+  return Math.round(bytes / 1024 ** 2) + ' MB'
+}
+
+function readJsHeap(): string {
+  const perf = performance as Performance & {
+    memory?: { usedJSHeapSize: number }
+  }
+  return formatBytes(perf.memory?.usedJSHeapSize ?? 0)
+}
+
+async function pollMemory(): Promise<void> {
+  jsMemory.value = readJsHeap()
+  if (!isDesktop()) return
+  try {
+    const stats = await rpc<MemoryStats>('system.memory')
+    backendMemory.value = formatBytes(stats.rss_bytes)
+  } catch {
+    backendMemory.value = ''
+  }
+}
+
+onMounted(() => {
+  void pollMemory()
+  memoryTimer = window.setInterval(() => void pollMemory(), 5000)
+})
+onUnmounted(() => window.clearInterval(memoryTimer))
 
 // The app shell owns the context menu: the browser default (back /
 // save page as / …) breaks the tool feel, and custom menus (tree, canvas)
@@ -190,7 +232,11 @@ onMounted(() => {
       class="flex h-6 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-[10px] text-muted-foreground"
     >
       <span>{{ t('status.ready') }}</span>
-      <span v-if="backendVersion">v{{ backendVersion }}</span>
+      <span class="flex items-center gap-3">
+        <span v-if="backendMemory">Go {{ backendMemory }}</span>
+        <span v-if="jsMemory">JS {{ jsMemory }}</span>
+        <span v-if="backendVersion">v{{ backendVersion }}</span>
+      </span>
     </footer>
   </div>
 </template>

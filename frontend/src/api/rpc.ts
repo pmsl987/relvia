@@ -45,6 +45,11 @@ function hasWails(): boolean {
   return typeof window !== 'undefined' && (window as { _wails?: unknown })._wails !== undefined
 }
 
+/** True in the desktop shell (Wails IPC available). */
+export function isDesktop(): boolean {
+  return hasWails()
+}
+
 export async function rpc<T>(method: string, params?: unknown, options?: RpcOptions): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
   if (hasWails()) return callIpc<T>(method, timeoutMs, params)
