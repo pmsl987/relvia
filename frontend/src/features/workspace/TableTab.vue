@@ -139,6 +139,7 @@ const elapsedMs = ref(0)
 let timerId: number | undefined
 
 function startElapsed(): void {
+  stopElapsed() // a superseded load leaves the old interval running
   elapsedMs.value = 0
   const startedAt = performance.now()
   timerId = window.setInterval(() => {
@@ -161,14 +162,18 @@ async function cancelLoad(): Promise<void> {
 }
 
 async function load(pageOffset = 0): Promise<void> {
+  // runId guards the state against out-of-order completion: a slow load
+  // superseded by a newer one must not write results, errors, or tear
+  // down the loading state the newer load owns.
+  const runId = crypto.randomUUID()
   loading.value = true
   error.value = ''
   cancelled.value = false
   cancelRequested.value = false
-  queryId.value = crypto.randomUUID()
+  queryId.value = runId
   startElapsed()
   try {
-    result.value = await executeQuery({
+    const data = await executeQuery({
       conn_id: props.tab.connectionId,
       schema: props.tab.schema,
       table: props.tab.table,
@@ -176,9 +181,12 @@ async function load(pageOffset = 0): Promise<void> {
       order: orderTerms.value.length > 0 ? orderTerms.value : undefined,
       page: { offset: pageOffset, limit: PAGE_SIZE },
       include_total: pageOffset === 0,
-      query_id: queryId.value,
+      query_id: runId,
     })
+    if (queryId.value !== runId) return
+    result.value = data
   } catch (e) {
+    if (queryId.value !== runId) return
     // User-initiated abort is not a failure — a quiet state, not the
     // red error panel.
     if (cancelRequested.value) {
@@ -190,9 +198,11 @@ async function load(pageOffset = 0): Promise<void> {
     // reads as "current data" — everything must agree that there is none.
     result.value = null
   } finally {
-    stopElapsed()
-    queryId.value = ''
-    loading.value = false
+    if (queryId.value === runId) {
+      stopElapsed()
+      queryId.value = ''
+      loading.value = false
+    }
   }
 }
 
@@ -281,14 +291,22 @@ function hasNext(): boolean {
         @cell-focus="previewCell = $event"
       />
       <!-- user aborted: quiet state, not the red error panel -->
-      <div v-else-if="cancelled" class="flex flex-1 items-center justify-center">
+      <div v-else-if="cancelled" class="flex flex-1 flex-col items-center justify-center gap-1">
         <span class="text-xs text-muted-foreground">{{ t('workspace.cancelled') }}</span>
+        <UiButton variant="ghost" size="sm" :title="t('workspace.retry')" @click="refresh">
+          <RotateCw class="size-3" />
+          <span>{{ t('workspace.retry') }}</span>
+        </UiButton>
       </div>
       <!-- query failed: the grid's "why is there no content" state -->
       <div v-else-if="error" class="flex flex-1 items-center justify-center p-6">
         <div class="flex max-w-lg flex-col items-center gap-2 text-center">
           <TriangleAlert class="size-5 text-error" />
           <p class="select-text break-words font-mono text-xs text-error">{{ error }}</p>
+          <UiButton variant="ghost" size="sm" :title="t('workspace.retry')" @click="refresh">
+            <RotateCw class="size-3" />
+            <span>{{ t('workspace.retry') }}</span>
+          </UiButton>
         </div>
       </div>
     </div>

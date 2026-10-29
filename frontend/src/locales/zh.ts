@@ -11,6 +11,7 @@ export default {
     refresh: '刷新',
     stop: '停止',
     cancelled: '已取消查询',
+    retry: '重新查询',
     rows: '{count} 行',
     total: '共 {count}',
     preview: '预览',

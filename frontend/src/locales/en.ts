@@ -11,6 +11,7 @@ export default {
     refresh: 'Refresh',
     stop: 'Stop',
     cancelled: 'Query cancelled',
+    retry: 'Run again',
     rows: '{count} rows',
     total: 'total {count}',
     preview: 'Preview',
