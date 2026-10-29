@@ -8,6 +8,7 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
 
@@ -19,12 +20,15 @@ const props = defineProps<{
   primaryKey?: string
   /** Columns that are relation endpoints (FK-style cells). */
   fkColumns?: string[]
+  /** The active sort (single column; null = natural order). */
+  sort?: { column: string; dir: 'asc' | 'desc' } | null
 }>()
 
 const emit = defineEmits<{
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
   /** Projection of the focused cell for the preview panel (null = none). */
   cellFocus: [cell: { column: string; type: string; value: unknown } | null]
+  sortToggle: [column: string]
 }>()
 
 const ROW_HEIGHT = 28
@@ -251,8 +255,9 @@ function onFocusedKeydown(event: KeyboardEvent): void {
         <div
           v-for="column in columns"
           :key="column.name"
-          class="relative shrink-0 truncate px-2 font-semibold"
+          class="relative shrink-0 cursor-pointer truncate px-2 font-semibold"
           :style="{ width: effectiveWidth(column) + 'px' }"
+          @click="emit('sortToggle', column.name)"
         >
           {{ column.name }}
           <span
@@ -261,9 +266,18 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           >
             PK
           </span>
+          <ArrowUp
+            v-if="sort && sort.column === column.name && sort.dir === 'asc'"
+            class="ml-0.5 inline size-2.5 text-muted-foreground"
+          />
+          <ArrowDown
+            v-else-if="sort && sort.column === column.name && sort.dir === 'desc'"
+            class="ml-0.5 inline size-2.5 text-muted-foreground"
+          />
           <!-- resize handle: drag to resize, double-click to reset -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
+            @click.stop
             @mousedown="beginResize(column, $event)"
             @dblclick.stop="resetWidth(column)"
           />

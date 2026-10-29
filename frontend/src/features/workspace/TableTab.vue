@@ -214,6 +214,25 @@ function refresh(): void {
   void load(result.value?.page.offset ?? 0)
 }
 
+// Header sort: the industry-standard three-state cycle (asc → desc →
+// natural), one column at a time; every toggle re-runs from page 0.
+const sort = computed(() => {
+  const first = orderTerms.value[0]
+  return first ? { column: first.column, dir: first.dir } : null
+})
+
+function onSortToggle(column: string): void {
+  const current = orderTerms.value[0]
+  if (!current || current.column !== column) {
+    orderTerms.value = [{ column, dir: 'asc' }]
+  } else if (current.dir === 'asc') {
+    orderTerms.value = [{ column, dir: 'desc' }]
+  } else {
+    orderTerms.value = []
+  }
+  void load(0)
+}
+
 onMounted(async () => {
   try {
     columnsMeta.value = await fetchColumns(
@@ -287,8 +306,10 @@ function hasNext(): boolean {
         :rows="result.rows"
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
+        :sort="sort"
         @endpoint-menu="onEndpointMenu"
         @cell-focus="previewCell = $event"
+        @sort-toggle="onSortToggle"
       />
       <!-- user aborted: quiet state, not the red error panel -->
       <div v-else-if="cancelled" class="flex flex-1 flex-col items-center justify-center gap-1">
