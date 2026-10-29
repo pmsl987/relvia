@@ -96,6 +96,14 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
+    /** Move a tab to the given slot (drag-to-sort); callers persist. */
+    moveTab(id: string, index: number): void {
+      const from = this.tabs.findIndex((tab) => tab.id === id)
+      if (from < 0 || from === index) return
+      const [moved] = this.tabs.splice(from, 1)
+      this.tabs.splice(index > from ? index - 1 : index, 0, moved)
+    },
+
     closeTab(id: string): void {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index < 0) return

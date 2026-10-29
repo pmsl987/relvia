@@ -115,6 +115,15 @@
   background: transparent;
 }
 
+/* Wheel-driven scroll containers (tab strip): hide the bar entirely. */
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 /* Desktop convention: keyboard navigation draws no focus outline —
    mouse is the primary input. Inputs keep their own focus styling
    (caret, focus-within ring), which is interaction feedback, not
