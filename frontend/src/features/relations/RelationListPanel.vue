@@ -32,7 +32,7 @@ function isStale(relation: Relation): boolean {
 <template>
   <aside class="flex w-64 shrink-0 flex-col border-l border-border bg-card">
     <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
-      <span class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <span class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
         {{ t('relations.list') }} ({{ relationsStore.relations.length }})
       </span>
       <button
@@ -58,12 +58,12 @@ function isStale(relation: Relation): boolean {
         </span>
         <span
           v-if="relation.from_connection_id !== relation.to_connection_id"
-          class="shrink-0 rounded bg-info/15 px-1 text-[9px] text-info"
+          class="shrink-0 rounded bg-info/15 px-1 text-4xs text-info"
         >
           ×2
         </span>
-        <span class="shrink-0 rounded bg-primary/10 px-1 text-[9px] text-primary">{{ relation.type }}</span>
-        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-[9px] text-error">
+        <span class="shrink-0 rounded bg-primary/10 px-1 text-4xs text-primary">{{ relation.type }}</span>
+        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-4xs text-error">
           {{ t('relations.stale') }}
         </span>
         <span class="ml-auto flex shrink-0 items-center gap-0.5">

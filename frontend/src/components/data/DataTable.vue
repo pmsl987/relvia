@@ -250,7 +250,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           {{ column.name }}
           <span
             v-if="column.name === primaryKey"
-            class="ml-0.5 rounded bg-primary/15 px-1 text-[9px] font-semibold text-primary"
+            class="ml-0.5 rounded bg-primary/15 px-1 text-4xs font-semibold text-primary"
           >
             PK
           </span>
@@ -279,7 +279,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
            from still-loading (spinner) and from real NULL cells -->
       <div
         v-if="rows.length === 0"
-        class="flex h-full items-center justify-center text-[11px] text-muted-foreground"
+        class="flex h-full items-center justify-center text-2xs text-muted-foreground"
       >
         {{ t('workspace.noRows') }}
       </div>
@@ -287,7 +287,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-max font-mono text-[11px]"
+          class="absolute left-0 top-0 flex w-max font-mono text-2xs"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
         >
           <div
@@ -309,7 +309,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
                 focusedCell.column === columnIndex
               "
               :value="display(rows[virtualRow.index][columnIndex])"
-              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-[11px] outline-none ring-1 ring-primary ring-inset"
+              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none ring-1 ring-primary ring-inset"
               spellcheck="false"
               @beforeinput.prevent
               @keydown="onFocusedKeydown"

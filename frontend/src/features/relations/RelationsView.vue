@@ -88,7 +88,7 @@ onMounted(reload)
   <div class="flex h-full w-full min-h-0 text-sm">
     <!-- center: canvas -->
     <section class="flex min-w-0 flex-1 flex-col bg-background">
-      <div class="flex h-7 shrink-0 items-center gap-2 border-b border-border px-2 text-[10px] text-muted-foreground">
+      <div class="flex h-7 shrink-0 items-center gap-2 border-b border-border px-2 text-3xs text-muted-foreground">
         <UiButton variant="ghost" size="sm" class="text-muted-foreground" @click="emit('back')">
           <ArrowLeft class="size-3" />
           {{ t('relations.back') }}

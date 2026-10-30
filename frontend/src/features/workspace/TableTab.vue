@@ -181,7 +181,7 @@ onMounted(async () => {
       <div v-if="menu" class="fixed inset-0 z-40" @click="closeMenu" @contextmenu.prevent="closeMenu" />
       <div
         v-if="menu"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-[11px] shadow-2"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
         :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       >
         <button

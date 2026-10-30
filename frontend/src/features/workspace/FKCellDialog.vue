@@ -88,7 +88,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       >
         <!-- header: the relation condition this preview resolves -->
         <div class="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2 pl-3">
-          <span class="min-w-0 flex-1 truncate font-mono text-[11px]">
+          <span class="min-w-0 flex-1 truncate font-mono text-2xs">
             {{ table }}.{{ column }} = {{ value }}
           </span>
           <UiButton variant="ghost" size="sm" :title="t('workspace.openInTab')" @click="openInTab">
@@ -120,7 +120,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <!-- footer -->
         <div
           v-if="result"
-          class="flex h-7 shrink-0 items-center border-t border-border px-3 font-mono text-[10px] text-muted-foreground"
+          class="flex h-7 shrink-0 items-center border-t border-border px-3 font-mono text-3xs text-muted-foreground"
         >
           {{ t('workspace.rows', { count: result.rows.length }) }}
           <template v-if="result.total !== undefined">

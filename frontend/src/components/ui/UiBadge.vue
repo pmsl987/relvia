@@ -4,7 +4,7 @@ withDefaults(defineProps<{ variant?: 'primary' | 'muted' | 'info' }>(), { varian
 
 <template>
   <span
-    class="inline-flex items-center rounded px-1 text-[10px] leading-4 font-semibold"
+    class="inline-flex items-center rounded px-1 text-3xs leading-4 font-semibold"
     :class="{
       'bg-primary/15 text-primary': variant === 'primary',
       'bg-muted text-muted-foreground': variant === 'muted',

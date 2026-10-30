@@ -51,7 +51,7 @@ function legacyCopy(text: string): void {
 
 <template>
   <div
-    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-[10px] text-muted-foreground"
+    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-3xs text-muted-foreground"
   >
     <span
       v-if="result.sql"

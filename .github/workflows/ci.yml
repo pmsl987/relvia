@@ -74,7 +74,9 @@ jobs:
       # gtk4 system libraries to compile on Linux; the windows job owns
       # that check. These steps cover every other package.
       - run: go vet $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
-      - run: go test $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
+      # -race needs a C toolchain on Windows (CONTRIBUTING), so Linux CI
+      # is where the discipline lands.
+      - run: go test -race $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
       - run: go build -o /tmp/kingfisher-server ./cmd/kingfisher-server
 
   desktop:

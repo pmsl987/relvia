@@ -34,6 +34,7 @@ const (
 	ErrCodeDriverPing        = "driver.ping_failed"
 	ErrCodeRpcBadParams      = "rpc.bad_params"
 	ErrCodeRpcInternal       = "rpc.internal"
+	ErrCodeRpcUnknownMethod  = "rpc.unknown_method"
 	ErrCodeRelationNotFound  = "relation.not_found"
 	ErrCodeRelationInvalid   = "relation.invalid"
 	ErrCodeRelationEndpoint  = "relation.endpoint_missing"

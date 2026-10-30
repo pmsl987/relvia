@@ -16,7 +16,7 @@ const CARD_OFF = 'border-primary/40 bg-card text-primary hover:bg-primary hover:
     <button
       v-for="card in CARDS"
       :key="card"
-      class="cursor-pointer rounded border px-1 text-[9px] font-semibold leading-4"
+      class="cursor-pointer rounded border px-1 text-4xs font-semibold leading-4"
       :class="value === card ? CARD_ON : CARD_OFF"
       @click.stop="emit('select', card)"
     >

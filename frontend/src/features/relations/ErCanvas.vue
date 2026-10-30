@@ -824,7 +824,7 @@ onBeforeUnmount(() => {
       />
       <div
         v-if="contextMenu"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-[11px] shadow-2"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
         :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
       >
         <template v-if="contextMenu.kind === 'table'">

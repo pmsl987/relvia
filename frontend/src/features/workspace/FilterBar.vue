@@ -161,7 +161,7 @@ function syncBackdropScroll(event: Event): void {
           v-if="active"
           class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover py-1 text-xs shadow-2"
         >
-          <div class="border-b border-border px-2 py-1 text-[10px] text-muted-foreground">
+          <div class="border-b border-border px-2 py-1 text-3xs text-muted-foreground">
             {{ t(session.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
           </div>
           <div ref="listEl" class="max-h-56 overflow-auto">
@@ -177,7 +177,7 @@ function syncBackdropScroll(event: Event): void {
                 @mousemove="session.highlighted = index"
               >
                 <span class="font-semibold">{{ operator.insert }}</span>
-                <span class="ml-auto text-[10px] text-muted-foreground">{{ t(operator.label) }}</span>
+                <span class="ml-auto text-3xs text-muted-foreground">{{ t(operator.label) }}</span>
               </button>
             </template>
             <!-- column items -->
@@ -194,7 +194,7 @@ function syncBackdropScroll(event: Event): void {
                 <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
                 <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
-                <span class="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{{ column.type }}</span>
+                <span class="ml-auto shrink-0 font-mono text-3xs text-muted-foreground">{{ column.type }}</span>
               </button>
             </template>
           </div>

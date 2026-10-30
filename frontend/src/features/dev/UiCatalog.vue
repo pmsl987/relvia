@@ -76,7 +76,7 @@ const sampleText = ref('sample')
       </h2>
       <div class="flex items-center gap-3 text-muted-foreground">
         <TableIcon class="size-3" />
-        <span class="text-[10px]">size-3 树/行内</span>
+        <span class="text-3xs">size-3 树/行内</span>
       </div>
     </section>
 

@@ -145,18 +145,18 @@ function togglePin(): void {
 </script>
 
 <template>
-  <div v-if="table" class="w-48 overflow-hidden rounded-md border border-border bg-card text-[11px] shadow-1">
+  <div v-if="table" class="w-48 overflow-hidden rounded-md border border-border bg-card text-2xs shadow-1">
     <div class="flex h-7 items-center gap-1 border-b border-border bg-muted/60 px-2 font-mono font-medium">
       <span class="truncate" :title="`${connectionLabel} · ${table.schema}`">
         {{ table.name }}
       </span>
       <span
-        class="shrink-0 rounded bg-info/15 px-1 text-[9px] font-semibold text-info"
+        class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info"
         :title="connectionLabel"
       >
         {{ connectionLabel }}
       </span>
-      <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">{{ table.columns.length }}</span>
+      <span class="ml-auto shrink-0 text-4xs text-muted-foreground">{{ table.columns.length }}</span>
     </div>
 
     <div class="divide-y divide-muted-foreground/15">
@@ -203,7 +203,7 @@ function togglePin(): void {
         <!-- Quick-edit: multi-relation chip opens the per-relation popover -->
         <button
           v-else-if="row.relations.length > 1"
-          class="ml-auto shrink-0 cursor-pointer rounded border border-primary/40 px-1 text-[9px] font-semibold leading-4 text-primary opacity-0 hover:bg-primary hover:text-primary-foreground group-hover:opacity-100"
+          class="ml-auto shrink-0 cursor-pointer rounded border border-primary/40 px-1 text-4xs font-semibold leading-4 text-primary opacity-0 hover:bg-primary hover:text-primary-foreground group-hover:opacity-100"
           :title="row.relations.map((rel) => `${rel.otherLabel}.${rel.otherTable}.${rel.otherColumn}`).join('\n')"
           @click.stop="openPopover(row.name, $event)"
         >
@@ -214,7 +214,7 @@ function togglePin(): void {
 
     <button
       v-if="hiddenCount > 0 || isExpanded"
-      class="flex h-[14px] w-full cursor-pointer items-center gap-1 border-t border-border/40 px-2 font-mono text-[10px] leading-none text-muted-foreground hover:bg-accent/40"
+      class="flex h-[14px] w-full cursor-pointer items-center gap-1 border-t border-border/40 px-2 font-mono text-3xs leading-none text-muted-foreground hover:bg-accent/40"
       @click="toggleExpand"
     >
       <ChevronRight v-if="!isExpanded" class="size-2.5" />
@@ -231,7 +231,7 @@ function togglePin(): void {
       />
       <div
         v-if="rowMenuFor"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-[11px] shadow-2"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
         :style="{ left: `${rowMenuAt.x}px`, top: `${rowMenuAt.y}px` }"
       >
         <button
@@ -247,7 +247,7 @@ function togglePin(): void {
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />
       <div
         v-if="popoverFor"
-        class="fixed z-50 flex flex-col gap-1 rounded-md border border-border bg-card p-1.5 text-[11px] shadow-2"
+        class="fixed z-50 flex flex-col gap-1 rounded-md border border-border bg-card p-1.5 text-2xs shadow-2"
         :style="{ left: `${popoverAt.x}px`, top: `${popoverAt.y}px` }"
       >
         <div

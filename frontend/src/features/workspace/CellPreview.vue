@@ -105,7 +105,7 @@ function display(value: unknown): string {
   <!-- collapsed: slim reopen strip -->
   <div
     v-if="collapsed"
-    class="flex h-6 shrink-0 cursor-pointer select-none items-center justify-center gap-1 border-t border-border text-[10px] text-muted-foreground hover:text-foreground"
+    class="flex h-6 shrink-0 cursor-pointer select-none items-center justify-center gap-1 border-t border-border text-3xs text-muted-foreground hover:text-foreground"
     :title="t('workspace.previewExpand')"
     @click="toggle"
   >
@@ -122,10 +122,10 @@ function display(value: unknown): string {
     <UiResizeHandle direction="row" class="shrink-0" @mousedown="beginResize" />
     <div class="flex h-6 shrink-0 items-center gap-2 border-b border-border/60 px-2">
       <template v-if="cell">
-        <span class="font-mono text-[11px] font-semibold text-foreground">{{ cell.column }}</span>
-        <span class="font-mono text-[10px] text-muted-foreground">{{ cell.type }}</span>
+        <span class="font-mono text-2xs font-semibold text-foreground">{{ cell.column }}</span>
+        <span class="font-mono text-3xs text-muted-foreground">{{ cell.type }}</span>
       </template>
-      <span v-else class="text-[10px] text-muted-foreground">{{ t('workspace.previewHint') }}</span>
+      <span v-else class="text-3xs text-muted-foreground">{{ t('workspace.previewHint') }}</span>
       <button
         class="ml-auto flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
         :title="t('workspace.previewCollapse')"
@@ -137,7 +137,7 @@ function display(value: unknown): string {
     <textarea
       v-if="cell"
       readonly
-      class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-[11px] leading-5 text-foreground outline-none"
+      class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-2xs leading-5 text-foreground outline-none"
       :class="isNull ? 'text-muted-foreground/60 italic' : ''"
       :value="display(cell.value)"
       spellcheck="false"

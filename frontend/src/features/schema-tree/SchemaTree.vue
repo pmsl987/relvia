@@ -409,7 +409,7 @@ onMounted(async () => {
   <div class="flex h-full flex-col">
     <!-- section header: connections title + add -->
     <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
-      <span class="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <span class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
         {{ t('schemaTree.sectionTitle') }}
       </span>
       <div class="flex items-center gap-0.5">
@@ -431,18 +431,18 @@ onMounted(async () => {
     </div>
 
     <div
-      class="relative flex-1 overflow-auto p-1 text-[11px] outline-none"
+      class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
       tabindex="0"
       @keydown="onTreeKeydown"
     >
-      <p v-if="loadingConnections" class="px-2 py-1 text-[10px] text-muted-foreground">
+      <p v-if="loadingConnections" class="px-2 py-1 text-3xs text-muted-foreground">
         {{ t('schemaTree.loading') }}
       </p>
-      <p v-else-if="loadError" class="px-2 py-1 text-[10px] text-error">{{ loadError }}</p>
+      <p v-else-if="loadError" class="px-2 py-1 text-3xs text-error">{{ loadError }}</p>
       <div v-else-if="connections.length === 0" class="px-2 py-2">
-        <p class="text-[10px] text-muted-foreground">{{ t('schemaTree.empty') }}</p>
+        <p class="text-3xs text-muted-foreground">{{ t('schemaTree.empty') }}</p>
         <button
-          class="mt-1 cursor-pointer text-[10px] text-primary hover:underline"
+          class="mt-1 cursor-pointer text-3xs text-primary hover:underline"
           @click="emit('open-connections')"
         >
           {{ t('connections.new') }}
@@ -524,8 +524,8 @@ onMounted(async () => {
                       v-if="isTableShown(connection.id, schema.name, table.name)"
                       class="size-1.5 shrink-0 rounded-full bg-primary"
                     />
-                    <span v-if="table.kind === 'view'" class="text-[9px] text-info">V</span>
-                    <span class="ml-auto shrink-0 text-[9px] text-muted-foreground">
+                    <span v-if="table.kind === 'view'" class="text-4xs text-info">V</span>
+                    <span class="ml-auto shrink-0 text-4xs text-muted-foreground">
                       {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
                     </span>
                   </button>
@@ -538,7 +538,7 @@ onMounted(async () => {
                     <div
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
                       :key="column.name"
-                      class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-[10px]"
+                      class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-3xs"
                       :draggable="isRelationsScope()"
                       @dragstart="
                         onColumnDragStart(connection.id, schema.name, table.name, column.name, $event)
@@ -552,14 +552,14 @@ onMounted(async () => {
                       />
                       <span
                         v-if="column.is_primary"
-                        class="inline-flex items-center rounded bg-primary/15 px-1 text-[9px] font-semibold text-primary"
+                        class="inline-flex items-center rounded bg-primary/15 px-1 text-4xs font-semibold text-primary"
                       >
                         <KeyRound class="size-2.5" />
                         PK
                       </span>
                       <span
                         v-if="foreignKeyOf(tableKey(connection.id, schema.name, table.name), column.name)"
-                        class="inline-flex items-center rounded bg-info/15 px-1 text-[9px] font-semibold text-info"
+                        class="inline-flex items-center rounded bg-info/15 px-1 text-4xs font-semibold text-info"
                         :title="`${table.name}.${column.name} → ${fkReference(tableKey(connection.id, schema.name, table.name), column.name)}`"
                       >
                         <GitBranch class="size-2.5" />
@@ -578,7 +578,7 @@ onMounted(async () => {
       <!-- transient type-to-search indicator -->
       <div
         v-if="searchActive"
-        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded-sm border border-border bg-popover px-2 py-0.5 font-mono text-[10px] shadow-2"
+        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded-sm border border-border bg-popover px-2 py-0.5 font-mono text-3xs shadow-2"
       >
         <span class="truncate text-muted-foreground">{{ query || ' ' }}</span>
         <span class="shrink-0 text-muted-foreground/60">Esc</span>

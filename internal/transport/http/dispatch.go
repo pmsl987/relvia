@@ -64,7 +64,7 @@ func (dispatcher *Dispatcher) Register(prefix string, service any) {
 func (dispatcher *Dispatcher) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	handler, ok := dispatcher.methods[method]
 	if !ok {
-		return nil, domain.NewError("rpc.unknown_method",
+		return nil, domain.NewError(domain.ErrCodeRpcUnknownMethod,
 			map[string]any{"method": method}, "")
 	}
 	return handler(ctx, params)

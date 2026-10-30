@@ -57,7 +57,7 @@ function onTabStripWheel(event: WheelEvent): void {
         v-for="(tab, index) in workspace.tabs"
         :key="tab.id"
         :data-tab-id="tab.id"
-        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border px-2 py-1 font-mono text-[11px]"
+        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border px-2 py-1 font-mono text-2xs"
         :class="[
           tab.id === workspace.activeTabId
             ? 'border-border bg-card text-foreground shadow-1'

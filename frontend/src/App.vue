@@ -232,7 +232,7 @@ onMounted(() => {
 
     <!-- status bar -->
     <footer
-      class="flex h-6 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-[10px] text-muted-foreground"
+      class="flex h-6 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-3xs text-muted-foreground"
     >
       <span>{{ t('status.ready') }}</span>
       <span class="flex items-center gap-3">

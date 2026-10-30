@@ -45,6 +45,12 @@ func NewManager() *Manager {
 // not close it.
 func (manager *Manager) Get(ctx context.Context, config domain.ConnConfig) (Conn, error) {
 	manager.mutex.Lock()
+	var stale Conn // released after unlock — see the note in reapIdle
+	defer func() {
+		if stale != nil {
+			_ = stale.Close() // cleanup path: replacement is what matters
+		}
+	}()
 	defer manager.mutex.Unlock()
 
 	if entry, ok := manager.entries[config.ID]; ok {
@@ -53,7 +59,7 @@ func (manager *Manager) Get(ctx context.Context, config domain.ConnConfig) (Conn
 			return entry.conn, nil
 		}
 		// Config changed: drop the stale pool, dial fresh below.
-		_ = entry.conn.Close() // cleanup path: replacement is what matters
+		stale = entry.conn
 		delete(manager.entries, config.ID)
 	}
 
@@ -73,11 +79,17 @@ func (manager *Manager) Get(ctx context.Context, config domain.ConnConfig) (Conn
 func (manager *Manager) Close() {
 	manager.stopOnce.Do(func() { close(manager.stopReaper) })
 	manager.mutex.Lock()
-	defer manager.mutex.Unlock()
-	for _, entry := range manager.entries {
-		_ = entry.conn.Close() // cleanup path at shutdown
+	expired := make([]Conn, 0, len(manager.entries))
+	for id, entry := range manager.entries {
+		expired = append(expired, entry.conn)
+		delete(manager.entries, id)
 	}
-	manager.entries = map[string]*managedEntry{}
+	manager.mutex.Unlock()
+	// Close outside the lock: database/sql Close waits for in-flight
+	// queries — holding the mutex through that would block every Get.
+	for _, conn := range expired {
+		_ = conn.Close() // cleanup path at shutdown
+	}
 }
 
 func (manager *Manager) reapLoop() {
@@ -95,11 +107,18 @@ func (manager *Manager) reapLoop() {
 
 func (manager *Manager) reapIdle() {
 	manager.mutex.Lock()
-	defer manager.mutex.Unlock()
+	expired := make([]Conn, 0)
 	for id, entry := range manager.entries {
 		if time.Since(entry.lastUsed) > idleTimeout {
-			_ = entry.conn.Close() // cleanup path: reaping is best-effort
+			expired = append(expired, entry.conn)
 			delete(manager.entries, id)
 		}
+	}
+	manager.mutex.Unlock()
+	// Close outside the lock: database/sql Close waits for in-flight
+	// queries — a slow one would otherwise block every Get for its
+	// whole duration. The entry is already gone; waiters dial fresh.
+	for _, conn := range expired {
+		_ = conn.Close() // cleanup path: reaping is best-effort
 	}
 }
