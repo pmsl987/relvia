@@ -1,20 +1,21 @@
 <script setup lang="ts">
 /**
- * Free-WHERE filter bar. The tab (TableTab) owns the text; the parser
- * feeds two non-blocking hints — token colors behind the input and the
- * unknown-column squiggle (unparseable text is simply unchecked).
+ * Free-WHERE filter bar: transparent input text over a colored backdrop
+ * (token colors + the unknown-column squiggle), the completion popup
+ * (useWhereCompletion), and run/clear. The tab (TableTab) owns the
+ * text; this bar is controlled.
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { KeyRound, Link2, Play, X } from 'lucide-vue-next'
 import {
   highlightSpans,
-  insideStringLiteral,
   validateWhere,
   type HighlightSpan,
   type ParseFailure,
 } from './whereParser'
 import type { ColumnMeta } from '@/features/schema-tree/schemaTree'
+import { useWhereCompletion } from './useWhereCompletion'
 
 const props = defineProps<{
   /** The tab-owned WHERE text — this bar is controlled. */
@@ -32,15 +33,46 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const draft = ref(props.text)
+const inputEl = ref<HTMLInputElement | null>(null)
+const listEl = ref<HTMLElement | null>(null)
+
+function run(): void {
+  reset() // committing the text ends the suggestion session
+  emit('run', draft.value.trim())
+}
+
+const {
+  completion: session,
+  active,
+  operatorMatches,
+  columnMatches,
+  sync: onCaret,
+  onFocus,
+  reset,
+  pick,
+  onKeydown,
+} = useWhereCompletion({
+  draft,
+  inputEl,
+  listEl,
+  columns: computed(() => props.columns),
+  onRun: run,
+})
+
 watch(
   () => props.text,
   (text) => {
     draft.value = text
-    dismissCompletion() // injected text resets the suggestion session
+    reset() // injected text resets the suggestion session
   },
 )
 
-const columnSet = computed(() => new Set(props.columns.map((column) => column.name)))
+/** Clear resets the filter and reruns — the tab reloads unfiltered. */
+function clear(): void {
+  draft.value = ''
+  run()
+}
+
 const relationSet = computed(() => new Set(props.relationColumns))
 
 // --- syntax highlight: transparent input text over a colored backdrop
@@ -49,6 +81,7 @@ const composing = ref(false)
 const backdropEl = ref<HTMLElement | null>(null)
 const highlightSegments = computed(() => highlightSpans(draft.value))
 const parseError = computed<ParseFailure | null>(() => validateWhere(draft.value))
+const columnSet = computed(() => new Set(props.columns.map((column) => column.name)))
 
 /** Token → color: language words colored, identifiers stay neutral
  *  (they are data, not syntax); unknown ones get the spell-check
@@ -76,211 +109,6 @@ function syncBackdropScroll(event: Event): void {
     backdropEl.value.style.transform = `translateX(${-el.scrollLeft}px)`
   }
 }
-
-const inputEl = ref<HTMLInputElement | null>(null)
-const listEl = ref<HTMLElement | null>(null)
-
-/** Completion session state — one concept, one shape (the popup's word
- *  fragment, keyboard highlight, and stage flags change together). */
-const completion = reactive({
-  /** Identifier fragment under the caret ('' while inside strings). */
-  word: '',
-  /** Highlighted popup item; -1 = none (fresh focus means Enter=RUN). */
-  highlighted: 0,
-  /** Focus-on-empty opened the full column list. */
-  forceOpen: false,
-  /** Caret right after a known column → operator suggestions. */
-  afterColumn: false,
-  /** Caret in a value position (after = / , / LIKE / IN / BETWEEN). */
-  inValue: false,
-})
-
-// Query the item by data-index after patch, NOT via a per-item :ref —
-// when the highlight moves, the old item's ref unbind fires fn(null)
-// AFTER the new item's bind when moving up, nulling the value and
-// silently killing the scroll.
-watch(
-  () => completion.highlighted,
-  () => {
-    listEl.value
-      ?.querySelector<HTMLElement>(`[data-index="${completion.highlighted}"]`)
-      ?.scrollIntoView({ block: 'nearest' })
-  },
-  { flush: 'post' },
-)
-
-const OPERATORS = [
-  { insert: '=', label: 'filter.opEq' },
-  { insert: '!=', label: 'filter.opNe' },
-  { insert: '>', label: 'filter.opGt' },
-  { insert: '>=', label: 'filter.opGe' },
-  { insert: '<', label: 'filter.opLt' },
-  { insert: '<=', label: 'filter.opLe' },
-  { insert: 'LIKE', label: 'filter.opLike' },
-  { insert: 'IN', label: 'filter.opIn' },
-  { insert: 'BETWEEN', label: 'filter.opBetween' },
-  { insert: 'IS NULL', label: 'filter.opIsNull' },
-] as const
-
-const OPERATOR_KEYWORDS = new Set(['AND', 'OR', 'NOT', 'LIKE', 'IN', 'BETWEEN', 'IS', 'NULL', 'SELECT', 'ON'])
-
-/** Operator stage: caret right after a KNOWN column with no operator
- *  between that column and the caret (a bare word after an operator is
- *  a value being typed — no suggestions there). */
-function detectOperatorStage(before: string): boolean {
-  const identifier = /([A-Za-z_][A-Za-z0-9_]*|`[^`]+`)\s*$/.exec(before)
-  if (!identifier) return false
-  const name = identifier[1].replace(/^`|`$/g, '')
-  if (OPERATOR_KEYWORDS.has(name.toUpperCase())) return false
-  if (!columnSet.value.has(name)) return false
-  const preceding = before.slice(0, identifier.index).trimEnd()
-  const lastToken = preceding.split(/\s+/).pop() ?? ''
-  return !/[=<>!,(]$/.test(lastToken)
-}
-
-/** Operators, filtered by the fragment when one is being typed
- *  (…date BETW… narrows to BETWEEN). */
-const operatorMatches = computed(() => {
-  if (!completion.afterColumn) return []
-  const fragment = completion.word.toUpperCase()
-  if (fragment === '') return OPERATORS
-  return OPERATORS.filter((operator) => operator.insert.startsWith(fragment))
-})
-
-const columnMatches = computed<ColumnMeta[]>(() => {
-  const word = completion.word.toLowerCase()
-  if (completion.forceOpen) return props.columns
-  if (word === '') return []
-  return props.columns.filter((column) => column.name.toLowerCase().includes(word))
-})
-
-/** Identifier fragment under the caret; off inside string literals. */
-function syncCompletion(event: Event): void {
-  const el = event.target as HTMLInputElement
-  const caret = el.selectionStart ?? 0
-  const before = el.value.slice(0, caret)
-  const inString = insideStringLiteral(before)
-  const word = inString ? '' : /[`]?[A-Za-z_][A-Za-z0-9_]*$/.exec(before)?.[0] ?? ''
-  completion.word = word
-  if (word !== '') completion.forceOpen = false
-  const prefix = before.slice(0, caret - word.length).trimEnd()
-  // A fragment right after an operator/comma/LIKE/IN/BETWEEN is a VALUE
-  // being typed — suggesting columns there is noise, not help.
-  completion.inValue =
-    word !== '' && (/[=<>!,]$/.test(prefix) || /\b(LIKE|IN|BETWEEN)$/i.test(prefix))
-  // Operator stage: caret right after a known column, OR typing an
-  // operator keyword that follows one (…date BETW…).
-  completion.afterColumn =
-    !inString && !completion.inValue && detectOperatorStage(word === '' ? before : prefix)
-}
-
-// A new fragment restarts the selection; moving within it does not.
-watch(
-  () => completion.word,
-  () => {
-    completion.highlighted = 0
-  },
-)
-
-/** First focus on an empty input opens the full column list — with
- *  nothing preselected: Enter means RUN here, not "take a column". */
-function onFocusOpen(event: FocusEvent): void {
-  const el = event.target as HTMLInputElement
-  if (el.value === '') {
-    completion.forceOpen = true
-    completion.word = ''
-    completion.highlighted = -1
-  } else {
-    syncCompletion(event)
-  }
-}
-
-function complete(name: string, isOperator = false): void {
-  const el = inputEl.value
-  if (!el || (completion.word === '' && !completion.forceOpen && !isOperator)) return
-  const caret = el.selectionStart ?? 0
-  // Replace the typed fragment — an operator picked with a fragment
-  // active (BETW → BETWEEN) must not append after it.
-  const start = caret - completion.word.length
-  const inserted = isOperator ? name + ' ' : name
-  dismissCompletion()
-  draft.value = draft.value.slice(0, start) + inserted + draft.value.slice(caret)
-  void nextTick(() => {
-    el.focus()
-    const after = start + inserted.length
-    el.setSelectionRange(after, after)
-  })
-}
-
-/** Close the suggestion popup — leaving or committing the input ends
- *  the session (Esc, blur, run, complete, text injection). */
-function dismissCompletion(): void {
-  completion.word = ''
-  completion.forceOpen = false
-  completion.afterColumn = false
-}
-
-function run(): void {
-  dismissCompletion() // committing the text ends the suggestion session
-  emit('run', draft.value.trim())
-}
-
-/** Clear resets the filter and reruns — the tab reloads unfiltered. */
-function clear(): void {
-  draft.value = ''
-  run()
-}
-
-/** Suggestions are up (and their keys are theirs to take). */
-const completionActive = computed(
-  () =>
-    !completion.inValue &&
-    (completion.afterColumn ? operatorMatches.value.length : columnMatches.value.length) > 0,
-)
-
-function onKeydown(event: KeyboardEvent): void {
-  if (completionActive.value) {
-    const matchCount = completion.afterColumn
-      ? operatorMatches.value.length
-      : columnMatches.value.length
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      if (completion.highlighted < 0) {
-        completion.highlighted = event.key === 'ArrowDown' ? 0 : matchCount - 1
-      } else {
-        completion.highlighted =
-          (completion.highlighted + (event.key === 'ArrowDown' ? 1 : -1) + matchCount) % matchCount
-      }
-      return
-    }
-    // With nothing highlighted (fresh focus popup), Enter falls through
-    // to run and Tab keeps its native focus move.
-    if (completion.highlighted >= 0 && (event.key === 'Tab' || event.key === 'Enter')) {
-      event.preventDefault()
-      const picked = completion.afterColumn
-        ? operatorMatches.value[completion.highlighted]!.insert
-        : columnMatches.value[completion.highlighted]!.name
-      // Accept only when it would change the text — a fully typed name
-      // means Enter wants to RUN, not "complete" into itself.
-      if (picked !== completion.word) {
-        if (completion.afterColumn) complete(picked, true)
-        else complete(picked)
-      } else {
-        run()
-      }
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      dismissCompletion()
-      return
-    }
-  }
-  if (event.key === 'Enter') {
-    event.preventDefault()
-    run()
-  }
-}
 </script>
 
 <template>
@@ -296,10 +124,10 @@ function onKeydown(event: KeyboardEvent): void {
             :placeholder="t('filter.wherePlaceholder')"
             spellcheck="false"
             @keydown="onKeydown"
-            @input="syncCompletion"
-            @click="syncCompletion"
-            @focus="onFocusOpen"
-            @blur="dismissCompletion"
+            @input="onCaret"
+            @click="onCaret"
+            @focus="onFocus"
+            @blur="reset"
             @scroll="syncBackdropScroll"
             @compositionstart="composing = true"
             @compositionend="composing = false"
@@ -330,23 +158,23 @@ function onKeydown(event: KeyboardEvent): void {
         </div>
 
         <div
-          v-if="completionActive"
+          v-if="active"
           class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover py-1 text-xs shadow-2"
         >
           <div class="border-b border-border px-2 py-1 text-[10px] text-muted-foreground">
-            {{ t(completion.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
+            {{ t(session.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
           </div>
           <div ref="listEl" class="max-h-56 overflow-auto">
             <!-- operator items (after a known column) -->
-            <template v-if="completion.afterColumn">
+            <template v-if="session.afterColumn">
               <button
                 v-for="(operator, index) in operatorMatches"
                 :key="operator.insert"
                 :data-index="index"
                 class="flex w-full cursor-pointer items-center gap-2 px-2 py-1 text-left font-mono hover:bg-accent"
-                :class="index === completion.highlighted ? 'bg-accent' : ''"
-                @mousedown.prevent="complete(operator.insert, true)"
-                @mousemove="completion.highlighted = index"
+                :class="index === session.highlighted ? 'bg-accent' : ''"
+                @mousedown.prevent="pick(operator.insert, true)"
+                @mousemove="session.highlighted = index"
               >
                 <span class="font-semibold">{{ operator.insert }}</span>
                 <span class="ml-auto text-[10px] text-muted-foreground">{{ t(operator.label) }}</span>
@@ -359,9 +187,9 @@ function onKeydown(event: KeyboardEvent): void {
                 :key="column.name"
                 :data-index="index"
                 class="flex w-full cursor-pointer items-center gap-2 px-2 py-1 text-left hover:bg-accent"
-                :class="index === completion.highlighted ? 'bg-accent' : ''"
-                @mousedown.prevent="complete(column.name)"
-                @mousemove="completion.highlighted = index"
+                :class="index === session.highlighted ? 'bg-accent' : ''"
+                @mousedown.prevent="pick(column.name)"
+                @mousemove="session.highlighted = index"
               >
                 <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
