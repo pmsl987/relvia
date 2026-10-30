@@ -13,7 +13,8 @@ import { EyeOff, Network, Plus, Trash2 } from 'lucide-vue-next'
 import ErTableNode from './ErTableNode.vue'
 import { erExpandedTables, erHoveredRelations, useErCardState, visibleColumnsOf } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
-import { computeTopologicalLayout } from './erLayout'
+import { computeTopologicalLayout, relatedTableKeys } from './erLayout'
+import { buildPorts, COLLAPSE_ANCHOR, NODE_WIDTH, nodeHeight, portSideOf, portsSignatureOf } from './erGeometry'
 import {
   lookupEndpointRefs,
   relationEndpoints,
@@ -84,34 +85,11 @@ const contextMenu = ref<ContextMenu | null>(null)
 /** Adjacency over the canvas relations: direct neighbors, or the whole
  *  connected component (BFS), minus what is already on the canvas. */
 function relatedTables(key: string, whole: boolean): string[] {
-  const adjacency = new Map<string, string[]>()
-  const link = (from: string, to: string) => {
-    const list = adjacency.get(from)
-    if (list) list.push(to)
-    else adjacency.set(from, [to])
-  }
-  for (const relation of props.relations) {
+  const undirected = props.relations.flatMap((relation) => {
     const [from, to] = relationEndpoints(relation)
-    link(tableRefKey(from), tableRefKey(to))
-    link(tableRefKey(to), tableRefKey(from))
-  }
-  const shown = new Set(props.tables.map((table) => keyOf(table)))
-  const collect = (keys: string[]): string[] =>
-    [...new Set(keys)].filter((candidate) => !shown.has(candidate))
-
-  if (!whole) return collect(adjacency.get(key) ?? [])
-  const visited = new Set([key])
-  const queue = [key]
-  while (queue.length > 0) {
-    const current = queue.shift()!
-    for (const next of adjacency.get(current) ?? []) {
-      if (!visited.has(next)) {
-        visited.add(next)
-        queue.push(next)
-      }
-    }
-  }
-  return collect([...visited])
+    return [[tableRefKey(from), tableRefKey(to)]] as [string, string][]
+  })
+  return relatedTableKeys(key, whole, undirected, new Set(props.tables.map(keyOf)))
 }
 
 function openCardMenu(key: string, event: { clientX: number; clientY: number }): void {
@@ -272,28 +250,6 @@ register({
   height: 100,
 })
 
-const NODE_WIDTH = 192
-
-// Pixel-exact card geometry — ErTableNode's CSS must match (border-box):
-// h-7 header with border-b = 28, h-[19px] rows, h-[14px] collapse row,
-// 1px card border all around. Port anchors and node heights derive from
-// these; any CSS change there must be mirrored here.
-const HEADER_HEIGHT = 28
-const ROW_HEIGHT = 19
-const COLLAPSE_ROW_HEIGHT = 14
-const CARD_BORDER_WIDTH = 1
-const ROW_CENTER = ROW_HEIGHT / 2
-
-/** Exact node height for the visible column count. */
-function nodeHeight(visibleCount: number, hasMore: boolean): number {
-  return (
-    CARD_BORDER_WIDTH * 2 +
-    HEADER_HEIGHT +
-    Math.max(1, visibleCount) * ROW_HEIGHT +
-    (hasMore ? COLLAPSE_ROW_HEIGHT : 0)
-  )
-}
-
 const container = ref<HTMLElement | null>(null)
 let graph: Graph | null = null
 
@@ -399,22 +355,11 @@ function portFacing(
   if (!thisNode || !otherNode) return `${table}.${column}@R`
   const thisX = (thisNode as unknown as { position: () => { x: number } }).position().x
   const otherX = (otherNode as unknown as { position: () => { x: number } }).position().x
-  const side = thisX <= otherX ? 'R' : 'L'
-  return `${table}.${column}@${side}`
+  return `${table}.${column}@${portSideOf(thisX, otherX)}`
 }
 
 /** Visible-column signature per node — ports rebuild only when it changes. */
 const portsSignature = new Map<string, string>()
-
-function portsSignatureOf(
-  visible: { name: string }[],
-  isExpanded: boolean,
-  hasMore: boolean,
-): string {
-  // hasMore matters: the anchor pair sits on the footer row, so a metadata
-  // refresh that only changes the hidden count must still rebuild.
-  return JSON.stringify([visible.map((column) => column.name), isExpanded, hasMore])
-}
 
 /**
  * Sync edges with the desired set, tracked by id: update in place, add
@@ -540,51 +485,6 @@ function applyEdgeStyles(): void {
     const id = edge.id as string
     const width = selectedEdgeId.value === id ? 3 : erHoveredRelations.has(id) ? 2.5 : 1.5
     edge.attr('line/strokeWidth', width)
-  }
-}
-
-/** Collapse-row anchor id suffix: edges to hidden columns converge
- *  here while the card is folded (overview mode). */
-const COLLAPSE_ANCHOR = '@collapse'
-
-/** Build dual-side ports for the VISIBLE columns at their display row
- *  centers, plus the collapse-row anchor when the footer exists. */
-function buildPorts(nodeKey: string, visible: { name: string }[]) {
-  return {
-    groups: {
-      left: {
-        position: { name: 'absolute' },
-        attrs: { circle: { r: 2, magnet: true, stroke: 'transparent', fill: 'transparent' } },
-      },
-      right: {
-        position: { name: 'absolute' },
-        attrs: { circle: { r: 2, magnet: true, stroke: 'transparent', fill: 'transparent' } },
-      },
-    },
-    items: [
-      ...visible.flatMap((columnMeta, displayIndex) => {
-        const y = CARD_BORDER_WIDTH + HEADER_HEIGHT + displayIndex * ROW_HEIGHT + ROW_CENTER
-        return [
-          { id: `${nodeKey}.${columnMeta.name}@L`, group: 'left', args: { x: 10, y } },
-          { id: `${nodeKey}.${columnMeta.name}@R`, group: 'right', args: { x: NODE_WIDTH - 10, y } },
-        ]
-      }),
-      // Anchor pair, target-only (magnet off — no manual edge starts
-      // here). Emitted even without a footer: stale endpoints (columns
-      // gone from metadata) still need a landing spot below the last row.
-      {
-        id: `${nodeKey}.${COLLAPSE_ANCHOR}@L`,
-        group: 'left',
-        args: { x: 10, y: CARD_BORDER_WIDTH + HEADER_HEIGHT + visible.length * ROW_HEIGHT + COLLAPSE_ROW_HEIGHT / 2 },
-        attrs: { circle: { magnet: false } },
-      },
-      {
-        id: `${nodeKey}.${COLLAPSE_ANCHOR}@R`,
-        group: 'right',
-        args: { x: NODE_WIDTH - 10, y: CARD_BORDER_WIDTH + HEADER_HEIGHT + visible.length * ROW_HEIGHT + COLLAPSE_ROW_HEIGHT / 2 },
-        attrs: { circle: { magnet: false } },
-      },
-    ],
   }
 }
 

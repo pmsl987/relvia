@@ -1,7 +1,6 @@
 /**
- * Topological layout for the ER canvas: hub tables (most connected) at
- * the center, directly connected tables in the first ring, and so on.
- * Applied only when no saved positions exist (first render or re-layout).
+ * Graph algorithms for the ER canvas: the concentric topological
+ * layout, and related-table collection over the relation adjacency.
  */
 
 interface LayoutEdge {
@@ -100,4 +99,40 @@ export function computeTopologicalLayout(
   }
 
   return positions
+}
+
+/** Direct neighbors of a key over the undirected relation adjacency,
+ *  or the whole connected component (BFS) — minus the shown keys. */
+export function relatedTableKeys(
+  key: string,
+  whole: boolean,
+  undirected: [string, string][],
+  shownKeys: Set<string>,
+): string[] {
+  const adjacency = new Map<string, string[]>()
+  const link = (from: string, to: string) => {
+    const list = adjacency.get(from)
+    if (list) list.push(to)
+    else adjacency.set(from, [to])
+  }
+  for (const [from, to] of undirected) {
+    link(from, to)
+    link(to, from)
+  }
+  const collect = (keys: string[]): string[] =>
+    [...new Set(keys)].filter((candidate) => !shownKeys.has(candidate))
+
+  if (!whole) return collect(adjacency.get(key) ?? [])
+  const visited = new Set([key])
+  const queue = [key]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const next of adjacency.get(current) ?? []) {
+      if (!visited.has(next)) {
+        visited.add(next)
+        queue.push(next)
+      }
+    }
+  }
+  return collect([...visited])
 }
