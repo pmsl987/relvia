@@ -69,8 +69,11 @@ jobs:
         with:
           name: web-dist
           path: internal/transport/http/dist
-      - run: go vet ./...
-      - run: go test ./...
+      # Scope to the backend packages: the desktop entry pulls in the
+      # Wails Linux webview (CGO + gtk4 system libs); its compile check
+      # belongs to the windows job.
+      - run: go vet ./internal/... ./cmd/kingfisher-server
+      - run: go test ./internal/...
       - run: go build -o /tmp/kingfisher-server ./cmd/kingfisher-server
 
   desktop:
