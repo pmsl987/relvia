@@ -5,7 +5,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowUpRight, CircleStop, Loader2, RotateCw, TriangleAlert } from 'lucide-vue-next'
+import { CircleStop, Loader2, RotateCw, Table2, TriangleAlert } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import DataTable from '@/components/data/DataTable.vue'
@@ -19,6 +19,7 @@ import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/works
 import { useRelationsStore, type ColumnEndpoint } from '@/stores/relations'
 import FilterBar from './FilterBar.vue'
 import CellPreview from './CellPreview.vue'
+import FKCellDialog from './FKCellDialog.vue'
 import { toSqlLiteral } from './whereParser'
 import { cancelQuery, executeQuery, type QueryResult } from './tableQuery'
 
@@ -78,8 +79,12 @@ interface JumpTarget {
   value: string
 }
 const jumpMenu = ref<{ targets: JumpTarget[]; x: number; y: number } | null>(null)
+/** The relation cell whose target table is previewed in the dialog. */
+const fkDialog = ref<JumpTarget | null>(null)
 
 function onEndpointMenu(payload: { column: string; value: unknown; event: MouseEvent }): void {
+  // A NULL cell has no relation to follow — the menu would mislead.
+  if (payload.value === null || payload.value === undefined) return
   const targets: JumpTarget[] = []
   for (const pair of relationsStore.columnPairs) {
     const mine = isSelf(pair.left) ? pair.left : isSelf(pair.right) ? pair.right : null
@@ -127,6 +132,20 @@ function jumpTo(target: JumpTarget): void {
     )
   }
   workspace.openTable(target.connectionId, target.schema, target.table)
+}
+
+/** Menu pick previews the target in the dialog (the quick path); the
+ *  full-tab jump lives inside the dialog. */
+function openDialog(target: JumpTarget): void {
+  jumpMenu.value = null
+  fkDialog.value = target
+}
+
+function fkDialogOpenInTab(): void {
+  const target = fkDialog.value
+  if (!target) return
+  fkDialog.value = null
+  jumpTo(target)
 }
 
 // In-flight query tracking: the id lets the stop button abort the exact
@@ -401,12 +420,24 @@ function hasNext(): boolean {
           v-for="target in jumpMenu.targets"
           :key="target.label"
           class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 font-mono hover:bg-accent"
-          @click="jumpTo(target)"
+          @click="openDialog(target)"
         >
-          <ArrowUpRight class="size-3 text-primary" />
+          <Table2 class="size-3 text-primary" />
           {{ target.label }}
         </button>
       </div>
     </Teleport>
+
+    <!-- relation cell preview: target table filtered to the cell value -->
+    <FKCellDialog
+      v-if="fkDialog"
+      :connection-id="fkDialog.connectionId"
+      :schema="fkDialog.schema"
+      :table="fkDialog.table"
+      :column="fkDialog.column"
+      :value="fkDialog.value"
+      :open-in-tab="fkDialogOpenInTab"
+      @close="fkDialog = null"
+    />
   </div>
 </template>

@@ -6,6 +6,11 @@
 node_modules/
 frontend/dist/
 
+# Embedded frontend build output (only the placeholder is tracked;
+# run the frontend build before compiling after a fresh clone)
+internal/transport/http/dist/*
+!internal/transport/http/dist/.gitkeep
+
 # Go
 *.exe
 *.dll

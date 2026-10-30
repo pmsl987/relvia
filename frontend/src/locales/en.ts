@@ -12,6 +12,8 @@ export default {
     stop: 'Stop',
     cancelled: 'Query cancelled',
     retry: 'Run again',
+    openInTab: 'Open in a new tab',
+    close: 'Close',
     rows: '{count} rows',
     total: 'total {count}',
     preview: 'Preview',
@@ -28,6 +30,7 @@ export default {
   filter: {
     wherePlaceholder: "phone = '138…' AND status = 1",
     run: 'Run',
+    clear: 'Clear filter',
     fieldHeader: 'Fields',
     operatorHeader: 'Operators',
     opEq: 'equals',

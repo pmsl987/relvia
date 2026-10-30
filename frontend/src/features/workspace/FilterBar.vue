@@ -6,7 +6,7 @@
  */
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { KeyRound, Link2, Play } from 'lucide-vue-next'
+import { KeyRound, Link2, Play, X } from 'lucide-vue-next'
 import {
   highlightSpans,
   insideStringLiteral,
@@ -225,6 +225,12 @@ function run(): void {
   emit('run', draft.value.trim())
 }
 
+/** Clear resets the filter and reruns — the tab reloads unfiltered. */
+function clear(): void {
+  draft.value = ''
+  run()
+}
+
 /** Suggestions are up (and their keys are theirs to take). */
 const completionActive = computed(
   () =>
@@ -285,7 +291,7 @@ function onKeydown(event: KeyboardEvent): void {
           <input
             ref="inputEl"
             v-model="draft"
-            class="h-6 min-w-0 flex-1 bg-transparent font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
+            class="h-6 min-w-0 flex-1 bg-transparent pr-5 font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
             :class="composing ? 'text-foreground' : 'text-transparent'"
             :placeholder="t('filter.wherePlaceholder')"
             spellcheck="false"
@@ -299,15 +305,28 @@ function onKeydown(event: KeyboardEvent): void {
             @compositionend="composing = false"
           />
           <!-- colored backdrop: mirrors the input's font and padding so
-               the mono glyphs align; hidden during IME composition -->
+               the mono glyphs align; hidden during IME composition.
+               right = container padding + the input's pr-5 clear-button
+               reserve — keeps the mirror's clip edge on the text itself. -->
           <div
             v-if="!composing && draft !== ''"
             ref="backdropEl"
             aria-hidden="true"
-            class="pointer-events-none absolute inset-y-0 left-1.5 right-1.5 flex items-center overflow-hidden font-mono text-xs whitespace-pre"
+            class="pointer-events-none absolute inset-y-0 left-1.5 right-[26px] flex items-center overflow-hidden font-mono text-xs whitespace-pre"
           >
             <span v-for="(span, index) in highlightSegments" :key="index" :class="spanClass(span)">{{ span.text }}</span>
           </div>
+
+          <!-- clear: reset the filter and rerun unfiltered -->
+          <button
+            v-if="draft !== ''"
+            class="absolute inset-y-0 right-0.5 z-10 flex cursor-pointer items-center text-muted-foreground hover:text-foreground"
+            :title="t('filter.clear')"
+            @mousedown.prevent
+            @click="clear"
+          >
+            <X class="size-3" />
+          </button>
         </div>
 
         <div

@@ -161,6 +161,9 @@ onMounted(() => {
 // Child elements with explicit cursors (buttons, links) win over body.
 let cursorFlip = false
 onMounted(() => {
+  // A plain browser does not have the quirk — a cursor style write on
+  // every mousemove is pure cost there.
+  if (!isDesktop()) return
   window.addEventListener('mousemove', () => {
     // Skip while a component holds the cursor (e.g. DataTable column
     // resize sets col-resize via data-cursor-lock).

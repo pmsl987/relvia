@@ -12,6 +12,8 @@ export default {
     stop: '停止',
     cancelled: '已取消查询',
     retry: '重新查询',
+    openInTab: '在新标签页打开',
+    close: '关闭',
     rows: '{count} 行',
     total: '共 {count}',
     preview: '预览',
@@ -28,6 +30,7 @@ export default {
   filter: {
     wherePlaceholder: "phone = '138…' AND status = 1",
     run: '运行',
+    clear: '清空筛选',
     fieldHeader: '字段',
     operatorHeader: '运算符',
     opEq: '等于',
