@@ -347,9 +347,15 @@ export function insideStringLiteral(text: string): boolean {
   return quote !== 0
 }
 
-/** Format a value as a SQL literal (numbers bare, strings quoted). */
+/** Format a value as a SQL literal (numbers bare, strings quoted). The
+ *  result feeds the raw-WHERE channel, so escaping is the injection
+ *  defense: quotes double, and backslashes double too — a trailing one
+ *  would otherwise eat the closing quote under MySQL's default
+ *  sql_mode. */
 export function toSqlLiteral(value: string): string {
   const quote = String.fromCharCode(39)
   const numeric = /^-?[0-9]+(\.[0-9]+)?$/.test(value)
-  return numeric ? value : quote + value.split(quote).join(quote + quote) + quote
+  if (numeric) return value
+  const escaped = value.replace(/\\/g, '\\\\').split(quote).join(quote + quote)
+  return quote + escaped + quote
 }
