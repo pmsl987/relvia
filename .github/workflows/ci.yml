@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# A rapid-fire push replaces its own pending run instead of queueing.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        # The lint script carries --fix; CI checks without rewriting.
+      - run: npx eslint .
+      # npm run build runs vue-tsc first, so this is also the type check.
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: internal/transport/http/dist
+          retention-days: 1
+
+  backend:
+    runs-on: ubuntu-latest
+    needs: frontend
+    # Real-MySQL integration tests are env-gated (KF_TEST_MYSQL_DSN;
+    # they self-skip when unset), so the service container is all it
+    # takes to run the whole suite against a disposable instance.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Throwaway credential for a container that lives one job.
+          MYSQL_ROOT_PASSWORD: ci-mysql-check
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -pci-mysql-check"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      KF_TEST_MYSQL_DSN: root:ci-mysql-check@tcp(127.0.0.1:3306)/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      # The Go build embeds the frontend output (go:embed all:dist); it
+      # is not in the repo, so it arrives from the frontend job.
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: internal/transport/http/dist
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go build -o /tmp/kingfisher-server ./cmd/kingfisher-server
+
+  desktop:
+    runs-on: windows-latest
+    needs: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: internal/transport/http/dist
+      # The Windows webview bridge is pure Go — a plain build verifies
+      # the desktop form compiles. Cross-platform release packaging is
+      # M3 scope.
+      - run: go build ./cmd/kingfisher-desktop
