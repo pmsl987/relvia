@@ -29,6 +29,7 @@ jobs:
       - run: npm ci
         # The lint script carries --fix; CI checks without rewriting.
       - run: npx eslint .
+      - run: npm run design:audit
       - run: npm test
       # npm run build runs vue-tsc first, so this is also the type check.
       - run: npm run build
