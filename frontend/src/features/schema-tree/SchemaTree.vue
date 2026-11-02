@@ -14,8 +14,9 @@ import {
   Database,
   GitBranch,
   KeyRound,
-  Plug,
+  Network,
   Plus,
+  Settings2,
   Table as TableIcon,
 } from 'lucide-vue-next'
 import { listConnections, type ConnConfig } from '@/features/connections/connection'
@@ -73,9 +74,15 @@ const activeTableKey = computed(() => {
 })
 
 function tableRowClass(key: string): string {
-  if (key === activeTableKey.value) return 'bg-primary/10 text-primary'
-  if (key === selectedTableKey.value) return 'bg-accent'
+  if (key === activeTableKey.value) return 'bg-accent font-medium text-foreground'
+  if (key === selectedTableKey.value) return 'bg-accent/60'
   return ''
+}
+
+/** A green dot once this connection's schemas have loaded — the tree's
+ *  "known reachable" signal, Mac status-dot style. */
+function connectionOnline(connectionId: string): boolean {
+  return !!schemasByConnection.value[connectionId]
 }
 
 /** Relations affordances apply to every connection (global canvas). */
@@ -414,18 +421,18 @@ onMounted(async () => {
       </span>
       <div class="flex items-center gap-0.5">
         <button
-          class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          class="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           :title="t('relations.title')"
           @click="emit('open-relations')"
         >
-          <GitBranch class="size-3" />
+          <Network class="size-3.5" />
         </button>
         <button
-          class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          class="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
           :title="t('connections.new')"
           @click="emit('open-connections')"
         >
-          <Plus class="size-3" />
+          <Plus class="size-3.5" />
         </button>
       </div>
     </div>
@@ -451,9 +458,9 @@ onMounted(async () => {
 
       <template v-else>
         <div v-for="connection in visibleConnections" :key="connection.id">
-          <!-- connection root -->
-          <button
-            class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-accent"
+          <!-- connection root: status dot + name + hover-revealed manage -->
+          <div
+            class="group flex w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
             :title="`${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`"
             @click="toggleConnection(connection)"
           >
@@ -461,15 +468,25 @@ onMounted(async () => {
               :is="expandedConnections.has(connection.id) ? ChevronDown : ChevronRight"
               class="size-3 shrink-0 text-muted-foreground"
             />
-            <Plug class="size-3 shrink-0 text-muted-foreground" />
+            <span
+              class="size-1.5 shrink-0 rounded-full"
+              :class="connectionOnline(connection.id) ? 'bg-success' : 'bg-muted-foreground/40'"
+            />
             <span class="truncate font-medium">{{ connection.name }}</span>
-          </button>
+            <button
+              class="hidden shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground group-hover:block"
+              :title="t('connections.title')"
+              @click.stop="emit('open-connections')"
+            >
+              <Settings2 class="size-3" />
+            </button>
+          </div>
 
           <!-- schemas -->
           <div v-if="expandedConnections.has(connection.id)" class="ml-3">
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
-                class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-accent"
+                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
                 @click="toggleSchema(connection.id, schema.name)"
               >
                 <component
@@ -493,7 +510,7 @@ onMounted(async () => {
               <div v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))" class="ml-3">
                 <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
                   <button
-                    class="flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-accent"
+                    class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-left hover:bg-accent"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
                     :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
@@ -552,7 +569,7 @@ onMounted(async () => {
                       />
                       <span
                         v-if="column.is_primary"
-                        class="inline-flex items-center rounded bg-primary/15 px-1 text-4xs font-semibold text-primary"
+                        class="inline-flex items-center rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
                       >
                         <KeyRound class="size-2.5" />
                         PK

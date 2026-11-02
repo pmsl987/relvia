@@ -182,7 +182,7 @@ function togglePin(): void {
       >
         <span v-if="row.role === 'connected'" class="size-1 shrink-0 rounded-full bg-primary" />
         <span :class="row.is_primary ? 'font-semibold' : ''">{{ row.name }}</span>
-        <KeyRound v-if="row.is_primary" class="size-2.5 shrink-0 text-primary" />
+        <KeyRound v-if="row.is_primary" class="size-2.5 shrink-0 text-warning" />
 
         <!-- Authoring: source-side cardinality toggle (appears on first click) -->
         <ErCardinalityToggle

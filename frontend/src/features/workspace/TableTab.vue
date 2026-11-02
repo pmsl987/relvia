@@ -187,7 +187,7 @@ onMounted(async () => {
         <button
           v-for="target in menu.targets"
           :key="target.label"
-          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 font-mono hover:bg-accent"
+          class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 font-mono hover:bg-accent"
           @click="openDialog(target)"
         >
           <Table2 class="size-3 text-primary" />

@@ -830,7 +830,7 @@ onBeforeUnmount(() => {
         <template v-if="contextMenu.kind === 'table'">
           <button
             v-if="contextMenu.direct.length > 0"
-            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent"
             @click="addRelated(false)"
           >
             <Plus class="size-3" />
@@ -838,7 +838,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             v-if="contextMenu.whole.length > 0"
-            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent"
             @click="addRelated(true)"
           >
             <Network class="size-3" />
@@ -849,7 +849,7 @@ onBeforeUnmount(() => {
             class="my-0.5 border-t border-border/60"
           />
           <button
-            class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-error hover:bg-error/10"
+            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-error hover:bg-error/10"
             @click="hideFromCanvas"
           >
             <EyeOff class="size-3" />
@@ -858,7 +858,7 @@ onBeforeUnmount(() => {
         </template>
         <button
           v-else
-          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-error hover:bg-error/10"
+          class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-error hover:bg-error/10"
           @click="removeEdgeFromMenu"
         >
           <Trash2 class="size-3" />

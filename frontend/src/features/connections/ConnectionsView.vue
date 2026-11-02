@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Database, Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
 import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import { rpcErrorMessage } from '@/lib/errors'
@@ -85,73 +86,71 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="max-h-[70vh] overflow-auto">
-    <div class="mx-auto max-w-3xl">
-      <div class="mb-4 flex items-center justify-between">
-        <h1 class="text-lg font-semibold">{{ t('connections.title') }}</h1>
-        <UiButton variant="primary" @click="openCreate">{{ t('connections.new') }}</UiButton>
+  <div class="max-h-[70vh] overflow-auto p-1">
+    <div class="mx-auto max-w-2xl">
+      <div class="mb-2 flex items-center justify-between px-1">
+        <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {{ t('connections.title') }}
+        </span>
+        <UiButton variant="primary" size="sm" @click="openCreate">
+          <Plus class="size-3" />
+          {{ t('connections.new') }}
+        </UiButton>
       </div>
 
-      <p v-if="loading" class="text-sm text-muted-foreground">{{ t('connections.loading') }}</p>
-      <p v-else-if="loadError" class="text-sm text-error">{{ loadError }}</p>
-      <p v-else-if="connections.length === 0" class="text-sm text-muted-foreground">
+      <p v-if="loading" class="px-2 py-2 text-xs text-muted-foreground">
+        {{ t('connections.loading') }}
+      </p>
+      <p v-else-if="loadError" class="px-2 py-2 text-xs text-error">{{ loadError }}</p>
+      <p v-else-if="connections.length === 0" class="px-2 py-3 text-xs text-muted-foreground">
         {{ t('connections.empty') }}
       </p>
 
-      <div v-else class="overflow-hidden rounded-md border border-border bg-card text-sm shadow-1">
-        <table class="w-full text-left">
-          <thead class="border-b border-border bg-muted/50 text-xs text-muted-foreground">
-            <tr>
-              <th class="px-3 py-2 font-medium">{{ t('connections.name') }}</th>
-              <th class="px-3 py-2 font-medium">{{ t('connections.host') }}</th>
-              <th class="px-3 py-2 font-medium">{{ t('connections.user') }}</th>
-              <th class="px-3 py-2 font-medium">{{ t('connections.database') }}</th>
-              <th class="px-3 py-2 font-medium">{{ t('connections.actions') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="config in connections"
-              :key="config.id"
-              class="border-b border-border/60 last:border-b-0 hover:bg-muted/30"
+      <!-- one row per connection: identity left, hover-revealed actions right -->
+      <div
+        v-for="config in connections"
+        :key="config.id"
+        class="group flex items-center gap-2.5 rounded-md px-2 py-2 hover:bg-accent"
+      >
+        <div
+          class="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+        >
+          <Database class="size-4" />
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center gap-2">
+            <span class="truncate text-sm font-medium">{{ config.name }}</span>
+            <span
+              v-if="testResult[config.id]"
+              class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
+              :class="testResult[config.id].ok ? 'bg-success/10 text-success' : 'bg-error/10 text-error'"
             >
-              <td class="px-3 py-2">
-                <div class="font-medium">{{ config.name }}</div>
-                <div
-                  v-if="testResult[config.id]"
-                  class="text-xs"
-                  :class="testResult[config.id].ok ? 'text-success' : 'text-error'"
-                >
-                  {{ testResult[config.id].text }}
-                </div>
-              </td>
-              <td class="px-3 py-2 font-mono text-xs">{{ config.host }}:{{ config.port }}</td>
-              <td class="px-3 py-2">{{ config.user }}</td>
-              <td class="px-3 py-2 font-mono text-xs">{{ config.database }}</td>
-              <td class="px-3 py-2">
-                <div class="flex gap-2 text-xs">
-                  <UiButton variant="ghost" size="sm" @click="runTest(config)">
-                    {{ t('connections.test') }}
-                  </UiButton>
-                  <UiButton variant="ghost" size="sm" @click="openEdit(config)">
-                    {{ t('connections.edit') }}
-                  </UiButton>
-                  <UiButton
-                    :variant="confirmingDelete === config.id ? 'danger' : 'ghost'"
-                    size="sm"
-                    @click="remove(config)"
-                  >
-                    {{
-                      confirmingDelete === config.id
-                        ? t('connections.confirmRemove')
-                        : t('connections.remove')
-                    }}
-                  </UiButton>
-                </div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              {{ testResult[config.id].text }}
+            </span>
+          </div>
+          <div class="truncate font-mono text-3xs text-muted-foreground">
+            {{ config.user }}@{{ config.host }}:{{ config.port }}
+            <template v-if="config.database"> / {{ config.database }}</template>
+          </div>
+        </div>
+        <div class="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+          <UiButton variant="ghost" size="sm" :title="t('connections.test')" @click="runTest(config)">
+            <Plug class="size-3" />
+          </UiButton>
+          <UiButton variant="ghost" size="sm" :title="t('connections.edit')" @click="openEdit(config)">
+            <Pencil class="size-3" />
+          </UiButton>
+          <UiButton
+            :variant="confirmingDelete === config.id ? 'danger' : 'ghost'"
+            size="sm"
+            :title="
+              confirmingDelete === config.id ? t('connections.confirmRemove') : t('connections.remove')
+            "
+            @click="remove(config)"
+          >
+            <Trash2 class="size-3" />
+          </UiButton>
+        </div>
       </div>
     </div>
 

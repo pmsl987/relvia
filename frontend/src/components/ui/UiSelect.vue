@@ -108,7 +108,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
         v-for="(option, index) in options"
         :key="option.value"
         type="button"
-        class="flex w-full cursor-pointer items-center px-2 py-1 text-left hover:bg-accent"
+        class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center rounded-md px-1.5 py-1 text-left hover:bg-accent"
         :class="[
           index === activeIndex ? 'bg-accent' : '',
           option.value === modelValue ? 'font-medium text-primary' : '',

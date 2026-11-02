@@ -250,7 +250,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           {{ column.name }}
           <span
             v-if="column.name === primaryKey"
-            class="ml-0.5 rounded bg-primary/15 px-1 text-4xs font-semibold text-primary"
+            class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
           >
             PK
           </span>
@@ -293,7 +293,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           <div
             v-for="(column, columnIndex) in columns"
             :key="column.name"
-            class="relative flex shrink-0 items-center truncate border-l border-border/40 px-2 first:border-l-0"
+            class="relative flex shrink-0 items-center truncate border-l border-border/25 px-2 first:border-l-0"
             :style="{ width: effectiveWidth(column) + 'px' }"
             :class="cellClasses(column.name, rows[virtualRow.index][columnIndex])"
             :data-cell="`${virtualRow.index},${columnIndex}`"

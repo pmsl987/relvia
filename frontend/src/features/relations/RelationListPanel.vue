@@ -48,7 +48,7 @@ function isStale(relation: Relation): boolean {
       <div
         v-for="relation in relationsStore.relations"
         :key="relation.id"
-        class="mb-1 flex items-center gap-1.5 rounded-md border px-1.5 py-1 font-mono text-xs"
+        class="mb-1 flex items-center gap-1.5 rounded-md border px-1.5 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
         :class="isStale(relation) ? 'border-dashed border-border bg-muted/30 opacity-60' : 'border-border bg-background'"
         :title="`${relation.from_schema}.${relation.from_table}.${relation.from_column} → ${relation.to_schema}.${relation.to_table}.${relation.to_column}`"
       >

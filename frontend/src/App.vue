@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Languages, Moon, Sun } from 'lucide-vue-next'
 import { isDesktop, rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
@@ -183,30 +184,12 @@ onMounted(() => {
   <UiCatalog v-if="isDevCatalog && UiCatalog" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
-    <!-- top bar -->
-    <header class="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-      <div class="flex items-center gap-4">
-        <span class="text-sm font-semibold tracking-tight">{{ t('app.title') }}</span>
-        <nav class="flex gap-1">
-          <UiButton variant="ghost" size="sm" @click="connectionsOpen = true">
-            {{ t('connections.title') }}
-          </UiButton>
-        </nav>
-      </div>
-      <div class="flex gap-2">
-        <UiButton variant="default" size="sm" @click="toggleTheme">
-          {{ theme === 'dark' ? 'light' : 'dark' }}
-        </UiButton>
-        <UiButton variant="default" size="sm" @click="setLocale(nextLocale)">
-          {{ nextLocale === 'zh' ? '中文' : 'en' }}
-        </UiButton>
-      </div>
-    </header>
-
-    <!-- workbench body: one sidebar, one resizer, one main — content swaps by activity -->
+    <!-- workbench body: one sidebar, one resizer, one main — content swaps
+         by activity. No app-level top bar: the OS title frame already
+         provides one; chrome actions live in the sidebar and footer. -->
     <div class="flex min-h-0 flex-1">
       <aside
-        class="flex shrink-0 flex-col overflow-hidden border-r border-border"
+        class="flex shrink-0 flex-col overflow-hidden bg-background"
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
         <!-- The navigation tree is shell-owned chrome: it stays mounted in
@@ -232,13 +215,32 @@ onMounted(() => {
 
     <!-- status bar -->
     <footer
-      class="flex h-6 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-3xs text-muted-foreground"
+      class="flex h-6 shrink-0 items-center justify-between border-t border-border bg-background px-3 font-mono text-3xs text-muted-foreground"
     >
       <span>{{ t('status.ready') }}</span>
       <span class="flex items-center gap-3">
         <span v-if="backendMemory">Go {{ backendMemory }}</span>
         <span v-if="jsMemory">JS {{ jsMemory }}</span>
         <span v-if="backendVersion">v{{ backendVersion }}</span>
+        <span class="ml-1 flex items-center gap-0.5">
+          <UiButton
+            variant="ghost"
+            size="sm"
+            :title="theme === 'dark' ? 'Light theme' : 'Dark theme'"
+            @click="toggleTheme"
+          >
+            <Sun v-if="theme === 'dark'" class="size-3" />
+            <Moon v-else class="size-3" />
+          </UiButton>
+          <UiButton
+            variant="ghost"
+            size="sm"
+            :title="nextLocale === 'zh' ? '中文' : 'English'"
+            @click="setLocale(nextLocale)"
+          >
+            <Languages class="size-3" />
+          </UiButton>
+        </span>
       </span>
     </footer>
   </div>

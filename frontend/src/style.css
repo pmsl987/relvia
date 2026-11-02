@@ -3,8 +3,12 @@
 /* Dark mode is class-based (.dark on <html>). */
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Tonal layering: chrome (background) sits a clear step away from
+   content surfaces (card); hairline borders separate by lightness, not
+   by weight. Primary stays rare — selection, relation semantics, and
+   primary actions only. */
 :root {
-  --background: #f8fafc;
+  --background: #f1f5f9;
   --foreground: #0f172a;
   --card: #ffffff;
   --card-foreground: #0f172a;
@@ -12,12 +16,12 @@
   --popover-foreground: #0f172a;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --muted: #f1f5f9;
+  --muted: #e9edf3;
   --muted-foreground: #64748b;
-  --accent: #f1f5f9;
+  --accent: #eef2f7;
   --accent-foreground: #0f172a;
-  --border: #e2e8f0;
-  --input: #e2e8f0;
+  --border: #e7ebf1;
+  --input: #e7ebf1;
   --ring: #2563eb;
   --success: #10b981;
   --warning: #f59e0b;
@@ -28,18 +32,18 @@
 .dark {
   --background: #0b1120;
   --foreground: #e2e8f0;
-  --card: #111827;
+  --card: #151d2e;
   --card-foreground: #e2e8f0;
-  --popover: #111827;
+  --popover: #151d2e;
   --popover-foreground: #e2e8f0;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --muted: #1e293b;
+  --muted: #182236;
   --muted-foreground: #94a3b8;
-  --accent: #1e293b;
+  --accent: #1c283f;
   --accent-foreground: #e2e8f0;
-  --border: #334155;
-  --input: #334155;
+  --border: #28364d;
+  --input: #28364d;
   --ring: #3b82f6;
   --success: #10b981;
   --warning: #f59e0b;
@@ -100,10 +104,11 @@
   --json-boolean: hsl(260 80% 70%);
 }
 
-/* Desktop scrollbars: thin, muted, matching the design tokens. */
+/* Desktop scrollbars: thin; the thumb carries enough contrast to read
+   on light surfaces (hairline borders alone vanish at UI scaling). */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
 }
 
 ::-webkit-scrollbar {
@@ -111,11 +116,11 @@
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--muted-foreground);
+  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
 }
 ::-webkit-scrollbar-corner,
 ::-webkit-scrollbar-track {
