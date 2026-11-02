@@ -4,7 +4,7 @@
  * state owned by a newer one. The params getter is evaluated per load,
  * so the host's reactive WHERE/order flow in without wiring.
  */
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { cancelQuery, executeQuery, type QueryResult } from './tableQuery'
@@ -17,10 +17,15 @@ export interface QueryParams {
   order?: { column: string; dir: 'asc' | 'desc' }[]
 }
 
-export const PAGE_SIZE = 100
+/** Navicat-convention page: 1000 rows per load. The server clamps at
+ *  MaxPageLimit (1000). */
+export const PAGE_SIZE = 1000
 
 export function useTableQuery(params: () => QueryParams) {
-  const result = ref<QueryResult | null>(null)
+  // Shallow on purpose: the result is replaced whole and only read for
+  // rendering — deep reactivity would proxy every cell (1000 rows × N
+  // columns of interception overhead and GC pressure).
+  const result = shallowRef<QueryResult | null>(null)
   const loading = ref(false)
   const error = ref('')
   const cancelled = ref(false)
