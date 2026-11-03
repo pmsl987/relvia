@@ -1,34 +1,25 @@
 <script setup lang="ts">
 /**
- * Pagination footer of a table tab: executed-SQL readout (click to
- * copy), row/total/elapsed stats, and page turning. Pure projection of
+ * Status footer of a table tab: executed-SQL readout (click to copy)
+ * and the loading progress — rows accumulate as the user scrolls, so
+ * the readout is loaded-of-total, not page numbers. Pure projection of
  * the query result — the host owns loading and re-runs.
  */
 import { useI18n } from 'vue-i18n'
-import { RotateCw } from 'lucide-vue-next'
+import { Loader2, RotateCw } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import type { QueryResult } from './tableQuery'
-import { PAGE_SIZE } from './useTableQuery'
 
 const props = defineProps<{
   result: QueryResult
   loading: boolean
+  /** The next page is arriving (scrolling continues meanwhile). */
+  appending: boolean
 }>()
 
-const emit = defineEmits<{ refresh: []; prev: []; next: [] }>()
+const emit = defineEmits<{ refresh: [] }>()
 
 const { t } = useI18n()
-
-function hasPrev(): boolean {
-  return props.result.page.offset > 0
-}
-
-function hasNext(): boolean {
-  if (props.result.total !== undefined) {
-    return props.result.page.offset + PAGE_SIZE < props.result.total
-  }
-  return props.result.rows.length === PAGE_SIZE
-}
 
 function copySql(): void {
   const sql = props.result.sql
@@ -63,20 +54,19 @@ function legacyCopy(text: string): void {
     </span>
     <div class="flex shrink-0 items-center gap-3">
       <span class="shrink-0">
-        {{ t('workspace.rows', { count: result.rows.length }) }}
+        {{ t('workspace.loaded', { count: result.rows.length.toLocaleString() }) }}
         <template v-if="result.total !== undefined">
           · {{ t('workspace.total', { count: result.total.toLocaleString() }) }}
         </template>
         · {{ result.elapsed_ms }}ms
       </span>
-      <div class="flex items-center gap-1">
-        <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" @click="emit('refresh')">
-          <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
-        </UiButton>
-        <UiButton variant="ghost" size="sm" :disabled="!hasPrev() || loading" @click="emit('prev')">‹</UiButton>
-        <span>{{ result.page.offset + 1 }}–{{ result.page.offset + result.rows.length }}</span>
-        <UiButton variant="ghost" size="sm" :disabled="!hasNext() || loading" @click="emit('next')">›</UiButton>
-      </div>
+      <span v-if="appending" class="flex shrink-0 items-center gap-1">
+        <Loader2 class="size-3 animate-spin" />
+        {{ t('workspace.loadingMore') }}
+      </span>
+      <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" @click="emit('refresh')">
+        <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
+      </UiButton>
     </div>
   </div>
 </template>

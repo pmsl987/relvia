@@ -11,7 +11,13 @@ import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
-import { columnWidth, MIN_COLUMN_WIDTH, ROW_HEIGHT } from './columnSizing'
+import {
+  columnOffsets,
+  columnWidth,
+  MIN_COLUMN_WIDTH,
+  ROW_HEIGHT,
+  visibleColumnRange,
+} from './columnSizing'
 
 const { t } = useI18n()
 
@@ -23,6 +29,9 @@ const props = defineProps<{
   fkColumns?: string[]
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
+  /** Bumped by the host whenever the rows are replaced (not appended):
+   *  coordinates into the old rows are stale from there on. */
+  dataEpoch?: number
 }>()
 
 const emit = defineEmits<{
@@ -30,6 +39,8 @@ const emit = defineEmits<{
   /** Projection of the focused cell for the preview panel (null = none). */
   cellFocus: [cell: { column: string; type: string; value: unknown } | null]
   sortToggle: [column: string]
+  /** Scrolled near the bottom — the host appends the next page. */
+  loadMore: []
 }>()
 
 const fkSet = computed(() => new Set(props.fkColumns ?? []))
@@ -60,7 +71,7 @@ const virtualizer = useVirtualizer(
     count: props.rows.length,
     getScrollElement: () => viewport.value,
     estimateSize: () => ROW_HEIGHT,
-    overscan: 20,
+    overscan: 8,
   })),
 )
 
@@ -69,7 +80,14 @@ const virtualizer = useVirtualizer(
 // blank band that only the next scroll fixes — force one recalculation
 // once everything has settled. Same entry point the adapter itself uses
 // for options changes; a no-op when state was already correct.
-onMounted(() => requestAnimationFrame(() => virtualizer.value?._willUpdate()))
+onMounted(() => {
+  viewportWidth.value = viewport.value?.clientWidth ?? 0
+  widthObserver = new ResizeObserver(() => {
+    viewportWidth.value = viewport.value?.clientWidth ?? 0
+  })
+  if (viewport.value) widthObserver.observe(viewport.value)
+  requestAnimationFrame(() => virtualizer.value?._willUpdate())
+})
 onActivated(() => virtualizer.value?._willUpdate())
 
 /** Manual width overrides per column name, set by header-edge drags. */
@@ -78,6 +96,40 @@ const widthOverrides = ref<Record<string, number>>({})
 function effectiveWidth(column: ResultColumn): number {
   return widthOverrides.value[column.name] ?? columnWidth(column)
 }
+
+// --- column virtualization: only the viewport's slice of columns is in
+// the DOM. The window recomputes from scrollLeft/viewportWidth, so the
+// render cost stays flat no matter how wide the table is. ---
+const COLUMN_OVERSCAN = 2
+const scrollLeft = ref(0)
+const viewportWidth = ref(0)
+
+const columnWidths = computed(() => props.columns.map(effectiveWidth))
+const offsets = computed(() => columnOffsets(columnWidths.value))
+const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
+
+const visibleColumns = computed(() => {
+  const { start, end } = visibleColumnRange(
+    offsets.value,
+    scrollLeft.value,
+    viewportWidth.value,
+    COLUMN_OVERSCAN,
+  )
+  const window = []
+  for (let index = start; index < end; index++) {
+    window.push({
+      column: props.columns[index],
+      index,
+      left: offsets.value[index],
+      width: columnWidths.value[index],
+    })
+  }
+  return window
+})
+
+let widthObserver: ResizeObserver | undefined
+
+onBeforeUnmount(() => widthObserver?.disconnect())
 
 // Column resize drag. The body cursor is locked for the drag — see the
 // WebView2 cursor workaround in App.vue, which skips flips while locked.
@@ -119,8 +171,16 @@ function resetWidth(column: ResultColumn): void {
 onBeforeUnmount(endResize)
 
 function onScroll(): void {
-  if (header.value && viewport.value) {
-    header.value.style.transform = `translateX(${-viewport.value.scrollLeft}px)`
+  const element = viewport.value
+  if (!element) return
+  scrollLeft.value = element.scrollLeft
+  if (header.value) {
+    header.value.style.transform = `translateX(${-element.scrollLeft}px)`
+  }
+  // Near-bottom sentinel: the host's loadMore is idempotent while a
+  // load is in flight, so firing on every scroll event is safe.
+  if (element.scrollHeight - element.scrollTop - element.clientHeight < ROW_HEIGHT * 15) {
+    emit('loadMore')
   }
 }
 
@@ -192,9 +252,11 @@ watch(focusedCell, (cell) => {
 })
 
 // Rows replaced (new page / refresh): the stored coordinates no longer
-// point at what the user clicked.
+// point at what the user clicked. Appends keep them — the prefix is
+// untouched, which is why the signal is an explicit epoch, not the rows
+// reference.
 watch(
-  () => props.rows,
+  () => props.dataEpoch,
   () => {
     focusedCell.value = null
   },
@@ -239,35 +301,39 @@ function onFocusedKeydown(event: KeyboardEvent): void {
   <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
     <!-- header (synced to body horizontal scroll) -->
     <div class="overflow-hidden border-b border-border bg-muted/50">
-      <div ref="header" class="flex w-max font-mono text-xs font-bold leading-7 text-foreground">
+      <div
+        ref="header"
+        class="relative font-mono text-xs font-bold leading-7 text-foreground"
+        :style="{ width: totalWidth + 'px' }"
+      >
         <div
-          v-for="column in columns"
-          :key="column.name"
-          class="relative shrink-0 cursor-pointer truncate px-2 font-semibold"
-          :style="{ width: effectiveWidth(column) + 'px' }"
-          @click="emit('sortToggle', column.name)"
+          v-for="view in visibleColumns"
+          :key="view.column.name"
+          class="absolute top-0 h-7 cursor-pointer truncate px-2 font-semibold"
+          :style="{ left: view.left + 'px', width: view.width + 'px' }"
+          @click="emit('sortToggle', view.column.name)"
         >
-          {{ column.name }}
+          {{ view.column.name }}
           <span
-            v-if="column.name === primaryKey"
+            v-if="view.column.name === primaryKey"
             class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
           >
             PK
           </span>
           <ArrowUp
-            v-if="sort && sort.column === column.name && sort.dir === 'asc'"
+            v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"
             class="ml-0.5 inline size-2.5 text-muted-foreground"
           />
           <ArrowDown
-            v-else-if="sort && sort.column === column.name && sort.dir === 'desc'"
+            v-else-if="sort && sort.column === view.column.name && sort.dir === 'desc'"
             class="ml-0.5 inline size-2.5 text-muted-foreground"
           />
           <!-- resize handle: drag to resize, double-click to reset -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
             @click.stop
-            @mousedown="beginResize(column, $event)"
-            @dblclick.stop="resetWidth(column)"
+            @mousedown="beginResize(view.column, $event)"
+            @dblclick.stop="resetWidth(view.column)"
           />
         </div>
       </div>
@@ -283,38 +349,44 @@ function onFocusedKeydown(event: KeyboardEvent): void {
       >
         {{ t('workspace.noRows') }}
       </div>
-      <div v-else :style="{ height: virtualizer.getTotalSize() + 'px', position: 'relative' }">
+      <div
+        v-else
+        :style="{ height: virtualizer.getTotalSize() + 'px', width: totalWidth + 'px', position: 'relative' }"
+      >
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-max font-mono text-2xs"
+          class="absolute left-0 top-0 font-mono text-2xs"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
         >
           <div
-            v-for="(column, columnIndex) in columns"
-            :key="column.name"
-            class="relative flex shrink-0 items-center truncate border-l border-border/25 px-2 first:border-l-0"
-            :style="{ width: effectiveWidth(column) + 'px' }"
-            :class="cellClasses(column.name, rows[virtualRow.index][columnIndex])"
-            :data-cell="`${virtualRow.index},${columnIndex}`"
-            @click="focusCell(virtualRow.index, columnIndex)"
+            v-for="view in visibleColumns"
+            :key="view.column.name"
+            class="absolute top-0 flex h-full items-center truncate px-2"
+            :class="[
+              view.index > 0 ? 'border-l border-border/25' : '',
+              ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
+            ]"
+            :style="{ left: view.left + 'px', width: view.width + 'px' }"
+            :data-cell="`${virtualRow.index},${view.index}`"
+            @click="focusCell(virtualRow.index, view.index)"
             @contextmenu.prevent.stop="
-              onCellContext($event, column.name, rows[virtualRow.index][columnIndex], virtualRow.index)
+              onCellContext($event, view.column.name, rows[virtualRow.index][view.index], virtualRow.index)
             "
           >
             <input
               v-if="
                 focusedCell &&
                 focusedCell.row === virtualRow.index &&
-                focusedCell.column === columnIndex
+                focusedCell.column === view.index
               "
-              :value="display(rows[virtualRow.index][columnIndex])"
+              :value="display(rows[virtualRow.index][view.index])"
               class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none ring-1 ring-primary ring-inset"
               spellcheck="false"
               @beforeinput.prevent
               @keydown="onFocusedKeydown"
             />
-            <template v-else>{{ display(rows[virtualRow.index][columnIndex]) }}</template>
+            <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
           </div>
         </div>
       </div>

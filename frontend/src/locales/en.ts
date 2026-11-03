@@ -15,6 +15,8 @@ export default {
     openInTab: 'Open in a new tab',
     close: 'Close',
     rows: '{count} rows',
+    loaded: 'loaded {count}',
+    loadingMore: 'loading more…',
     total: 'total {count}',
     preview: 'Preview',
     previewHint: 'Click a cell to inspect its full value',

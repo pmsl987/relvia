@@ -15,6 +15,8 @@ export default {
     openInTab: '在新标签页打开',
     close: '关闭',
     rows: '{count} 行',
+    loaded: '已加载 {count}',
+    loadingMore: '加载更多…',
     total: '共 {count}',
     preview: '预览',
     previewHint: '点击单元格查看完整值',

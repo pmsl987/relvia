@@ -18,7 +18,7 @@ import CellPreview from './CellPreview.vue'
 import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
-import { useTableQuery, PAGE_SIZE } from './useTableQuery'
+import { useTableQuery } from './useTableQuery'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -30,23 +30,34 @@ const primaryKey = ref<string | undefined>(undefined)
 const whereText = ref('')
 const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 
-const { result, loading, error, cancelled, elapsedMs, load, cancelLoad, refresh } = useTableQuery(
-  () => ({
-    connectionId: props.tab.connectionId,
-    schema: props.tab.schema,
-    table: props.tab.table,
-    where: whereText.value,
-    order: orderTerms.value.length > 0 ? orderTerms.value : undefined,
-  }),
-)
+const {
+  result,
+  loading,
+  appending,
+  error,
+  cancelled,
+  elapsedMs,
+  pageEpoch,
+  load,
+  loadMore,
+  cancelLoad,
+  refresh,
+} = useTableQuery(() => ({
+  connectionId: props.tab.connectionId,
+  schema: props.tab.schema,
+  table: props.tab.table,
+  where: whereText.value,
+  order: orderTerms.value.length > 0 ? orderTerms.value : undefined,
+  primaryKey: primaryKey.value,
+}))
 
 const { fkColumns, menu, closeMenu, onCellMenu, dialogTarget, openDialog, closeDialog, dialogOpenInTab } =
   useEndpointJump(() => props.tab)
 
-/** Commit the WHERE text and re-run from the first page. */
+/** Commit the WHERE text and re-run from the top. */
 function onFilterRun(text: string): void {
   whereText.value = text
-  void load(0)
+  load()
 }
 
 // Jump injection: another tab set this tab's filter — adopt it as the
@@ -58,13 +69,13 @@ watch(
     if (!injected) return
     workspace.clearTabFilter(props.tab.id)
     whereText.value = injected
-    void load(0)
+    load()
   },
   { immediate: true },
 )
 
 // Header sort: the industry-standard three-state cycle (asc → desc →
-// natural), one column at a time; every toggle re-runs from page 0.
+// natural), one column at a time; every toggle re-runs from the top.
 const sort = computed(() => {
   const first = orderTerms.value[0]
   return first ? { column: first.column, dir: first.dir } : null
@@ -79,7 +90,7 @@ function onSortToggle(column: string): void {
   } else {
     orderTerms.value = []
   }
-  void load(0)
+  load()
 }
 
 /** Focused-cell projection feeding the bottom preview panel. */
@@ -97,7 +108,7 @@ onMounted(async () => {
     // Column metadata is decorative (PK badge); the query result carries
     // the authoritative column list.
   }
-  await load(0)
+  await load()
 })
 </script>
 
@@ -121,9 +132,11 @@ onMounted(async () => {
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
         :sort="sort"
+        :data-epoch="pageEpoch"
         @endpoint-menu="onCellMenu"
         @cell-focus="previewCell = $event"
         @sort-toggle="onSortToggle"
+        @load-more="loadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
       <div v-else-if="cancelled" class="flex flex-1 flex-col items-center justify-center gap-1">
@@ -149,14 +162,13 @@ onMounted(async () => {
     <!-- focused-cell value preview: long TEXT/JSON readable in full -->
     <CellPreview v-if="result" :cell="previewCell" />
 
-    <!-- pagination footer: stats + SQL, only with data -->
+    <!-- status footer: stats + SQL, only with data -->
     <TableFooter
       v-if="result"
       :result="result"
       :loading="loading"
+      :appending="appending"
       @refresh="refresh"
-      @prev="load(Math.max(0, result.page.offset - PAGE_SIZE))"
-      @next="load(result.page.offset + PAGE_SIZE)"
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no

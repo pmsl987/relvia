@@ -23,6 +23,11 @@ export interface QueryResult {
   sql?: string
 }
 
+export interface Cursor {
+  columns: string[]
+  values: unknown[]
+}
+
 export interface QueryParams {
   conn_id: string
   schema: string
@@ -31,6 +36,8 @@ export interface QueryParams {
   where?: string
   filter?: unknown
   order?: { column: string; dir: 'asc' | 'desc' }[]
+  /** Keyset position: continues after the last delivered row. */
+  cursor?: Cursor
   page: Page
   query_id?: string
   include_total?: boolean
