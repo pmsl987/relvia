@@ -25,7 +25,6 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	}
 	var where string
 	var args []any
-	var executedSql string
 	if raw := strings.TrimSpace(spec.Where); raw != "" {
 		where = raw // verbatim; channel controls see QuerySpec.Where
 	} else {
@@ -48,17 +47,10 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		offset = 0
 	}
 
-	query := fmt.Sprintf("SELECT %s FROM %s.%s",
-		columnList(spec.Columns),
-		filter.QuoteIdent(spec.Schema), filter.QuoteIdent(spec.Table))
-	if where != "" {
-		query += " WHERE " + where
+	query, args, err := buildSelect(spec, where, args, limit, offset)
+	if err != nil {
+		return domain.Result{}, err
 	}
-	if orderBy := orderList(spec.Order); orderBy != "" {
-		query += " ORDER BY " + orderBy
-	}
-	query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
-	executedSql = query
 
 	started := time.Now()
 	rows, err := conn.db.QueryContext(ctx, query, args...)
@@ -72,7 +64,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if err != nil {
 		return domain.Result{}, err
 	}
-	result.Sql = executedSql
+	result.Sql = query
 	if spec.IncludeTotal {
 		total, err := conn.countRows(ctx, spec, where, args)
 		if err != nil {
@@ -81,6 +73,67 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		result.Total = &total
 	}
 	return result, nil
+}
+
+// buildSelect assembles the final statement from a resolved WHERE. With
+// a cursor the OFFSET window becomes a keyset predicate: `(a, b) > (?, ?)`
+// positions the next page at the sort index instead of rescanning and
+// discarding offset rows — deep pages cost the same as the first one.
+func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, offset int) (string, []any, error) {
+	args := whereArgs
+	if spec.Cursor != nil {
+		if len(spec.Order) == 0 {
+			return "", nil, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "cursor requires order"}, "")
+		}
+		if len(spec.Cursor.Columns) == 0 || len(spec.Cursor.Columns) != len(spec.Cursor.Values) {
+			return "", nil, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "cursor columns and values must be non-empty and aligned"}, "")
+		}
+		for _, value := range spec.Cursor.Values {
+			if value == nil {
+				return "", nil, domain.NewError(domain.ErrCodeRpcBadParams,
+					map[string]any{"reason": "cursor values must not be null"}, "")
+			}
+		}
+		// The comparison direction follows the first ORDER BY term; a
+		// mixed-direction prefix is the caller's contract, not checked here.
+		comparison := ">"
+		if spec.Order[0].Dir == domain.SortDesc {
+			comparison = "<"
+		}
+		quoted := make([]string, len(spec.Cursor.Columns))
+		placeholders := make([]string, len(spec.Cursor.Values))
+		for index, column := range spec.Cursor.Columns {
+			quoted[index] = filter.QuoteIdent(column)
+			placeholders[index] = "?"
+		}
+		predicate := fmt.Sprintf("(%s) %s (%s)",
+			strings.Join(quoted, ", "), comparison, strings.Join(placeholders, ", "))
+		if where != "" {
+			// Parenthesized: the raw WHERE may contain OR at its top level.
+			predicate = "(" + where + ") AND " + predicate
+		}
+		where = predicate
+		args = append(args, spec.Cursor.Values...)
+		offset = 0
+	}
+
+	query := fmt.Sprintf("SELECT %s FROM %s.%s",
+		columnList(spec.Columns),
+		filter.QuoteIdent(spec.Schema), filter.QuoteIdent(spec.Table))
+	if where != "" {
+		query += " WHERE " + where
+	}
+	if orderBy := orderList(spec.Order); orderBy != "" {
+		query += " ORDER BY " + orderBy
+	}
+	if offset == 0 {
+		query += fmt.Sprintf(" LIMIT %d", limit)
+	} else {
+		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+	}
+	return query, args, nil
 }
 
 func columnList(columns []string) string {

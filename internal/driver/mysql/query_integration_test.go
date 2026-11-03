@@ -124,4 +124,19 @@ func TestQueryIntegration(t *testing.T) {
 	if len(page2.Rows) != 1 || page2.Rows[0][0] != "9223372036854775807" {
 		t.Fatalf("offset page wrong: %+v", page2.Rows)
 	}
+
+	// Keyset continuation: the cursor holds the last key of the first
+	// page (id asc, limit 2 → rows 2 and 3; BIGINT travels as string)
+	// and must fetch exactly what the matching offset window returned.
+	keysetPage, err := conn.Query(ctx, domain.QuerySpec{
+		Schema: schema, Table: "t", Order: []domain.OrderTerm{{Column: "id", Dir: domain.SortAsc}},
+		Cursor: &domain.Cursor{Columns: []string{"id"}, Values: []any{"3"}},
+		Page:   domain.Page{Limit: 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keysetPage.Rows) != 1 || keysetPage.Rows[0][0] != "9223372036854775807" {
+		t.Fatalf("keyset page wrong: %+v", keysetPage.Rows)
+	}
 }

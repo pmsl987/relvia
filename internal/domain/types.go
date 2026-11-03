@@ -219,6 +219,15 @@ type Page struct {
 // MaxPageLimit is the hard upper bound for one response page (spec-api).
 const MaxPageLimit = 1000
 
+// Cursor is a keyset position for continued scrolling: the columns must
+// match the ORDER BY prefix and values are the last delivered row's
+// cells in that order. NULL values are rejected — a row constructor
+// comparison over NULL is always NULL and would silently drop rows.
+type Cursor struct {
+	Columns []string `json:"columns"`
+	Values  []any    `json:"values"`
+}
+
 // QuerySpec is a structured, dialect-neutral query: the filter travels as
 // an AST; rendering and parameterization happen inside the driver.
 type QuerySpec struct {
@@ -234,6 +243,7 @@ type QuerySpec struct {
 	Where        string      `json:"where,omitempty"`
 	Filter       FilterNode  `json:"filter,omitempty"`
 	Order        []OrderTerm `json:"order,omitempty"`
+	Cursor       *Cursor     `json:"cursor,omitempty"`
 	Page         Page        `json:"page"`
 	QueryID      string      `json:"query_id,omitempty"`
 	IncludeTotal bool        `json:"include_total,omitempty"`
@@ -250,6 +260,7 @@ func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
 		Where        string          `json:"where"`
 		Filter       json.RawMessage `json:"filter"`
 		Order        []OrderTerm     `json:"order"`
+		Cursor       *Cursor         `json:"cursor"`
 		Page         Page            `json:"page"`
 		QueryID      string          `json:"query_id"`
 		IncludeTotal bool            `json:"include_total"`
@@ -263,6 +274,7 @@ func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
 	spec.Columns = wire.Columns
 	spec.Where = wire.Where
 	spec.Order = wire.Order
+	spec.Cursor = wire.Cursor
 	spec.Page = wire.Page
 	spec.QueryID = wire.QueryID
 	spec.IncludeTotal = wire.IncludeTotal
