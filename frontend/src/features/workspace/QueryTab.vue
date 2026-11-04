@@ -20,6 +20,7 @@ import SqlEditor from './SqlEditor.vue'
 import QueryResultPanel from './QueryResultPanel.vue'
 import { useSqlExecution } from './useSqlExecution'
 import { splitStatements } from './statementSplitter'
+import { showPlannedNotice } from '@/lib/plannedNotice'
 
 const props = defineProps<{ tab: QueryTabInfo }>()
 
@@ -125,8 +126,6 @@ function onRemoveEntry(entryId: string): void {
 // --- editor context menu: implemented entries run, planned ones
 // stay listed (dimmed) and surface a short notice on click. ---
 const editorMenu = ref<{ x: number; y: number; selectedText: string } | null>(null)
-const plannedNotice = ref('')
-let plannedTimer: number | undefined
 
 interface MenuEntry {
   key: string
@@ -155,9 +154,7 @@ function onEditorMenu(payload: { x: number; y: number; selectedText: string }): 
 function onMenuPick(entry: MenuEntry): void {
   editorMenu.value = null
   if (entry.planned) {
-    plannedNotice.value = t('workspace.plannedFeature')
-    window.clearTimeout(plannedTimer)
-    plannedTimer = window.setTimeout(() => (plannedNotice.value = ''), 2200)
+    showPlannedNotice()
     return
   }
   if (entry.key === 'runStatement') {
@@ -171,8 +168,6 @@ function onMenuPick(entry: MenuEntry): void {
   }
   editor.value?.executeCommand(entry.key)
 }
-
-onBeforeUnmount(() => window.clearTimeout(plannedTimer))
 
 // --- editor/results split: the editor leads, results take what is
 // left; the divider drags the results height in place (session state —
@@ -271,14 +266,5 @@ onMounted(loadContext)
       </UiPopoverItem>
     </UiPopoverMenu>
 
-    <!-- planned-feature notice -->
-    <Transition name="fade">
-      <div
-        v-if="plannedNotice"
-        class="pointer-events-none fixed top-10 left-1/2 z-50 -translate-x-1/2 rounded-md border border-border bg-popover px-3 py-1.5 text-2xs text-muted-foreground shadow-2"
-      >
-        {{ plannedNotice }}
-      </div>
-    </Transition>
   </div>
 </template>

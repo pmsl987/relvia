@@ -33,6 +33,7 @@ export default {
     plannedFeature: 'This feature is planned — not implemented yet',
     newQuery: 'New Query',
     preview: 'Preview',
+    valueTab: 'Value',
     previewHint: 'Click a cell to inspect its full value',
     previewCollapse: 'Collapse preview',
     previewExpand: 'Expand preview',
@@ -42,6 +43,25 @@ export default {
     selectConnection: 'Select connection',
     loading: 'loading…',
     empty: 'Create a connection first under "Database Connections"',
+  },
+  cellMenu: {
+    copyValue: 'Copy value',
+    copyRowCsv: 'Copy row as CSV',
+    filterByValue: 'Filter by this value',
+    filterNull: 'Filter NULL in column',
+  },
+  tableMenu: {
+    openData: 'Open data',
+    viewDdl: 'View DDL',
+    copyName: 'Copy table name',
+    ddlPlanned: 'The DDL view is planned — SHOW CREATE TABLE rendering arrives with the implementation phase',
+  },
+  exportMenu: {
+    title: 'Export',
+    csvLoaded: 'CSV — loaded rows',
+    csvAll: 'CSV — all matching rows',
+    jsonLoaded: 'JSON — loaded rows',
+    jsonAll: 'JSON — all matching rows',
   },
   editorMenu: {
     runStatement: 'Run statement',

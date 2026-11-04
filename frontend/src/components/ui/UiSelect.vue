@@ -156,13 +156,13 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
 
     <div
       v-if="open"
-      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover py-1 text-xs shadow-2"
+      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-border bg-popover/90 p-1 text-xs shadow-3 backdrop-blur-md"
     >
       <button
         v-for="(option, index) in options"
         :key="option.value"
         type="button"
-        class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center rounded-md px-1.5 py-1 text-left hover:bg-accent"
+        class="flex w-full cursor-pointer items-center rounded px-1.5 py-1 text-left hover:bg-accent"
         :class="[
           index === activeIndex ? 'bg-accent' : '',
           option.value === modelValue ? 'font-medium text-primary' : '',

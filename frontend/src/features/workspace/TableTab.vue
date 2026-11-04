@@ -20,6 +20,7 @@ import CellPreview from './CellPreview.vue'
 import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
+import { showPlannedNotice } from '@/lib/plannedNotice'
 import { useTableQuery } from './useTableQuery'
 
 const props = defineProps<{ tab: TableTabInfo }>()
@@ -98,6 +99,18 @@ function onSortToggle(column: string): void {
 /** Focused-cell projection feeding the bottom preview panel. */
 const previewCell = ref<{ column: string; type: string; value: unknown } | null>(null)
 
+// --- cell context menu (shell): entries surface the planned notice
+// until the actions land in the implementation phase. ---
+const cellMenu = ref<{ x: number; y: number; column: string; value: unknown } | null>(null)
+
+// TODO(phase-4): implement copy value / copy row as CSV / filter by
+// this value / filter NULL — the menu actions are shells for now.
+const cellMenuKeys = ['copyValue', 'copyRowCsv', 'filterByValue', 'filterNull'] as const
+
+function onPlainCellMenu(payload: { x: number; y: number; column: string; value: unknown }): void {
+  cellMenu.value = payload
+}
+
 onMounted(async () => {
   try {
     columnsMeta.value = await fetchColumns(
@@ -136,6 +149,7 @@ onMounted(async () => {
         :sort="sort"
         :data-epoch="pageEpoch"
         @endpoint-menu="onCellMenu"
+        @cell-menu="onPlainCellMenu"
         @cell-focus="previewCell = $event"
         @sort-toggle="onSortToggle"
         @load-more="loadMore"
@@ -187,6 +201,21 @@ onMounted(async () => {
         <span>{{ t('workspace.stop') }}</span>
       </button>
     </UiOverlay>
+
+    <!-- plain-cell context menu (shell — actions arrive in phase 4) -->
+    <UiPopoverMenu
+      :open="!!cellMenu"
+      :x="cellMenu?.x ?? 0"
+      :y="cellMenu?.y ?? 0"
+      @close="cellMenu = null"
+    >
+      <UiPopoverItem v-for="key in cellMenuKeys" :key="key" mono @click="showPlannedNotice()">
+        {{ t(`cellMenu.${key}`) }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+          {{ t('editorMenu.planned') }}
+        </span>
+      </UiPopoverItem>
+    </UiPopoverMenu>
 
     <!-- endpoint jump menu (right-clicked relation cell) -->
     <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="closeMenu">

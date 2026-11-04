@@ -99,6 +99,11 @@ function display(value: unknown): string {
   if (value === null || value === undefined) return 'NULL'
   return String(value)
 }
+
+// Bottom-panel tabs (shell): the value view is the first and only tab
+// today; the strip is the container for later tabs.
+// TODO(phase-4): DDL / row-detail tabs land here alongside the value tab.
+const panelTabs = [{ key: 'value', label: 'workspace.valueTab' }]
 </script>
 
 <template>
@@ -121,6 +126,15 @@ function display(value: unknown): string {
     <!-- drag handle doubles as the panel's top border -->
     <UiResizeHandle direction="row" class="shrink-0" @mousedown="beginResize" />
     <div class="flex h-6 shrink-0 items-center gap-2 border-b border-border/60 px-2">
+      <!-- tab strip: the container's growth point -->
+      <button
+        v-for="tab in panelTabs"
+        :key="tab.key"
+        class="rounded-sm px-1.5 text-3xs font-medium text-foreground"
+        :class="tab.key === 'value' ? 'bg-accent' : 'text-muted-foreground hover:bg-accent/50'"
+      >
+        {{ t(tab.label) }}
+      </button>
       <template v-if="cell">
         <span class="font-mono text-2xs font-semibold text-foreground">{{ cell.column }}</span>
         <span class="font-mono text-3xs text-muted-foreground">{{ cell.type }}</span>

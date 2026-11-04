@@ -33,6 +33,7 @@ export default {
     plannedFeature: '该功能在规划中，尚未实现',
     newQuery: '新建查询',
     preview: '预览',
+    valueTab: '值',
     previewHint: '点击单元格查看完整值',
     previewCollapse: '收起预览',
     previewExpand: '展开预览',
@@ -42,6 +43,25 @@ export default {
     selectConnection: '选择连接',
     loading: '加载中…',
     empty: '先在「数据库连接」里创建连接',
+  },
+  cellMenu: {
+    copyValue: '复制值',
+    copyRowCsv: '复制行为 CSV',
+    filterByValue: '以此值筛选',
+    filterNull: '筛选该列为 NULL',
+  },
+  tableMenu: {
+    openData: '打开数据',
+    viewDdl: '查看 DDL',
+    copyName: '复制表名',
+    ddlPlanned: 'DDL 视图为规划中——SHOW CREATE TABLE 渲染将在实现阶段提供',
+  },
+  exportMenu: {
+    title: '导出',
+    csvLoaded: 'CSV — 已加载行',
+    csvAll: 'CSV — 全部匹配行',
+    jsonLoaded: 'JSON — 已加载行',
+    jsonAll: 'JSON — 全部匹配行',
   },
   editorMenu: {
     runStatement: '运行此语句',

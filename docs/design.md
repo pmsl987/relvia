@@ -79,16 +79,32 @@ Semantic spacing (padding/margin/gap) uses only these steps:
 Off-step values fail the audit (functional reserves are whitelisted in
 the audit script with their reason).
 
+## Elevation (floating layers)
+
+Elevation, radius, background, and shadow are **bound combinations**,
+never chosen independently:
+
+| Tier | Scenes | Card | Background | Shadow | Items |
+|---|---|---|---|---|---|
+| L1 light float | menus, dropdowns, completion, tooltips | `rounded-lg` | `bg-popover/90` + `backdrop-blur-md` (translucency) | `shadow-2` | full-width rows at `rounded` (4px); the card's `p-1` provides the inset |
+| L2 dialog | modal dialogs | `rounded-lg` | solid `bg-card` | `shadow-3` | free |
+| Flat | everything else | controls `rounded-md` | solid | none | — |
+
+Laws: a nested block's radius is always one step smaller than its
+host (16 → 4); hover has exactly two shapes (full-width row for list
+items, rounded square for icon buttons) tinted `bg-accent`; translucency
+belongs to L1 only — dialogs are content surfaces and stay solid.
+
 ## Radius, shadows, icons
 
-- Radius: `rounded` 4 (small marks) / `rounded-md` 8 (controls,
-  popovers) / `rounded-lg` 16 (dialogs).
-- Shadows: `shadow-1/2/3` on floating layers only; flat surfaces have
-  none.
+- Radius: `rounded` 4 (list rows, icon-button hovers, small marks) /
+  `rounded-md` 8 (flat controls) / `rounded-lg` 16 (floating cards and
+  dialogs).
+- Shadows: `shadow-1` raised cards, `shadow-2` L1 floats, `shadow-3`
+  dialogs; flat surfaces have none.
 - Icons: Lucide; `size-3` inline, `size-2.5` inside badges, `size-5`
   in state panels.
-- Hover is always an inset block (`mx-1 rounded-md`), never a
-  full-width bar.
+- Hover is always an inset block, never a full-width bar.
 
 ## Machine-checked invariants
 

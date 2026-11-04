@@ -168,7 +168,7 @@ function syncBackdropScroll(event: Event): void {
 
         <div
           v-if="active"
-          class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover py-1 text-xs shadow-2"
+          class="absolute left-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-popover/90 p-1 text-xs shadow-3 backdrop-blur-md"
         >
           <div class="border-b border-border px-2 py-1 text-3xs text-muted-foreground">
             {{ t(session.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
@@ -180,7 +180,7 @@ function syncBackdropScroll(event: Event): void {
                 v-for="(operator, index) in operatorMatches"
                 :key="operator.insert"
                 :data-index="index"
-                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent"
+                class="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-accent"
                 :class="index === session.highlighted ? 'bg-accent' : ''"
                 @mousedown.prevent="pick(operator.insert, true)"
                 @mousemove="session.highlighted = index"
@@ -195,7 +195,7 @@ function syncBackdropScroll(event: Event): void {
                 v-for="(column, index) in columnMatches"
                 :key="column.name"
                 :data-index="index"
-                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent"
+                class="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-accent"
                 :class="index === session.highlighted ? 'bg-accent' : ''"
                 @mousedown.prevent="pick(column.name)"
                 @mousemove="session.highlighted = index"

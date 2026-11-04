@@ -36,6 +36,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
+  /** Right-click on a plain cell — the host renders the cell menu. */
+  cellMenu: [payload: { x: number; y: number; column: string; value: unknown }]
   /** Projection of the focused cell for the preview panel (null = none). */
   cellFocus: [cell: { column: string; type: string; value: unknown } | null]
   sortToggle: [column: string]
@@ -47,15 +49,18 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 
 /** A cell whose column participates in a relation: right-click opens the
  *  jump menu (prototype's pk-relation-menu, generalized to any endpoint
- *  column). */
+ *  column). Plain cells raise the generic cell menu instead. */
 function onCellContext(
   event: MouseEvent,
   column: string,
   value: unknown,
   rowIndex: number,
 ): void {
-  if (column !== props.primaryKey && !fkSet.value.has(column)) return
-  emit('endpointMenu', { column, value, rowIndex, event })
+  if (column === props.primaryKey || fkSet.value.has(column)) {
+    emit('endpointMenu', { column, value, rowIndex, event })
+    return
+  }
+  emit('cellMenu', { x: event.clientX, y: event.clientY, column, value })
 }
 
 const viewport = ref<HTMLElement | null>(null)

@@ -17,12 +17,16 @@ import {
   Network,
   Plus,
   Settings2,
+  FileText,
   SquareCode,
   Table as TableIcon,
 } from 'lucide-vue-next'
 import { listConnections, type ConnConfig } from '@/features/connections/connection'
 import { rpcErrorMessage } from '@/lib/errors'
+import { showPlannedNotice } from '@/lib/plannedNotice'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -434,6 +438,44 @@ function newQueryFromMenu(): void {
   workspace.openQuery(menu.connectionId, schema)
   contextMenu.value = null
 }
+
+// --- table context menu: open data (existing) plus the DDL shell and
+// copy-name (planned actions surface the notice). ---
+const tableMenu = ref<{
+  x: number
+  y: number
+  connectionId: string
+  schema: string
+  table: string
+} | null>(null)
+
+const ddlTarget = ref<{ connectionId: string; schema: string; table: string } | null>(null)
+
+function onTableContext(
+  event: MouseEvent,
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+): void {
+  tableMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName, table: tableName }
+}
+
+function openTableFromMenu(): void {
+  const menu = tableMenu.value
+  if (!menu) return
+  workspace.openTable(menu.connectionId, menu.schema, menu.table)
+  tableMenu.value = null
+}
+
+function openDdlFromMenu(): void {
+  const menu = tableMenu.value
+  if (!menu) return
+  ddlTarget.value = { connectionId: menu.connectionId, schema: menu.schema, table: menu.table }
+  tableMenu.value = null
+}
+
+// TODO(phase-4): copy table name; the DDL dialog fetches and renders
+// SHOW CREATE TABLE via the free-SQL channel.
 </script>
 
 <template>
@@ -541,6 +583,7 @@ function newQueryFromMenu(): void {
                     :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
                     @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
+                    @contextmenu.prevent="onTableContext($event, connection.id, schema.name, table.name)"
                     @dragstart="onDragStart(connection.id, schema.name, table.name, $event)"
                     @mouseenter="schedulePrefetch(connection.id, schema.name, table.name)"
                     @mouseleave="cancelPrefetch"
@@ -640,5 +683,33 @@ function newQueryFromMenu(): void {
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
     </UiPopoverMenu>
+
+    <!-- table context menu (open data is live; DDL opens the shell) -->
+    <UiPopoverMenu
+      :open="!!tableMenu"
+      :x="tableMenu?.x ?? 0"
+      :y="tableMenu?.y ?? 0"
+      @close="tableMenu = null"
+    >
+      <UiPopoverItem @click="openTableFromMenu">
+        <TableIcon class="size-3 text-primary" />
+        {{ t('tableMenu.openData') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="openDdlFromMenu">
+        <FileText class="size-3 text-primary" />
+        {{ t('tableMenu.viewDdl') }}
+      </UiPopoverItem>
+      <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">
+        {{ t('tableMenu.copyName') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+          {{ t('editorMenu.planned') }}
+        </span>
+      </UiPopoverItem>
+    </UiPopoverMenu>
+
+    <!-- DDL viewer shell: the statement and rendering arrive in phase 4 -->
+    <UiDialog v-if="ddlTarget" :title="`${ddlTarget.schema}.${ddlTarget.table}`" @close="ddlTarget = null">
+      <UiStatePanel :message="t('tableMenu.ddlPlanned')" />
+    </UiDialog>
   </div>
 </template>

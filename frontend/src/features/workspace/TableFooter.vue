@@ -5,9 +5,13 @@
  * the readout is loaded-of-total, not page numbers. Pure projection of
  * the query result — the host owns loading and re-runs.
  */
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Loader2, RotateCw } from 'lucide-vue-next'
+import { Download, Loader2, RotateCw } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import { showPlannedNotice } from '@/lib/plannedNotice'
 import type { QueryResult } from './tableQuery'
 
 const props = defineProps<{
@@ -20,6 +24,17 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: [] }>()
 
 const { t } = useI18n()
+
+// TODO(phase-4): wire the four export paths (SPEC-export.md) — CSV/JSON
+// × loaded rows (client-side) / all rows (backend streaming); the menu
+// is a shell for now.
+const exportMenu = ref<{ x: number; y: number } | null>(null)
+
+function onExportClick(event: MouseEvent): void {
+  // Anchor above the button; the four-item list is ~110px tall.
+  exportMenu.value =
+    exportMenu.value ? null : { x: event.clientX - 160, y: event.clientY - 118 }
+}
 
 function copySql(): void {
   const sql = props.result.sql
@@ -64,6 +79,21 @@ function legacyCopy(text: string): void {
         <Loader2 class="size-3 animate-spin" />
         {{ t('workspace.loadingMore') }}
       </span>
+      <div class="shrink-0">
+        <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @click="onExportClick">
+          <Download class="size-3" />
+        </UiButton>
+        <UiPopoverMenu
+          :open="!!exportMenu"
+          :x="exportMenu?.x ?? 0"
+          :y="exportMenu?.y ?? 0"
+          @close="exportMenu = null"
+        >
+          <UiPopoverItem v-for="key in ['csvLoaded', 'csvAll', 'jsonLoaded', 'jsonAll']" :key="key" @click="showPlannedNotice(); exportMenu = null">
+            {{ t(`exportMenu.${key}`) }}
+          </UiPopoverItem>
+        </UiPopoverMenu>
+      </div>
       <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" @click="emit('refresh')">
         <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
       </UiButton>

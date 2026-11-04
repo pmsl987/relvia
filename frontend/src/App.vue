@@ -11,6 +11,7 @@ import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { setLocale, type Locale } from '@/lib/i18n'
+import { plannedNoticeText, plannedNoticeVisible } from '@/lib/plannedNotice'
 import { useTheme } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -212,6 +213,16 @@ onMounted(() => {
     </div>
 
     <ConnectionsDialog v-if="connectionsOpen" @close="closeConnections" />
+
+    <!-- global planned-feature notice (shells with unimplemented actions) -->
+    <Transition name="fade">
+      <div
+        v-if="plannedNoticeVisible"
+        class="pointer-events-none fixed top-10 left-1/2 z-50 -translate-x-1/2 rounded-md border border-border bg-popover px-3 py-1.5 text-2xs text-muted-foreground shadow-2"
+      >
+        {{ plannedNoticeText }}
+      </div>
+    </Transition>
 
     <!-- status bar -->
     <footer
