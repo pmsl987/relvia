@@ -17,10 +17,13 @@ import {
   Network,
   Plus,
   Settings2,
+  SquareCode,
   Table as TableIcon,
 } from 'lucide-vue-next'
 import { listConnections, type ConnConfig } from '@/features/connections/connection'
 import { rpcErrorMessage } from '@/lib/errors'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { tableRefKey } from '@/features/relations/relationTypes'
@@ -70,7 +73,7 @@ const selectedTableKey = ref('')
 /** The table whose data is open in the workspace follows the active tab. */
 const activeTableKey = computed(() => {
   const tab = workspace.activeTab
-  return tab ? tableKey(tab.connectionId, tab.schema, tab.table) : ''
+  return tab?.kind === 'table' ? tableKey(tab.connectionId, tab.schema, tab.table) : ''
 })
 
 function tableRowClass(key: string): string {
@@ -410,6 +413,27 @@ onMounted(async () => {
   await loadConnections()
   await restoreExpansion()
 })
+
+// --- context menu: "New Query" on connections and schemas ---
+const contextMenu = ref<{ x: number; y: number; connectionId: string; schema?: string } | null>(null)
+
+function onConnectionContext(event: MouseEvent, connection: ConnConfig): void {
+  contextMenu.value = { x: event.clientX, y: event.clientY, connectionId: connection.id }
+}
+
+function onSchemaContext(event: MouseEvent, connectionId: string, schemaName: string): void {
+  contextMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
+}
+
+function newQueryFromMenu(): void {
+  const menu = contextMenu.value
+  if (!menu) return
+  // Connection-level entry defaults to the connection's database.
+  const schema =
+    menu.schema ?? connections.value.find((entry) => entry.id === menu.connectionId)?.database ?? ''
+  workspace.openQuery(menu.connectionId, schema)
+  contextMenu.value = null
+}
 </script>
 
 <template>
@@ -463,13 +487,14 @@ onMounted(async () => {
             class="group flex w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
             :title="`${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`"
             @click="toggleConnection(connection)"
+            @contextmenu.prevent="onConnectionContext($event, connection)"
           >
             <component
               :is="expandedConnections.has(connection.id) ? ChevronDown : ChevronRight"
               class="size-3 shrink-0 text-muted-foreground"
             />
             <span
-              class="size-1.5 shrink-0 rounded-full"
+              class="size-2 shrink-0 rounded-full"
               :class="connectionOnline(connection.id) ? 'bg-success' : 'bg-muted-foreground/40'"
             />
             <span class="truncate font-medium">{{ connection.name }}</span>
@@ -488,6 +513,7 @@ onMounted(async () => {
               <button
                 class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
                 @click="toggleSchema(connection.id, schema.name)"
+                @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
                 <component
                   :is="
@@ -542,7 +568,7 @@ onMounted(async () => {
                       class="size-1.5 shrink-0 rounded-full bg-primary"
                     />
                     <span v-if="table.kind === 'view'" class="text-4xs text-info">V</span>
-                    <span class="ml-auto shrink-0 text-4xs text-muted-foreground">
+                    <span class="ml-auto shrink-0 pr-1 text-4xs text-muted-foreground">
                       {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
                     </span>
                   </button>
@@ -550,7 +576,7 @@ onMounted(async () => {
                   <!-- columns -->
                   <div
                     v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
-                    class="ml-5"
+                    class="ml-4"
                   >
                     <div
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
@@ -601,5 +627,18 @@ onMounted(async () => {
         <span class="shrink-0 text-muted-foreground/60">Esc</span>
       </div>
     </div>
+
+    <!-- "New Query" context menu -->
+    <UiPopoverMenu
+      :open="!!contextMenu"
+      :x="contextMenu?.x ?? 0"
+      :y="contextMenu?.y ?? 0"
+      @close="contextMenu = null"
+    >
+      <UiPopoverItem @click="newQueryFromMenu">
+        <SquareCode class="size-3 text-primary" />
+        {{ t('workspace.newQuery') }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
   </div>
 </template>

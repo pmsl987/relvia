@@ -3,15 +3,44 @@
  * The main workspace: tab strip over pane content. v1 renders one pane;
  * the pane-tree layout (D14) grows from here.
  */
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from 'lucide-vue-next'
+import { SquareCode, X } from 'lucide-vue-next'
+import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import TableTab from './TableTab.vue'
+import QueryTab from './QueryTab.vue'
 import { useTabDrag } from './useTabDrag'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
+
+const activeTableTab = computed(() => {
+  const tab = workspace.activeTab
+  return tab?.kind === 'table' ? tab : undefined
+})
+const activeQueryTab = computed(() => {
+  const tab = workspace.activeTab
+  return tab?.kind === 'query' ? tab : undefined
+})
+
+function tabTitle(tab: WorkspaceTab): string {
+  if (tab.kind === 'table') return `${tab.schema}.${tab.table}`
+  return `${t('workspace.queryTab')} ${tab.sequence}`
+}
+
+/** Ctrl+T opens a query tab on the active tab's context (the tree's
+ *  context menu covers the no-tab case). */
+function onKeydown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 't') return
+  const tab = workspace.activeTab
+  if (!tab) return
+  event.preventDefault()
+  workspace.openQuery(tab.connectionId, tab.schema)
+}
+
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 const tabStrip = ref<HTMLElement | null>(null)
 const { draggingTabId, insertBefore, placeholderWidth, onTabPointerDown } = useTabDrag(tabStrip)
@@ -73,7 +102,8 @@ function onTabStripWheel(event: WheelEvent): void {
         @click="workspace.activateTab(tab.id)"
       >
         <span v-if="tab.id === workspace.activeTabId" class="absolute inset-x-1 top-0 h-0.5 rounded-full bg-primary" />
-        {{ tab.schema }}.{{ tab.table }}
+        <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
+        {{ tabTitle(tab) }}
         <span
           data-tab-close
           class="rounded p-0.5 opacity-0 hover:bg-accent group-hover:opacity-100"
@@ -96,11 +126,15 @@ function onTabStripWheel(event: WheelEvent): void {
          data comes from the tab's explicit refresh action. -->
     <div class="flex min-h-0 min-w-0 flex-1">
       <KeepAlive :max="10">
-        <TableTab v-if="workspace.activeTab" :tab="workspace.activeTab" :key="workspace.activeTab.id" />
+        <TableTab v-if="activeTableTab" :tab="activeTableTab" :key="activeTableTab.id" />
+        <QueryTab v-else-if="activeQueryTab" :tab="activeQueryTab" :key="activeQueryTab.id" />
       </KeepAlive>
-      <div v-if="!workspace.activeTab" class="flex flex-1 items-center justify-center">
-        <p class="text-sm text-muted-foreground">{{ t('workspace.empty') }}</p>
-      </div>
+      <UiStatePanel
+        v-if="!workspace.activeTab"
+        :icon="SquareCode"
+        :message="t('workspace.empty')"
+        class="flex-1"
+      />
     </div>
   </div>
 </template>

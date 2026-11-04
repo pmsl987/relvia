@@ -21,6 +21,8 @@ export interface QueryResult {
   elapsed_ms: number
   /** The exact statement the server executed. */
   sql?: string
+  /** Free-SQL results stop at the row cap; the statement had more. */
+  truncated?: boolean
 }
 
 export interface Cursor {
@@ -45,6 +47,17 @@ export interface QueryParams {
 
 export function executeQuery(params: QueryParams): Promise<QueryResult> {
   return rpc<QueryResult>('query.exec', params)
+}
+
+/** Run one free-form read-only statement (the SQL editor channel); the
+ *  schema is the statement's current database. */
+export function execSql(params: {
+  conn_id: string
+  schema?: string
+  sql: string
+  query_id?: string
+}): Promise<QueryResult> {
+  return rpc<QueryResult>('query.exec_sql', params)
 }
 
 /** Abort an in-flight query (no-op when it already finished). */
