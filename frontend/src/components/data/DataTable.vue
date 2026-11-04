@@ -29,6 +29,8 @@ const props = defineProps<{
   fkColumns?: string[]
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
+  /** Column names hidden from view; row data stays full-width. */
+  hiddenColumns?: string[]
   /** Bumped by the host whenever the rows are replaced (not appended):
    *  coordinates into the old rows are stale from there on. */
   dataEpoch?: number
@@ -104,12 +106,25 @@ function effectiveWidth(column: ResultColumn): number {
 
 // --- column virtualization: only the viewport's slice of columns is in
 // the DOM. The window recomputes from scrollLeft/viewportWidth, so the
-// render cost stays flat no matter how wide the table is. ---
+// render cost stays flat no matter how wide the table is. Hidden
+// columns leave the layout entirely; the row array stays untouched and
+// every view keeps its index into the full column set. ---
 const COLUMN_OVERSCAN = 2
 const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
-const columnWidths = computed(() => props.columns.map(effectiveWidth))
+const shownColumns = computed(() => {
+  const hidden = new Set(props.hiddenColumns ?? [])
+  const indexed: { column: ResultColumn; index: number }[] = []
+  for (let index = 0; index < props.columns.length; index++) {
+    if (!hidden.has(props.columns[index].name)) {
+      indexed.push({ column: props.columns[index], index })
+    }
+  }
+  return indexed
+})
+
+const columnWidths = computed(() => shownColumns.value.map(({ column }) => effectiveWidth(column)))
 const offsets = computed(() => columnOffsets(columnWidths.value))
 const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
 
@@ -121,13 +136,9 @@ const visibleColumns = computed(() => {
     COLUMN_OVERSCAN,
   )
   const window = []
-  for (let index = start; index < end; index++) {
-    window.push({
-      column: props.columns[index],
-      index,
-      left: offsets.value[index],
-      width: columnWidths.value[index],
-    })
+  for (let slot = start; slot < end; slot++) {
+    const { column, index } = shownColumns.value[slot]
+    window.push({ column, index, left: offsets.value[slot], width: columnWidths.value[slot] })
   }
   return window
 })
@@ -369,7 +380,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
             :key="view.column.name"
             class="absolute top-0 flex h-full items-center truncate px-2"
             :class="[
-              view.index > 0 ? 'border-l border-border/25' : '',
+              view.left > 0 ? 'border-l border-border/25' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"

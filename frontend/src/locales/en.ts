@@ -63,6 +63,10 @@ export default {
     jsonLoaded: 'JSON — loaded rows',
     jsonAll: 'JSON — all matching rows',
   },
+  toolbar: {
+    columns: 'Show / hide columns',
+    showAll: 'Show all',
+  },
   editorMenu: {
     runStatement: 'Run statement',
     runAll: 'Run all',

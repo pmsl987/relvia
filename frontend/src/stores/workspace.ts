@@ -24,7 +24,13 @@ export interface QueryTab {
   schema: string
 }
 
-export type WorkspaceTab = TableTab | QueryTab
+/** The global ER canvas — a singleton tab (one canvas, any connections). */
+export interface CanvasTab {
+  kind: 'canvas'
+  id: string
+}
+
+export type WorkspaceTab = TableTab | QueryTab | CanvasTab
 
 const STORAGE_KEY = 'kingfisher.workspace'
 
@@ -44,7 +50,9 @@ function loadPersisted(): PersistedState {
     const parsed = JSON.parse(raw) as Partial<PersistedState>
     // Tabs saved before the query kind existed carry no `kind`.
     const tabs = (parsed.tabs ?? []).map((tab) =>
-      tab.kind === 'query' ? tab : ({ ...tab, kind: 'table' } as TableTab),
+      tab.kind === 'query' || tab.kind === 'canvas'
+        ? tab
+        : ({ ...tab, kind: 'table' } as TableTab),
     )
     return {
       tabs,
@@ -131,6 +139,15 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.querySequence++
       this.tabs.push({ kind: 'query', id, sequence: this.querySequence, connectionId, schema })
       this.activateTab(id)
+      this.persist()
+    },
+
+    /** Open (or activate) the ER canvas tab — there is only one. */
+    openCanvas(): void {
+      if (!this.tabs.some((tab) => tab.kind === 'canvas')) {
+        this.tabs.push({ kind: 'canvas', id: 'canvas' })
+      }
+      this.activateTab('canvas')
       this.persist()
     },
 

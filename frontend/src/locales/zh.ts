@@ -63,6 +63,10 @@ export default {
     jsonLoaded: 'JSON — 已加载行',
     jsonAll: 'JSON — 全部匹配行',
   },
+  toolbar: {
+    columns: '显示 / 隐藏列',
+    showAll: '显示全部',
+  },
   editorMenu: {
     runStatement: '运行此语句',
     runAll: '运行全部',

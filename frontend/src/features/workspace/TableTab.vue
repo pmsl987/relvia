@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleStop, Loader2, Table2, TriangleAlert } from 'lucide-vue-next'
+import { CircleStop, Columns3, Download, Loader2, RotateCw, Table2, TriangleAlert } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -21,6 +21,7 @@ import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import UiButton from '@/components/ui/UiButton.vue'
 import { useTableQuery } from './useTableQuery'
 
 const props = defineProps<{ tab: TableTabInfo }>()
@@ -99,6 +100,37 @@ function onSortToggle(column: string): void {
 /** Focused-cell projection feeding the bottom preview panel. */
 const previewCell = ref<{ column: string; type: string; value: unknown } | null>(null)
 
+// --- toolbar action group (placement grammar: panel-level actions
+// live at the row's end — refresh, export, column visibility). ---
+const exportMenu = ref<{ x: number; y: number } | null>(null)
+const columnsMenu = ref<{ x: number; y: number } | null>(null)
+const hiddenColumns = ref<Set<string>>(new Set())
+
+function anchorBelow(event: MouseEvent, width: number): { x: number; y: number } {
+  return { x: event.clientX - width, y: event.clientY + 10 }
+}
+
+function onExportClick(event: MouseEvent): void {
+  // Anchor above the button; the four-item list is ~110px tall.
+  exportMenu.value = exportMenu.value ? null : { x: event.clientX - 160, y: event.clientY - 118 }
+}
+
+function onColumnsClick(event: MouseEvent): void {
+  columnsMenu.value = columnsMenu.value ? null : anchorBelow(event, 180)
+}
+
+function toggleColumn(name: string): void {
+  const next = new Set(hiddenColumns.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  hiddenColumns.value = next
+}
+
+function showAllColumns(): void {
+  hiddenColumns.value = new Set()
+  columnsMenu.value = null
+}
+
 // --- cell context menu (shell): entries surface the planned notice
 // until the actions land in the implementation phase. ---
 const cellMenu = ref<{ x: number; y: number; column: string; value: unknown } | null>(null)
@@ -129,14 +161,52 @@ onMounted(async () => {
 
 <template>
   <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
-    <!-- filter bar -->
-    <div class="shrink-0 border-b border-border">
+    <!-- toolbar row: filter input plus the panel-level action group -->
+    <div class="flex shrink-0 items-center gap-1 border-b border-border pr-2">
       <FilterBar
+        class="min-w-0 flex-1"
         :text="whereText"
         :columns="columnsMeta"
         :relation-columns="fkColumns"
         @run="onFilterRun"
       />
+      <div class="flex shrink-0 items-center gap-0.5">
+        <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" :disabled="loading" @click="refresh">
+          <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
+        </UiButton>
+        <div>
+          <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @click="onExportClick">
+            <Download class="size-3" />
+          </UiButton>
+          <UiPopoverMenu
+            :open="!!exportMenu"
+            :x="exportMenu?.x ?? 0"
+            :y="exportMenu?.y ?? 0"
+            @close="exportMenu = null"
+          >
+            <UiPopoverItem v-for="key in ['csvLoaded', 'csvAll', 'jsonLoaded', 'jsonAll']" :key="key" @click="showPlannedNotice(); exportMenu = null">
+              {{ t(`exportMenu.${key}`) }}
+            </UiPopoverItem>
+          </UiPopoverMenu>
+        </div>
+        <div v-if="result">
+          <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @click="onColumnsClick">
+            <Columns3 class="size-3" />
+          </UiButton>
+          <UiPopoverMenu
+            :open="!!columnsMenu"
+            :x="columnsMenu?.x ?? 0"
+            :y="columnsMenu?.y ?? 0"
+            @close="columnsMenu = null"
+          >
+            <UiPopoverItem v-for="column in result.columns" :key="column.name" @click="toggleColumn(column.name)">
+              <span class="w-3 shrink-0 text-primary">{{ hiddenColumns.has(column.name) ? '' : '✓' }}</span>
+              {{ column.name }}
+            </UiPopoverItem>
+            <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
+          </UiPopoverMenu>
+        </div>
+      </div>
     </div>
 
     <div class="flex min-h-0 flex-1 flex-col">
@@ -147,6 +217,7 @@ onMounted(async () => {
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
         :sort="sort"
+        :hidden-columns="[...hiddenColumns]"
         :data-epoch="pageEpoch"
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
@@ -177,13 +248,7 @@ onMounted(async () => {
     <CellPreview v-if="result" :cell="previewCell" />
 
     <!-- status footer: stats + SQL, only with data -->
-    <TableFooter
-      v-if="result"
-      :result="result"
-      :loading="loading"
-      :appending="appending"
-      @refresh="refresh"
-    />
+    <TableFooter v-if="result" :result="result" :appending="appending" />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in this

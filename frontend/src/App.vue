@@ -6,7 +6,6 @@ import { isDesktop, rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
-import RelationsView from '@/features/relations/RelationsView.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
@@ -23,7 +22,6 @@ const workspace = useWorkspaceStore()
 const nextLocale = computed<Locale>(() => (locale.value === 'zh' ? 'en' : 'zh'))
 
 const connectionsOpen = ref(false)
-const relationsOpen = ref(false)
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 
 function closeConnections(): void {
@@ -198,17 +196,14 @@ onMounted(() => {
              canvas checkboxes). -->
         <SchemaTree
           ref="schemaTree"
-          :relations-mode="relationsOpen"
+          :relations-mode="workspace.activeTab?.kind === 'canvas'"
           @open-connections="connectionsOpen = true"
-          @open-relations="relationsOpen = true"
+          @open-relations="workspace.openCanvas()"
         />
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
       <main class="flex min-w-0 flex-1 overflow-hidden">
-        <KeepAlive>
-          <RelationsView v-if="relationsOpen" @back="relationsOpen = false" />
-          <WorkspaceView v-else />
-        </KeepAlive>
+        <WorkspaceView />
       </main>
     </div>
 

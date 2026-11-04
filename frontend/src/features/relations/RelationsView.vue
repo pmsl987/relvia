@@ -8,7 +8,7 @@
  */
 import { onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Loader2, Maximize, RotateCw, Undo2 } from 'lucide-vue-next'
+import { Loader2, Maximize, RotateCw, Undo2 } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -20,8 +20,6 @@ import RelationListPanel from './RelationListPanel.vue'
 import { useRelationCrud } from './useRelationCrud'
 import { loadLayout, saveLayout } from './relationApi'
 import type { TableRef } from './relationTypes'
-
-const emit = defineEmits<{ back: [] }>()
 
 const { t } = useI18n()
 
@@ -89,11 +87,6 @@ onMounted(reload)
     <!-- center: canvas -->
     <section class="flex min-w-0 flex-1 flex-col bg-background">
       <div class="flex h-7 shrink-0 items-center gap-2 border-b border-border px-2 text-3xs text-muted-foreground">
-        <UiButton variant="ghost" size="sm" class="text-muted-foreground" @click="emit('back')">
-          <ArrowLeft class="size-3" />
-          {{ t('relations.back') }}
-        </UiButton>
-        <span class="text-muted-foreground/40">|</span>
         <span v-if="!authoringSource">{{ t('relations.hint') }}</span>
         <span v-else class="text-primary">
           {{ authoringSource.schema }}.{{ authoringSource.table }}.{{ authoringSource.column }} → ?

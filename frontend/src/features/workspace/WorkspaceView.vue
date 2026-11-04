@@ -5,10 +5,11 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { SquareCode, X } from 'lucide-vue-next'
+import { Network, SquareCode, X } from 'lucide-vue-next'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import TableTab from './TableTab.vue'
 import QueryTab from './QueryTab.vue'
+import RelationsView from '@/features/relations/RelationsView.vue'
 import { useTabDrag } from './useTabDrag'
 import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 
@@ -23,20 +24,30 @@ const activeQueryTab = computed(() => {
   const tab = workspace.activeTab
   return tab?.kind === 'query' ? tab : undefined
 })
+const activeCanvasTab = computed(() => {
+  const tab = workspace.activeTab
+  return tab?.kind === 'canvas' ? tab : undefined
+})
 
 function tabTitle(tab: WorkspaceTab): string {
   if (tab.kind === 'table') return `${tab.schema}.${tab.table}`
+  if (tab.kind === 'canvas') return t('relations.title')
   return `${t('workspace.queryTab')} ${tab.sequence}`
 }
 
-/** Ctrl+T opens a query tab on the active tab's context (the tree's
- *  context menu covers the no-tab case). */
+/** Ctrl+T opens a query tab on the active tab's context; the canvas
+ *  carries none, so it falls back to the newest contextful tab (the
+ *  tree's context menu covers the no-tab case). */
 function onKeydown(event: KeyboardEvent): void {
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 't') return
-  const tab = workspace.activeTab
-  if (!tab) return
+  const active = workspace.activeTab
+  const context =
+    active?.kind === 'table' || active?.kind === 'query'
+      ? active
+      : [...workspace.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+  if (!context) return
   event.preventDefault()
-  workspace.openQuery(tab.connectionId, tab.schema)
+  workspace.openQuery(context.connectionId, context.schema)
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -103,6 +114,7 @@ function onTabStripWheel(event: WheelEvent): void {
       >
         <span v-if="tab.id === workspace.activeTabId" class="absolute inset-x-1 top-0 h-0.5 rounded-full bg-primary" />
         <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
+        <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
         {{ tabTitle(tab) }}
         <span
           data-tab-close
@@ -128,6 +140,7 @@ function onTabStripWheel(event: WheelEvent): void {
       <KeepAlive :max="10">
         <TableTab v-if="activeTableTab" :tab="activeTableTab" :key="activeTableTab.id" />
         <QueryTab v-else-if="activeQueryTab" :tab="activeQueryTab" :key="activeQueryTab.id" />
+        <RelationsView v-else-if="activeCanvasTab" key="canvas" />
       </KeepAlive>
       <UiStatePanel
         v-if="!workspace.activeTab"
