@@ -119,7 +119,7 @@ function syncBackdropScroll(event: Event): void {
           <input
             ref="inputEl"
             v-model="draft"
-            class="h-6 min-w-0 flex-1 bg-transparent pr-5 font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
+            class="h-6 min-w-0 flex-1 bg-transparent pr-12 font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
             :class="composing ? 'text-foreground' : 'text-transparent'"
             :placeholder="t('filter.wherePlaceholder')"
             spellcheck="false"
@@ -134,18 +134,27 @@ function syncBackdropScroll(event: Event): void {
           />
           <!-- colored backdrop: mirrors the input's font and padding so
                the mono glyphs align; hidden during IME composition.
-               right = container padding + the input's pr-5 clear-button
-               reserve — keeps the mirror's clip edge on the text itself. -->
+               right = the run/clear reserve — keeps the mirror's clip
+               edge on the text itself. -->
           <div
             v-if="!composing && draft !== ''"
             ref="backdropEl"
             aria-hidden="true"
-            class="pointer-events-none absolute inset-y-0 left-1.5 right-[26px] flex items-center overflow-hidden font-mono text-xs whitespace-pre"
+            class="pointer-events-none absolute inset-y-0 left-1.5 right-[52px] flex items-center overflow-hidden font-mono text-xs whitespace-pre"
           >
             <span v-for="(span, index) in highlightSegments" :key="index" :class="spanClass(span)">{{ span.text }}</span>
           </div>
 
-          <!-- clear: reset the filter and rerun unfiltered -->
+          <!-- run + clear live inside the field edge: next to the caret
+               at the end of the text, not a trip to the far right -->
+          <button
+            class="absolute inset-y-0 right-6 z-10 flex cursor-pointer items-center text-primary hover:text-foreground"
+            :title="t('filter.run')"
+            @mousedown.prevent
+            @click="run"
+          >
+            <Play class="size-3" />
+          </button>
           <button
             v-if="draft !== ''"
             class="absolute inset-y-0 right-0.5 z-10 flex cursor-pointer items-center text-muted-foreground hover:text-foreground"
@@ -171,12 +180,12 @@ function syncBackdropScroll(event: Event): void {
                 v-for="(operator, index) in operatorMatches"
                 :key="operator.insert"
                 :data-index="index"
-                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left font-mono hover:bg-accent"
+                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-left hover:bg-accent"
                 :class="index === session.highlighted ? 'bg-accent' : ''"
                 @mousedown.prevent="pick(operator.insert, true)"
                 @mousemove="session.highlighted = index"
               >
-                <span class="font-semibold">{{ operator.insert }}</span>
+                <span class="font-mono font-semibold">{{ operator.insert }}</span>
                 <span class="ml-auto text-3xs text-muted-foreground">{{ t(operator.label) }}</span>
               </button>
             </template>
@@ -193,7 +202,7 @@ function syncBackdropScroll(event: Event): void {
               >
                 <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
-                <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
+                <span class="font-mono" :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
                 <span class="ml-auto shrink-0 font-mono text-3xs text-muted-foreground">{{ column.type }}</span>
               </button>
             </template>
@@ -201,16 +210,5 @@ function syncBackdropScroll(event: Event): void {
         </div>
       </div>
     </div>
-
-    <!-- run: explicit execution, same as Enter -->
-    <button
-      class="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-sm border border-transparent px-2 text-xs text-primary hover:border-primary/40 hover:bg-primary/5"
-      :title="t('filter.run')"
-      @mousedown.prevent
-      @click="run"
-    >
-      <Play class="size-3" />
-      <span>{{ t('filter.run') }}</span>
-    </button>
   </div>
 </template>

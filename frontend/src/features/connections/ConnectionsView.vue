@@ -110,7 +110,7 @@ onMounted(load)
       <div
         v-for="config in connections"
         :key="config.id"
-        class="group flex items-center gap-2.5 rounded-md px-2 py-2 hover:bg-accent"
+        class="group flex items-center gap-3 rounded-md px-2 py-2 hover:bg-accent"
       >
         <div
           class="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"

@@ -22,7 +22,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
   <div class="fixed inset-0 z-50 flex items-center justify-center">
     <div class="absolute inset-0 bg-black/40" @click="emit('close')" />
     <div
-      class="relative rounded-lg border border-border bg-card p-5 shadow-2"
+      class="relative rounded-lg border border-border bg-card p-6 shadow-2"
       :class="size === 'lg' ? 'max-w-[min(56rem,92vw)]' : 'max-w-[min(28rem,92vw)]'"
     >
       <h2 class="mb-4 text-base font-semibold">{{ title }}</h2>

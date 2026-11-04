@@ -50,6 +50,10 @@ export function useTableQuery(params: () => TableQueryParams) {
   const queryId = ref('')
   const cancelRequested = ref(false)
   let timerId: ReturnType<typeof setInterval> | undefined
+  // Bumped per load(); a count arriving for a superseded load is
+  // dropped by comparing serials (queryId is cleared on completion and
+  // cannot serve as the guard here).
+  let loadSerial = 0
 
   function startElapsed(): void {
     stopElapsed() // a superseded load leaves the old interval running
@@ -151,9 +155,13 @@ export function useTableQuery(params: () => TableQueryParams) {
     }
   }
 
-  /** First (or reset) load: back to the top, counting the total. */
+  /** First (or reset) load: back to the top. The rows arrive without
+   *  the total — COUNT(*) on a big table costs seconds and must not
+   *  hold the first screen hostage; the count runs alongside and fills
+   *  in when it lands. */
   function load(): void {
     const spec = params()
+    const serial = ++loadSerial
     void run(
       {
         conn_id: spec.connectionId,
@@ -162,10 +170,34 @@ export function useTableQuery(params: () => TableQueryParams) {
         where: spec.where,
         order: effectiveOrder(),
         page: { offset: 0, limit: PAGE_SIZE },
-        include_total: true,
       },
       'replace',
     )
+    void countTotal(serial)
+  }
+
+  /** Fetch the total on its own (limit-1 data query carries only the
+   *  COUNT) and patch it into the page it belongs to. A superseding
+   *  load's serial discards a late arrival. */
+  async function countTotal(serial: number): Promise<void> {
+    const spec = params()
+    try {
+      const counted = await executeQuery({
+        conn_id: spec.connectionId,
+        schema: spec.schema,
+        table: spec.table,
+        where: spec.where,
+        page: { offset: 0, limit: 1 },
+        include_total: true,
+      })
+      if (serial !== loadSerial || !result.value) return
+      if (counted.total !== undefined) {
+        result.value = { ...result.value, total: counted.total }
+        hasMore.value = result.value.rows.length < counted.total
+      }
+    } catch {
+      // The count is a bonus readout, not a result — stay quiet.
+    }
   }
 
   /** Continue after the loaded rows; no-op while busy or exhausted. */

@@ -303,7 +303,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     <div class="overflow-hidden border-b border-border bg-muted/50">
       <div
         ref="header"
-        class="relative font-mono text-xs font-bold leading-7 text-foreground"
+        class="relative h-7 font-mono text-xs font-bold leading-7 text-foreground"
         :style="{ width: totalWidth + 'px' }"
       >
         <div

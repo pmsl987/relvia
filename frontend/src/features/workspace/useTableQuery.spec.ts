@@ -14,10 +14,10 @@ vi.mock('@/lib/errors', () => ({
 
 const mockedExec = vi.mocked(executeQuery)
 
-/** Flush the microtask queue so awaited loads settle between asserts. */
+/** Flush the microtask queue so awaited loads (and the follow-up
+ *  count request) settle between asserts. */
 const settled = async (): Promise<void> => {
-  await Promise.resolve()
-  await Promise.resolve()
+  for (let round = 0; round < 6; round++) await Promise.resolve()
 }
 
 function page(rows: unknown[][], total?: number): QueryResult {
@@ -41,13 +41,18 @@ describe('useTableQuery continuous loading', () => {
     mockedExec.mockReset()
   })
 
-  it('orders by the PK tiebreaker and replaces on the first load', async () => {
+  it('orders by the PK tiebreaker; rows land before the count', async () => {
     mockedExec.mockResolvedValueOnce(
       page([
         ['a', 1],
         ['b', 2],
-      ], 2500),
+      ]),
     )
+    // The count arrives on demand: held back until the assertion below
+    // has observed the pre-count state.
+    let releaseCount!: (value: QueryResult) => void
+    const countHeld = new Promise<QueryResult>((resolve) => (releaseCount = resolve))
+    mockedExec.mockImplementationOnce(() => countHeld)
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -58,10 +63,22 @@ describe('useTableQuery continuous loading', () => {
     query.load()
     await settled()
 
-    const request = mockedExec.mock.calls[0][0]
-    expect(request.order).toEqual([{ column: 'id', dir: 'asc' }])
-    expect(request.include_total).toBe(true)
+    // The data request carries no COUNT — a big table's count must not
+    // hold the first screen hostage; it arrives as its own request.
+    const dataRequest = mockedExec.mock.calls[0][0]
+    expect(dataRequest.order).toEqual([{ column: 'id', dir: 'asc' }])
+    expect(dataRequest.include_total).toBeUndefined()
     expect(query.result.value?.rows).toHaveLength(2)
+    // a partial page reads as "no more" until the count lands
+    expect(query.hasMore.value).toBe(false)
+
+    const countRequest = mockedExec.mock.calls[1][0]
+    expect(countRequest.page.limit).toBe(1)
+    expect(countRequest.include_total).toBe(true)
+
+    releaseCount(page([['a', 1]], 2500))
+    await settled()
+    expect(query.result.value?.total).toBe(2500)
     expect(query.hasMore.value).toBe(true)
   })
 
@@ -72,7 +89,7 @@ describe('useTableQuery continuous loading', () => {
         ['b', 2],
       ], 2500),
     )
-    mockedExec.mockResolvedValueOnce(page([['c', 3]], 2500))
+    mockedExec.mockResolvedValue(page([['c', 3]], 2500)) // count + append
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -86,7 +103,7 @@ describe('useTableQuery continuous loading', () => {
     query.loadMore()
     await settled()
 
-    const request = mockedExec.mock.calls[1][0]
+    const request = mockedExec.mock.calls[2][0]
     // cursor columns follow the effective order (user sort + PK
     // tiebreaker) and values come from the last delivered row
     expect(request.cursor).toEqual({ columns: ['name', 'id'], values: ['b', 2] })
@@ -100,9 +117,9 @@ describe('useTableQuery continuous loading', () => {
       page([
         ['a', 1],
         [null, 2],
-      ], 2500),
+      ]),
     )
-    mockedExec.mockResolvedValueOnce(page([['c', 3]], 2500))
+    mockedExec.mockResolvedValue(page([['c', 3]], 2500))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -117,8 +134,9 @@ describe('useTableQuery continuous loading', () => {
     await settled()
 
     // 'name' is NULL in the last row — the row constructor would drop
-    // rows, so the request pages by offset instead
-    const request = mockedExec.mock.calls[1][0]
+    // rows, so the request pages by offset instead. The loadMore call
+    // is the one after the data+count pair of the first load.
+    const request = mockedExec.mock.calls[2][0]
     expect(request.cursor).toBeUndefined()
     expect(request.page.offset).toBe(2)
   })
@@ -138,6 +156,7 @@ describe('useTableQuery continuous loading', () => {
 
     query.loadMore()
     await settled()
-    expect(mockedExec).toHaveBeenCalledTimes(1)
+    // exactly the data request and its count — no append attempt
+    expect(mockedExec).toHaveBeenCalledTimes(2)
   })
 })

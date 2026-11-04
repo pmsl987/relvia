@@ -7,9 +7,11 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleStop, Loader2, RotateCw, Table2, TriangleAlert } from 'lucide-vue-next'
-import UiButton from '@/components/ui/UiButton.vue'
+import { CircleStop, Loader2, Table2, TriangleAlert } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
+import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { fetchColumns, type ColumnMeta } from '@/features/schema-tree/schemaTree'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
@@ -139,24 +141,22 @@ onMounted(async () => {
         @load-more="loadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
-      <div v-else-if="cancelled" class="flex flex-1 flex-col items-center justify-center gap-1">
-        <span class="text-xs text-muted-foreground">{{ t('workspace.cancelled') }}</span>
-        <UiButton variant="ghost" size="sm" :title="t('workspace.retry')" @click="refresh">
-          <RotateCw class="size-3" />
-          <span>{{ t('workspace.retry') }}</span>
-        </UiButton>
-      </div>
+      <UiStatePanel
+        v-else-if="cancelled"
+        :message="t('workspace.cancelled')"
+        :action-label="t('workspace.retry')"
+        @action="refresh"
+      />
       <!-- query failed: the grid's "why is there no content" state -->
-      <div v-else-if="error" class="flex flex-1 items-center justify-center p-6">
-        <div class="flex max-w-lg flex-col items-center gap-2 text-center">
-          <TriangleAlert class="size-5 text-error" />
-          <p class="select-text break-words font-mono text-xs text-error">{{ error }}</p>
-          <UiButton variant="ghost" size="sm" :title="t('workspace.retry')" @click="refresh">
-            <RotateCw class="size-3" />
-            <span>{{ t('workspace.retry') }}</span>
-          </UiButton>
-        </div>
-      </div>
+      <UiStatePanel
+        v-else-if="error"
+        :icon="TriangleAlert"
+        :message="error"
+        tone="error"
+        mono
+        :action-label="t('workspace.retry')"
+        @action="refresh"
+      />
     </div>
 
     <!-- focused-cell value preview: long TEXT/JSON readable in full -->
@@ -189,24 +189,12 @@ onMounted(async () => {
     </UiOverlay>
 
     <!-- endpoint jump menu (right-clicked relation cell) -->
-    <Teleport to="body">
-      <div v-if="menu" class="fixed inset-0 z-40" @click="closeMenu" @contextmenu.prevent="closeMenu" />
-      <div
-        v-if="menu"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
-        :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
-      >
-        <button
-          v-for="target in menu.targets"
-          :key="target.label"
-          class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 font-mono hover:bg-accent"
-          @click="openDialog(target)"
-        >
-          <Table2 class="size-3 text-primary" />
-          {{ target.label }}
-        </button>
-      </div>
-    </Teleport>
+    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="closeMenu">
+      <UiPopoverItem v-for="target in menu?.targets ?? []" :key="target.label" mono @click="openDialog(target)">
+        <Table2 class="size-3 text-primary" />
+        {{ target.label }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->
     <FKCellDialog

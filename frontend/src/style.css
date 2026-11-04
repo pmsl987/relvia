@@ -104,6 +104,25 @@
   --json-boolean: hsl(260 80% 70%);
 }
 
+/* SQL editor syntax colors (CodeMirror palette anchor). */
+:root {
+  --syntax-keyword: hsl(258 70% 45%);
+  --syntax-string: hsl(145 55% 32%);
+  --syntax-number: hsl(28 80% 42%);
+  --syntax-comment: hsl(215 15% 50%);
+  --syntax-name: hsl(212 90% 42%);
+  --syntax-operator: hsl(215 15% 40%);
+}
+
+.dark {
+  --syntax-keyword: hsl(258 60% 72%);
+  --syntax-string: hsl(145 50% 60%);
+  --syntax-number: hsl(35 85% 62%);
+  --syntax-comment: hsl(215 12% 55%);
+  --syntax-name: hsl(212 90% 70%);
+  --syntax-operator: hsl(215 12% 65%);
+}
+
 /* Desktop scrollbars: thin; the thumb carries enough contrast to read
    on light surfaces (hairline borders alone vanish at UI scaling). */
 * {

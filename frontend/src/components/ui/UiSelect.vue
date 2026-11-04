@@ -5,7 +5,7 @@
  * custom layer also keeps full token styling. Keyboard: arrows, enter,
  * escape; closes on outside click.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 
 export interface SelectOption {
@@ -19,16 +19,49 @@ const props = withDefaults(
     options: SelectOption[]
     placeholder?: string
     compact?: boolean
+    /** field: the boxed form control; ghost: the borderless toolbar
+     *  form that only surfaces on hover. */
+    variant?: 'field' | 'ghost'
+    /** Fix the button width to the widest option: switching options
+     *  never resizes the control. */
+    fitContent?: boolean
   }>(),
-  { placeholder: '', compact: false },
+  { placeholder: '', compact: false, variant: 'field', fitContent: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const open = ref(false)
 const activeIndex = ref(-1)
 const root = ref<HTMLElement | null>(null)
+const measureHost = ref<HTMLElement | null>(null)
+const contentWidth = ref(0)
 
 const selected = computed(() => props.options.find((option) => option.value === props.modelValue))
+
+// Width of the widest label, measured in a hidden off-flow layer —
+// canvas text metrics would not account for the applied font stack.
+async function measure(): Promise<void> {
+  await nextTick()
+  let widest = 0
+  for (const child of measureHost.value?.children ?? []) {
+    widest = Math.max(widest, (child as HTMLElement).offsetWidth)
+  }
+  contentWidth.value = widest
+}
+
+watch(() => props.options, () => void measure(), { immediate: true })
+onMounted(() => void measure())
+
+/** Padding + gap + chevron around the label, per variant. */
+const chromeWidth = computed(() =>
+  props.variant === 'ghost' ? 28 : 34,
+)
+
+const buttonStyle = computed(() =>
+  props.fitContent && contentWidth.value > 0
+    ? { width: contentWidth.value + chromeWidth.value + 'px' }
+    : undefined,
+)
 
 function toggle(): void {
   if (open.value) {
@@ -85,13 +118,34 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
 
 <template>
   <div ref="root" class="relative" @keydown="onKeydown">
+    <!-- hidden label-measuring layer, off the layout -->
+    <span
+      ref="measureHost"
+      class="pointer-events-none invisible absolute top-0 left-0 whitespace-nowrap"
+      :class="compact ? 'text-xs' : variant === 'ghost' ? 'text-xs' : 'text-sm'"
+      aria-hidden="true"
+    >
+      <span v-for="option in options" :key="option.value">{{ option.label }}</span>
+    </span>
     <button
       type="button"
-      class="flex w-full cursor-pointer items-center justify-between gap-1 rounded-md border border-input bg-background px-2 outline-none focus:border-ring"
-      :class="compact ? 'py-1 text-xs' : 'py-1.5 text-sm'"
+      class="flex w-full cursor-pointer items-center gap-1 rounded-md outline-none"
+      :style="buttonStyle"
+      :class="[
+        variant === 'ghost'
+          ? 'justify-start px-1.5 py-1 text-xs hover:bg-accent'
+          : 'justify-between border border-input bg-background px-2 focus:border-ring' +
+              (compact ? ' py-1 text-xs' : ' py-1.5 text-sm'),
+      ]"
       @click="toggle"
     >
-      <span :class="selected ? '' : 'text-muted-foreground'">
+      <span
+        class="truncate"
+        :class="[
+          variant === 'ghost' && selected ? 'font-medium' : '',
+          selected ? '' : 'text-muted-foreground',
+        ]"
+      >
         {{ selected?.label ?? placeholder }}
       </span>
       <ChevronDown
