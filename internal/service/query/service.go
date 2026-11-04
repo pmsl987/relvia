@@ -29,6 +29,32 @@ type ExecRequest struct {
 	domain.QuerySpec
 }
 
+// SqlRequest is the wire form of one free-form statement execution
+// (the SQL editor channel): a single read-only statement with the same
+// query_id cancellation contract as Exec. Schema becomes the session's
+// current database for the statement (unqualified table names resolve
+// there).
+type SqlRequest struct {
+	ConnID  string `json:"conn_id"`
+	Schema  string `json:"schema,omitempty"`
+	Sql     string `json:"sql"`
+	RowCap  int    `json:"row_cap,omitempty"`
+	QueryID string `json:"query_id,omitempty"`
+}
+
+// cancellable runs fn under a cancellable context when a query_id is
+// supplied, registering it for query.cancel.
+func (service *Service) cancellable(ctx context.Context, queryID string, fn func(ctx context.Context) error) error {
+	if queryID == "" {
+		return fn(ctx)
+	}
+	execCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	service.register(queryID, cancel)
+	defer service.unregister(queryID)
+	return fn(execCtx)
+}
+
 // Exec runs one structured query. Cancellation: requests carrying a
 // query_id can be aborted with query.cancel before they complete.
 func (service *Service) Exec(ctx context.Context, request ExecRequest) (domain.Result, error) {
@@ -38,19 +64,29 @@ func (service *Service) Exec(ctx context.Context, request ExecRequest) (domain.R
 		return domain.Result{}, err
 	}
 
-	if spec.QueryID != "" {
-		execCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		service.register(spec.QueryID, cancel)
-		defer service.unregister(spec.QueryID)
-		ctx = execCtx
-	}
+	var result domain.Result
+	err = service.cancellable(ctx, spec.QueryID, func(execCtx context.Context) error {
+		var execErr error
+		result, execErr = conn.Query(execCtx, spec)
+		return execErr
+	})
+	return result, err
+}
 
-	result, err := conn.Query(ctx, spec)
+// ExecSql runs one free-form read-only statement.
+func (service *Service) ExecSql(ctx context.Context, request SqlRequest) (domain.Result, error) {
+	conn, err := service.resolver.Connect(ctx, request.ConnID)
 	if err != nil {
 		return domain.Result{}, err
 	}
-	return result, nil
+
+	var result domain.Result
+	err = service.cancellable(ctx, request.QueryID, func(execCtx context.Context) error {
+		var execErr error
+		result, execErr = conn.ExecSql(execCtx, request.Sql, request.Schema, request.RowCap)
+		return execErr
+	})
+	return result, err
 }
 
 // CancelRequest names an in-flight query.

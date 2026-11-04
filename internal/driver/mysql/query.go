@@ -60,7 +60,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	}
 	defer rows.Close()
 
-	result, err := collectRows(rows, int64(limit), int64(offset), time.Since(started).Milliseconds())
+	result, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds())
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -176,7 +176,7 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 	return total, nil
 }
 
-func collectRows(rows *sql.Rows, limit, offset, elapsedMs int64) (domain.Result, error) {
+func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error) {
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
 		return domain.Result{}, fmt.Errorf("mysql: column types: %w", err)
@@ -199,8 +199,15 @@ func collectRows(rows *sql.Rows, limit, offset, elapsedMs int64) (domain.Result,
 		scanArgs[index] = &rawValues[index]
 	}
 
-	rowList := make([][]any, 0, limit)
+	rowList := make([][]any, 0, rowCap)
+	truncated := false
 	for rows.Next() {
+		// A queued next row beyond the cap means the statement produced
+		// more than the reader will take.
+		if int64(len(rowList)) >= rowCap {
+			truncated = true
+			break
+		}
 		if err := rows.Scan(scanArgs...); err != nil {
 			return domain.Result{}, fmt.Errorf("mysql: scan row: %w", err)
 		}
@@ -217,9 +224,105 @@ func collectRows(rows *sql.Rows, limit, offset, elapsedMs int64) (domain.Result,
 	return domain.Result{
 		Columns:   columns,
 		Rows:      rowList,
-		Page:      domain.Page{Offset: int(offset), Limit: int(limit)},
+		Page:      domain.Page{Limit: int(rowCap)},
 		ElapsedMs: elapsedMs,
+		Truncated: truncated,
 	}, nil
+}
+
+// ExecSql runs one free-form read statement (the SQL editor channel).
+// The first keyword must belong to the read whitelist — layered on the
+// session-level read-only invariant, accidental writes fail here with
+// a clear error instead of a server error. When schema is set it
+// becomes the statement's current database (USE + statement run on one
+// pinned pool connection: separate calls could land on different
+// sessions and race the USE). The statement is passed to the server
+// verbatim; results stop at rowCap with Truncated set when the
+// statement itself produced more.
+func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	if rowCap <= 0 || rowCap > domain.MaxPageLimit {
+		rowCap = domain.MaxPageLimit
+	}
+	keyword, ok := firstKeyword(statement)
+	if !ok {
+		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
+			map[string]any{"reason": "statement is empty"}, "")
+	}
+	switch keyword {
+	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH":
+	default:
+		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
+			map[string]any{"reason": "only read statements are supported", "keyword": keyword}, "")
+	}
+
+	var rows *sql.Rows
+	if schema != "" {
+		pinned, err := conn.db.Conn(ctx)
+		if err != nil {
+			return domain.Result{}, domain.NewError("query.failed",
+				map[string]any{"keyword": keyword}, err.Error())
+		}
+		defer pinned.Close()
+		if _, err := pinned.ExecContext(ctx, "USE "+filter.QuoteIdent(schema)); err != nil {
+			return domain.Result{}, domain.NewError("query.failed",
+				map[string]any{"schema": schema}, err.Error())
+		}
+		started := time.Now()
+		rows, err = pinned.QueryContext(ctx, statement)
+		if err != nil {
+			return domain.Result{}, domain.NewError("query.failed",
+				map[string]any{"keyword": keyword}, err.Error())
+		}
+		defer rows.Close()
+		return collectResult(rows, statement, rowCap, started)
+	}
+
+	started := time.Now()
+	rows, err := conn.db.QueryContext(ctx, statement)
+	if err != nil {
+		return domain.Result{}, domain.NewError("query.failed",
+			map[string]any{"keyword": keyword}, err.Error())
+	}
+	defer rows.Close()
+	return collectResult(rows, statement, rowCap, started)
+}
+
+func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Time) (domain.Result, error) {
+	result, err := collectRows(rows, int64(rowCap), time.Since(started).Milliseconds())
+	if err != nil {
+		return domain.Result{}, err
+	}
+	result.Sql = statement
+	return result, nil
+}
+
+// firstKeyword returns the uppercased first keyword of a statement,
+// skipping leading whitespace and comments (--, #, /* */).
+func firstKeyword(statement string) (string, bool) {
+	text := statement
+	for {
+		text = strings.TrimLeft(text, " \t\r\n")
+		switch {
+		case strings.HasPrefix(text, "--") || strings.HasPrefix(text, "#"):
+			if index := strings.IndexByte(text, '\n'); index >= 0 {
+				text = text[index+1:]
+				continue
+			}
+			return "", false
+		case strings.HasPrefix(text, "/*"):
+			end := strings.Index(text, "*/")
+			if end < 0 {
+				return "", false
+			}
+			text = text[end+2:]
+		default:
+			fields := strings.Fields(text)
+			if len(fields) == 0 {
+				return "", false
+			}
+			return strings.ToUpper(strings.Trim(fields[0], "(;")), true
+		}
+	}
 }
 
 // encodeCell applies the wire cell-encoding rules by database type.

@@ -17,6 +17,7 @@ import (
 // exactly what needs asserting. One method stands in for the four:
 // they share the same forwarding shape.
 type recordingConn struct {
+	kingfisherdriver.Conn
 	columns [][2]string
 }
 

@@ -13,7 +13,7 @@ import (
 )
 
 // fakeConn and fakeDriver keep the endpoint test network-free.
-type fakeConn struct{}
+type fakeConn struct{ kingfisherdriver.Conn }
 
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }

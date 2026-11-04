@@ -27,6 +27,10 @@ type Conn interface {
 	// user schema, one round trip) — the unified edge source.
 	AllForeignKeys(ctx context.Context) ([]domain.FK, error)
 	Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error)
+	// ExecSql runs one free-form read-only statement; schema, when
+	// non-empty, is the statement's current database. Results stop at
+	// the row cap with Truncated set.
+	ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

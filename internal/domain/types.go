@@ -302,6 +302,9 @@ type Result struct {
 	Total     *int64         `json:"total,omitempty"`
 	Page      Page           `json:"page"`
 	ElapsedMs int64          `json:"elapsed_ms"`
+	// Truncated marks a free-SQL result that stopped at the row cap —
+	// the statement itself carried no LIMIT, the reader stopped early.
+	Truncated bool `json:"truncated,omitempty"`
 	// Sql is the exact statement the driver executed (the assembler is
 	// server-side; the client only ever sees fragments). Placeholders
 	// appear as "?" when the structured-filter path carried values.

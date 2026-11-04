@@ -44,6 +44,11 @@ func (conn *blockingConn) Query(ctx context.Context, spec domain.QuerySpec) (dom
 	<-ctx.Done()
 	return domain.Result{}, ctx.Err()
 }
+func (conn *blockingConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	close(conn.entered)
+	<-ctx.Done()
+	return domain.Result{}, ctx.Err()
+}
 
 // scriptableDriver hands out one fixed conn; the name is unique per
 // test so global registrations never collide.

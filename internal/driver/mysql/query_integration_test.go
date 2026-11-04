@@ -140,3 +140,42 @@ func TestQueryIntegration(t *testing.T) {
 		t.Fatalf("keyset page wrong: %+v", keysetPage.Rows)
 	}
 }
+
+// TestReadOnlyIntegration pins the connection-level invariant: the DSN
+// marks every pooled session transaction-read-only, so the server
+// itself rejects writes — SELECTs succeed, DML fails.
+func TestReadOnlyIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	schema := fmt.Sprintf("kingfisher_ro_%d", time.Now().UnixNano())
+	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() { _, _ = control.ExecContext(ctx, "DROP DATABASE `"+schema+"`") })
+	if _, err := control.ExecContext(ctx, "CREATE TABLE `"+schema+"`.t (id INT PRIMARY KEY)"); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+
+	conn, err := openPool(dsn + "?transaction_read_only=1")
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.Query(ctx, domain.QuerySpec{
+		Schema: schema, Table: "t", Page: domain.Page{Limit: 10},
+	}); err != nil {
+		t.Fatalf("read on a read-only session must work: %v", err)
+	}
+	if _, err := conn.db.ExecContext(ctx, "UPDATE `"+schema+"`.t SET id = 1"); err == nil {
+		t.Fatal("write on a read-only session must fail at the server")
+	}
+}

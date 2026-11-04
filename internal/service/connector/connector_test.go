@@ -42,7 +42,7 @@ func (secrets *stubSecrets) Delete(key string) error {
 
 // captureConn exists only so captureDriver can satisfy the Conn side of
 // the interface; the assertions read the captured config.
-type captureConn struct{}
+type captureConn struct{ kingfisherdriver.Conn }
 
 func (captureConn) Ping(ctx context.Context) error { return nil }
 func (captureConn) Close() error                   { return nil }

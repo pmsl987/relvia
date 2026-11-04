@@ -13,7 +13,7 @@ import (
 )
 
 // fakeConn satisfies driver.Conn without touching the network.
-type fakeConn struct{}
+type fakeConn struct{ kingfisherdriver.Conn }
 
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }

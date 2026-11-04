@@ -14,7 +14,7 @@ import (
 )
 
 // fakeRelationConn satisfies driver.Conn with canned column metadata.
-type fakeRelationConn struct{}
+type fakeRelationConn struct{ kingfisherdriver.Conn }
 
 func (fakeRelationConn) Ping(ctx context.Context) error { return nil }
 func (fakeRelationConn) Close() error                   { return nil }

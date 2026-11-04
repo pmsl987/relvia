@@ -70,34 +70,42 @@
 
 字符串化的数值列：显示无需转换；排序、聚合等数值运算由前端按需解析。
 
-## 4. 查询取消
+## 4. 自由语句通道
+
+`query.exec_sql`（`{ conn_id, sql, query_id? }`）执行单条只读语句（SELECT / SHOW / DESCRIBE / EXPLAIN / WITH），返回与 `query.exec` 相同的 `Result` 形状：
+
+- 首关键词白名单在驱动层校验，非白名单返回 bad params；
+- 连接在拨号时标记 `transaction_read_only`：会话在服务器侧拒绝一切写语句——只读是连接级不变量，不依赖语句解析；
+- 结果行数上界 1000，超出时读取提前停止并置 `truncated: true`（语句本身保持原样，不注入 LIMIT）。
+
+## 5. 查询取消
 
 - 请求可携带客户端生成的 `query_id`。
 - `query.cancel({query_id})` 取消在途请求；被取消的调用返回错误码 `query.cancelled`。
 - 桌面与浏览器两通道行为一致，不依赖传输层的隐式断连感知。
 
-## 5. 事件
+## 6. 事件
 
 - 事件命名 `<域>.<主题>`，如 `query.progress`。
 - 浏览器走 `GET /events`（SSE）；桌面走原生事件，同名同载荷。
 
-## 6. 服务清单（v1）
+## 7. 服务清单（v1）
 
 | 服务 | 方法 | 说明 |
 |---|---|---|
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys | 库表列与外键元数据 |
-| query | exec / cancel | 结构化查询执行与取消 |
+| query | exec / exec_sql / cancel | 结构化查询、自由只读语句执行与取消 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | history | list / clear | 查询历史 |
 | preference | get / set | 偏好 |
 
-## 7. 连接生命周期（实现约定）
+## 8. 连接生命周期（实现约定）
 
 连接池由驱动层统一管理：按连接配置维护 `sql.DB` 池，空闲超时回收，连接配置变更时失效重建。服务层不直接持有数据库连接。
 
-## 8. 缓存与版本
+## 9. 缓存与版本
 
 - 静态资源以内容哈希命名，长缓存；`index.html` 不缓存。
 - 客户端以 `system.ping` 返回的版本号检测前后端偏斜（浏览器缓存旧页面访问新服务的窗口），提示刷新。

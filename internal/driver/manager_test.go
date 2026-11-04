@@ -27,6 +27,9 @@ type countingConn struct {
 }
 
 func (conn *countingConn) Ping(ctx context.Context) error { return nil }
+func (conn *countingConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	return domain.Result{}, nil
+}
 func (conn *countingConn) Close() error                   { conn.driver.closed++; return nil }
 func (conn *countingConn) Schemas(ctx context.Context) ([]domain.Schema, error) {
 	return nil, nil
@@ -114,6 +117,9 @@ type blockingCloseConn struct {
 }
 
 func (conn *blockingCloseConn) Ping(ctx context.Context) error { return nil }
+func (conn *blockingCloseConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	return domain.Result{}, nil
+}
 func (conn *blockingCloseConn) Close() error {
 	close(conn.entered)
 	<-conn.release

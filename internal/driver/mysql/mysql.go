@@ -65,14 +65,20 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		return "", domain.NewError(domain.ErrCodeConnInvalid,
 			map[string]any{"field": "host"}, "host and port are required")
 	}
-	settings := map[string]string{
-		"charset":           "utf8mb4",
-		"parseTime":         "true",
-		"interpolateParams": "true",
-	}
+	// Params fill first: the read-only variable below must stay
+	// non-overridable — user params never weaken the invariant.
+	settings := map[string]string{}
 	for key, value := range config.Params {
 		settings[key] = value
 	}
+	settings["charset"] = "utf8mb4"
+	settings["parseTime"] = "true"
+	settings["interpolateParams"] = "true"
+	// Applied by the driver as a system variable on every new physical
+	// connection: the session rejects all writes at the server, making
+	// read-only a connection-level invariant rather than a per-statement
+	// promise.
+	settings["transaction_read_only"] = "1"
 	// Timeouts live on the Config fields only — duplicating them in
 	// Params would emit two competing DSN keys.
 	dsnConfig := mysql.Config{
