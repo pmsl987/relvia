@@ -12,12 +12,16 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
-import { GitBranch, KeyRound, Table as TableIcon } from 'lucide-vue-next'
+import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import { GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const dialogOpen = ref(false)
 const overlayOpen = ref(false)
+const menuOpen = ref(false)
 const sampleText = ref('sample')
 </script>
 
@@ -56,6 +60,15 @@ const sampleText = ref('sample')
           :options="[{ value: 'sample', label: 'select (custom dropdown)' }]"
           compact
         />
+        <div class="col-span-2 flex items-center gap-2 rounded-sm bg-card px-2 py-1">
+          <span class="text-3xs text-muted-foreground">ghost variant →</span>
+          <UiSelect
+            v-model="sampleText"
+            :options="[{ value: 'sample', label: 'toolbar select' }]"
+            variant="ghost"
+            class="w-32"
+          />
+        </div>
       </div>
     </section>
 
@@ -91,6 +104,41 @@ const sampleText = ref('sample')
         </UiOverlay>
       </div>
       <UiButton variant="default" size="sm" @click="overlayOpen = !overlayOpen">toggle overlay</UiButton>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Pattern · Popover Menu
+      </h2>
+      <UiButton variant="default" size="sm" @click="menuOpen = !menuOpen">toggle menu</UiButton>
+      <UiPopoverMenu :open="menuOpen" :x="320" :y="420" @close="menuOpen = false">
+        <UiPopoverItem>
+          <SquareCode class="size-3 text-primary" />
+          new query
+        </UiPopoverItem>
+        <UiPopoverItem mono>
+          <TableIcon class="size-3 text-primary" />
+          shop.orders
+        </UiPopoverItem>
+      </UiPopoverMenu>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Pattern · State Panel
+      </h2>
+      <div class="h-40 overflow-hidden rounded-md border border-border">
+        <UiStatePanel
+          :icon="TriangleAlert"
+          message="Error 1054: Unknown column 'status' in 'where clause'"
+          tone="error"
+          mono
+          action-label="run again"
+        />
+      </div>
+      <div class="mt-2 h-24 overflow-hidden rounded-md border border-border">
+        <UiStatePanel message="no results yet" />
+      </div>
     </section>
 
     <section class="mb-6">

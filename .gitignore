@@ -29,15 +29,12 @@ build/
 .DS_Store
 Thumbs.db
 
-# 内部文档
-docs/ARCHITECTURE.md
-docs/DISCUSSION.md
-docs/PROGRESS.md
-docs/PROTOTYPE.md
-docs/ROADMAP.md
-docs/COMPETITOR-dbx.md
-docs/PRINCIPLES.md
-docs/design-system.md
+# docs: whitelist — public files only, everything else is internal
+docs/*
+!docs/design.md
+!docs/spec-api.md
+!docs/assets
+!docs/assets/**
 
 claude.local.md
 .claude/settings.local.json

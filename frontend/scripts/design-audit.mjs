@@ -1,8 +1,9 @@
 /**
  * Design-system invariants as a runnable check (the 2026-10 design
  * refresh, enforced): token-only font sizes, a primary-color budget,
- * no hardcoded colors outside token fallbacks, inset hover shape.
- * Run via `npm run design:audit`; CI runs it with the frontend suite.
+ * no hardcoded colors outside token fallbacks, inset hover shape, and
+ * step-only spacing. Run via `npm run design:audit`; CI runs it with
+ * the frontend suite.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -12,6 +13,12 @@ const SRC = 'src'
 // selection / relation semantics / primary actions. The budget leaves
 // room for legitimate growth and flags runaway decoration.
 const PRIMARY_BUDGET = 50
+// Semantic spacing (padding/margin/gap) may only use these steps
+// (2/4/6/8/12/16/24px on Tailwind's 4px base). 0 stays free (resets).
+// Functional reserves (an input padding aside for inline overlay
+// buttons) are whitelisted with their reason.
+const SPACING_STEPS = new Set(['0', '0.5', '1', '1.5', '2', '3', '4', '6'])
+const SPACING_WHITELIST = new Set(['pr-12']) // FilterBar: run/clear overlay reserve
 
 const violations = []
 let primaryCount = 0
@@ -34,6 +41,16 @@ for (const path of walk(SRC)) {
 
     if (/text-\[\d+px\]/.test(line)) {
       violations.push(`${at} arbitrary font size — use a size token (text-2xs/3xs/4xs)`)
+    }
+
+    for (const match of line.matchAll(/\b([pm][xytrbl]?|gap)-([0-9.]+)\b/g)) {
+      const className = match[0]
+      if (SPACING_WHITELIST.has(className)) continue
+      if (!SPACING_STEPS.has(match[2])) {
+        violations.push(
+          `${at} off-step spacing ${className} — use one of 0.5/1/1.5/2/3/4/6`,
+        )
+      }
     }
 
     primaryCount += (line.match(/\b(?:text|bg|border)-primary\b/g) ?? []).length

@@ -1,0 +1,97 @@
+# Design System
+
+The single source of truth for values is `frontend/src/style.css`; this
+document is the readable specification (purpose, constraints, and the
+decision path for new UI). The living reference of every component and
+variant is the dev-only catalog route `#/dev/ui`. Violations of the
+machine-checked rules fail CI via `npm run design:audit`.
+
+## Layered structure
+
+Styles are organized in five layers with decreasing freedom — each
+layer up may use fewer style primitives than the one below:
+
+| Layer | Responsibility | Freedom |
+|---|---|---|
+| 1. Token | Atomic values (color/size/space/radius/shadow) | Defined once in `style.css` |
+| 2. Control primitives | Atomic controls with behavior (`components/ui/Ui*.vue`) | Token references only |
+| 3. Pattern components | Recurring structures (popover menus, state panels) | Fixed structure, tokens below |
+| 4. Feature components | Business components (data grid, editor, canvas) | Compose below; introduce no new style values |
+| 5. Product shell | View and tab assembly | Layout only |
+
+When building new UI, ask in order: is it layout? an existing
+primitive (extend the primitive if a variant is missing — never style
+at the usage site)? a recurring pattern (extract at the third
+instance)? or feature-specific (then all values must come from tokens)?
+
+## Colors
+
+Semantic variables, one set per theme (light/dark):
+
+| Variable | Light | Dark | Meaning | Not for |
+|---|---|---|---|---|
+| `--background` | `#f1f5f9` | `#0b1120` | Window chrome | Content surfaces |
+| `--card` | `#ffffff` | `#151d2e` | Content surfaces (panels, dialogs) | — |
+| `--popover` | `#ffffff` | `#151d2e` | Floating layers (menus, tooltips) | Flat surfaces |
+| `--muted` | `#e9edf3` | `#182236` | Secondary bands | — |
+| `--accent` | `#eef2f7` | `#1c283f` | Hover fill (inset shape) | Static backgrounds |
+| `--border` | `#e7ebf1` | `#28364d` | Hairlines (prefer tonal separation) | Heavy borders |
+| `--foreground` | `#0f172a` | `#e2e8f0` | Text on its surface | — |
+| `--muted-foreground` | `#64748b` | `#94a3b8` | Secondary text, stats | — |
+| `--primary` | `#2563eb` | `#2563eb` | Selection state, relation semantics (FK), primary action | Decoration, titles, icon tint |
+| `--success` / `--warning` / `--error` / `--info` | `#10b981` / `#f59e0b` / `#ef4444` / `#3b82f6` | same | Status semantics | — |
+
+Rules:
+- Primary color is rationed to three uses: selection indication,
+  relation semantics, primary actions. A budget cap is enforced by the
+  audit script.
+- Surfaces separate by tone, not borders; shadows appear only on
+  floating layers.
+- Syntax-highlighting and JSON-value colors live in `--syntax-*` /
+  `--json-*` variables per theme; hardcoding a color anywhere fails
+  the audit.
+- Third-party component styles (e.g. the code editor's built-in theme)
+  must be overridden onto these variables.
+
+## Typography
+
+| Token | px | Use |
+|---|---|---|
+| `text-4xs` | 9 | Badges |
+| `text-3xs` | 10 | Status bars, stats, menu rows |
+| `text-2xs` | 11 | Data rows, tree rows, dense panels |
+| `text-xs` | 12 | Editor, compact form controls |
+| `text-sm` | 14 | Form inputs, body text |
+
+Arbitrary sizes (`text-[Npx]`) fail the audit. Two font stacks: sans
+(UI) and mono (code and data values only — overlays and menus stay
+sans). Data rows are 28px tall (`ROW_HEIGHT`).
+
+## Spacing
+
+Semantic spacing (padding/margin/gap) uses only these steps:
+
+| Step | px |
+|---|---|
+| 0.5 / 1 / 1.5 / 2 | 2 / 4 / 6 / 8 |
+| 3 / 4 / 6 | 12 / 16 / 24 |
+
+Off-step values fail the audit (functional reserves are whitelisted in
+the audit script with their reason).
+
+## Radius, shadows, icons
+
+- Radius: `rounded` 4 (small marks) / `rounded-md` 8 (controls,
+  popovers) / `rounded-lg` 16 (dialogs).
+- Shadows: `shadow-1/2/3` on floating layers only; flat surfaces have
+  none.
+- Icons: Lucide; `size-3` inline, `size-2.5` inside badges, `size-5`
+  in state panels.
+- Hover is always an inset block (`mx-1 rounded-md`), never a
+  full-width bar.
+
+## Machine-checked invariants
+
+`npm run design:audit` (runs in CI) enforces: zero arbitrary font
+sizes, zero hardcoded colors, a primary-color budget, inset hover
+shape, and step-only spacing.
