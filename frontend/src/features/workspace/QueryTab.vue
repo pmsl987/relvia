@@ -195,7 +195,7 @@ onMounted(loadContext)
 <template>
   <div ref="shell" class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
     <!-- execution context -->
-    <div class="flex h-8 shrink-0 items-center gap-1 border-b border-border px-2">
+    <div class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2">
       <UiSelect
         :model-value="tab.connectionId"
         :options="connectionOptions"

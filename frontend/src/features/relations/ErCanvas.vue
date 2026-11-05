@@ -460,9 +460,14 @@ function renderEdges(): void {
             strokeWidth: 1.5,
             strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
             cursor: edge.kind === 'manual' ? 'pointer' : 'default',
-            // Explicitly kill X6's default arrowheads (undirected edges).
-            sourceMarker: { tagName: 'circle', r: 0 },
-            targetMarker: { tagName: 'circle', r: 0 },
+            // Endpoint marks anchor the edge visibly: a neutral dot at
+            // the source, a small arrowhead at the target for FK edges
+            // (they point at the parent), a dot for manual relations.
+            sourceMarker: { tagName: 'circle', r: 3, fill: edgeColor, stroke: 'none' },
+            targetMarker:
+              edge.kind === 'fk'
+                ? { tagName: 'path', d: 'M 6 -3 L 0 0 L 6 3 z', fill: edgeColor, stroke: 'none' }
+                : { tagName: 'circle', r: 3, fill: edgeColor, stroke: 'none' },
           },
         },
         labels,
@@ -674,7 +679,7 @@ onMounted(() => {
     container: container.value,
     autoResize: true,
     interacting: { nodeMovable: true, edgeMovable: false },
-    grid: { size: 10, visible: true, type: 'dot' },
+    grid: { size: 10, visible: true, type: 'dot', args: { color: tokenColor('--border', '#e7ebf1'), thickness: 2 } },
     connecting: {
       snap: true,
       allowBlank: false,
@@ -815,56 +820,34 @@ onBeforeUnmount(() => {
     @dragover="onDragOver"
     @drop="onDrop"
   >
-    <Teleport to="body">
-      <div
-        v-if="contextMenu"
-        class="fixed inset-0 z-40"
-        @click="contextMenu = null"
-        @contextmenu.prevent="contextMenu = null"
-      />
-      <div
-        v-if="contextMenu"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
-        :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
-      >
-        <template v-if="contextMenu.kind === 'table'">
-          <button
-            v-if="contextMenu.direct.length > 0"
-            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent"
-            @click="addRelated(false)"
-          >
-            <Plus class="size-3" />
-            {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
-          </button>
-          <button
-            v-if="contextMenu.whole.length > 0"
-            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent"
-            @click="addRelated(true)"
-          >
-            <Network class="size-3" />
-            {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
-          </button>
-          <div
-            v-if="contextMenu.direct.length > 0 || contextMenu.whole.length > 0"
-            class="my-0.5 border-t border-border/60"
-          />
-          <button
-            class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-error hover:bg-error/10"
-            @click="hideFromCanvas"
-          >
-            <EyeOff class="size-3" />
-            {{ t('relations.hideTable') }}
-          </button>
-        </template>
-        <button
-          v-else
-          class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-1 text-error hover:bg-error/10"
-          @click="removeEdgeFromMenu"
-        >
-          <Trash2 class="size-3" />
-          {{ t('relations.removeEdge') }}
-        </button>
-      </div>
-    </Teleport>
+    <UiPopoverMenu
+      :open="!!contextMenu"
+      :x="contextMenu?.x ?? 0"
+      :y="contextMenu?.y ?? 0"
+      @close="contextMenu = null"
+    >
+      <template v-if="contextMenu?.kind === 'table'">
+        <UiPopoverItem v-if="contextMenu.direct.length > 0" @click="addRelated(false)">
+          <Plus class="size-3" />
+          {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="contextMenu.whole.length > 0" @click="addRelated(true)">
+          <Network class="size-3" />
+          {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
+        </UiPopoverItem>
+        <div
+          v-if="contextMenu.direct.length > 0 || contextMenu.whole.length > 0"
+          class="my-0.5 border-t border-border/60"
+        />
+        <UiPopoverItem class="text-error hover:!bg-error/10" @click="hideFromCanvas">
+          <EyeOff class="size-3" />
+          {{ t('relations.hideTable') }}
+        </UiPopoverItem>
+      </template>
+      <UiPopoverItem v-else class="text-error hover:!bg-error/10" @click="removeEdgeFromMenu">
+        <Trash2 class="size-3" />
+        {{ t('relations.removeEdge') }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
   </div>
 </template>

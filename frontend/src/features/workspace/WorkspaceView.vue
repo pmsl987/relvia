@@ -90,7 +90,7 @@ function onTabStripWheel(event: WheelEvent): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/40 px-1"
+      class="scrollbar-none relative flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/40 px-1"
       @wheel="onTabStripWheel"
     >
       <button

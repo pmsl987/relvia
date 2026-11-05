@@ -112,10 +112,10 @@ function syncBackdropScroll(event: Event): void {
 </script>
 
 <template>
-  <div class="flex min-h-8 items-center gap-2 px-2 py-1">
+  <div class="flex min-h-7 items-center gap-2 px-2 py-1">
     <div class="min-w-0 flex-1">
       <div class="relative">
-        <div class="relative flex min-h-7 items-center rounded-sm border border-border bg-card px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
+        <div class="relative flex min-h-7 items-center rounded-md border border-border bg-background px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
           <input
             ref="inputEl"
             v-model="draft"

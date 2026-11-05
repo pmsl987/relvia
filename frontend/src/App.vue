@@ -312,7 +312,6 @@ onMounted(() => {
         </template>
       </UiPopoverMenu>
       <span class="flex-1" />
-      <span class="px-2 font-mono text-3xs text-muted-foreground/60">Kingfisher</span>
       <UiButton variant="ghost" size="sm" :title="t('settings.title')" @click="settingsOpen = true">
         <Settings class="size-3" />
       </UiButton>

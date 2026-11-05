@@ -22,11 +22,11 @@ func TestEncodeCell(t *testing.T) {
 	}{
 		{"null stays null", "", "VARCHAR", nil},
 		{"bigint as string", "9223372036854775807", "BIGINT", "9223372036854775807"},
-		{"unsigned bigint as string", "18446744073709551615", "BIGINT UNSIGNED", "18446744073709551615"},
+		{"unsigned bigint as string", "18446744073709551615", "UNSIGNED BIGINT", "18446744073709551615"},
 		{"decimal as string", "10.20", "DECIMAL", "10.20"},
 		{"numeric as string", "0.5", "NUMERIC", "0.5"},
 		{"int as number", "42", "INT", int64(42)},
-		{"unsigned int as number", "7", "INT UNSIGNED", int64(7)},
+		{"unsigned int as number", "7", "UNSIGNED INT", int64(7)},
 		{"tinyint as number", "1", "TINYINT", int64(1)},
 		{"year as number", "2026", "YEAR", int64(2026)},
 		{"int fallback on garbage", "4O2", "INT", "4O2"}, // precision loss beats a failed query

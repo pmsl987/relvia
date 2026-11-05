@@ -221,12 +221,23 @@ const focusedCell = ref<{ row: number; column: number } | null>(null)
 
 /** Style shared by the plain cell and its focused input — the NULL
  *  treatment and PK/FK decoration must read identically in both. */
+/** Numeric types right-align (magnitude comparison convention).
+ *  Keyword matching stays immune to modifier order ("UNSIGNED BIGINT"
+ *  vs "BIGINT UNSIGNED" — the driver reports the former). */
+const NUMERIC_KEYWORDS = ['INT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'YEAR']
+
+function isNumericColumn(type: string): boolean {
+  const upper = type.toUpperCase()
+  return NUMERIC_KEYWORDS.some((keyword) => upper.includes(keyword))
+}
+
 function cellClasses(column: string, value: unknown): string[] {
   return [
     isNullish(value) ? 'text-muted-foreground/60 italic' : '',
-    column === props.primaryKey
-      ? 'font-semibold underline decoration-dotted underline-offset-2'
-      : '',
+    // Bold only: the primary key has no navigation, so an underline
+    // would read as a link (or worse, strikethrough) — FK keeps its
+    // dashed underline because that click jumps.
+    column === props.primaryKey ? 'font-semibold text-foreground' : '',
     fkSet.value.has(column)
       ? 'text-primary underline decoration-dashed underline-offset-2'
       : '',
@@ -381,6 +392,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
             class="absolute top-0 flex h-full items-center truncate px-2"
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
+              isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"

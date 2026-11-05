@@ -110,7 +110,7 @@ const panelTabs = [{ key: 'value', label: 'workspace.valueTab' }]
   <!-- collapsed: slim reopen strip -->
   <div
     v-if="collapsed"
-    class="flex h-6 shrink-0 cursor-pointer select-none items-center justify-center gap-1 border-t border-border text-3xs text-muted-foreground hover:text-foreground"
+    class="flex h-7 shrink-0 cursor-pointer select-none items-center justify-center gap-1 border-t border-border text-3xs text-muted-foreground hover:text-foreground"
     :title="t('workspace.previewExpand')"
     @click="toggle"
   >

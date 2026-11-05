@@ -332,14 +332,15 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	}
 	switch databaseType {
 	// BIGINT may exceed JavaScript's safe integer range: keep as string.
-	case "BIGINT", "BIGINT UNSIGNED":
+	case "BIGINT", "UNSIGNED BIGINT":
 		return string(raw)
 	// DECIMAL keeps exact decimal representation as string.
-	case "DECIMAL", "NUMERIC", "DECIMAL UNSIGNED":
+	case "DECIMAL", "NUMERIC", "UNSIGNED DECIMAL":
 		return string(raw)
-	// Integer types fit the safe range: emit JSON numbers.
+	// Integer types fit the safe range: emit JSON numbers. The driver
+	// reports unsigned kinds with the modifier FIRST ("UNSIGNED BIGINT").
 	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT",
-		"TINYINT UNSIGNED", "SMALLINT UNSIGNED", "MEDIUMINT UNSIGNED", "INT UNSIGNED",
+		"UNSIGNED TINYINT", "UNSIGNED SMALLINT", "UNSIGNED MEDIUMINT", "UNSIGNED INT",
 		"YEAR":
 		if value, err := strconv.ParseInt(string(raw), 10, 64); err == nil {
 			return value
