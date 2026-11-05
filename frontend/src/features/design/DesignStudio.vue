@@ -1,50 +1,90 @@
 <script setup lang="ts">
 /**
- * Design studio (#/dev/design): the shape layer of the design system.
- * Each domain renders its proposed product form with real primitives —
- * a form is accepted here first, then implemented in the live shell.
- * The catalog (#/dev/ui) covers the primitive layer below this one.
+ * Design studio (#/dev/design): the component reference and the product
+ * forms, rendered with real primitives. The catalog (#/dev/ui) is the
+ * flat primitive matrix; this is the library-style reference — one page
+ * per component with variants and usage rules, plus the proposed
+ * product forms accepted here before implementation.
  */
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
+import BadgeDoc from './refs/BadgeDoc.vue'
+import ButtonDoc from './refs/ButtonDoc.vue'
+import DialogDoc from './refs/DialogDoc.vue'
+import InputDoc from './refs/InputDoc.vue'
+import MenuDoc from './refs/MenuDoc.vue'
+import OverlayDoc from './refs/OverlayDoc.vue'
+import PopoverDoc from './refs/PopoverDoc.vue'
+import ResizeHandleDoc from './refs/ResizeHandleDoc.vue'
+import SelectDoc from './refs/SelectDoc.vue'
+import StatePanelDoc from './refs/StatePanelDoc.vue'
+import DensityRuler from './shapes/DensityRuler.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
-import DensityRuler from './shapes/DensityRuler.vue'
 
-const domains = [
-  { key: 'header', label: 'Top bar', component: HeaderShape },
-  { key: 'settings', label: 'Settings page', component: SettingsShape },
-  { key: 'density', label: 'Density scale', component: DensityRuler },
-] as const
+interface Page {
+  key: string
+  label: string
+  component: Component
+}
 
-const active = ref<(typeof domains)[number]['key']>('header')
-const activeDomain = computed(() => domains.find((d) => d.key === active.value) ?? domains[0])
+const groups: { label: string; pages: Page[] }[] = [
+  {
+    label: 'Components',
+    pages: [
+      { key: 'badge', label: 'Badge', component: BadgeDoc },
+      { key: 'button', label: 'Button', component: ButtonDoc },
+      { key: 'dialog', label: 'Dialog', component: DialogDoc },
+      { key: 'input', label: 'Input', component: InputDoc },
+      { key: 'menu', label: 'Popover Menu', component: MenuDoc },
+      { key: 'overlay', label: 'Overlay', component: OverlayDoc },
+      { key: 'popover', label: 'Popover', component: PopoverDoc },
+      { key: 'resize', label: 'Resize Handle', component: ResizeHandleDoc },
+      { key: 'select', label: 'Select', component: SelectDoc },
+      { key: 'state', label: 'State Panel', component: StatePanelDoc },
+    ],
+  },
+  {
+    label: 'Product forms',
+    pages: [
+      { key: 'header', label: 'Top bar', component: HeaderShape },
+      { key: 'settings', label: 'Settings page', component: SettingsShape },
+      { key: 'density', label: 'Density scale', component: DensityRuler },
+    ],
+  },
+]
+
+const allPages = groups.flatMap((group) => group.pages)
+const active = ref('button')
+const activePage = computed(() => allPages.find((page) => page.key === active.value) ?? allPages[0])
 </script>
 
 <template>
   <div class="flex h-screen bg-background text-foreground">
-    <nav class="flex w-44 shrink-0 flex-col gap-0.5 border-r border-border p-2">
+    <nav class="flex w-44 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-border p-2">
       <p class="mb-2 px-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
         Design Studio
       </p>
-      <button
-        v-for="domain in domains"
-        :key="domain.key"
-        class="cursor-pointer rounded-sm px-1.5 py-1 text-left text-xs"
-        :class="
-          domain.key === active
-            ? 'bg-accent font-medium text-foreground'
-            : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
-        "
-        @click="active = domain.key"
-      >
-        {{ domain.label }}
-      </button>
-      <p class="mt-auto px-1.5 text-3xs leading-4 text-muted-foreground/60">
-        Proposed forms, accepted here before implementation.
-      </p>
+      <template v-for="group in groups" :key="group.label">
+        <p class="mt-2 mb-1 px-1.5 text-3xs font-semibold tracking-wide text-muted-foreground/60 uppercase">
+          {{ group.label }}
+        </p>
+        <button
+          v-for="page in group.pages"
+          :key="page.key"
+          class="cursor-pointer rounded-sm px-1.5 py-1 text-left text-xs"
+          :class="
+            page.key === active
+              ? 'bg-accent font-medium text-foreground'
+              : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+          "
+          @click="active = page.key"
+        >
+          {{ page.label }}
+        </button>
+      </template>
     </nav>
     <main class="min-w-0 flex-1 overflow-auto">
-      <component :is="activeDomain.component" />
+      <component :is="activePage.component" />
     </main>
   </div>
 </template>

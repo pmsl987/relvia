@@ -159,7 +159,7 @@ const notes = [
             </div>
 
             <!-- future categories: shell first -->
-            <p v-else class="mt-16 text-center text-xs text-muted-foreground">
+            <p v-else class="mt-6 text-center text-xs text-muted-foreground">
               No settings here yet.
             </p>
           </div>
