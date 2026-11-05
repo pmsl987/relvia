@@ -120,13 +120,17 @@ function closeConnections(): void {
   schemaTree.value?.reloadConnections()
 }
 
-// Dev-only catalog route: #/dev/ui renders the primitives matrix. The
-// async component behind a DEV gate keeps it out of production builds.
+// Dev-only routes: #/dev/ui renders the primitives matrix, #/dev/design
+// the shape studio. Async components behind a DEV gate keep them out of
+// production builds.
 const UiCatalog = import.meta.env.DEV
   ? defineAsyncComponent(() => import('@/features/dev/UiCatalog.vue'))
   : null
-const isDevCatalog = ref(import.meta.env.DEV && location.hash === '#/dev/ui')
-const onHashChange = () => (isDevCatalog.value = location.hash === '#/dev/ui')
+const DesignStudio = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('@/features/design/DesignStudio.vue'))
+  : null
+const devRoute = ref(import.meta.env.DEV ? location.hash : '')
+const onHashChange = () => (devRoute.value = location.hash)
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 
 // Sidebar resize (D14): drag the border, clamp 180–400, persisted.
@@ -270,8 +274,9 @@ onMounted(() => {
        live in the main app tree (store/i18n context). -->
   <erTeleport v-if="erTeleport" />
 
-  <!-- dev catalog: bypasses the shell on purpose -->
-  <UiCatalog v-if="isDevCatalog && UiCatalog" class="h-screen bg-background text-foreground" />
+  <!-- dev routes: bypass the shell on purpose -->
+  <UiCatalog v-if="devRoute === '#/dev/ui' && UiCatalog" class="h-screen bg-background text-foreground" />
+  <DesignStudio v-else-if="devRoute === '#/dev/design' && DesignStudio" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
     <!-- workbench body: one sidebar, one resizer, one main — content swaps
