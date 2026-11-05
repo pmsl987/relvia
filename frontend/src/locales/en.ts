@@ -67,6 +67,42 @@ export default {
     columns: 'Show / hide columns',
     showAll: 'Show all',
   },
+  menu: {
+    file: 'File',
+    view: 'View',
+    tools: 'Tools',
+    help: 'Help',
+  },
+  settings: {
+    title: 'Settings',
+    theme: 'Theme',
+    themeSystem: 'System',
+    themeLight: 'Light',
+    themeDark: 'Dark',
+    language: 'Language',
+  },
+  menuItems: {
+    file: {
+      'newQuery': 'New query',
+      'closeTab': 'Close tab',
+      'export': 'Export…',
+    },
+    view: {
+      'themeLight': 'Light theme',
+      'themeDark': 'Dark theme',
+      'themeSystem': 'Follow system theme',
+      'relations': 'Relation canvas',
+    },
+    tools: {
+      'connections': 'Manage connections',
+      'relations': 'Relation canvas',
+      'commandPalette': 'Command palette',
+    },
+    help: {
+      'shortcuts': 'Keyboard shortcuts',
+      'about': 'About Kingfisher',
+    },
+  },
   editorMenu: {
     runStatement: 'Run statement',
     runAll: 'Run all',

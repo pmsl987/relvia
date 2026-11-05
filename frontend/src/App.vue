@@ -1,27 +1,118 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Languages, Moon, Sun } from 'lucide-vue-next'
+import { Settings } from 'lucide-vue-next'
 import { isDesktop, rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
+import SettingsDialog from '@/features/settings/SettingsDialog.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
-import { setLocale, type Locale } from '@/lib/i18n'
-import { plannedNoticeText, plannedNoticeVisible } from '@/lib/plannedNotice'
+import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
 import { useTheme } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 
-const { t, locale } = useI18n()
-const { theme, toggle: toggleTheme } = useTheme()
+const { t } = useI18n()
+const { setMode } = useTheme()
 const workspace = useWorkspaceStore()
 
-const nextLocale = computed<Locale>(() => (locale.value === 'zh' ? 'en' : 'zh'))
 
 const connectionsOpen = ref(false)
+const settingsOpen = ref(false)
+
+// --- top menu bar: the stable home for global actions. Entries are
+// data (label + action + optional shortcut legend + planned flag) —
+// this table is the seed of a future command palette. ---
+interface MenuAction {
+  key: string
+  shortcut?: string
+  planned?: boolean
+}
+
+interface Menu {
+  key: string
+  items: MenuAction[]
+}
+
+const menus: Menu[] = [
+  {
+    key: 'file',
+    items: [
+      { key: 'newQuery', shortcut: 'Ctrl+T' },
+      { key: 'closeTab', shortcut: 'Ctrl+W', planned: true },
+      { key: 'export', planned: true },
+    ],
+  },
+  {
+    key: 'view',
+    items: [
+      { key: 'themeLight' },
+      { key: 'themeDark' },
+      { key: 'themeSystem' },
+      { key: 'relations' },
+    ],
+  },
+  {
+    key: 'tools',
+    items: [
+      { key: 'connections' },
+      { key: 'relations' },
+      { key: 'commandPalette', shortcut: 'Ctrl+K', planned: true },
+    ],
+  },
+  {
+    key: 'help',
+    items: [
+      { key: 'shortcuts', planned: true },
+      { key: 'about', planned: true },
+    ],
+  },
+]
+
+const openMenu = ref<{ key: string; x: number; y: number } | null>(null)
+
+function onMenuTitleClick(menuKey: string, event: MouseEvent): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  if (openMenu.value?.key === menuKey) {
+    openMenu.value = null
+    return
+  }
+  openMenu.value = { key: menuKey, x: rect.left, y: rect.bottom + 2 }
+}
+
+function runMenuAction(action: MenuAction): void {
+  openMenu.value = null
+  if (action.planned) {
+    showPlannedNotice()
+    return
+  }
+  if (action.key === 'newQuery') {
+    const active = workspace.activeTab
+    const context =
+      active?.kind === 'table' || active?.kind === 'query'
+        ? active
+        : [...workspace.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+    if (context) workspace.openQuery(context.connectionId, context.schema)
+    return
+  }
+  if (action.key === 'themeLight' || action.key === 'themeDark' || action.key === 'themeSystem') {
+    setMode(action.key.slice(5).toLowerCase() as 'light' | 'dark' | 'system')
+    return
+  }
+  if (action.key === 'connections') {
+    connectionsOpen.value = true
+    return
+  }
+  if (action.key === 'relations') {
+    workspace.openCanvas()
+  }
+}
+
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 
 function closeConnections(): void {
@@ -186,6 +277,47 @@ onMounted(() => {
     <!-- workbench body: one sidebar, one resizer, one main — content swaps
          by activity. No app-level top bar: the OS title frame already
          provides one; chrome actions live in the sidebar and footer. -->
+    <!-- top menu bar: global actions (placement grammar level 1) -->
+    <div class="flex h-7 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
+      <div v-for="menu in menus" :key="menu.key" class="relative">
+        <button
+          class="cursor-pointer rounded px-2 py-0.5 hover:bg-accent"
+          :class="openMenu?.key === menu.key ? 'bg-accent' : ''"
+          @click="onMenuTitleClick(menu.key, $event)"
+        >
+          {{ t(`menu.${menu.key}`) }}
+        </button>
+      </div>
+      <UiPopoverMenu
+        :open="openMenu?.key !== undefined && menus.some((m) => m.key === openMenu?.key)"
+        :x="openMenu?.x ?? 0"
+        :y="openMenu?.y ?? 0"
+        @close="openMenu = null"
+      >
+        <template v-for="menu in menus" :key="menu.key">
+          <UiPopoverItem
+            v-for="action in openMenu?.key === menu.key ? menu.items : []"
+            :key="action.key"
+            :class="action.planned ? 'cursor-default text-muted-foreground/60' : ''"
+            @click="runMenuAction(action)"
+          >
+            {{ t(`menu.${menu.key}.${action.key}`) }}
+            <span v-if="action.shortcut" class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+              {{ action.shortcut }}
+            </span>
+            <span v-else-if="action.planned" class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+              {{ t('editorMenu.planned') }}
+            </span>
+          </UiPopoverItem>
+        </template>
+      </UiPopoverMenu>
+      <span class="flex-1" />
+      <span class="px-2 font-mono text-3xs text-muted-foreground/60">Kingfisher</span>
+      <UiButton variant="ghost" size="sm" :title="t('settings.title')" @click="settingsOpen = true">
+        <Settings class="size-3" />
+      </UiButton>
+    </div>
+
     <div class="flex min-h-0 flex-1">
       <aside
         class="flex shrink-0 flex-col overflow-hidden bg-background"
@@ -208,6 +340,7 @@ onMounted(() => {
     </div>
 
     <ConnectionsDialog v-if="connectionsOpen" @close="closeConnections" />
+    <SettingsDialog v-if="settingsOpen" @close="settingsOpen = false" />
 
     <!-- global planned-feature notice (shells with unimplemented actions) -->
     <Transition name="fade">
@@ -219,34 +352,15 @@ onMounted(() => {
       </div>
     </Transition>
 
-    <!-- status bar -->
+    <!-- status bar: a pure readout (actions live in the menu bar) -->
     <footer
-      class="flex h-6 shrink-0 items-center justify-between border-t border-border bg-background px-3 font-mono text-3xs text-muted-foreground"
+      class="flex h-7 shrink-0 items-center justify-between border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
     >
-      <span>{{ t('status.ready') }}</span>
-      <span class="flex items-center gap-3">
+      <span class="select-text">{{ t('status.ready') }}</span>
+      <span class="flex select-text items-center gap-3">
         <span v-if="backendMemory">Go {{ backendMemory }}</span>
         <span v-if="jsMemory">JS {{ jsMemory }}</span>
         <span v-if="backendVersion">v{{ backendVersion }}</span>
-        <span class="ml-1 flex items-center gap-0.5">
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :title="theme === 'dark' ? 'Light theme' : 'Dark theme'"
-            @click="toggleTheme"
-          >
-            <Sun v-if="theme === 'dark'" class="size-3" />
-            <Moon v-else class="size-3" />
-          </UiButton>
-          <UiButton
-            variant="ghost"
-            size="sm"
-            :title="nextLocale === 'zh' ? '中文' : 'English'"
-            @click="setLocale(nextLocale)"
-          >
-            <Languages class="size-3" />
-          </UiButton>
-        </span>
       </span>
     </footer>
   </div>

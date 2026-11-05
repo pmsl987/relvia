@@ -1,29 +1,41 @@
 import { ref } from 'vue'
 
-type Theme = 'light' | 'dark'
+/** 'system' follows the OS preference and tracks its changes live. */
+export type ThemeMode = 'light' | 'dark' | 'system'
 
 const KEY = 'kingfisher.theme'
 
-function initial(): Theme {
+function initial(): ThemeMode {
   const saved = localStorage.getItem(KEY)
-  if (saved === 'light' || saved === 'dark') return saved
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  if (saved === 'light' || saved === 'dark' || saved === 'system') return saved
+  return 'system'
 }
 
-const theme = ref<Theme>(initial())
+const mode = ref<ThemeMode>(initial())
 
-function apply(t: Theme): void {
-  document.documentElement.classList.toggle('dark', t === 'dark')
-  localStorage.setItem(KEY, t)
+const media = window.matchMedia('(prefers-color-scheme: dark)')
+
+function resolved(mode: ThemeMode): 'light' | 'dark' {
+  if (mode === 'system') return media.matches ? 'dark' : 'light'
+  return mode
 }
+
+function apply(): void {
+  document.documentElement.classList.toggle('dark', resolved(mode.value) === 'dark')
+  localStorage.setItem(KEY, mode.value)
+}
+
+media.addEventListener('change', () => {
+  if (mode.value === 'system') apply()
+})
 
 export function useTheme() {
-  apply(theme.value)
+  apply()
   return {
-    theme,
-    toggle: () => {
-      theme.value = theme.value === 'dark' ? 'light' : 'dark'
-      apply(theme.value)
+    mode,
+    setMode: (next: ThemeMode) => {
+      mode.value = next
+      apply()
     },
   }
 }

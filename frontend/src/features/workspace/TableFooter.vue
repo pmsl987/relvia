@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
 import type { QueryResult } from './tableQuery'
 
-const props = defineProps<{
+defineProps<{
   result: QueryResult
   /** The next page is arriving (scrolling continues meanwhile). */
   appending: boolean
@@ -18,34 +18,16 @@ const props = defineProps<{
 const { t } = useI18n()
 
 
-function copySql(): void {
-  const sql = props.result.sql
-  if (!sql) return
-  navigator.clipboard?.writeText(sql).catch(() => legacyCopy(sql))
-}
-
-/** execCommand fallback for webviews without the async clipboard API. */
-function legacyCopy(text: string): void {
-  const area = document.createElement('textarea')
-  area.value = text
-  area.style.position = 'fixed'
-  area.style.opacity = '0'
-  document.body.appendChild(area)
-  area.select()
-  document.execCommand('copy')
-  area.remove()
-}
 </script>
 
 <template>
   <div
-    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-3xs text-muted-foreground"
+    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-2xs text-muted-foreground"
   >
     <span
       v-if="result.sql"
-      class="min-w-0 flex-1 cursor-pointer truncate font-mono text-muted-foreground"
+      class="min-w-0 flex-1 cursor-text truncate font-mono text-muted-foreground select-text"
       :title="result.sql"
-      @click="copySql"
     >
       {{ result.sql }}
     </span>

@@ -67,6 +67,42 @@ export default {
     columns: '显示 / 隐藏列',
     showAll: '显示全部',
   },
+  menu: {
+    file: '文件',
+    view: '视图',
+    tools: '工具',
+    help: '帮助',
+  },
+  settings: {
+    title: '设置',
+    theme: '主题',
+    themeSystem: '跟随系统',
+    themeLight: '浅色',
+    themeDark: '深色',
+    language: '语言',
+  },
+  menuItems: {
+    file: {
+      'newQuery': '新建查询',
+      'closeTab': '关闭标签页',
+      'export': '导出…',
+    },
+    view: {
+      'themeLight': '浅色主题',
+      'themeDark': '深色主题',
+      'themeSystem': '跟随系统主题',
+      'relations': '关系画布',
+    },
+    tools: {
+      'connections': '管理连接',
+      'relations': '关系画布',
+      'commandPalette': '命令面板',
+    },
+    help: {
+      'shortcuts': '快捷键',
+      'about': '关于 Kingfisher',
+    },
+  },
   editorMenu: {
     runStatement: '运行此语句',
     runAll: '运行全部',
