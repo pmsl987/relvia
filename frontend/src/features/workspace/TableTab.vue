@@ -63,6 +63,12 @@ function onFilterRun(text: string): void {
   load()
 }
 
+// A replacing load invalidates the focused-cell mirror in the bottom
+// dock — the projected cell belongs to a result set about to disappear.
+watch(loading, (busy) => {
+  if (busy) workspace.previewCell = null
+})
+
 // Jump injection: another tab set this tab's filter — adopt it as the
 // WHERE text and run (the bar is controlled, writing state is the
 // whole mechanism).

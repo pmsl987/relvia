@@ -279,13 +279,16 @@ watch(focusedCell, (cell) => {
 })
 
 // Rows replaced (new page / refresh): the stored coordinates no longer
-// point at what the user clicked. Appends keep them — the prefix is
-// untouched, which is why the signal is an explicit epoch, not the rows
-// reference.
+// point at what the user clicked, and the scroll offset points into a
+// different result set. Appends keep both — the prefix is untouched,
+// which is why the signal is an explicit epoch, not the rows reference.
 watch(
   () => props.dataEpoch,
   () => {
     focusedCell.value = null
+    if (viewport.value) viewport.value.scrollTop = 0
+    scrollLeft.value = 0
+    if (header.value) header.value.style.transform = ''
   },
 )
 

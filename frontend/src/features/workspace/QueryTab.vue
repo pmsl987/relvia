@@ -92,6 +92,12 @@ const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExe
   () => ({ connectionId: props.tab.connectionId, schema: props.tab.schema }),
 )
 
+// A new run invalidates the focused-cell mirror in the bottom dock —
+// the projected cell belongs to a result set about to disappear.
+watch(running, (busy) => {
+  if (busy) workspace.previewCell = null
+})
+
 const selectedId = ref('')
 
 watch(latest, (entry) => {
