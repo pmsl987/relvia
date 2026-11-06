@@ -113,6 +113,13 @@ export const useWorkspaceStore = defineStore('workspace', {
     activeTab(state): WorkspaceTab | undefined {
       return state.tabs.find((tab) => tab.id === state.activeTabId)
     },
+    /** Execution context for a new query: the active tab's when it has
+     *  one, else the newest tab that does (canvas tabs carry none). */
+    latestContextTab(state): TableTab | QueryTab | undefined {
+      const active = state.tabs.find((tab) => tab.id === state.activeTabId)
+      if (active?.kind === 'table' || active?.kind === 'query') return active
+      return [...state.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+    },
   },
 
   actions: {

@@ -1,12 +1,9 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScanEye, Settings, TableProperties } from 'lucide-vue-next'
-import { isDesktop, rpc } from '@/api/rpc'
-import UiButton from '@/components/ui/UiButton.vue'
+import { ScanEye, TableProperties } from 'lucide-vue-next'
+import TopMenuBar, { type MenuAction } from '@/components/shell/TopMenuBar.vue'
 import UiDock from '@/components/ui/UiDock.vue'
-import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import SettingsDialog from '@/features/settings/SettingsDialog.vue'
@@ -15,10 +12,13 @@ import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import CellPreview from '@/features/workspace/CellPreview.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
+import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
 import { useTheme } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
+
+const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
 
 const { t } = useI18n()
 const { setMode } = useTheme()
@@ -30,87 +30,15 @@ const isDev = import.meta.env.DEV // template expressions cannot host import.met
 const connectionsOpen = ref(false)
 const settingsOpen = ref(false)
 
-// --- top menu bar: the stable home for global actions. Entries are
-// data (label + action + optional shortcut legend + planned flag) —
-// this table is the seed of a future command palette. ---
-interface MenuAction {
-  key: string
-  shortcut?: string
-  planned?: boolean
-}
-
-interface Menu {
-  key: string
-  items: MenuAction[]
-}
-
-const menus: Menu[] = [
-  {
-    key: 'file',
-    items: [
-      { key: 'newQuery', shortcut: 'Ctrl+T' },
-      { key: 'closeTab', shortcut: 'Ctrl+W', planned: true },
-      { key: 'export', planned: true },
-    ],
-  },
-  {
-    key: 'view',
-    items: [
-      { key: 'themeLight' },
-      { key: 'themeDark' },
-      { key: 'themeSystem' },
-      { key: 'relations' },
-      { key: 'ddl' },
-    ],
-  },
-  {
-    key: 'tools',
-    items: [
-      { key: 'connections' },
-      { key: 'relations' },
-      { key: 'commandPalette', shortcut: 'Ctrl+K', planned: true },
-    ],
-  },
-  {
-    key: 'help',
-    items: [
-      { key: 'shortcuts', planned: true },
-      { key: 'about', planned: true },
-    ],
-  },
-]
-
-const openMenu = ref<{ key: string; x: number; y: number } | null>(null)
-
-function onMenuTitleClick(menuKey: string, event: MouseEvent): void {
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  if (openMenu.value?.key === menuKey) {
-    openMenu.value = null
-    return
-  }
-  openMenu.value = { key: menuKey, x: rect.left, y: rect.bottom + 2 }
-}
-
-// Menubar convention: once a menu is open, hovering another title
-// switches to it without a click.
-function onMenuTitleHover(menuKey: string, event: MouseEvent): void {
-  if (!openMenu.value || openMenu.value.key === menuKey) return
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  openMenu.value = { key: menuKey, x: rect.left, y: rect.bottom + 2 }
-}
-
+// --- menu action dispatch: the shell orchestrates (stores, dialogs);
+// the bar itself only reports which entry ran ---
 function runMenuAction(action: MenuAction): void {
-  openMenu.value = null
   if (action.planned) {
     showPlannedNotice()
     return
   }
   if (action.key === 'newQuery') {
-    const active = workspace.activeTab
-    const context =
-      active?.kind === 'table' || active?.kind === 'query'
-        ? active
-        : [...workspace.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+    const context = workspace.latestContextTab
     if (context) workspace.openQuery(context.connectionId, context.schema)
     return
   }
@@ -194,104 +122,10 @@ onUnmounted(() => {
   window.removeEventListener('mouseup', onResizeEnd)
 })
 
-const backendVersion = ref('')
 // Relations + declared FKs feed cross-table highlighting in the
 // workspace — load once at startup (cheap; no table metadata).
 const relationsStore = useRelationsStore()
 onMounted(() => void relationsStore.loadEdges())
-onMounted(async () => {
-  try {
-    backendVersion.value = (await rpc<{ version: string }>('system.ping')).version
-  } catch {
-    backendVersion.value = ''
-  }
-})
-
-// Footer memory readout: the Go process's resident set (desktop only —
-// in the web form the server process is remote) plus the JS heap, on a
-// slow poll.
-interface MemoryStats {
-  rss_bytes: number
-  heap_bytes: number
-}
-
-const backendMemory = ref('')
-const jsMemory = ref('')
-let memoryTimer: number | undefined
-
-function formatBytes(bytes: number): string {
-  if (bytes <= 0) return ''
-  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(1) + ' GB'
-  return Math.round(bytes / 1024 ** 2) + ' MB'
-}
-
-function readJsHeap(): string {
-  const perf = performance as Performance & {
-    memory?: { usedJSHeapSize: number }
-  }
-  return formatBytes(perf.memory?.usedJSHeapSize ?? 0)
-}
-
-async function pollMemory(): Promise<void> {
-  jsMemory.value = readJsHeap()
-  if (!isDesktop()) return
-  try {
-    const stats = await rpc<MemoryStats>('system.memory')
-    backendMemory.value = formatBytes(stats.rss_bytes)
-  } catch {
-    backendMemory.value = ''
-  }
-}
-
-onMounted(() => {
-  void pollMemory()
-  memoryTimer = window.setInterval(() => void pollMemory(), 5000)
-})
-onUnmounted(() => window.clearInterval(memoryTimer))
-
-// The app shell owns the context menu: the browser default (back /
-// save page as / …) breaks the tool feel, and custom menus (tree, canvas)
-// render on top of this. Form fields keep the native menu for
-// copy/paste. Listener lives for the app lifetime, like the cursor fix.
-onMounted(() => {
-  document.addEventListener('contextmenu', (event) => {
-    if ((event.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]')) return
-    event.preventDefault()
-  })
-})
-
-// History sentinel: the app is a SPA with one URL, so the mouse back
-// button would otherwise leave the app. One pushed state + re-pushing on
-// popstate turns "back" into app navigation (previous table tab) and
-// swallows it when there is none.
-onMounted(() => {
-  window.history.pushState({ kingfisher: true }, '')
-  window.addEventListener('popstate', () => {
-    const backTabId = workspace.backTab()
-    if (backTabId) workspace.activateTab(backTabId)
-    window.history.pushState({ kingfisher: true }, '')
-  })
-})
-
-// WebView2 quirk: after hovering the window resize border, the cursor
-// stays in resize shape until the hovered element's CSS cursor keyword
-// changes. mouseenter from the NC border is unreliable, so alternate
-// between two visually-identical keywords on every mousemove — the
-// constant value change forces the engine to re-apply the cursor.
-// Child elements with explicit cursors (buttons, links) win over body.
-let cursorFlip = false
-onMounted(() => {
-  // A plain browser does not have the quirk — a cursor style write on
-  // every mousemove is pure cost there.
-  if (!isDesktop()) return
-  window.addEventListener('mousemove', () => {
-    // Skip while a component holds the cursor (e.g. DataTable column
-    // resize sets col-resize via data-cursor-lock).
-    if (document.body.dataset.cursorLock) return
-    document.body.style.cursor = cursorFlip ? 'default' : 'auto'
-    cursorFlip = !cursorFlip
-  })
-})
 </script>
 
 <template>
@@ -304,50 +138,8 @@ onMounted(() => {
   <DesignStudio v-else-if="devRoute === '#/dev/design' && DesignStudio" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
-    <!-- workbench body: one sidebar, one resizer, one main — content swaps
-         by activity. No app-level top bar: the OS title frame already
-         provides one; chrome actions live in the sidebar and footer. -->
     <!-- top menu bar: global actions (placement grammar level 1) -->
-    <div class="flex h-7 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
-      <div v-for="menu in menus" :key="menu.key" class="relative">
-        <button
-          class="cursor-pointer rounded px-2 py-0.5"
-          :class="openMenu?.key === menu.key ? 'bg-accent' : 'hover:bg-foreground/5'"
-          @click="onMenuTitleClick(menu.key, $event)"
-          @mouseenter="onMenuTitleHover(menu.key, $event)"
-          @mousedown.stop
-        >
-          {{ t(`menu.${menu.key}`) }}
-        </button>
-      </div>
-      <UiPopoverMenu
-        :open="openMenu?.key !== undefined && menus.some((m) => m.key === openMenu?.key)"
-        :x="openMenu?.x ?? 0"
-        :y="openMenu?.y ?? 0"
-        @close="openMenu = null"
-      >
-        <template v-for="menu in menus" :key="menu.key">
-          <UiPopoverItem
-            v-for="action in openMenu?.key === menu.key ? menu.items : []"
-            :key="action.key"
-            :class="action.planned ? 'cursor-default text-muted-foreground/60' : ''"
-            @click="runMenuAction(action)"
-          >
-            {{ t(`menu.${menu.key}.${action.key}`) }}
-            <span v-if="action.shortcut" class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ action.shortcut }}
-            </span>
-            <span v-else-if="action.planned" class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ t('editorMenu.planned') }}
-            </span>
-          </UiPopoverItem>
-        </template>
-      </UiPopoverMenu>
-      <span class="flex-1" />
-      <UiButton variant="ghost" size="sm" :title="t('settings.title')" @click="settingsOpen = true">
-        <Settings class="size-3" />
-      </UiButton>
-    </div>
+    <TopMenuBar @action="runMenuAction" @open-settings="settingsOpen = true" />
 
     <div class="flex min-h-0 flex-1">
       <aside
