@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { useRelationsStore } from '@/stores/relations'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
 import { onErConnect, onErUpdate, type AuthoringTarget } from './erAuthoring'
 import { saveRelation, deleteRelation } from './relationApi'
 import { deriveType, relationEndpoints, type Relation } from './relationTypes'
@@ -65,7 +66,7 @@ export function useRelationCrud() {
       return
     }
     const relation: Relation = {
-      id: crypto.randomUUID(),
+      id: uuid(),
       from_connection_id: from.connectionId,
       from_schema: from.schema,
       from_table: from.table,

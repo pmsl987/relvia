@@ -11,6 +11,7 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
 import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from './tableQuery'
 
 export interface TableQueryParams {
@@ -112,7 +113,7 @@ export function useTableQuery(params: () => TableQueryParams) {
   // load superseded by a newer one must not write results, errors, or
   // tear down the loading state the newer load owns.
   async function run(request: QueryParams, mode: 'replace' | 'append'): Promise<void> {
-    const runId = crypto.randomUUID()
+    const runId = uuid()
     const busy = mode === 'replace' ? loading : appending
     busy.value = true
     error.value = ''
