@@ -10,6 +10,7 @@ import { computed, ref, type Component } from 'vue'
 import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
+import IconButtonDoc from './refs/IconButtonDoc.vue'
 import InputDoc from './refs/InputDoc.vue'
 import MenuDoc from './refs/MenuDoc.vue'
 import OverlayDoc from './refs/OverlayDoc.vue'
@@ -17,7 +18,9 @@ import PopoverDoc from './refs/PopoverDoc.vue'
 import ResizeHandleDoc from './refs/ResizeHandleDoc.vue'
 import SelectDoc from './refs/SelectDoc.vue'
 import StatePanelDoc from './refs/StatePanelDoc.vue'
+import TabDoc from './refs/TabDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
+import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
 
@@ -34,6 +37,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'badge', label: 'Badge', component: BadgeDoc },
       { key: 'button', label: 'Button', component: ButtonDoc },
       { key: 'dialog', label: 'Dialog', component: DialogDoc },
+      { key: 'icon-button', label: 'Icon Button', component: IconButtonDoc },
       { key: 'input', label: 'Input', component: InputDoc },
       { key: 'menu', label: 'Popover Menu', component: MenuDoc },
       { key: 'overlay', label: 'Overlay', component: OverlayDoc },
@@ -41,6 +45,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'resize', label: 'Resize Handle', component: ResizeHandleDoc },
       { key: 'select', label: 'Select', component: SelectDoc },
       { key: 'state', label: 'State Panel', component: StatePanelDoc },
+      { key: 'tab', label: 'Tab', component: TabDoc },
     ],
   },
   {
@@ -49,6 +54,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'header', label: 'Top bar', component: HeaderShape },
       { key: 'settings', label: 'Settings page', component: SettingsShape },
       { key: 'density', label: 'Density scale', component: DensityRuler },
+      { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
     ],
   },
 ]
@@ -71,11 +77,11 @@ const activePage = computed(() => allPages.find((page) => page.key === active.va
         <button
           v-for="page in group.pages"
           :key="page.key"
-          class="cursor-pointer rounded-sm px-1.5 py-1 text-left text-xs"
+          class="cursor-pointer rounded px-1.5 py-1 text-left text-xs"
           :class="
             page.key === active
               ? 'bg-accent font-medium text-foreground'
-              : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           "
           @click="active = page.key"
         >
