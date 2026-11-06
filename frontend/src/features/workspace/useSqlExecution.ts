@@ -81,9 +81,10 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
   }
 
   /** A single execution: the new result stands alone — previous runs
-   *  don't linger. */
+   *  don't linger, and the numbering restarts with the new session. */
   async function run(statement: string): Promise<void> {
     history.value = []
+    nextSequence = 1
     await runStatement(statement)
   }
 
@@ -92,6 +93,7 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
    *  would likely depend on it anyway. */
   async function runAll(statements: string[]): Promise<void> {
     history.value = []
+    nextSequence = 1
     for (const statement of statements) {
       await runStatement(statement)
       if (latest.value?.state !== 'ok') break
