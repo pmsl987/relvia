@@ -287,6 +287,10 @@ interface ErEdge {
 
 const isManualEdge = (id: string): boolean => !id.startsWith('fk:')
 
+/** Snapshot read for the one canvas surface CSS cannot reach: the grid
+ *  dots render into an inline background-image. Everything else on the
+ *  canvas (edges, labels, markers) carries classes resolved in
+ *  style.css, so theme swaps follow without rebuilding the graph. */
 function tokenColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
@@ -418,10 +422,7 @@ function renderEdges(): void {
       return visible?.has(column) ? column : COLLAPSE_ANCHOR
     }
 
-    const manualColor = tokenColor('--primary', '#2563eb')
-    const mutedColor = tokenColor('--muted-foreground', '#64748b')
     for (const edge of desired) {
-      const edgeColor = edge.kind === 'manual' ? manualColor : mutedColor
       const sourceCard = edge.fromCard
       const targetCard = edge.toCard
       const source = {
@@ -432,14 +433,17 @@ function renderEdges(): void {
         cell: edge.toKey,
         port: portFacing(edge.toKey, anchorColumnOf(edge.toKey, edge.toColumn), edge.fromKey, false),
       }
+      // Colors live in style.css (er-edge-* classes) — SVG attributes
+      // cannot hold CSS variables, classes re-resolve on theme swap.
+      const markerClass = edge.kind === 'manual' ? 'er-marker-primary' : 'er-marker-muted'
       const labels = [
         {
           position: { distance: 0.18 },
-          attrs: { text: { text: sourceCard, fontSize: 9, fill: edgeColor } },
+          attrs: { text: { text: sourceCard, class: 'er-edge-label-text' } },
         },
         {
           position: { distance: 0.82 },
-          attrs: { text: { text: targetCard, fontSize: 9, fill: edgeColor } },
+          attrs: { text: { text: targetCard, class: 'er-edge-label-text' } },
         },
       ]
 
@@ -455,19 +459,20 @@ function renderEdges(): void {
         source,
         target,
         attrs: {
+          root: { class: `er-edge ${edge.kind === 'manual' ? 'er-edge-manual' : 'er-edge-fk'}` },
           line: {
-            stroke: edgeColor,
+            class: 'er-edge-line',
             strokeWidth: 1.5,
             strokeDasharray: edge.kind === 'fk' ? '4 3' : '',
             cursor: edge.kind === 'manual' ? 'pointer' : 'default',
             // Endpoint marks anchor the edge visibly: a neutral dot at
             // the source, a small arrowhead at the target for FK edges
             // (they point at the parent), a dot for manual relations.
-            sourceMarker: { tagName: 'circle', r: 3, fill: edgeColor, stroke: 'none' },
+            sourceMarker: { tagName: 'circle', r: 3, stroke: 'none', class: markerClass },
             targetMarker:
               edge.kind === 'fk'
-                ? { tagName: 'path', d: 'M 6 -3 L 0 0 L 6 3 z', fill: edgeColor, stroke: 'none' }
-                : { tagName: 'circle', r: 3, fill: edgeColor, stroke: 'none' },
+                ? { tagName: 'path', d: 'M 6 -3 L 0 0 L 6 3 z', stroke: 'none', class: markerClass }
+                : { tagName: 'circle', r: 3, stroke: 'none', class: markerClass },
           },
         },
         labels,
@@ -689,8 +694,9 @@ onMounted(() => {
       createEdge: () =>
         graph!.createEdge({
           attrs: {
+            root: { class: 'er-edge er-edge-preview' },
             line: {
-              stroke: tokenColor('--primary', '#2563eb'),
+              class: 'er-edge-line',
               strokeWidth: 1.5,
               strokeDasharray: '5 3',
               sourceMarker: { tagName: 'circle', r: 0 },
