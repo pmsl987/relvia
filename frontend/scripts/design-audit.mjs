@@ -19,6 +19,11 @@ const PRIMARY_BUDGET = 50
 // buttons) are whitelisted with their reason.
 const SPACING_STEPS = new Set(['0', '0.5', '1', '1.5', '2', '3', '4', '6'])
 const SPACING_WHITELIST = new Set(['pr-12']) // FilterBar: run/clear overlay reserve
+// Radius tiers: rounded (4px, controls/rows/inset cards), rounded-md
+// (8px, L1 popovers), rounded-lg (16px, L2 dialogs), rounded-full
+// (circular markers). Anything else — including rounded-sm/xl and
+// arbitrary values — is off-system.
+const RADIUS_ALLOWED = new Set(['rounded', 'rounded-md', 'rounded-lg', 'rounded-full'])
 
 const violations = []
 let primaryCount = 0
@@ -33,6 +38,9 @@ function walk(dir, files = []) {
 }
 
 const isPrimitive = (path) => path.replaceAll('\\', '/').includes('components/ui/')
+// The design studio renders every variant on purpose — its sample pages
+// are documentation, not product surfaces.
+const isStudio = (path) => path.replaceAll('\\', '/').includes('features/design/')
 
 for (const path of walk(SRC)) {
   const lines = readFileSync(path, 'utf8').split('\n')
@@ -41,6 +49,14 @@ for (const path of walk(SRC)) {
 
     if (/text-\[\d+px\]/.test(line)) {
       violations.push(`${at} arbitrary font size — use a size token (text-2xs/3xs/4xs)`)
+    }
+
+    for (const match of line.matchAll(/\brounded(-[a-z0-9]+)?(?=[ /"']|$)/g)) {
+      if (!RADIUS_ALLOWED.has(match[0])) {
+        violations.push(
+          `${at} off-system radius ${match[0]} — use rounded / rounded-md / rounded-lg / rounded-full`,
+        )
+      }
     }
 
     for (const match of line.matchAll(/\b([pm][xytrbl]?|gap)-([0-9.]+)\b/g)) {
@@ -53,7 +69,9 @@ for (const path of walk(SRC)) {
       }
     }
 
-    primaryCount += (line.match(/\b(?:text|bg|border)-primary\b/g) ?? []).length
+    if (!isStudio(path)) {
+      primaryCount += (line.match(/\b(?:text|bg|border)-primary\b/g) ?? []).length
+    }
 
     // Hardcoded colors are allowed only as CSS-var read fallbacks.
     if ((/#[0-9a-fA-F]{6}\b/.test(line) || /\brgb\(/.test(line)) && !line.includes('tokenColor(')) {
