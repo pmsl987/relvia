@@ -22,7 +22,7 @@ const compact = ref('status = active')
       </template>
     </DocSection>
     <DocSection title="Chrome-embedded (compact)">
-      <div class="flex max-w-xl items-center gap-2 rounded-md border border-border bg-background p-1">
+      <div class="flex max-w-xl items-center gap-2 rounded border border-border bg-background p-1">
         <UiInput v-model="compact" compact mono placeholder="filter" class="flex-1" />
         <UiButton variant="primary" size="sm">Run</UiButton>
       </div>

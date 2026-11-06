@@ -11,12 +11,12 @@ const actions = ref(0)
 <template>
   <DocShell name="State Panel" purpose="Full-pane states: empty, loading, error. Never a blank rectangle.">
     <DocSection title="Neutral">
-      <div class="h-24 overflow-hidden rounded-md border border-border">
+      <div class="h-24 overflow-hidden rounded border border-border">
         <UiStatePanel message="no results yet — run a statement" />
       </div>
     </DocSection>
     <DocSection title="Error (mono, action)">
-      <div class="h-32 overflow-hidden rounded-md border border-border">
+      <div class="h-32 overflow-hidden rounded border border-border">
         <UiStatePanel
           :icon="TriangleAlert"
           message="Error 1054: Unknown column 'status' in 'where clause'"

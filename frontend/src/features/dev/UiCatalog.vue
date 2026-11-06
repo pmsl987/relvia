@@ -60,7 +60,7 @@ const sampleText = ref('sample')
           :options="[{ value: 'sample', label: 'select (custom dropdown)' }]"
           compact
         />
-        <div class="col-span-2 flex items-center gap-2 rounded-sm bg-card px-2 py-1">
+        <div class="col-span-2 flex items-center gap-2 rounded bg-card px-2 py-1">
           <span class="text-3xs text-muted-foreground">ghost variant →</span>
           <UiSelect
             v-model="sampleText"
@@ -97,7 +97,7 @@ const sampleText = ref('sample')
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Overlay
       </h2>
-      <div class="relative mb-2 flex h-24 items-center justify-center rounded-md border border-border text-xs text-muted-foreground">
+      <div class="relative mb-2 flex h-24 items-center justify-center rounded border border-border text-xs text-muted-foreground">
         content beneath
         <UiOverlay v-if="overlayOpen">
           <span class="text-xs text-muted-foreground">overlay content</span>
@@ -127,7 +127,7 @@ const sampleText = ref('sample')
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Pattern · State Panel
       </h2>
-      <div class="h-40 overflow-hidden rounded-md border border-border">
+      <div class="h-40 overflow-hidden rounded border border-border">
         <UiStatePanel
           :icon="TriangleAlert"
           message="Error 1054: Unknown column 'status' in 'where clause'"
@@ -136,7 +136,7 @@ const sampleText = ref('sample')
           action-label="run again"
         />
       </div>
-      <div class="mt-2 h-24 overflow-hidden rounded-md border border-border">
+      <div class="mt-2 h-24 overflow-hidden rounded border border-border">
         <UiStatePanel message="no results yet" />
       </div>
     </section>
@@ -145,7 +145,7 @@ const sampleText = ref('sample')
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Resize handle
       </h2>
-      <div class="flex h-16 items-stretch gap-0 rounded-md border border-border">
+      <div class="flex h-16 items-stretch gap-0 rounded border border-border">
         <div class="flex w-40 items-center justify-center text-xs text-muted-foreground">panel</div>
         <UiResizeHandle direction="col" />
         <div class="flex w-40 items-center justify-center text-xs text-muted-foreground">panel</div>

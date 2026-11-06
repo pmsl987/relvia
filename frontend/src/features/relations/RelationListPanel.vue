@@ -36,7 +36,7 @@ function isStale(relation: Relation): boolean {
         {{ t('relations.list') }} ({{ relationsStore.relations.length }})
       </span>
       <button
-        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-error"
+        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-error"
         :title="t('relations.clear')"
         @click="$emit('clear')"
       >
@@ -48,7 +48,7 @@ function isStale(relation: Relation): boolean {
       <div
         v-for="relation in relationsStore.relations"
         :key="relation.id"
-        class="mb-1 flex items-center gap-1.5 rounded-md border px-1.5 py-1 font-mono text-xs transition-colors hover:bg-accent/50"
+        class="mb-1 flex items-center gap-1.5 rounded border px-1.5 py-1 font-mono text-xs transition-colors hover:bg-foreground/5"
         :class="isStale(relation) ? 'border-dashed border-border bg-muted/30 opacity-60' : 'border-border bg-background'"
         :title="`${relation.from_schema}.${relation.from_table}.${relation.from_column} → ${relation.to_schema}.${relation.to_table}.${relation.to_column}`"
       >
@@ -68,7 +68,7 @@ function isStale(relation: Relation): boolean {
         </span>
         <span class="ml-auto flex shrink-0 items-center gap-0.5">
           <button
-            class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             :title="t('relations.edit')"
             @click="$emit('edit', relation)"
           >

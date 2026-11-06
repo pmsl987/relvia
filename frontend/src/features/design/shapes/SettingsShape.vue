@@ -42,23 +42,23 @@ const notes = [
     </ul>
 
     <!-- workspace standing in for the app beneath the modal -->
-    <div class="relative h-[480px] overflow-hidden rounded-md border border-border bg-muted/60">
+    <div class="relative h-[480px] overflow-hidden rounded border border-border bg-muted/60">
       <div class="absolute inset-0 flex flex-col gap-2 p-4 opacity-60">
-        <div class="h-7 rounded-sm bg-card" />
+        <div class="h-7 rounded bg-card" />
         <div class="flex min-h-0 flex-1 gap-2">
-          <div class="w-40 rounded-sm bg-card" />
-          <div class="flex-1 rounded-sm bg-card" />
+          <div class="w-40 rounded bg-card" />
+          <div class="flex-1 rounded bg-card" />
         </div>
       </div>
 
       <!-- the settings layer -->
-      <div class="absolute inset-6 flex flex-col overflow-hidden rounded-md border border-border bg-card shadow-3">
+      <div class="absolute inset-6 flex flex-col overflow-hidden rounded-lg border border-border bg-card shadow-3">
         <div class="flex h-9 shrink-0 items-center gap-2 border-b border-border px-3">
           <span class="text-xs font-semibold">Settings</span>
           <UiInput v-model="search" placeholder="Search settings" compact class="ml-2 w-56" />
           <span class="flex-1" />
           <button
-            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+            class="flex h-5 w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             title="Close"
           >
             <X class="size-3" />
@@ -69,11 +69,11 @@ const notes = [
             <button
               v-for="category in categories"
               :key="category.key"
-              class="cursor-pointer rounded-sm px-1.5 py-1 text-left text-xs"
+              class="cursor-pointer rounded px-1.5 py-1 text-left text-xs"
               :class="
                 category.key === active
                   ? 'bg-accent font-medium text-foreground'
-                  : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
+                  : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
               "
               @click="active = category.key"
             >

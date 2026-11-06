@@ -39,11 +39,27 @@ const openMenu = ref<number>(-1) // click a menu title to inspect its form
 const menuX = ref(300)
 const menuY = ref(96)
 
-function toggle(index: number, event: MouseEvent): void {
+function place(event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   menuX.value = rect.left
   menuY.value = rect.bottom + 2
-  openMenu.value = openMenu.value === index ? -1 : index
+}
+
+function toggle(index: number, event: MouseEvent): void {
+  if (openMenu.value === index) {
+    openMenu.value = -1
+    return
+  }
+  place(event)
+  openMenu.value = index
+}
+
+// Menubar convention: once a menu is open, hovering another title
+// switches to it without a click.
+function switchTo(index: number, event: MouseEvent): void {
+  if (openMenu.value < 0 || openMenu.value === index) return
+  place(event)
+  openMenu.value = index
 }
 
 const notes = [
@@ -62,14 +78,16 @@ const notes = [
     </ul>
 
     <!-- proposed strip, rendered at real size on a card -->
-    <div class="overflow-hidden rounded-md border border-border">
+    <div class="overflow-hidden rounded border border-border">
       <div class="flex h-7 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
         <button
           v-for="(title, index) in titles"
           :key="title"
-          class="cursor-pointer rounded px-2 py-0.5 hover:bg-accent"
-          :class="openMenu === index ? 'bg-accent' : ''"
+          class="cursor-pointer rounded px-2 py-0.5"
+          :class="openMenu === index ? 'bg-accent' : 'hover:bg-foreground/5'"
           @click="toggle(index, $event)"
+          @mouseenter="switchTo(index, $event)"
+          @mousedown.stop
         >
           {{ title }}
         </button>

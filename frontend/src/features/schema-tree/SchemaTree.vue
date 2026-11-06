@@ -487,14 +487,14 @@ function openDdlFromMenu(): void {
       </span>
       <div class="flex items-center gap-0.5">
         <button
-          class="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('relations.title')"
           @click="emit('open-relations')"
         >
           <Network class="size-3.5" />
         </button>
         <button
-          class="cursor-pointer rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('connections.new')"
           @click="emit('open-connections')"
         >
@@ -526,7 +526,7 @@ function openDdlFromMenu(): void {
         <div v-for="connection in visibleConnections" :key="connection.id">
           <!-- connection root: status dot + name + hover-revealed manage -->
           <div
-            class="group flex w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
+            class="group flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
             :title="`${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`"
             @click="toggleConnection(connection)"
             @contextmenu.prevent="onConnectionContext($event, connection)"
@@ -541,7 +541,7 @@ function openDdlFromMenu(): void {
             />
             <span class="truncate font-medium">{{ connection.name }}</span>
             <button
-              class="hidden shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground group-hover:block"
+              class="hidden shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground group-hover:block"
               :title="t('connections.title')"
               @click.stop="emit('open-connections')"
             >
@@ -553,7 +553,7 @@ function openDdlFromMenu(): void {
           <div v-if="expandedConnections.has(connection.id)" class="ml-3">
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
-                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-left hover:bg-accent"
+                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
                 @click="toggleSchema(connection.id, schema.name)"
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
@@ -578,7 +578,7 @@ function openDdlFromMenu(): void {
               <div v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))" class="ml-3">
                 <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
                   <button
-                    class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-left hover:bg-accent"
+                    class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
                     :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
@@ -591,7 +591,7 @@ function openDdlFromMenu(): void {
                     <!-- sole expansion trigger: keeps single-click free for
                          selection and double-click for opening data -->
                     <span
-                      class="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-accent"
+                      class="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
                       @click.stop="toggleTable(connection.id, schema.name, table.name)"
                     >
                       <component
@@ -664,7 +664,7 @@ function openDdlFromMenu(): void {
       <!-- transient type-to-search indicator -->
       <div
         v-if="searchActive"
-        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded-sm border border-border bg-popover px-2 py-0.5 font-mono text-3xs shadow-2"
+        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded border border-border bg-popover px-2 py-0.5 font-mono text-3xs shadow-2"
       >
         <span class="truncate text-muted-foreground">{{ query || ' ' }}</span>
         <span class="shrink-0 text-muted-foreground/60">Esc</span>

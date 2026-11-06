@@ -204,7 +204,7 @@ onMounted(() => {
             borderRadius: '8px',
             boxShadow: 'var(--shadow-2)',
           },
-          '.cm-tooltip.cm-tooltip-autocomplete': { padding: '4px 0', fontSize: '12px' },
+          '.cm-tooltip.cm-tooltip-autocomplete': { padding: '4px 0', fontSize: '11px' },
           '.cm-tooltip.cm-tooltip-autocomplete > ul': {
             // mono: completion candidates are identifiers, they follow
             // the editor's own script (the base theme's monospace

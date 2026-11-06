@@ -43,7 +43,7 @@ onBeforeUnmount(() => {
     <slot name="trigger" />
     <div
       v-if="open"
-      class="absolute top-full z-40 mt-1 rounded-md border border-border bg-popover py-1 text-xs shadow-2"
+      class="absolute top-full z-40 mt-1 rounded-md border border-border bg-popover py-1 text-2xs shadow-2"
       :class="align === 'right' ? 'right-0' : 'left-0'"
       :style="{ minWidth: width === 'auto' ? undefined : width }"
     >

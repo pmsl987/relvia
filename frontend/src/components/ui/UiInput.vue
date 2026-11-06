@@ -20,8 +20,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
     :value="modelValue"
     :placeholder="placeholder"
     :required="required"
-    class="w-full rounded-md border border-input bg-background px-2 outline-none focus:border-ring"
-    :class="[mono ? 'font-mono' : '', compact ? 'py-1 text-xs' : 'py-1.5 text-sm']"
+    class="w-full rounded border border-input bg-card px-2 py-1 text-xs outline-none focus:border-ring"
+    :class="[mono ? 'font-mono' : '', compact ? 'py-0.5' : '']"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
   />
 </template>

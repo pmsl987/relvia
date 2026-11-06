@@ -56,7 +56,7 @@ const rows = [
     <div class="mb-6 max-w-2xl space-y-1">
       <div v-for="step in heightSteps" :key="step.class" class="flex items-center gap-3">
         <div class="flex h-7 w-64 items-center">
-          <div :class="step.class" class="flex w-full items-center rounded-sm border border-border bg-card px-2 font-mono text-3xs text-muted-foreground">
+          <div :class="step.class" class="flex w-full items-center rounded border border-border bg-card px-2 font-mono text-3xs text-muted-foreground">
             row content
           </div>
         </div>
@@ -69,7 +69,7 @@ const rows = [
     <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
       Live surfaces at real size
     </h2>
-    <div class="max-w-2xl overflow-hidden rounded-md border border-border">
+    <div class="max-w-2xl overflow-hidden rounded border border-border">
       <div class="h-7 border-b border-border bg-muted/50 px-2 font-mono text-2xs font-semibold leading-7">
         chrome bar · text-2xs · h-7
       </div>

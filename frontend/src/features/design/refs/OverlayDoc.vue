@@ -11,7 +11,7 @@ const open = ref(false)
 <template>
   <DocShell name="Overlay" purpose="Busy scrim over a bounded pane — loads and long operations, not modality.">
     <DocSection title="Live">
-      <div class="relative flex h-24 items-center justify-center rounded-md border border-border bg-card text-xs text-muted-foreground">
+      <div class="relative flex h-24 items-center justify-center rounded border border-border bg-card text-xs text-muted-foreground">
         pane content
         <UiOverlay v-if="open">loading…</UiOverlay>
       </div>

@@ -1,4 +1,11 @@
 <script setup lang="ts">
+/**
+ * The action control, desktop convention: every variant is a compact
+ * filled block (12px text, 4px radius, 26px tall). The border stays on
+ * all variants — transparent on primary/ghost/danger — so mixed rows
+ * share one box height and text baselines line up. primary uses an
+ * 85% fill (full saturation reads heavy at this size); hover restores it.
+ */
 withDefaults(
   defineProps<{
     variant?: 'primary' | 'default' | 'ghost' | 'danger'
@@ -14,14 +21,14 @@ withDefaults(
   <button
     :type="type"
     :disabled="disabled"
-    class="inline-flex cursor-pointer items-center justify-center gap-1 rounded-md font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
+    class="inline-flex cursor-pointer items-center justify-center gap-1 rounded border py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
     :class="{
-      'bg-primary text-primary-foreground hover:opacity-90': variant === 'primary',
-      'border border-border hover:bg-accent': variant === 'default',
-      'hover:bg-accent': variant === 'ghost',
-      'text-error hover:bg-error/10': variant === 'danger',
-      'px-2 py-1 text-xs': size === 'sm',
-      'px-3 py-1.5 text-sm': size === 'md',
+      'px-3': size === 'md',
+      'px-2': size === 'sm',
+      'border-transparent bg-primary/85 text-primary-foreground hover:bg-primary': variant === 'primary',
+      'border-border bg-card text-foreground hover:bg-foreground/5': variant === 'default',
+      'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground': variant === 'ghost',
+      'border-transparent text-error hover:bg-error/10': variant === 'danger',
     }"
   >
     <slot />

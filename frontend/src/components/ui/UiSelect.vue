@@ -121,21 +121,20 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
     <!-- hidden label-measuring layer, off the layout -->
     <span
       ref="measureHost"
-      class="pointer-events-none invisible absolute top-0 left-0 whitespace-nowrap"
-      :class="compact ? 'text-xs' : variant === 'ghost' ? 'text-xs' : 'text-sm'"
+      class="pointer-events-none invisible absolute top-0 left-0 whitespace-nowrap text-xs"
       aria-hidden="true"
     >
       <span v-for="option in options" :key="option.value">{{ option.label }}</span>
     </span>
     <button
       type="button"
-      class="flex w-full cursor-pointer items-center gap-1 rounded-md outline-none"
+      class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none"
       :style="buttonStyle"
       :class="[
         variant === 'ghost'
-          ? 'justify-start px-1.5 py-1 text-xs hover:bg-accent'
-          : 'justify-between border border-input bg-background px-2 focus:border-ring' +
-              (compact ? ' py-1 text-xs' : ' py-1.5 text-sm'),
+          ? 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
+          : 'justify-between border border-input bg-card px-2 py-1 text-xs focus:border-ring' +
+              (compact ? ' py-0.5' : ''),
       ]"
       @click="toggle"
     >
@@ -148,21 +147,26 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
       >
         {{ selected?.label ?? placeholder }}
       </span>
+      <!-- ghost follows breadcrumb grammar: the chevron surfaces with the
+           hover background — chrome hides until the control is addressed -->
       <ChevronDown
-        class="size-3 shrink-0 text-muted-foreground transition-transform"
-        :class="open ? 'rotate-180' : ''"
+        class="size-3 shrink-0 text-muted-foreground transition"
+        :class="[
+          open ? 'rotate-180' : '',
+          variant === 'ghost' && !open ? 'opacity-0 group-hover:opacity-100' : '',
+        ]"
       />
     </button>
 
     <div
       v-if="open"
-      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-border bg-popover/90 p-1 text-xs shadow-3 backdrop-blur-md"
+      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-3 backdrop-blur-md"
     >
       <button
         v-for="(option, index) in options"
         :key="option.value"
         type="button"
-        class="flex w-full cursor-pointer items-center rounded px-1.5 py-1 text-left hover:bg-accent"
+        class="flex w-full cursor-pointer items-center rounded px-1.5 py-1 text-left hover:bg-foreground/5"
         :class="[
           index === activeIndex ? 'bg-accent' : '',
           option.value === modelValue ? 'font-medium text-primary' : '',

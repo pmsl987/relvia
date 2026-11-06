@@ -83,7 +83,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       @click.self="emit('close')"
     >
       <div
-        class="flex flex-col overflow-hidden rounded-md border border-border bg-card shadow-3"
+        class="flex flex-col overflow-hidden rounded-lg border border-border bg-card text-foreground shadow-3"
         :style="dialogStyle"
       >
         <!-- header: the relation condition this preview resolves -->

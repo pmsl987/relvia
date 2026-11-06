@@ -28,13 +28,15 @@ const options = [
       </template>
     </DocSection>
     <DocSection title="Ghost (chrome)">
-      <div class="flex w-fit items-center gap-2 rounded-sm bg-card px-2 py-1">
+      <div class="flex w-fit items-center gap-2 rounded bg-card px-2 py-1">
         <span class="text-3xs text-muted-foreground">toolbar →</span>
         <UiSelect v-model="ghost" variant="ghost" :options="[{ value: 'utf8mb4', label: 'utf8mb4' }, { value: 'latin1', label: 'latin1' }]" class="w-28" />
       </div>
       <template #notes>
         ghost surfaces no box: it reads as text until hovered, for toolbars
-        where a boxed control would break the strip's rhythm.
+        and breadcrumbs where a boxed control would break the strip's rhythm.
+        Its chevron hides with the same grammar — it appears only on hover,
+        hugging the label; the field form keeps the chevron pinned right.
       </template>
     </DocSection>
   </DocShell>

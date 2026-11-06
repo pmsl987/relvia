@@ -18,7 +18,7 @@
   --primary-foreground: #ffffff;
   --muted: #e9edf3;
   --muted-foreground: #64748b;
-  --accent: #eef2f7;
+  --accent: #e2e8f0;
   --accent-foreground: #0f172a;
   --border: #e7ebf1;
   --input: #e7ebf1;
@@ -158,12 +158,23 @@
   display: none;
 }
 
+/* Teleported layers (menus, dialogs) leave the app container's color
+   scope; body carries the tokens so they stay themed — and the first
+   paint before Vue mounts does not flash white in dark mode. */
+body {
+  color: var(--foreground);
+  background-color: var(--background);
+}
+
 /* Desktop convention: keyboard navigation draws no focus outline —
    mouse is the primary input. Inputs keep their own focus styling
    (caret, focus-within ring), which is interaction feedback, not
-   navigation chrome. */
-*:focus-visible {
-  outline: none;
+   navigation chrome. Layered under utilities so a component can opt
+   its focus ring back in with focus-visible:outline-* (UiIconButton). */
+@layer base {
+  *:focus-visible {
+    outline: none;
+  }
 }
 
 /* Desktop convention: no text selection except in data areas.
@@ -172,6 +183,37 @@
 *::before,
 *::after {
   user-select: none;
+}
+
+/* ER canvas edges: X6 renders SVG attributes, which cannot hold CSS
+   variables — so edge colors live here as classes on the cells and a
+   theme swap re-resolves them without rebuilding the graph. Geometry
+   (width, dash, marker size) stays in the attrs. Grid dots are the one
+   exception (inline background-image, snapshot color). */
+.er-edge-line {
+  fill: none;
+}
+.er-edge-fk .er-edge-line {
+  stroke: var(--muted-foreground);
+}
+.er-edge-fk .er-edge-label-text {
+  fill: var(--muted-foreground);
+}
+.er-edge-manual .er-edge-line,
+.er-edge-preview .er-edge-line {
+  stroke: var(--primary);
+}
+.er-edge-manual .er-edge-label-text {
+  fill: var(--primary);
+}
+.er-edge-label-text {
+  font-size: var(--text-4xs, 0.5625rem);
+}
+.er-marker-muted {
+  fill: var(--muted-foreground);
+}
+.er-marker-primary {
+  fill: var(--primary);
 }
 
 input,

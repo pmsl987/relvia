@@ -145,7 +145,7 @@ function togglePin(): void {
 </script>
 
 <template>
-  <div v-if="table" class="w-48 overflow-hidden rounded-md border border-border bg-card text-2xs shadow-1">
+  <div v-if="table" class="w-48 overflow-hidden rounded border border-border bg-card text-2xs shadow-1">
     <div class="flex h-7 items-center gap-1 border-b border-border bg-muted/60 px-2 font-mono font-medium">
       <span class="truncate" :title="`${connectionLabel} · ${table.schema}`">
         {{ table.name }}
@@ -163,7 +163,7 @@ function togglePin(): void {
       <div
         v-for="row in rows"
         :key="row.name"
-        class="group flex h-[19px] cursor-pointer items-center gap-1 px-2 font-mono hover:bg-accent/40"
+        class="group flex h-[19px] cursor-pointer items-center gap-1 px-2 font-mono hover:bg-foreground/5"
         :class="[
           row.role !== 'other' ? 'bg-primary/15' : '',
           sourceColumn === row.name ? 'bg-primary/25 outline outline-1 outline-primary' : '',
@@ -214,7 +214,7 @@ function togglePin(): void {
 
     <button
       v-if="hiddenCount > 0 || isExpanded"
-      class="flex h-[14px] w-full cursor-pointer items-center gap-1 border-t border-border/40 px-2 font-mono text-3xs leading-none text-muted-foreground hover:bg-accent/40"
+      class="flex h-[14px] w-full cursor-pointer items-center gap-1 border-t border-border/40 px-2 font-mono text-3xs leading-none text-muted-foreground hover:bg-foreground/5"
       @click="toggleExpand"
     >
       <ChevronRight v-if="!isExpanded" class="size-2.5" />
@@ -231,11 +231,11 @@ function togglePin(): void {
       />
       <div
         v-if="rowMenuFor"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-2xs shadow-2"
+        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-foreground text-2xs shadow-2"
         :style="{ left: `${rowMenuAt.x}px`, top: `${rowMenuAt.y}px` }"
       >
         <button
-          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-accent"
+          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-foreground/5"
           @click="togglePin"
         >
           <PinOff v-if="menuColumnPinned" class="size-3" />
@@ -247,7 +247,7 @@ function togglePin(): void {
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />
       <div
         v-if="popoverFor"
-        class="fixed z-50 flex flex-col gap-1 rounded-md border border-border bg-card p-1.5 text-2xs shadow-2"
+        class="fixed z-50 flex flex-col gap-1 rounded-md border border-border bg-card p-1.5 text-foreground text-2xs shadow-2"
         :style="{ left: `${popoverAt.x}px`, top: `${popoverAt.y}px` }"
       >
         <div
