@@ -66,7 +66,7 @@ async function loadContext(): Promise<void> {
 }
 
 async function loadTables(): Promise<void> {
-  const stamp = generation
+  const stamp = ++generation
   const tables = await fetchTables(props.tab.connectionId, props.tab.schema).catch(() => [])
   if (stamp !== generation) return
   tableNames.value = tables.map((table) => table.name)
@@ -208,7 +208,9 @@ function onSplitMove(event: MouseEvent): void {
 
 // Summoning the dock re-legitimizes the panel once: a panel now sitting
 // inside the dock's band is lifted to the floor so the divider starts
-// legal. Resizing an open dock stays hands-off — the grid never moves.
+// legal — including the remount case (KeepAlive rebuilds run this setup
+// with the dock already open). Resizing an open dock stays hands-off —
+// the grid never moves.
 watch(
   () => workspace.bottomOpen,
   (open) => {
@@ -216,13 +218,21 @@ watch(
     const floor = workspace.bottomHeight + 120
     resultsHeight.value = Math.max(resultsHeight.value, floor)
   },
+  { immediate: true },
 )
+
+function onSplitEnd(): void {
+  dragging.value = false
+}
 
 onMounted(() => {
   window.addEventListener('mousemove', onSplitMove)
-  window.addEventListener('mouseup', () => (dragging.value = false))
+  window.addEventListener('mouseup', onSplitEnd)
 })
-onBeforeUnmount(() => window.removeEventListener('mousemove', onSplitMove))
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onSplitMove)
+  window.removeEventListener('mouseup', onSplitEnd)
+})
 
 onMounted(loadContext)
 </script>

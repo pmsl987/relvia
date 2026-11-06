@@ -178,7 +178,7 @@ onMounted(async () => {
           <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
         </UiButton>
         <div>
-          <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @click="onExportClick">
+          <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @mousedown.stop @click="onExportClick">
             <Download class="size-3" />
           </UiButton>
           <UiPopoverMenu
@@ -193,7 +193,7 @@ onMounted(async () => {
           </UiPopoverMenu>
         </div>
         <div v-if="result">
-          <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @click="onColumnsClick">
+          <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @mousedown.stop @click="onColumnsClick">
             <Columns3 class="size-3" />
           </UiButton>
           <UiPopoverMenu

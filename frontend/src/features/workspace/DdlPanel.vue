@@ -35,7 +35,9 @@ async function load(): Promise<void> {
     const result = await execSql({
       conn_id: props.connectionId,
       schema: props.schema,
-      sql: `SHOW CREATE TABLE \`${props.table}\``,
+      // Fully qualified: the tab's schema may differ from the
+      // connection's default database.
+      sql: `SHOW CREATE TABLE \`${props.schema}\`.\`${props.table}\``,
     })
     if (stamp !== generation) return
     // Row shape: [Table, 'Create Table']
