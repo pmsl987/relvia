@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Settings } from 'lucide-vue-next'
+import { ScanEye, Settings, TableProperties } from 'lucide-vue-next'
 import { isDesktop, rpc } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiDock from '@/components/ui/UiDock.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
@@ -11,6 +12,8 @@ import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import SettingsDialog from '@/features/settings/SettingsDialog.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
+import CellPreview from '@/features/workspace/CellPreview.vue'
+import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
 import { useTheme } from '@/lib/theme'
@@ -20,6 +23,8 @@ import { useRelationsStore } from '@/stores/relations'
 const { t } = useI18n()
 const { setMode } = useTheme()
 const workspace = useWorkspaceStore()
+
+const isDev = import.meta.env.DEV // template expressions cannot host import.meta
 
 
 const connectionsOpen = ref(false)
@@ -55,6 +60,7 @@ const menus: Menu[] = [
       { key: 'themeDark' },
       { key: 'themeSystem' },
       { key: 'relations' },
+      { key: 'ddl' },
     ],
   },
   {
@@ -85,6 +91,14 @@ function onMenuTitleClick(menuKey: string, event: MouseEvent): void {
   openMenu.value = { key: menuKey, x: rect.left, y: rect.bottom + 2 }
 }
 
+// Menubar convention: once a menu is open, hovering another title
+// switches to it without a click.
+function onMenuTitleHover(menuKey: string, event: MouseEvent): void {
+  if (!openMenu.value || openMenu.value.key === menuKey) return
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  openMenu.value = { key: menuKey, x: rect.left, y: rect.bottom + 2 }
+}
+
 function runMenuAction(action: MenuAction): void {
   openMenu.value = null
   if (action.planned) {
@@ -106,6 +120,10 @@ function runMenuAction(action: MenuAction): void {
   }
   if (action.key === 'connections') {
     connectionsOpen.value = true
+    return
+  }
+  if (action.key === 'ddl') {
+    workspace.toggleDock()
     return
   }
   if (action.key === 'relations') {
@@ -142,6 +160,13 @@ function onResizeStart(event: MouseEvent): void {
 function onResizeMove(event: MouseEvent): void {
   if (resizing.value) workspace.setSidebarWidth(event.clientX)
 }
+
+// The right dock's first view is contextual: it follows the active
+// table tab.
+const dockTable = computed(() => {
+  const tab = workspace.activeTab
+  return tab?.kind === 'table' ? tab : undefined
+})
 
 // Render-time clamp: the saved width must never eat the main area on a
 // narrow window; the preference itself stays untouched.
@@ -286,9 +311,11 @@ onMounted(() => {
     <div class="flex h-7 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
       <div v-for="menu in menus" :key="menu.key" class="relative">
         <button
-          class="cursor-pointer rounded px-2 py-0.5 hover:bg-accent"
-          :class="openMenu?.key === menu.key ? 'bg-accent' : ''"
+          class="cursor-pointer rounded px-2 py-0.5"
+          :class="openMenu?.key === menu.key ? 'bg-accent' : 'hover:bg-foreground/5'"
           @click="onMenuTitleClick(menu.key, $event)"
+          @mouseenter="onMenuTitleHover(menu.key, $event)"
+          @mousedown.stop
         >
           {{ t(`menu.${menu.key}`) }}
         </button>
@@ -338,9 +365,76 @@ onMounted(() => {
         />
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
-      <main class="flex min-w-0 flex-1 overflow-hidden">
-        <WorkspaceView />
-      </main>
+      <!-- content column: the main area; the bottom dock overlays its
+           lower edge (between the nav tree and the right dock) -->
+      <div class="relative flex min-w-0 flex-1 flex-col">
+        <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <WorkspaceView />
+        </main>
+        <UiDock
+          edge="bottom"
+          :open="workspace.bottomOpen"
+          :size="workspace.bottomHeight"
+          :title="`${t('workspace.valueTab')}${workspace.previewCell ? ' · ' + workspace.previewCell.column : ''}`"
+          :close-title="t('workspace.close')"
+          @close="workspace.toggleBottomDock()"
+          @resize="workspace.setBottomHeight"
+          @resized="workspace.persist()"
+        >
+          <CellPreview :cell="workspace.previewCell" />
+        </UiDock>
+      </div>
+      <!-- right dock: exists only while summoned; the first view (DDL)
+           follows the active table tab -->
+      <UiDock
+        edge="right"
+        :open="workspace.dockOpen"
+        :size="workspace.dockWidth"
+        :title="`DDL${dockTable ? ' · ' + dockTable.table : ''}`"
+        :close-title="t('workspace.close')"
+        @close="workspace.toggleDock()"
+        @resize="workspace.setDockWidth"
+        @resized="workspace.persist()"
+      >
+        <DdlPanel
+          v-if="dockTable"
+          :key="dockTable.id"
+          :connection-id="dockTable.connectionId"
+          :schema="dockTable.schema"
+          :table="dockTable.table"
+        />
+        <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.dockHint') }}</p>
+      </UiDock>
+      <!-- tool strip: the docks' summon rail, split like the JetBrains
+           grammar — upper half owns right-dock views, lower half owns
+           bottom-dock views; panels stay discoverable while collapsed -->
+      <div class="flex w-8 shrink-0 flex-col items-center border-l border-border py-1">
+        <button
+          class="flex size-6 cursor-pointer items-center justify-center rounded"
+          :class="
+            workspace.dockOpen
+              ? 'bg-accent text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+          "
+          :title="t('menuItems.view.ddl')"
+          @click="workspace.toggleDock()"
+        >
+          <TableProperties class="size-3.5" />
+        </button>
+        <span class="flex-1" />
+        <button
+          class="flex size-6 cursor-pointer items-center justify-center rounded"
+          :class="
+            workspace.bottomOpen
+              ? 'bg-accent text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+          "
+          :title="t('workspace.valueTab')"
+          @click="workspace.toggleBottomDock()"
+        >
+          <ScanEye class="size-3.5" />
+        </button>
+      </div>
     </div>
 
     <ConnectionsDialog v-if="connectionsOpen" @close="closeConnections" />
@@ -356,14 +450,16 @@ onMounted(() => {
       </div>
     </Transition>
 
-    <!-- status bar: a pure readout (actions live in the menu bar) -->
+    <!-- status bar: version/memory readouts only — no contextual text
+         and no action buttons by design; revisit when a real need lands -->
     <footer
-      class="flex h-7 shrink-0 items-center justify-between border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
+      class="flex h-7 shrink-0 items-center justify-end border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
     >
-      <span class="select-text">{{ t('status.ready') }}</span>
-      <span class="flex select-text items-center gap-3">
-        <span v-if="backendMemory">Go {{ backendMemory }}</span>
-        <span v-if="jsMemory">JS {{ jsMemory }}</span>
+      <span class="flex select-text items-center gap-2">
+        <template v-if="isDev">
+          <span v-if="backendMemory">Go {{ backendMemory }}</span>
+          <span v-if="jsMemory">JS {{ jsMemory }}</span>
+        </template>
         <span v-if="backendVersion">v{{ backendVersion }}</span>
       </span>
     </footer>

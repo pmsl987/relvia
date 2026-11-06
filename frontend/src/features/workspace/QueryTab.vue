@@ -169,19 +169,48 @@ function onMenuPick(entry: MenuEntry): void {
   editor.value?.executeCommand(entry.key)
 }
 
-// --- editor/results split: the editor leads, results take what is
-// left; the divider drags the results height in place (session state —
-// no persistence for v0.1). ---
+// --- editor/results split: the editor leads (flex), results hold the
+// dragged height. The bottom dock overlays the shell's lower edge —
+// nothing reflows on dock resizes, and this drag clamp alone senses the
+// dock, stopping the divider at its top. Incremental (starts from the
+// current height, follows pointer deltas) so a stale height above the
+// clamp eases into the limit instead of snapping. ---
 const shell = ref<HTMLElement | null>(null)
 const resultsHeight = ref(240)
 const dragging = ref(false)
+let splitStartY = 0
+let splitStartHeight = 0
+
+function onSplitStart(event: MouseEvent): void {
+  dragging.value = true
+  splitStartY = event.clientY
+  splitStartHeight = resultsHeight.value
+}
 
 function onSplitMove(event: MouseEvent): void {
   if (!dragging.value || !shell.value) return
   const bounds = shell.value.getBoundingClientRect()
-  const fromBottom = bounds.bottom - event.clientY
-  resultsHeight.value = Math.min(bounds.height - 160, Math.max(120, fromBottom))
+  // The dock covers the shell's bottom band — the panel must keep its
+  // divider above the dock's top with a readable band of grid visible,
+  // so the floor rises with the dock; the ceiling guards the editor.
+  const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
+  const floor = dockInset + 120
+  const ceiling = bounds.height - 160
+  const next = splitStartHeight + (splitStartY - event.clientY)
+  resultsHeight.value = Math.min(ceiling, Math.max(floor, next))
 }
+
+// Summoning the dock re-legitimizes the panel once: a panel now sitting
+// inside the dock's band is lifted to the floor so the divider starts
+// legal. Resizing an open dock stays hands-off — the grid never moves.
+watch(
+  () => workspace.bottomOpen,
+  (open) => {
+    if (!open) return
+    const floor = workspace.bottomHeight + 120
+    resultsHeight.value = Math.max(resultsHeight.value, floor)
+  },
+)
 
 onMounted(() => {
   window.addEventListener('mousemove', onSplitMove)
@@ -231,7 +260,7 @@ onMounted(loadContext)
       @context-menu="onEditorMenu"
     />
 
-    <UiResizeHandle direction="row" class="shrink-0" data-split @mousedown.prevent="dragging = true" />
+    <UiResizeHandle direction="row" class="shrink-0" data-split @mousedown.prevent="onSplitStart" />
 
     <!-- results -->
     <div class="flex shrink-0 flex-col" :style="{ height: resultsHeight + 'px' }">

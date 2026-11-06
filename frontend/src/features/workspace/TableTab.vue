@@ -16,7 +16,6 @@ import DataTable from '@/components/data/DataTable.vue'
 import { fetchColumns, type ColumnMeta } from '@/features/schema-tree/schemaTree'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import FilterBar from './FilterBar.vue'
-import CellPreview from './CellPreview.vue'
 import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
@@ -97,8 +96,6 @@ function onSortToggle(column: string): void {
   load()
 }
 
-/** Focused-cell projection feeding the bottom preview panel. */
-const previewCell = ref<{ column: string; type: string; value: unknown } | null>(null)
 
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---
@@ -221,7 +218,7 @@ onMounted(async () => {
         :data-epoch="pageEpoch"
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
-        @cell-focus="previewCell = $event"
+        @cell-focus="workspace.previewCell = $event"
         @sort-toggle="onSortToggle"
         @load-more="loadMore"
       />
@@ -244,9 +241,6 @@ onMounted(async () => {
       />
     </div>
 
-    <!-- focused-cell value preview: long TEXT/JSON readable in full -->
-    <CellPreview v-if="result" :cell="previewCell" />
-
     <!-- status footer: stats + SQL, only with data -->
     <TableFooter v-if="result" :result="result" :appending="appending" />
 
@@ -259,7 +253,7 @@ onMounted(async () => {
         {{ t('workspace.loading') }} · {{ (elapsedMs / 1000).toFixed(1) }}s
       </span>
       <button
-        class="ml-3 flex h-6 cursor-pointer items-center gap-1 rounded-sm border border-border px-2 text-xs text-muted-foreground hover:border-error/50 hover:bg-error/10 hover:text-error"
+        class="ml-3 flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-xs text-muted-foreground hover:border-error/50 hover:bg-error/10 hover:text-error"
         @click="cancelLoad"
       >
         <CircleStop class="size-3" />

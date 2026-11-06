@@ -8,10 +8,12 @@
 import { ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
 import { cancelQuery, execSql, type QueryResult } from './tableQuery'
 
 export interface HistoryEntry {
   id: string
+  sequence: number
   sql: string
   state: 'running' | 'ok' | 'failed' | 'cancelled'
   elapsedMs: number
@@ -28,16 +30,20 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
 
   let queryId = ''
   let cancelRequested = false
+  // Stable run number for the history tabs — newest-first reordering and
+  // the run/reset cycle must never renumber old entries.
+  let nextSequence = 1
 
   async function runStatement(statement: string): Promise<void> {
     const text = statement.trim()
     if (!text || running.value) return
-    const entryId = crypto.randomUUID()
+    const entryId = uuid()
     queryId = entryId
     cancelRequested = false
     running.value = true
     const entry: HistoryEntry = {
       id: entryId,
+      sequence: nextSequence++,
       sql: text,
       state: 'running',
       elapsedMs: 0,

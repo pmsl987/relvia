@@ -1,6 +1,5 @@
 export default {
   uiCatalog: { hint: '设计语言的活参照：所有原语与变体的正确形态。' },
-  status: { ready: '就绪' },
   app: {
     title: 'Kingfisher',
   },
@@ -14,6 +13,12 @@ export default {
     retry: '重新查询',
     openInTab: '在新标签页打开',
     close: '关闭',
+    tabMenu: {
+      closeOthers: '关闭其他标签',
+      closeRight: '关闭右侧标签',
+      copyName: '复制名称',
+    },
+    dockHint: '打开一个表标签，DDL 会跟随显示',
     rows: '{count} 行',
     rowsShort: '行',
     loaded: '已加载 {count}',
@@ -92,6 +97,7 @@ export default {
       'themeDark': '深色主题',
       'themeSystem': '跟随系统主题',
       'relations': '关系画布',
+      'ddl': 'DDL 面板',
     },
     tools: {
       'connections': '管理连接',

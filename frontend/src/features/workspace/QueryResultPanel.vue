@@ -11,6 +11,7 @@ import { CircleStop, History, Loader2, TriangleAlert, X } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import { useWorkspaceStore } from '@/stores/workspace'
 import type { HistoryEntry } from './useSqlExecution'
 
 const props = defineProps<{
@@ -27,6 +28,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const workspace = useWorkspaceStore()
 
 const selected = computed(() => props.entries.find((entry) => entry.id === props.selectedId) ?? null)
 
@@ -68,9 +70,9 @@ function outcomeText(entry: HistoryEntry): string {
         <button
           v-for="entry in entries"
           :key="entry.id"
-          class="group flex max-w-64 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-3xs"
+          class="group flex max-w-64 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-2xs"
           :class="[
-            entry.id === selectedId ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50',
+            entry.id === selectedId ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-foreground/5',
             outcomeClass(entry),
           ]"
           :title="entry.sql"
@@ -78,10 +80,10 @@ function outcomeText(entry: HistoryEntry): string {
         >
           <Loader2 v-if="entry.state === 'running'" class="size-2.5 shrink-0 animate-spin" />
           <TriangleAlert v-else-if="entry.state === 'failed'" class="size-2.5 shrink-0" />
-          <span class="truncate">{{ entry.sql.replace(/\s+/g, ' ') }}</span>
+          <span class="shrink-0 font-medium">#{{ entry.sequence }}</span>
           <span class="shrink-0">{{ outcomeText(entry) }}</span>
           <span
-            class="hidden shrink-0 rounded p-0.5 hover:bg-accent group-hover:block"
+            class="shrink-0 rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100"
             :title="t('workspace.close')"
             @click.stop="emit('remove', entry.id)"
           >
@@ -107,6 +109,7 @@ function outcomeText(entry: HistoryEntry): string {
         :columns="selected.result.columns"
         :rows="selected.result.rows"
         :data-epoch="dataEpoch"
+        @cell-focus="workspace.previewCell = $event"
       />
       <UiStatePanel
         v-else-if="selected.state === 'failed'"

@@ -4,6 +4,7 @@
  * working set.
  */
 import { defineStore } from 'pinia'
+import { uuid } from '@/lib/id'
 
 export interface TableTab {
   kind: 'table'
@@ -32,12 +33,28 @@ export interface CanvasTab {
 
 export type WorkspaceTab = TableTab | QueryTab | CanvasTab
 
+/** Focused-cell projection shown in the bottom dock; the owning tab
+ *  writes it, the dock reads it — lifted out of the tab component when
+ *  the preview became a shell-level panel. */
+export interface PreviewCell {
+  column: string
+  type: string
+  value: unknown
+}
+
 const STORAGE_KEY = 'kingfisher.workspace'
 
 interface PersistedState {
   tabs: WorkspaceTab[]
   activeTabId: string
   sidebarWidth: number
+  /** Right dock (panel views): exists only while a view is summoned;
+   *  width persists so a summoned layout stays as the user shaped it. */
+  dockOpen: boolean
+  dockWidth: number
+  /** Bottom dock (output views), same lifecycle contract as the right. */
+  bottomOpen: boolean
+  bottomHeight: number
   /** Monotonic counter behind query-tab numbering (closing tabs never
    *  recycles a number in use). */
   querySequence: number
@@ -58,10 +75,23 @@ function loadPersisted(): PersistedState {
       tabs,
       activeTabId: parsed.activeTabId ?? '',
       sidebarWidth: parsed.sidebarWidth ?? 240,
+      dockOpen: false,
+      dockWidth: parsed.dockWidth ?? 280,
+      bottomOpen: false,
+      bottomHeight: parsed.bottomHeight ?? 120,
       querySequence: parsed.querySequence ?? 0,
     }
   } catch {
-    return { tabs: [], activeTabId: '', sidebarWidth: 240, querySequence: 0 }
+    return {
+      tabs: [],
+      activeTabId: '',
+      sidebarWidth: 240,
+      dockOpen: false,
+      dockWidth: 280,
+      bottomOpen: false,
+      bottomHeight: 120,
+      querySequence: 0,
+    }
   }
 }
 
@@ -69,10 +99,14 @@ export const useWorkspaceStore = defineStore('workspace', {
   state: (): PersistedState & {
     navigationStack: string[]
     tabFilters: Record<string, string>
+    closeCount: number
+    previewCell: PreviewCell | null
   } => ({
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
     tabFilters: {}, // jump-injected filters, one-shot per tab
+    closeCount: 0, // bumps on every close; reshapes the KeepAlive cache
+    previewCell: null, // focused-cell mirror for the bottom dock
   }),
 
   getters: {
@@ -89,6 +123,10 @@ export const useWorkspaceStore = defineStore('workspace', {
           tabs: this.tabs,
           activeTabId: this.activeTabId,
           sidebarWidth: this.sidebarWidth,
+          dockOpen: this.dockOpen,
+          dockWidth: this.dockWidth,
+          bottomOpen: this.bottomOpen,
+          bottomHeight: this.bottomHeight,
           querySequence: this.querySequence,
         }),
       )
@@ -99,6 +137,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (tabId === this.activeTabId) return
       if (this.activeTabId) this.navigationStack.push(this.activeTabId)
       this.activeTabId = tabId
+      this.previewCell = null // the bottom-dock mirror belongs to a tab's focus
       this.persist() // without this, a reload restores a stale active tab
     },
 
@@ -135,7 +174,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /** Open a new query tab; every one is its own editor (no reuse). */
     openQuery(connectionId: string, schema: string): void {
-      const id = `query:${crypto.randomUUID()}`
+      const id = `query:${uuid()}`
       this.querySequence++
       this.tabs.push({ kind: 'query', id, sequence: this.querySequence, connectionId, schema })
       this.activateTab(id)
@@ -172,10 +211,25 @@ export const useWorkspaceStore = defineStore('workspace', {
       const index = this.tabs.findIndex((tab) => tab.id === id)
       if (index < 0) return
       this.tabs.splice(index, 1)
+      delete this.tabFilters[id]
       if (this.activeTabId === id) {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
       }
+      this.closeCount++
+      this.persist()
+    },
+
+    /** Batch close (close-others / close-to-the-right): filters once and
+     *  reshapes the cache a single time. Falls back to the first tab
+     *  when the active one is among the closed. */
+    closeTabs(ids: string[]): void {
+      if (ids.length === 0) return
+      const doomed = new Set(ids)
+      this.tabs = this.tabs.filter((tab) => !doomed.has(tab.id))
+      for (const id of ids) delete this.tabFilters[id]
+      if (doomed.has(this.activeTabId)) this.activeTabId = this.tabs[0]?.id ?? ''
+      this.closeCount++
       this.persist()
     },
 
@@ -183,6 +237,29 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  this every frame; persistence happens once on drag end. */
     setSidebarWidth(width: number): void {
       this.sidebarWidth = Math.min(400, Math.max(180, width))
+    },
+
+    /** Same protocol for the right dock's drag loop. */
+    setDockWidth(width: number): void {
+      this.dockWidth = Math.min(480, Math.max(200, width))
+    },
+
+    /** Summon/dismiss the dock; a summon persists the shape the user
+     *  left it in, a dismiss only the width. */
+    toggleDock(): void {
+      this.dockOpen = !this.dockOpen
+      this.persist()
+    },
+
+    /** Bottom dock mirrors the right dock's contract, clamped to the
+     *  preview panel's readable band. */
+    setBottomHeight(height: number): void {
+      this.bottomHeight = Math.min(400, Math.max(72, height))
+    },
+
+    toggleBottomDock(): void {
+      this.bottomOpen = !this.bottomOpen
+      this.persist()
     },
   },
 })

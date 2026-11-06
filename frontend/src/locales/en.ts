@@ -1,6 +1,5 @@
 export default {
   uiCatalog: { hint: 'Living reference of the design language: every primitive and variant.' },
-  status: { ready: 'Ready' },
   app: {
     title: 'Kingfisher',
   },
@@ -14,6 +13,12 @@ export default {
     retry: 'Run again',
     openInTab: 'Open in a new tab',
     close: 'Close',
+    tabMenu: {
+      closeOthers: 'Close other tabs',
+      closeRight: 'Close tabs to the right',
+      copyName: 'Copy name',
+    },
+    dockHint: 'Open a table tab — the DDL follows it',
     rows: '{count} rows',
     rowsShort: 'rows',
     loaded: 'loaded {count}',
@@ -92,6 +97,7 @@ export default {
       'themeDark': 'Dark theme',
       'themeSystem': 'Follow system theme',
       'relations': 'Relation canvas',
+      'ddl': 'DDL panel',
     },
     tools: {
       'connections': 'Manage connections',

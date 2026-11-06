@@ -6,7 +6,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Network, SquareCode, X } from 'lucide-vue-next'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import { copyText } from '@/lib/clipboard'
 import TableTab from './TableTab.vue'
 import QueryTab from './QueryTab.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
@@ -37,9 +40,20 @@ function tabTitle(tab: WorkspaceTab): string {
 
 /** Ctrl+T opens a query tab on the active tab's context; the canvas
  *  carries none, so it falls back to the newest contextful tab (the
- *  tree's context menu covers the no-tab case). */
+ *  tree's context menu covers the no-tab case). Ctrl+Tab cycles tabs,
+ *  Shift reverses. */
 function onKeydown(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 't') return
+  if (!(event.ctrlKey || event.metaKey)) return
+  if (event.key === 'Tab') {
+    const ids = workspace.tabs.map((tab) => tab.id)
+    if (ids.length < 2) return
+    event.preventDefault()
+    const current = ids.indexOf(workspace.activeTabId)
+    const step = event.shiftKey ? -1 : 1
+    workspace.activateTab(ids[(current + step + ids.length) % ids.length])
+    return
+  }
+  if (event.key.toLowerCase() !== 't') return
   const active = workspace.activeTab
   const context =
     active?.kind === 'table' || active?.kind === 'query'
@@ -82,6 +96,49 @@ function onTabStripWheel(event: WheelEvent): void {
     event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY
   strip.scrollLeft += delta
 }
+
+/** KeepAlive has no per-key eviction — a closed tab's instance (rows,
+ *  query history, scroll) would linger in the cache until LRU pushed it
+ *  out. Bumping the key on close frees the whole cache; opening tabs
+ *  leaves it alone (nothing to evict). Surviving tabs remount (and
+ *  refetch) once per close, which the low frequency of closing makes
+ *  cheap. The cap tracks the open set so no live tab is ever the one
+ *  being evicted. */
+const cacheKey = computed(() => workspace.closeCount)
+const cacheMax = computed(() => Math.max(1, workspace.tabs.length))
+
+// --- tab context menu: desktop conventions (close variants + copy
+// name); middle-click closes directly, no menu. ---
+const tabMenu = ref<{ x: number; y: number; tabId: string } | null>(null)
+
+const menuTab = computed(() =>
+  tabMenu.value === null
+    ? undefined
+    : workspace.tabs.find((tab) => tab.id === tabMenu.value?.tabId),
+)
+
+function onTabContext(tabId: string, event: MouseEvent): void {
+  tabMenu.value = { x: event.clientX, y: event.clientY, tabId }
+}
+
+function onTabAuxClick(event: MouseEvent, tabId: string): void {
+  if (event.button === 1) workspace.closeTab(tabId)
+}
+
+function closeOthers(id: string): void {
+  workspace.closeTabs(workspace.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))
+}
+
+function closeRight(id: string): void {
+  const index = workspace.tabs.findIndex((tab) => tab.id === id)
+  workspace.closeTabs(workspace.tabs.slice(index + 1).map((tab) => tab.id))
+}
+
+function copyTabName(): void {
+  const tab = menuTab.value
+  if (!tab) return
+  copyText(tab.kind === 'table' ? `${tab.schema}.${tab.table}` : tabTitle(tab))
+}
 </script>
 
 <template>
@@ -97,11 +154,11 @@ function onTabStripWheel(event: WheelEvent): void {
         v-for="(tab, index) in workspace.tabs"
         :key="tab.id"
         :data-tab-id="tab.id"
-        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-sm border px-2 py-1 font-mono text-2xs"
+        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-1 font-mono text-2xs"
         :class="[
           tab.id === workspace.activeTabId
             ? 'border-border bg-card text-foreground shadow-1'
-            : 'border-transparent text-muted-foreground hover:bg-accent/50',
+            : 'border-transparent text-muted-foreground hover:bg-foreground/5',
           tab.id === draggingTabId ? 'opacity-80 shadow-2 ring-1 ring-primary/50' : '',
         ]"
         :style="
@@ -111,6 +168,9 @@ function onTabStripWheel(event: WheelEvent): void {
         "
         @pointerdown="onTabPointerDown($event, tab.id)"
         @click="workspace.activateTab(tab.id)"
+        @contextmenu.prevent="onTabContext(tab.id, $event)"
+        @mousedown.middle.prevent
+        @auxclick="onTabAuxClick($event, tab.id)"
       >
         <span v-if="tab.id === workspace.activeTabId" class="absolute inset-x-1 top-0 h-0.5 rounded-full bg-primary" />
         <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
@@ -118,7 +178,7 @@ function onTabStripWheel(event: WheelEvent): void {
         {{ tabTitle(tab) }}
         <span
           data-tab-close
-          class="rounded p-0.5 opacity-0 hover:bg-accent group-hover:opacity-100"
+          class="rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100"
           @click.stop="workspace.closeTab(tab.id)"
         >
           <X class="size-2.5" />
@@ -128,16 +188,45 @@ function onTabStripWheel(event: WheelEvent): void {
            siblings reflow around it and can never overlap -->
       <div
         v-if="draggingTabId"
-        class="h-6 shrink-0 self-center rounded-sm border border-dashed border-primary/50 bg-primary/5"
+        class="h-6 shrink-0 self-center rounded border border-dashed border-primary/50 bg-primary/5"
         :style="{ order: insertBefore, width: placeholderWidth + 'px' }"
       />
     </div>
+
+    <!-- tab context menu -->
+    <UiPopoverMenu
+      :open="!!tabMenu"
+      :x="tabMenu?.x ?? 0"
+      :y="tabMenu?.y ?? 0"
+      @close="tabMenu = null"
+    >
+      <template v-if="menuTab">
+        <UiPopoverItem @click="workspace.closeTab(menuTab.id); tabMenu = null">
+          {{ t('workspace.close') }}
+        </UiPopoverItem>
+        <UiPopoverItem
+          v-if="workspace.tabs.length > 1"
+          @click="closeOthers(menuTab.id); tabMenu = null"
+        >
+          {{ t('workspace.tabMenu.closeOthers') }}
+        </UiPopoverItem>
+        <UiPopoverItem
+          v-if="workspace.tabs.indexOf(menuTab) < workspace.tabs.length - 1"
+          @click="closeRight(menuTab.id); tabMenu = null"
+        >
+          {{ t('workspace.tabMenu.closeRight') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="copyTabName(); tabMenu = null">
+          {{ t('workspace.tabMenu.copyName') }}
+        </UiPopoverItem>
+      </template>
+    </UiPopoverMenu>
 
     <!-- pane content (single pane v1). KeepAlive caches each tab's state
          (result, filters, widths, scroll) — switching is instant; fresh
          data comes from the tab's explicit refresh action. -->
     <div class="flex min-h-0 min-w-0 flex-1">
-      <KeepAlive :max="10">
+      <KeepAlive :key="cacheKey" :max="cacheMax">
         <TableTab v-if="activeTableTab" :tab="activeTableTab" :key="activeTableTab.id" />
         <QueryTab v-else-if="activeQueryTab" :tab="activeQueryTab" :key="activeQueryTab.id" />
         <RelationsView v-else-if="activeCanvasTab" key="canvas" />
