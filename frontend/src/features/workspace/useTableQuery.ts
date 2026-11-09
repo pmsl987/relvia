@@ -12,6 +12,7 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
+import { useSettingsStore } from '@/stores/settings'
 import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from './tableQuery'
 
 export interface TableQueryParams {
@@ -25,11 +26,11 @@ export interface TableQueryParams {
   primaryKey?: string
 }
 
-/** Navicat-convention page: 1000 rows per load. The server clamps at
- *  MaxPageLimit (1000). */
-export const PAGE_SIZE = 1000
-
 export function useTableQuery(params: () => TableQueryParams) {
+  // Rows per load follows the settings store (default 1000; the server
+  // clamps at MaxPageLimit) — read per load so a change applies to the
+  // next fetch without reopening the tab.
+  const settings = useSettingsStore()
   // Shallow on purpose: the result is replaced whole and only read for
   // rendering — deep reactivity would proxy every cell (1000 rows × N
   // columns of interception overhead and GC pressure).
@@ -133,7 +134,7 @@ export function useTableQuery(params: () => TableQueryParams) {
       const total = result.value.total
       hasMore.value = total !== undefined
         ? result.value.rows.length < total
-        : data.rows.length === PAGE_SIZE
+        : data.rows.length === settings.pageSize
     } catch (e) {
       if (queryId.value !== runId) return
       // User-initiated abort is not a failure — a quiet state, not the
@@ -170,7 +171,7 @@ export function useTableQuery(params: () => TableQueryParams) {
         table: spec.table,
         where: spec.where,
         order: effectiveOrder(),
-        page: { offset: 0, limit: PAGE_SIZE },
+        page: { offset: 0, limit: settings.pageSize },
       },
       'replace',
     )
@@ -217,7 +218,7 @@ export function useTableQuery(params: () => TableQueryParams) {
         // No stable cursor (no PK, or a NULL in the key columns): page
         // by position instead.
         cursor: cursor ?? undefined,
-        page: { offset: cursor ? 0 : result.value.rows.length, limit: PAGE_SIZE },
+        page: { offset: cursor ? 0 : result.value.rows.length, limit: settings.pageSize },
       },
       'append',
     )

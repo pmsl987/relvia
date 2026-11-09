@@ -80,11 +80,26 @@ export default {
   },
   settings: {
     title: '设置',
+    searchPlaceholder: '搜索设置',
+    emptyCategory: '该分类暂无设置',
+    categories: {
+      appearance: '外观',
+      dataGrid: '数据网格',
+      editor: '编辑器',
+      connections: '连接',
+    },
     theme: '主题',
     themeSystem: '跟随系统',
     themeLight: '浅色',
     themeDark: '深色',
+    scale: '界面缩放',
     language: '语言',
+    pageSize: '每页行数',
+    pageSizeHint: '连续滚动时按此值分批加载',
+    nullStyle: 'NULL 显示',
+    nullItalic: 'NULL（灰色斜体）',
+    nullPlain: 'NULL（普通）',
+    nullEmpty: '留空',
   },
   menuItems: {
     file: {
@@ -102,6 +117,7 @@ export default {
     tools: {
       'connections': '管理连接',
       'relations': '关系画布',
+      'settings': '设置',
       'commandPalette': '命令面板',
     },
     help: {

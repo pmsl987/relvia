@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { executeQuery, type QueryResult } from './tableQuery'
 import { useTableQuery } from './useTableQuery'
 
@@ -39,6 +40,7 @@ function page(rows: unknown[][], total?: number): QueryResult {
 describe('useTableQuery continuous loading', () => {
   beforeEach(() => {
     mockedExec.mockReset()
+    setActivePinia(createPinia()) // useTableQuery reads the settings store
   })
 
   it('orders by the PK tiebreaker; rows land before the count', async () => {

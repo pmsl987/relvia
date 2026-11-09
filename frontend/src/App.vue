@@ -16,7 +16,7 @@ import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
 import { paletteCommands, type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
-import { useTheme } from '@/lib/theme'
+import { useTheme, useUiScale } from '@/lib/theme'
 import { ensureTableIndex, type TableRef } from '@/features/command-palette/useTableIndex'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -25,6 +25,7 @@ const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
 
 const { t } = useI18n()
 const { setMode } = useTheme()
+useUiScale() // applies the saved root font-size at startup
 const workspace = useWorkspaceStore()
 
 const isDev = import.meta.env.DEV // template expressions cannot host import.meta
@@ -47,6 +48,10 @@ function runMenuAction(action: MenuAction): void {
   }
   if (action.key === 'commandPalette') {
     paletteOpen.value = true
+    return
+  }
+  if (action.key === 'settings') {
+    settingsOpen.value = true
     return
   }
   if (action.key === 'designStudio') {

@@ -10,6 +10,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
+import { useSettingsStore } from '@/stores/settings'
 import type { ResultColumn } from '@/features/workspace/tableQuery'
 import {
   columnOffsets,
@@ -48,6 +49,11 @@ const emit = defineEmits<{
 }>()
 
 const fkSet = computed(() => new Set(props.fkColumns ?? []))
+
+// NULL rendering follows the user's preference; text and style are one
+// contract (an "empty" NULL must not keep the italic gray telling it
+// apart from an empty string).
+const settings = useSettingsStore()
 
 /** A cell whose column participates in a relation: right-click opens the
  *  jump menu (prototype's pk-relation-menu, generalized to any endpoint
@@ -205,7 +211,7 @@ function isNullish(value: unknown): boolean {
 }
 
 function display(value: unknown): string {
-  if (isNullish(value)) return 'NULL'
+  if (isNullish(value)) return settings.nullStyle === 'empty' ? '' : 'NULL'
   if (value === '') return ''
   return String(value)
 }
@@ -233,7 +239,7 @@ function isNumericColumn(type: string): boolean {
 
 function cellClasses(column: string, value: unknown): string[] {
   return [
-    isNullish(value) ? 'text-muted-foreground/60 italic' : '',
+    isNullish(value) && settings.nullStyle === 'italic-gray' ? 'text-muted-foreground/60 italic' : '',
     // Bold only: the primary key has no navigation, so an underline
     // would read as a link (or worse, strikethrough) — FK keeps its
     // dashed underline because that click jumps.

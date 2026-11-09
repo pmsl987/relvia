@@ -39,6 +39,7 @@ export const menus: Menu[] = [
     items: [
       { key: 'connections' },
       { key: 'relations' },
+      { key: 'settings' },
       { key: 'commandPalette', shortcut: 'Shift Shift' },
     ],
   },

@@ -80,11 +80,26 @@ export default {
   },
   settings: {
     title: 'Settings',
+    searchPlaceholder: 'Search settings',
+    emptyCategory: 'No settings here yet',
+    categories: {
+      appearance: 'Appearance',
+      dataGrid: 'Data Grid',
+      editor: 'Editor',
+      connections: 'Connections',
+    },
     theme: 'Theme',
     themeSystem: 'System',
     themeLight: 'Light',
     themeDark: 'Dark',
+    scale: 'UI Scale',
     language: 'Language',
+    pageSize: 'Rows per page',
+    pageSizeHint: 'Continuous scrolling loads rows in batches of this size',
+    nullStyle: 'NULL display',
+    nullItalic: 'NULL, italic gray',
+    nullPlain: 'NULL, plain',
+    nullEmpty: '(empty)',
   },
   menuItems: {
     file: {
@@ -102,6 +117,7 @@ export default {
     tools: {
       'connections': 'Manage connections',
       'relations': 'Relation canvas',
+      'settings': 'Settings',
       'commandPalette': 'Command palette',
     },
     help: {

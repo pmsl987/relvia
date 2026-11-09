@@ -8,15 +8,12 @@
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Settings } from 'lucide-vue-next'
-import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { menus, type MenuAction } from '@/lib/commands'
 
 const emit = defineEmits<{
   action: [action: MenuAction]
-  openSettings: []
 }>()
 
 const { t } = useI18n()
@@ -82,9 +79,5 @@ function run(action: MenuAction): void {
         </UiPopoverItem>
       </template>
     </UiPopoverMenu>
-    <span class="flex-1" />
-    <UiButton variant="ghost" size="sm" :title="t('settings.title')" @click="emit('openSettings')">
-      <Settings class="size-3" />
-    </UiButton>
   </div>
 </template>

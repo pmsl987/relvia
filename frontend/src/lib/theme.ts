@@ -39,3 +39,34 @@ export function useTheme() {
     },
   }
 }
+
+/** Root font-size percentage: Tailwind's rem-based tokens (text and
+ *  spacing alike) make this a uniform UI zoom. */
+export type UiScale = '90' | '100' | '110' | '125'
+
+const SCALE_KEY = 'kingfisher.uiScale'
+const SCALE_BASE_PX = 16
+
+function initialScale(): UiScale {
+  const saved = localStorage.getItem(SCALE_KEY)
+  if (saved === '90' || saved === '100' || saved === '110' || saved === '125') return saved
+  return '100'
+}
+
+const scale = ref<UiScale>(initialScale())
+
+function applyScale(): void {
+  document.documentElement.style.fontSize = `${(Number(scale.value) / 100) * SCALE_BASE_PX}px`
+  localStorage.setItem(SCALE_KEY, scale.value)
+}
+
+export function useUiScale() {
+  applyScale()
+  return {
+    scale,
+    setScale: (next: UiScale) => {
+      scale.value = next
+      applyScale()
+    },
+  }
+}
