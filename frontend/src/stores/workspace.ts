@@ -222,6 +222,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (this.activeTabId === id) {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
+        this.previewCell = null // closes bypass activateTab; same reset applies
       }
       this.closeCount++
       this.persist()
@@ -235,7 +236,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       const doomed = new Set(ids)
       this.tabs = this.tabs.filter((tab) => !doomed.has(tab.id))
       for (const id of ids) delete this.tabFilters[id]
-      if (doomed.has(this.activeTabId)) this.activeTabId = this.tabs[0]?.id ?? ''
+      if (doomed.has(this.activeTabId)) {
+        this.activeTabId = this.tabs[0]?.id ?? ''
+        this.previewCell = null // closes bypass activateTab; same reset applies
+      }
       this.closeCount++
       this.persist()
     },
