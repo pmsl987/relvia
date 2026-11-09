@@ -107,6 +107,7 @@ export default {
     help: {
       'shortcuts': 'Keyboard shortcuts',
       'about': 'About Kingfisher',
+      'designStudio': 'Design Studio',
     },
   },
   editorMenu: {

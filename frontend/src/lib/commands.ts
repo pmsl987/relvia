@@ -47,6 +47,9 @@ export const menus: Menu[] = [
     items: [
       { key: 'shortcuts', planned: true },
       { key: 'about', planned: true },
+      // Dev-only reference page; the entry must not exist in prod
+      // builds (the route is gated the same way in App.vue).
+      ...(import.meta.env.DEV ? [{ key: 'designStudio' } satisfies MenuAction] : []),
     ],
   },
 ]

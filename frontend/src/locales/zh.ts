@@ -107,6 +107,7 @@ export default {
     help: {
       'shortcuts': '快捷键',
       'about': '关于 Kingfisher',
+      'designStudio': '设计工作室',
     },
   },
   editorMenu: {

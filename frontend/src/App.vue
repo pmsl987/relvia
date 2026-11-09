@@ -49,6 +49,10 @@ function runMenuAction(action: MenuAction): void {
     paletteOpen.value = true
     return
   }
+  if (action.key === 'designStudio') {
+    location.hash = '#/dev/design'
+    return
+  }
   if (action.key === 'themeLight' || action.key === 'themeDark' || action.key === 'themeSystem') {
     setMode(action.key.slice(5).toLowerCase() as 'light' | 'dark' | 'system')
     return
@@ -215,7 +219,7 @@ onMounted(() => void relationsStore.loadEdges())
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
     <!-- top menu bar: global actions (placement grammar level 1) -->
-    <TopMenuBar @action="runMenuAction" @open-settings="settingsOpen = true" />
+    <TopMenuBar @action="runMenuAction" />
 
     <div class="flex min-h-0 flex-1">
       <aside

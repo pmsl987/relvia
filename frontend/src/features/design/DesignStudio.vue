@@ -7,6 +7,7 @@
  * product forms accepted here before implementation.
  */
 import { computed, ref, type Component } from 'vue'
+import { ArrowLeft } from 'lucide-vue-next'
 import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
@@ -62,6 +63,11 @@ const groups: { label: string; pages: Page[] }[] = [
 const allPages = groups.flatMap((group) => group.pages)
 const active = ref('button')
 const activePage = computed(() => allPages.find((page) => page.key === active.value) ?? allPages[0])
+
+// Templates cannot reach globals — a clearing jump back to the shell.
+function back(): void {
+  location.hash = ''
+}
 </script>
 
 <template>
@@ -70,6 +76,14 @@ const activePage = computed(() => allPages.find((page) => page.key === active.va
       <p class="mb-2 px-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
         Design Studio
       </p>
+      <!-- clearing the hash lands back in the shell -->
+      <button
+        class="mb-2 flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        @click="back"
+      >
+        <ArrowLeft class="size-3" />
+        Back
+      </button>
       <template v-for="group in groups" :key="group.label">
         <p class="mt-2 mb-1 px-1.5 text-3xs font-semibold tracking-wide text-muted-foreground/60 uppercase">
           {{ group.label }}
