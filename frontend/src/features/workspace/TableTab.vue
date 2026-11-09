@@ -145,6 +145,12 @@ function onPlainCellMenu(payload: { x: number; y: number; column: string; value:
   cellMenu.value = payload
 }
 
+// The bottom dock overlays the shell's lower edge. Query tabs honor it
+// with their split clamp; this tab has no internal split, so the whole
+// tab yields — rows and the footer stay clear of the dock band instead
+// of hiding under it.
+const dockInset = computed(() => (workspace.bottomOpen ? workspace.bottomHeight : 0))
+
 onMounted(async () => {
   try {
     columnsMeta.value = await fetchColumns(
@@ -162,7 +168,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+  <div
+    class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+    :style="{ paddingBottom: dockInset + 'px' }"
+  >
     <!-- toolbar row: filter input plus the panel-level action group -->
     <div class="flex shrink-0 items-center gap-1 border-b border-border pr-2">
       <FilterBar
