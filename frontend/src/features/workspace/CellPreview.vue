@@ -24,7 +24,13 @@ const isNull = computed(
 
 function display(value: unknown): string {
   if (value === null || value === undefined) return 'NULL'
-  if (typeof value === 'object') return JSON.stringify(value, null, 2)
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value, null, 2) ?? String(value)
+    } catch {
+      return String(value)
+    }
+  }
   return String(value)
 }
 </script>

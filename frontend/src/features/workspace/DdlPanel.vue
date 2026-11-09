@@ -19,6 +19,10 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const ddl = ref('')
+
+function esc(identifier: string): string {
+  return identifier.replace(/`/g, '``')
+}
 const error = ref('')
 const loading = ref(false)
 
@@ -35,9 +39,9 @@ async function load(): Promise<void> {
     const result = await execSql({
       conn_id: props.connectionId,
       schema: props.schema,
-      // Fully qualified: the tab's schema may differ from the
-      // connection's default database.
-      sql: `SHOW CREATE TABLE \`${props.schema}\`.\`${props.table}\``,
+      // Fully qualified (the tab's schema may differ from the
+      // connection default); backticks double inside identifiers.
+      sql: `SHOW CREATE TABLE \`${esc(props.schema)}\`.\`${esc(props.table)}\``,
     })
     if (stamp !== generation) return
     // Row shape: [Table, 'Create Table']
