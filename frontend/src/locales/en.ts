@@ -195,6 +195,11 @@ export default {
     saving: 'saving…',
     cancel: 'Cancel',
   },
+  palette: {
+    placeholder: 'Type a command or table name…',
+    empty: 'No matches',
+    tables: 'Tables',
+  },
   errors: {
     conn: {
       not_found: 'Connection not found',

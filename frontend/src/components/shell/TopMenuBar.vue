@@ -12,17 +12,7 @@ import { Settings } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
-
-export interface MenuAction {
-  key: string
-  shortcut?: string
-  planned?: boolean
-}
-
-interface Menu {
-  key: string
-  items: MenuAction[]
-}
+import { menus, type MenuAction } from '@/lib/commands'
 
 const emit = defineEmits<{
   action: [action: MenuAction]
@@ -30,42 +20,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-
-const menus: Menu[] = [
-  {
-    key: 'file',
-    items: [
-      { key: 'newQuery', shortcut: 'Ctrl+T' },
-      { key: 'closeTab', shortcut: 'Ctrl+W', planned: true },
-      { key: 'export', planned: true },
-    ],
-  },
-  {
-    key: 'view',
-    items: [
-      { key: 'themeLight' },
-      { key: 'themeDark' },
-      { key: 'themeSystem' },
-      { key: 'relations' },
-      { key: 'ddl' },
-    ],
-  },
-  {
-    key: 'tools',
-    items: [
-      { key: 'connections' },
-      { key: 'relations' },
-      { key: 'commandPalette', shortcut: 'Ctrl+K', planned: true },
-    ],
-  },
-  {
-    key: 'help',
-    items: [
-      { key: 'shortcuts', planned: true },
-      { key: 'about', planned: true },
-    ],
-  },
-]
 
 const openMenu = ref<{ key: string; x: number; y: number } | null>(null)
 

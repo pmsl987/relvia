@@ -195,6 +195,11 @@ export default {
     saving: '保存中…',
     cancel: '取消',
   },
+  palette: {
+    placeholder: '输入命令或表名…',
+    empty: '无匹配项',
+    tables: '表',
+  },
   errors: {
     conn: {
       not_found: '连接不存在',
