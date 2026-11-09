@@ -72,7 +72,7 @@ function run(action: MenuAction): void {
           :class="action.planned ? 'cursor-default text-muted-foreground/60' : ''"
           @click="run(action)"
         >
-          {{ t(`menu.${menu.key}.${action.key}`) }}
+          {{ t(`menuItems.${menu.key}.${action.key}`) }}
           <span v-if="action.shortcut" class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
             {{ action.shortcut }}
           </span>

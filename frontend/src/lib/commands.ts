@@ -63,7 +63,7 @@ export function paletteCommands(): PaletteCommand[] {
   return menus.flatMap((menu) =>
     menu.items.map((action) => ({
       id: `${menu.key}.${action.key}`,
-      titleKey: `menu.${menu.key}.${action.key}`,
+      titleKey: `menuItems.${menu.key}.${action.key}`,
       groupKey: `menu.${menu.key}`,
       action,
     })),
