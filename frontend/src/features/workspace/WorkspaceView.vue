@@ -54,11 +54,7 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if (event.key.toLowerCase() !== 't') return
-  const active = workspace.activeTab
-  const context =
-    active?.kind === 'table' || active?.kind === 'query'
-      ? active
-      : [...workspace.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+  const context = workspace.latestContextTab
   if (!context) return
   event.preventDefault()
   workspace.openQuery(context.connectionId, context.schema)
