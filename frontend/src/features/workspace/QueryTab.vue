@@ -187,6 +187,16 @@ const dragging = ref(false)
 let splitStartY = 0
 let splitStartHeight = 0
 
+// The dock covers the shell's bottom band — the panel must keep its
+// divider above the dock's top with a readable band of grid visible,
+// so the floor rises with the dock; the ceiling guards the editor.
+function clampHeight(next: number, bounds: DOMRect): number {
+  const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
+  const floor = dockInset + 120
+  const ceiling = bounds.height - 160
+  return Math.max(0, Math.min(ceiling, Math.max(floor, next)))
+}
+
 function onSplitStart(event: MouseEvent): void {
   dragging.value = true
   splitStartY = event.clientY
@@ -196,14 +206,7 @@ function onSplitStart(event: MouseEvent): void {
 function onSplitMove(event: MouseEvent): void {
   if (!dragging.value || !shell.value) return
   const bounds = shell.value.getBoundingClientRect()
-  // The dock covers the shell's bottom band — the panel must keep its
-  // divider above the dock's top with a readable band of grid visible,
-  // so the floor rises with the dock; the ceiling guards the editor.
-  const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
-  const floor = dockInset + 120
-  const ceiling = bounds.height - 160
-  const next = splitStartHeight + (splitStartY - event.clientY)
-  resultsHeight.value = Math.min(ceiling, Math.max(floor, next))
+  resultsHeight.value = clampHeight(splitStartHeight + (splitStartY - event.clientY), bounds)
 }
 
 // Summoning the dock re-legitimizes the panel once: a panel now sitting
@@ -221,15 +224,24 @@ watch(
   { immediate: true },
 )
 
+// Window shrinks tighten the ceiling without a drag ever running —
+// re-clamp the saved height back inside the legal band.
+const shellObserver = new ResizeObserver(() => {
+  const bounds = shell.value?.getBoundingClientRect()
+  if (bounds) resultsHeight.value = clampHeight(resultsHeight.value, bounds)
+})
+
 function onSplitEnd(): void {
   dragging.value = false
 }
 
 onMounted(() => {
+  if (shell.value) shellObserver.observe(shell.value)
   window.addEventListener('mousemove', onSplitMove)
   window.addEventListener('mouseup', onSplitEnd)
 })
 onBeforeUnmount(() => {
+  shellObserver.disconnect()
   window.removeEventListener('mousemove', onSplitMove)
   window.removeEventListener('mouseup', onSplitEnd)
 })

@@ -114,8 +114,7 @@ function anchorBelow(event: MouseEvent, width: number): { x: number; y: number }
 }
 
 function onExportClick(event: MouseEvent): void {
-  // Anchor above the button; the four-item list is ~110px tall.
-  exportMenu.value = exportMenu.value ? null : { x: event.clientX - 160, y: event.clientY - 118 }
+  exportMenu.value = exportMenu.value ? null : anchorBelow(event, 160)
 }
 
 function onColumnsClick(event: MouseEvent): void {

@@ -7,9 +7,11 @@
  * stopPropagation on their trigger's mousedown or the closing press
  * would immediately reopen on the same click. Items go in the slot as
  * UiPopoverItem rows; this component owns placement and dismissal, not
- * item content.
+ * item content — callers hand over raw anchor coordinates and never
+ * pre-compensate for overflow: a card that would cross the viewport's
+ * edge flips above / shrinks back inside itself.
  */
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 const props = defineProps<{
   open: boolean
@@ -20,6 +22,33 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>()
 
 const card = ref<HTMLElement | null>(null)
+
+const MARGIN = 8
+
+// Placement runs after the card renders (its size depends on the slot);
+// the card stays hidden until then so it never flashes at the raw spot.
+const pos = ref<{ left: number; top: number } | null>(null)
+
+async function place(): Promise<void> {
+  await nextTick()
+  const rect = card.value?.getBoundingClientRect()
+  if (!rect) return
+  const flipUp = props.y + rect.height > window.innerHeight - MARGIN
+  const flipLeft = props.x + rect.width > window.innerWidth - MARGIN
+  pos.value = {
+    left: flipLeft ? Math.max(MARGIN, props.x - rect.width) : props.x,
+    top: flipUp ? Math.max(MARGIN, props.y - rect.height) : props.y,
+  }
+}
+
+watch(
+  () => [props.open, props.x, props.y],
+  ([open]) => {
+    pos.value = null
+    if (open) void place()
+  },
+  { immediate: true },
+)
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
@@ -54,8 +83,9 @@ onBeforeUnmount(() => {
     <div
       v-if="open"
       ref="card"
-      class="fixed z-50 rounded-md border border-border bg-popover/90 p-1 text-2xs text-foreground shadow-3 backdrop-blur-md"
-      :style="{ left: `${x}px`, top: `${y}px` }"
+      class="invisible fixed z-50 rounded-md border border-border bg-popover/90 p-1 text-2xs text-foreground shadow-3 backdrop-blur-md"
+      :class="pos ? 'visible' : ''"
+      :style="pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined"
     >
       <slot />
     </div>

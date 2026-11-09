@@ -103,6 +103,14 @@ const MIN_MAIN_WIDTH = 480
 const effectiveSidebarWidth = computed(() =>
   Math.min(workspace.sidebarWidth, Math.max(180, viewportWidth.value - MIN_MAIN_WIDTH)),
 )
+// Same contract for the dock, minus what the sidebar and the tool
+// strip already claim (w-8 = 32px).
+const effectiveDockWidth = computed(() =>
+  Math.min(
+    workspace.dockWidth,
+    Math.max(200, viewportWidth.value - effectiveSidebarWidth.value - 32 - MIN_MAIN_WIDTH),
+  ),
+)
 function onWindowResize(): void {
   viewportWidth.value = window.innerWidth
 }
@@ -181,7 +189,7 @@ onMounted(() => void relationsStore.loadEdges())
       <UiDock
         edge="right"
         :open="workspace.dockOpen"
-        :size="workspace.dockWidth"
+        :size="effectiveDockWidth"
         :title="`DDL${dockTable ? ' · ' + dockTable.table : ''}`"
         :close-title="t('workspace.close')"
         @close="workspace.toggleDock()"
