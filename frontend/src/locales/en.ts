@@ -74,6 +74,12 @@ export default {
     searchColumns: 'Search columns',
     noColumnsMatch: 'No matching columns',
   },
+  editMenu: {
+    cut: 'Cut',
+    copy: 'Copy',
+    paste: 'Paste',
+    selectAll: 'Select all',
+  },
   headerMenu: {
     sortAsc: 'Sort ascending',
     sortDesc: 'Sort descending',

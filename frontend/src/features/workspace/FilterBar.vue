@@ -15,6 +15,7 @@ import {
   type ParseFailure,
 } from './whereParser'
 import type { ColumnMeta } from '@/features/schema-tree/schemaTree'
+import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import { useWhereCompletion } from './useWhereCompletion'
 
 const props = defineProps<{
@@ -109,6 +110,13 @@ function syncBackdropScroll(event: Event): void {
     backdropEl.value.style.transform = `translateX(${-el.scrollLeft}px)`
   }
 }
+
+// --- context menu: the app's own edit menu, not the WebView default ---
+const editMenu = ref<{ x: number; y: number } | null>(null)
+
+function onInputContext(event: MouseEvent): void {
+  editMenu.value = { x: event.clientX, y: event.clientY }
+}
 </script>
 
 <template>
@@ -131,6 +139,7 @@ function syncBackdropScroll(event: Event): void {
             @scroll="syncBackdropScroll"
             @compositionstart="composing = true"
             @compositionend="composing = false"
+            @contextmenu.prevent.stop="onInputContext"
           />
           <!-- colored backdrop: mirrors the input's font and padding so
                the mono glyphs align; hidden during IME composition.
@@ -210,5 +219,13 @@ function syncBackdropScroll(event: Event): void {
         </div>
       </div>
     </div>
+
+    <UiEditMenu
+      :input="inputEl"
+      :open="!!editMenu"
+      :x="editMenu?.x ?? 0"
+      :y="editMenu?.y ?? 0"
+      @close="editMenu = null"
+    />
   </div>
 </template>

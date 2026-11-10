@@ -30,6 +30,7 @@ import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { fetchColumns, type ColumnMeta } from '@/features/schema-tree/schemaTree'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
@@ -185,6 +186,8 @@ function onColumnsClick(event: MouseEvent): void {
 // "…" panel: searchable column visibility — wide tables (50+ columns)
 // need a filter, not a taller list.
 const columnsSearch = ref('')
+const columnsSearchEl = ref<HTMLInputElement | null>(null)
+const columnsEditMenu = ref<{ x: number; y: number } | null>(null)
 const filteredColumns = computed(() => {
   const columns = result.value?.columns ?? []
   const needle = columnsSearch.value.toLowerCase()
@@ -289,10 +292,12 @@ onMounted(async () => {
             <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
               <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
               <input
+                ref="columnsSearchEl"
                 v-model="columnsSearch"
                 class="w-24 bg-transparent text-2xs text-foreground outline-none"
                 spellcheck="false"
                 :placeholder="t('toolbar.searchColumns')"
+                @contextmenu.prevent.stop="columnsEditMenu = { x: $event.clientX, y: $event.clientY }"
               />
             </div>
             <!-- scrollable list: scrolls inside the card, which the menu
@@ -308,6 +313,13 @@ onMounted(async () => {
             </div>
             <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
           </UiPopoverMenu>
+          <UiEditMenu
+            :input="columnsSearchEl"
+            :open="!!columnsEditMenu"
+            :x="columnsEditMenu?.x ?? 0"
+            :y="columnsEditMenu?.y ?? 0"
+            @close="columnsEditMenu = null"
+          />
         </div>
       </div>
     </div>

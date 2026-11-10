@@ -74,6 +74,12 @@ export default {
     searchColumns: '搜索列',
     noColumnsMatch: '没有匹配的列',
   },
+  editMenu: {
+    cut: '剪切',
+    copy: '复制',
+    paste: '粘贴',
+    selectAll: '全选',
+  },
   headerMenu: {
     sortAsc: '升序',
     sortDesc: '降序',
