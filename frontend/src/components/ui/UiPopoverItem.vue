@@ -8,7 +8,7 @@ withDefaults(defineProps<{ mono?: boolean }>(), { mono: false })
 
 <template>
   <button
-    class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-1.5 py-1 text-left hover:bg-foreground/5"
+    class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left hover:bg-foreground/5"
     :class="mono ? 'font-mono' : ''"
   >
     <slot />
