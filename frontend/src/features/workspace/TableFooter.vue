@@ -2,8 +2,9 @@
 /**
  * Status footer of a table tab: executed-SQL readout (click to copy)
  * and the loading progress — rows accumulate as the user scrolls, so
- * the readout is loaded-of-total, not page numbers. Pure projection of
- * the query result — the host owns loading and re-runs.
+ * the readout is loaded-of-total, not page numbers. Staged edits turn
+ * the bottom line warning (the dirty indicator) and surface the last
+ * apply failure; the commit buttons themselves live in the toolbar.
  */
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
@@ -13,19 +14,30 @@ defineProps<{
   result: QueryResult
   /** The next page is arriving (scrolling continues meanwhile). */
   appending: boolean
+  /** True while edits are staged — turns the bottom line warning. */
+  dirty?: boolean
+  /** Last apply failure (shown inline until the next attempt). */
+  applyError?: string
 }>()
 
 const { t } = useI18n()
-
 
 </script>
 
 <template>
   <div
-    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-2xs text-muted-foreground"
+    class="flex h-7 shrink-0 items-center justify-between border-t px-3 font-mono text-2xs text-muted-foreground"
+    :class="dirty ? 'border-warning/60' : 'border-border'"
   >
     <span
-      v-if="result.sql"
+      v-if="applyError"
+      class="min-w-0 flex-1 truncate text-error"
+      :title="applyError"
+    >
+      {{ applyError }}
+    </span>
+    <span
+      v-else-if="result.sql"
       class="min-w-0 flex-1 cursor-text truncate font-mono text-muted-foreground select-text"
       :title="result.sql"
     >

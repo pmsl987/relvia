@@ -80,6 +80,12 @@ export default {
     paste: '粘贴',
     selectAll: '全选',
   },
+  edit: {
+    pending: '{rows} 行 · {cells} 处未提交',
+    pendingShort: '{rows} 行未提交',
+    apply: '应用',
+    discard: '还原',
+  },
   headerMenu: {
     sortAsc: '升序',
     sortDesc: '降序',
@@ -251,6 +257,9 @@ export default {
       invalid: '关系参数无效',
       endpoint_missing: '关系端点在数据库中不存在（表或字段已被修改）',
       duplicate: '这两个字段之间已存在关系',
+    },
+    query: {
+      apply_failed: '写入失败：{reason}',
     },
     rpc: {
       internal: '服务内部错误',

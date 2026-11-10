@@ -1,0 +1,110 @@
+/**
+ * Edit buffer for one table tab: cell edits staged in memory (the
+ * server knows nothing until apply), the changed-cell bookkeeping the
+ * grid renders from, and the apply lifecycle. Display value = buffer
+ * ?? original; a cell reverted to its original leaves the buffer (no
+ * no-op UPDATEs); a replacing load (dataEpoch) drops the buffer;
+ * clearing a cell means NULL.
+ */
+import { computed, ref } from 'vue'
+import { rpc, RpcError } from '@/api/rpc'
+import { rpcErrorMessage } from '@/lib/errors'
+
+export function useTableEdit(context: () => {
+  connectionId: string
+  schema: string
+  table: string
+  /** Single-column primary key name; undefined = table not editable. */
+  primaryKey?: string
+  /** The original cell value as loaded: (row, column) => value. */
+  original: (row: number, column: string) => unknown
+}) {
+  // row -> (column -> staged value); null stages NULL.
+  const buffer = ref(new Map<number, Map<string, unknown>>())
+
+  /** The buffer as a wire change set; empty when nothing is staged. */
+  const changeSet = computed(() => {
+    const info = context()
+    if (!info.primaryKey) return null
+    const updates: {
+      key_values: unknown[]
+      sets: { column: string; value: unknown }[]
+    }[] = []
+    for (const [row, cells] of buffer.value) {
+      if (cells.size === 0) continue
+      updates.push({
+        key_values: [info.original(row, info.primaryKey)],
+        sets: [...cells].map(([column, value]) => ({ column, value })),
+      })
+    }
+    return updates.length ? updates : null
+  })
+
+  const pending = computed(() => {
+    let cells = 0
+    for (const rowCells of buffer.value.values()) cells += rowCells.size
+    return { rows: buffer.value.size, cells }
+  })
+
+  /** Stage one cell. Reverting to the original value unstages it. */
+  function stageCell(row: number, column: string, value: unknown): void {
+    const original = context().original(row, column)
+    const rowCells = buffer.value.get(row) ?? new Map<string, unknown>()
+    if (valuesEqual(value, original)) {
+      rowCells.delete(column)
+    } else {
+      rowCells.set(column, value)
+    }
+    if (rowCells.size === 0) buffer.value.delete(row)
+    else buffer.value.set(row, rowCells)
+    // Reassign for reactivity: the Map is mutated in place.
+    buffer.value = new Map(buffer.value)
+  }
+
+  /** Drop every staged edit. */
+  function reset(): void {
+    buffer.value = new Map()
+  }
+
+  const applying = ref(false)
+  const applyError = ref('')
+
+  /** Commit the buffer: one transaction server-side, requery on
+   *  success, buffer survives a failure for the user to fix and retry. */
+  async function apply(): Promise<boolean> {
+    const info = context()
+    const updates = changeSet.value
+    if (!info.primaryKey || !updates || applying.value) return false
+    applying.value = true
+    applyError.value = ''
+    try {
+      await rpc('query.apply_changes', {
+        conn_id: info.connectionId,
+        schema: info.schema,
+        table: info.table,
+        key_columns: [info.primaryKey],
+        updates,
+      })
+      reset()
+      return true
+    } catch (error) {
+      applyError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      return false
+    } finally {
+      applying.value = false
+    }
+  }
+
+  return { buffer, pending, changeSet, applying, applyError, stageCell, reset, apply }
+}
+
+// The driver returns JSON scalars; the grid stages strings and null.
+// Loose equality covers number-vs-string round trips (11 vs "11") so a
+// reloaded value the server normalized does not read as an edit.
+function valuesEqual(staged: unknown, original: unknown): boolean {
+  if (staged === null && (original === null || original === undefined)) return true
+  if (typeof staged === 'string' && original !== null && original !== undefined) {
+    return staged === String(original)
+  }
+  return staged === original
+}

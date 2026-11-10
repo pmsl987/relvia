@@ -80,6 +80,12 @@ export default {
     paste: 'Paste',
     selectAll: 'Select all',
   },
+  edit: {
+    pending: '{rows} rows · {cells} cells pending',
+    pendingShort: '{rows} rows pending',
+    apply: 'Apply',
+    discard: 'Discard',
+  },
   headerMenu: {
     sortAsc: 'Sort ascending',
     sortDesc: 'Sort descending',
@@ -251,6 +257,9 @@ export default {
       invalid: 'Invalid relation parameters',
       endpoint_missing: 'A relation endpoint no longer exists (table or column changed)',
       duplicate: 'A relation between these columns already exists',
+    },
+    query: {
+      apply_failed: 'Apply failed: {reason}',
     },
     rpc: {
       internal: 'Internal server error',

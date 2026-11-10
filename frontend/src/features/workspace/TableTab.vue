@@ -10,6 +10,7 @@ import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   CircleStop,
   Copy,
   Download,
@@ -20,6 +21,8 @@ import {
   Loader2,
   MoreHorizontal,
   PenLine,
+  Play,
+  RotateCcw,
   RotateCw,
   Search,
   Table2,
@@ -41,6 +44,7 @@ import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useTableQuery } from './useTableQuery'
+import { useTableEdit } from './useTableEdit'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -76,11 +80,74 @@ const {
 const { fkColumns, menu, closeMenu, onCellMenu, dialogTarget, openDialog, closeDialog, dialogOpenInTab } =
   useEndpointJump(() => props.tab)
 
+// --- edit buffer: staged cells overlay the loaded rows; the grid
+// renders the merged view and never sees the original set. ---
+const columnIndexOf = (name: string): number =>
+  result.value?.columns.findIndex((column) => column.name === name) ?? -1
+
+// Composite-key tables are not editable (v1 contract); the metadata
+// helper reports the first PK column, so verify it is the only one.
+const editable = computed(
+  () => !!primaryKey.value && columnsMeta.value.filter((column) => column.is_primary).length === 1,
+)
+
+const edit = useTableEdit(() => ({
+  connectionId: props.tab.connectionId,
+  schema: props.tab.schema,
+  table: props.tab.table,
+  primaryKey: editable.value ? primaryKey.value : undefined,
+  original: (row, column) => {
+    const index = columnIndexOf(column)
+    return index === -1 ? null : result.value?.rows[row]?.[index] ?? null
+  },
+}))
+
+/** Rows with staged edits merged in; the untouched prefix shares arrays. */
+const displayRows = computed(() => {
+  const page = result.value
+  if (!page || edit.buffer.value.size === 0) return page?.rows ?? []
+  return page.rows.map((row, index) => {
+    const cells = edit.buffer.value.get(index)
+    if (!cells) return row
+    const next = [...row]
+    for (const [column, value] of cells) {
+      const columnIndex = columnIndexOf(column)
+      if (columnIndex >= 0) next[columnIndex] = value
+    }
+    return next
+  })
+})
+
+const changedCells = computed(() => {
+  const changed = new Set<string>()
+  const page = result.value
+  if (!page) return changed
+  for (const [row, cells] of edit.buffer.value) {
+    for (const column of cells.keys()) {
+      const columnIndex = columnIndexOf(column)
+      if (columnIndex >= 0) changed.add(`${row},${columnIndex}`)
+    }
+  }
+  return changed
+})
+
+function onCellEdit(payload: { row: number; column: string; text: string }): void {
+  edit.stageCell(payload.row, payload.column, payload.text === '' ? null : payload.text)
+}
+
+async function onApply(): Promise<void> {
+  if (await edit.apply()) load()
+}
+
 /** Commit the WHERE text and re-run from the top. */
 function onFilterRun(text: string): void {
   whereText.value = text
   load()
 }
+
+// The run/clear buttons live in the action row but drive the filter
+// bar's internal draft through its exposed handles.
+const filterBarEl = ref<InstanceType<typeof FilterBar> | null>(null)
 
 // A replacing load invalidates the focused-cell mirror in the bottom
 // dock — the projected cell belongs to a result set about to disappear.
@@ -251,20 +318,66 @@ onMounted(async () => {
     class="relative flex min-h-0 min-w-0 flex-1 flex-col"
     :style="{ paddingBottom: dockInset + 'px' }"
   >
-    <!-- toolbar row: filter input plus the panel-level action group -->
-    <div class="flex shrink-0 items-center gap-1 border-b border-border pr-2">
-      <FilterBar
-        class="min-w-0 flex-1"
-        :text="whereText"
-        :columns="columnsMeta"
-        :relation-columns="fkColumns"
-        @run="onFilterRun"
-      />
+    <!-- filter row: the field alone; every action lives in the row
+         right below it (Navicat placement — the completion popup may
+         cover that row briefly, which is fine: acting on the buttons
+         implies the popup is closed) -->
+    <div class="flex shrink-0 items-center border-b border-border">
+      <div class="min-w-0 max-w-[28rem] flex-1">
+        <FilterBar
+          ref="filterBarEl"
+          :text="whereText"
+          :columns="columnsMeta"
+          :relation-columns="fkColumns"
+          @run="onFilterRun"
+        />
+      </div>
+    </div>
+
+    <!-- action row: hugging the grid's top edge. Every item holds its
+         size — a narrow window clips the row's tail instead of
+         squashing buttons into each other -->
+    <div class="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2 py-0.5">
+      <button
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-primary hover:bg-foreground/5 hover:text-foreground"
+        :title="t('filter.run')"
+        @click="filterBarEl?.run()"
+      >
+        <Play class="size-3" />
+      </button>
+      <button
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('filter.clear')"
+        @click="filterBarEl?.clear()"
+      >
+        <X class="size-3" />
+      </button>
       <div class="flex shrink-0 items-center gap-0.5">
+        <span
+          v-if="edit.pending.value.rows > 0"
+          class="flex shrink-0 items-center gap-1 pr-1 text-2xs text-warning"
+        >
+          {{ t('edit.pendingShort', { rows: edit.pending.value.rows }) }}
+          <UiButton
+            variant="default"
+            size="sm"
+            class="h-6 px-1.5 text-2xs"
+            :title="t('edit.apply')"
+            :disabled="edit.applying.value"
+            @click="onApply"
+          >
+            <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
+            <Check v-else class="size-3" />
+            {{ t('edit.apply') }}
+          </UiButton>
+          <UiButton variant="ghost" size="sm" :title="t('edit.discard')" @click="edit.reset()">
+            <RotateCcw class="size-3" />
+          </UiButton>
+        </span>
         <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" :disabled="loading" @click="refresh">
           <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
         </UiButton>
-        <div>
+        <div class="shrink-0">
           <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @mousedown.stop @click="onExportClick">
             <Download class="size-3" />
           </UiButton>
@@ -279,7 +392,7 @@ onMounted(async () => {
             </UiPopoverItem>
           </UiPopoverMenu>
         </div>
-        <div v-if="result">
+        <div v-if="result" class="shrink-0">
           <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @mousedown.stop @click="onColumnsClick">
             <MoreHorizontal class="size-3" />
           </UiButton>
@@ -328,16 +441,19 @@ onMounted(async () => {
       <DataTable
         v-if="result"
         :columns="result.columns"
-        :rows="result.rows"
+        :rows="displayRows"
         :primary-key="primaryKey"
         :fk-columns="fkColumns"
         :sort="sort"
         :hidden-columns="[...hiddenColumns]"
         :data-epoch="pageEpoch"
+        :editable="editable"
+        :changed-cells="changedCells"
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
         @cell-focus="workspace.previewCell = $event"
+        @cell-edit="onCellEdit"
         @load-more="loadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
@@ -359,8 +475,15 @@ onMounted(async () => {
       />
     </div>
 
-    <!-- status footer: stats + SQL, only with data -->
-    <TableFooter v-if="result" :result="result" :appending="appending" />
+    <!-- status footer: stats + SQL; dirty bottom line + apply-failure
+         readout while edits are staged -->
+    <TableFooter
+      v-if="result"
+      :result="result"
+      :appending="appending"
+      :dirty="edit.pending.value.rows > 0"
+      :apply-error="edit.applyError.value"
+    />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in this

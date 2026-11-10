@@ -35,6 +35,10 @@ const props = defineProps<{
   /** Bumped by the host whenever the rows are replaced (not appended):
    *  coordinates into the old rows are stale from there on. */
   dataEpoch?: number
+  /** False on tables the host cannot edit (no single-column PK). */
+  editable?: boolean
+  /** Staged cells ("row,col") rendered with the unsaved marker. */
+  changedCells?: Set<string>
 }>()
 
 const emit = defineEmits<{
@@ -45,6 +49,9 @@ const emit = defineEmits<{
   headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
   /** Projection of the focused cell for the preview panel (null = none). */
   cellFocus: [cell: { column: string; type: string; value: unknown } | null]
+  /** A committed cell edit; empty text means NULL (edit spec: clearing
+   *  a cell stages NULL — one rule, no per-type splitting). */
+  cellEdit: [payload: { row: number; column: string; text: string }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()
@@ -258,6 +265,49 @@ watch(
 // caret. The edit entries (dblclick / F2 / Enter) stay reserved. ---
 const focusedCell = ref<{ row: number; column: number } | null>(null)
 
+// --- editing: the focused cell can flip into edit mode (dblclick /
+//  F2 / Enter / typing replaces). The grid stays the navigator: Enter
+//  commits and steps down, Tab commits and steps right, Esc reverts
+//  the cell and drops back to focus mode. ---
+const editing = ref(false)
+const composing = ref(false)
+
+function editingInput(): HTMLInputElement | null {
+  const cell = focusedCell.value
+  if (!cell) return null
+  return (
+    viewport.value?.querySelector<HTMLInputElement>(`[data-cell="${cell.row},${cell.column}"] input`) ??
+    null
+  )
+}
+
+function beginEdit(select: boolean): void {
+  if (!props.editable) return
+  editing.value = true
+  if (select) {
+    // Typing entry replaces the cell: select all so the first key
+    // overwrites the value.
+    editingInput()?.select()
+  }
+}
+
+function commitEdit(): void {
+  const cell = focusedCell.value
+  if (!editing.value || !cell) return
+  const input = editingInput()
+  const column = props.columns[cell.column]
+  editing.value = false
+  if (input && column) {
+    emit('cellEdit', { row: cell.row, column: column.name, text: input.value })
+  }
+}
+
+function cancelEdit(): void {
+  editing.value = false
+  const input = editingInput()
+  if (input) input.value = display(props.rows[focusedCell.value?.row ?? 0]?.[focusedCell.value?.column ?? 0])
+}
+
 /** Style shared by the plain cell and its focused input — the NULL
  *  treatment and PK/FK decoration must read identically in both. */
 /** Numeric types right-align (magnitude comparison convention).
@@ -327,6 +377,7 @@ watch(
   () => {
     focusedCell.value = null
     selectedColumn.value = null
+    editing.value = false
     if (viewport.value) viewport.value.scrollTop = 0
     scrollLeft.value = 0
     if (header.value) header.value.style.transform = ''
@@ -353,18 +404,45 @@ function onFocusedKeydown(event: KeyboardEvent): void {
   if (!focusedCell.value) return
   if (event.key === 'Escape') {
     event.preventDefault()
-    focusedCell.value = null
+    if (editing.value) cancelEdit()
+    else focusedCell.value = null
     return
   }
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
     event.preventDefault()
-    moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
+    beginEdit(false)
+    return
+  }
+  if (event.key === 'Enter' && editing.value) {
+    event.preventDefault()
+    commitEdit()
+    moveFocus(1, 0)
     return
   }
   if (event.key === 'Tab') {
     event.preventDefault() // grid navigation, not focus-chain walking
+    if (editing.value) commitEdit()
     moveFocus(0, event.shiftKey ? -1 : 1)
+    return
   }
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    // In edit mode the arrows belong to the caret (no preventDefault).
+    if (!editing.value) {
+      event.preventDefault()
+      moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
+    }
+    return
+  }
+  // Any printable key starts a replacing edit (spreadsheet entry).
+  if (!editing.value && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+    beginEdit(true)
+  }
+}
+
+function onEditBlur(): void {
+  // The edit spec's default: leaving the cell commits it. Esc already
+  // dropped out of edit mode; IME composition aborts half-typed input.
+  if (editing.value && !composing.value) commitEdit()
 }
 </script>
 
@@ -442,6 +520,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
               view.index === selectedColumn ? 'bg-primary/5' : '',
+              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-warning/10' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
@@ -464,10 +543,15 @@ function onFocusedKeydown(event: KeyboardEvent): void {
                 focusedCell.column === view.index
               "
               :value="display(rows[virtualRow.index][view.index])"
-              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none ring-1 ring-primary ring-inset"
+              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none"
+              :class="editing ? 'ring-2 ring-warning ring-inset' : 'ring-1 ring-primary ring-inset'"
               spellcheck="false"
-              @beforeinput.prevent
+              @beforeinput="editing || $event.preventDefault()"
               @keydown="onFocusedKeydown"
+              @blur="onEditBlur"
+              @dblclick="beginEdit(false)"
+              @compositionstart="composing = true"
+              @compositionend="composing = false"
             />
             <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
           </div>

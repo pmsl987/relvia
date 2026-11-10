@@ -7,7 +7,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { KeyRound, Link2, Play, X } from 'lucide-vue-next'
+import { KeyRound, Link2 } from 'lucide-vue-next'
 import {
   highlightSpans,
   validateWhere,
@@ -74,6 +74,10 @@ function clear(): void {
   run()
 }
 
+// The run/clear buttons live in the action row below the field; they
+// drive the draft through these handles instead of leaking it out.
+defineExpose({ run, clear })
+
 const relationSet = computed(() => new Set(props.relationColumns))
 
 // --- syntax highlight: transparent input text over a colored backdrop
@@ -123,11 +127,11 @@ function onInputContext(event: MouseEvent): void {
   <div class="flex min-h-7 items-center gap-2 px-2 py-1">
     <div class="min-w-0 flex-1">
       <div class="relative">
-        <div class="relative flex min-h-7 items-center rounded border border-border bg-background px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
+        <div class="relative flex min-h-7 min-w-0 flex-1 items-center rounded border border-border bg-background px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
           <input
             ref="inputEl"
             v-model="draft"
-            class="h-6 min-w-0 flex-1 bg-transparent pr-12 font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
+            class="h-6 min-w-0 flex-1 bg-transparent font-mono text-xs caret-foreground outline-none selection:bg-primary/30 placeholder:text-muted-foreground"
             :class="composing ? 'text-foreground' : 'text-transparent'"
             :placeholder="t('filter.wherePlaceholder')"
             spellcheck="false"
@@ -142,43 +146,26 @@ function onInputContext(event: MouseEvent): void {
             @contextmenu.prevent.stop="onInputContext"
           />
           <!-- colored backdrop: mirrors the input's font and padding so
-               the mono glyphs align; hidden during IME composition.
-               right = the run/clear reserve — keeps the mirror's clip
-               edge on the text itself. -->
+               the mono glyphs align; hidden during IME composition. -->
           <div
             v-if="!composing && draft !== ''"
             ref="backdropEl"
             aria-hidden="true"
-            class="pointer-events-none absolute inset-y-0 left-1.5 right-[52px] flex items-center overflow-hidden font-mono text-xs whitespace-pre"
+            class="pointer-events-none absolute inset-y-0 left-1.5 right-1.5 flex items-center overflow-hidden font-mono text-xs whitespace-pre"
           >
             <span v-for="(span, index) in highlightSegments" :key="index" :class="spanClass(span)">{{ span.text }}</span>
           </div>
 
-          <!-- run + clear live inside the field edge: next to the caret
-               at the end of the text, not a trip to the far right -->
-          <button
-            class="absolute inset-y-0 right-6 z-10 flex cursor-pointer items-center text-primary hover:text-foreground"
-            :title="t('filter.run')"
-            @mousedown.prevent
-            @click="run"
-          >
-            <Play class="size-3" />
-          </button>
-          <button
-            v-if="draft !== ''"
-            class="absolute inset-y-0 right-0.5 z-10 flex cursor-pointer items-center text-muted-foreground hover:text-foreground"
-            :title="t('filter.clear')"
-            @mousedown.prevent
-            @click="clear"
-          >
-            <X class="size-3" />
-          </button>
+          <!-- run + clear sit in the action row below the field -->
         </div>
 
-        <div
-          v-if="active"
-          class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-3 backdrop-blur-md"
-        >
+      <!-- completion popup: anchored below the field; it may cover the
+           action row for a moment — acting on those buttons implies
+           this popup is already closed -->
+      <div
+        v-if="active"
+        class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-3 backdrop-blur-md"
+      >
           <div class="border-b border-border px-2 py-1 text-3xs text-muted-foreground">
             {{ t(session.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}
           </div>
