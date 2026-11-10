@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
  * Floating-menu pattern (pattern layer): the fixed-position card at the
- * caller's coordinates, dismissed by Escape or a press outside the card.
+ * caller's coordinates, dismissed by Escape, a press outside the card, or
+ * any scroll (the card is screen-anchored; scrolling would detach it from
+ * the anchor it points at).
  * No backdrop overlay — it would swallow the hover events a menubar
  * needs for open-then-sweep title switching. Toggle-style callers must
  * stopPropagation on their trigger's mousedown or the closing press
@@ -59,14 +61,29 @@ function onPointerDown(event: MouseEvent): void {
   emit('close')
 }
 
+// Scroll does not bubble; capture on document sees it from any scrollable
+// container, so every open menu detaches on scroll, not just this one.
+// Exempt: scrolls inside the card itself (the card is fixed — its own
+// scrolling moves nothing) and editor-internal scrolls (input caret
+// reveal) — neither can shift the anchor.
+function onAnyScroll(event: Event): void {
+  if (event.target instanceof Node && card.value?.contains(event.target)) return
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+    return
+  }
+  emit('close')
+}
+
 watch(
   () => props.open,
   (open) => {
     document.removeEventListener('keydown', onKeydown)
     document.removeEventListener('mousedown', onPointerDown)
+    document.removeEventListener('scroll', onAnyScroll, true)
     if (open) {
       document.addEventListener('keydown', onKeydown)
       document.addEventListener('mousedown', onPointerDown)
+      document.addEventListener('scroll', onAnyScroll, true)
     }
   },
   { immediate: true },
@@ -75,6 +92,7 @@ watch(
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('mousedown', onPointerDown)
+  document.removeEventListener('scroll', onAnyScroll, true)
 })
 </script>
 
