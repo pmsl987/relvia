@@ -20,6 +20,50 @@ type MemoryStats struct {
 	HeapBytes uint64 `json:"heap_bytes"`
 }
 
+// CellChange carries one column's new value. Value is any JSON scalar
+// or null; the driver binds it as a query parameter — SQL text is never
+// assembled on the client.
+type CellChange struct {
+	Column string `json:"column"`
+	Value  any    `json:"value"`
+}
+
+// RowUpdate locates one row by its key tuple and the cells to set.
+type RowUpdate struct {
+	KeyValues []any        `json:"key_values"`
+	Sets      []CellChange `json:"sets"`
+}
+
+// RowDelete locates one row by its key tuple.
+type RowDelete struct {
+	KeyValues []any `json:"key_values"`
+}
+
+// RowInsert carries one new row's cells; inserts ignore the change
+// set's key columns (auto-increment keys are assigned server-side).
+type RowInsert struct {
+	Values []CellChange `json:"values"`
+}
+
+// ChangeSet is the pending edit buffer's wire form: every located row
+// keyed by the same columns (v1: the single-column primary key —
+// composite-key tables are not editable yet).
+type ChangeSet struct {
+	Schema     string      `json:"schema"`
+	Table      string      `json:"table"`
+	KeyColumns []string    `json:"key_columns"`
+	Updates    []RowUpdate `json:"updates,omitempty"`
+	Deletes    []RowDelete `json:"deletes,omitempty"`
+	Inserts    []RowInsert `json:"inserts,omitempty"`
+}
+
+// ApplyResult reports a committed change set.
+type ApplyResult struct {
+	UpdatedRows  int `json:"updated_rows"`
+	DeletedRows  int `json:"deleted_rows"`
+	InsertedRows int `json:"inserted_rows"`
+}
+
 // TableKind distinguishes base tables from views.
 type TableKind string
 
@@ -41,6 +85,11 @@ type ConnConfig struct {
 	Password string            `json:"password,omitempty"`
 	Database string            `json:"database"`
 	Params   map[string]string `json:"params,omitempty"`
+	// ReadOnly pins the session to server-enforced read-only (the
+	// user's choice, e.g. a production connection). Defaults to false:
+	// the editor's safety lives in the buffer/apply contract, not in a
+	// global write lock.
+	ReadOnly bool `json:"readonly,omitempty"`
 }
 
 // Schema is a database (schema) entry.

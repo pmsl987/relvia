@@ -89,6 +89,22 @@ func (service *Service) ExecSql(ctx context.Context, request SqlRequest) (domain
 	return result, err
 }
 
+// ApplyChangesRequest is the wire form of one edit-buffer submission:
+// the change set against the connection's table.
+type ApplyChangesRequest struct {
+	ConnID string `json:"conn_id"`
+	domain.ChangeSet
+}
+
+// ApplyChanges commits buffered grid edits as one transaction.
+func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRequest) (domain.ApplyResult, error) {
+	conn, err := service.resolver.Connect(ctx, request.ConnID)
+	if err != nil {
+		return domain.ApplyResult{}, err
+	}
+	return conn.ApplyChanges(ctx, request.ChangeSet)
+}
+
 // CancelRequest names an in-flight query.
 type CancelRequest struct {
 	QueryID string `json:"query_id"`

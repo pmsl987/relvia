@@ -74,11 +74,15 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	settings["charset"] = "utf8mb4"
 	settings["parseTime"] = "true"
 	settings["interpolateParams"] = "true"
-	// Applied by the driver as a system variable on every new physical
-	// connection: the session rejects all writes at the server, making
-	// read-only a connection-level invariant rather than a per-statement
-	// promise.
-	settings["transaction_read_only"] = "1"
+	// Affected-row counts report matched rows, not changed values — the
+	// edit applier treats a zero count as "row vanished", and without
+	// this a no-op rewrite of identical values would read as missing.
+	settings["clientFoundRows"] = "true"
+	// User-marked read-only connections pin the session server-side:
+	// writes are rejected by MySQL itself, not by a client-side promise.
+	if config.ReadOnly {
+		settings["transaction_read_only"] = "1"
+	}
 	// Timeouts live on the Config fields only — duplicating them in
 	// Params would emit two competing DSN keys.
 	dsnConfig := mysql.Config{

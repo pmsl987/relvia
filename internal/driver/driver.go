@@ -31,6 +31,11 @@ type Conn interface {
 	// non-empty, is the statement's current database. Results stop at
 	// the row cap with Truncated set.
 	ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error)
+	// ApplyChanges commits a change set as one transaction: each row is
+	// one parameterized UPDATE located by its primary key; any failure
+	// (including a zero affected-row count — the row vanished) rolls
+	// the whole set back.
+	ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

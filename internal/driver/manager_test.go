@@ -143,6 +143,9 @@ func (conn *blockingCloseConn) AllForeignKeys(ctx context.Context) ([]domain.FK,
 func (conn *blockingCloseConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	return domain.Result{}, nil
 }
+func (conn *blockingCloseConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
+	return domain.ApplyResult{}, nil
+}
 
 type blockingDriver struct{ conn *blockingCloseConn }
 
@@ -196,4 +199,7 @@ func TestReapClosesOutsideLock(t *testing.T) {
 
 func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	return domain.Result{}, nil
+}
+func (conn *countingConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
+	return domain.ApplyResult{}, nil
 }

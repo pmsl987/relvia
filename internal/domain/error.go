@@ -39,4 +39,5 @@ const (
 	ErrCodeRelationInvalid   = "relation.invalid"
 	ErrCodeRelationEndpoint  = "relation.endpoint_missing"
 	ErrCodeRelationDuplicate = "relation.duplicate"
+	ErrCodeQueryApplyFailed  = "query.apply_failed"
 )

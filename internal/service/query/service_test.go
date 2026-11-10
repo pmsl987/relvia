@@ -49,6 +49,9 @@ func (conn *blockingConn) ExecSql(ctx context.Context, statement, schema string,
 	<-ctx.Done()
 	return domain.Result{}, ctx.Err()
 }
+func (conn *blockingConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
+	return domain.ApplyResult{}, nil
+}
 
 // scriptableDriver hands out one fixed conn; the name is unique per
 // test so global registrations never collide.
