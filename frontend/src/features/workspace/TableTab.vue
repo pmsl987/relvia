@@ -7,7 +7,25 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleStop, Columns3, Download, Loader2, RotateCw, Table2, TriangleAlert } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  CircleStop,
+  Copy,
+  Download,
+  EyeOff,
+  FileSpreadsheet,
+  Filter,
+  FilterX,
+  Loader2,
+  MoreHorizontal,
+  PenLine,
+  RotateCw,
+  Search,
+  Table2,
+  TriangleAlert,
+  X,
+} from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -83,23 +101,65 @@ watch(
   { immediate: true },
 )
 
-// Header sort: the industry-standard three-state cycle (asc → desc →
-// natural), one column at a time; every toggle re-runs from the top.
+// Header sort: explicit directions from the header arrows and the
+// header menu; one column at a time, every change re-runs from the top.
 const sort = computed(() => {
   const first = orderTerms.value[0]
   return first ? { column: first.column, dir: first.dir } : null
 })
 
-function onSortToggle(column: string): void {
-  const current = orderTerms.value[0]
-  if (!current || current.column !== column) {
-    orderTerms.value = [{ column, dir: 'asc' }]
-  } else if (current.dir === 'asc') {
-    orderTerms.value = [{ column, dir: 'desc' }]
-  } else {
-    orderTerms.value = []
-  }
+function onSortToggle(column: string, dir: 'asc' | 'desc'): void {
+  orderTerms.value = [{ column, dir }]
   load()
+}
+
+function clearSort(): void {
+  orderTerms.value = []
+  load()
+}
+
+/** The menu column's current radio state: asc / desc / null (= none). */
+function sortDirOf(column: string | undefined): 'asc' | 'desc' | null {
+  const current = sort.value
+  if (!current || current.column !== column) return null
+  return current.dir
+}
+
+// Sort segment: the three states in one row of content-width pills —
+// the row spans the menu without stretching the pills. The active
+// state highlights, including "none": the segment always shows where
+// the column stands.
+const sortOptions = computed(() => [
+  { dir: 'asc' as const, icon: ArrowUp, short: t('headerMenu.sortAsc'), label: t('headerMenu.sortAsc') },
+  { dir: 'desc' as const, icon: ArrowDown, short: t('headerMenu.sortDesc'), label: t('headerMenu.sortDesc') },
+  { dir: null, icon: X, short: t('headerMenu.sortNone'), label: t('headerMenu.removeSort') },
+])
+
+function pickSort(dir: 'asc' | 'desc' | null): void {
+  if (dir) onSortToggle(headerMenu.value?.column ?? '', dir)
+  else clearSort()
+  headerMenu.value = null
+}
+
+// --- header menu: acts on the right-clicked column (selection is the
+// menu's object). Real actions sort/hide/copy; the editing-era entries
+// stay visible-but-muted shells. ---
+const headerMenu = ref<{ x: number; y: number; column: string } | null>(null)
+
+function onHeaderMenu(payload: { x: number; y: number; column: string }): void {
+  headerMenu.value = payload
+}
+
+function hideColumn(name: string): void {
+  const next = new Set(hiddenColumns.value)
+  next.add(name)
+  hiddenColumns.value = next
+  headerMenu.value = null
+}
+
+async function copyColumnName(name: string): Promise<void> {
+  await navigator.clipboard.writeText(name)
+  headerMenu.value = null
 }
 
 
@@ -118,8 +178,18 @@ function onExportClick(event: MouseEvent): void {
 }
 
 function onColumnsClick(event: MouseEvent): void {
-  columnsMenu.value = columnsMenu.value ? null : anchorBelow(event, 180)
+  columnsSearch.value = ''
+  columnsMenu.value = columnsMenu.value ? null : anchorBelow(event, 200)
 }
+
+// "…" panel: searchable column visibility — wide tables (50+ columns)
+// need a filter, not a taller list.
+const columnsSearch = ref('')
+const filteredColumns = computed(() => {
+  const columns = result.value?.columns ?? []
+  const needle = columnsSearch.value.toLowerCase()
+  return needle ? columns.filter((c) => c.name.toLowerCase().includes(needle)) : columns
+})
 
 function toggleColumn(name: string): void {
   const next = new Set(hiddenColumns.value)
@@ -140,6 +210,12 @@ const cellMenu = ref<{ x: number; y: number; column: string; value: unknown } | 
 // TODO(phase-4): implement copy value / copy row as CSV / filter by
 // this value / filter NULL — the menu actions are shells for now.
 const cellMenuKeys = ['copyValue', 'copyRowCsv', 'filterByValue', 'filterNull'] as const
+const cellMenuIcons = {
+  copyValue: Copy,
+  copyRowCsv: FileSpreadsheet,
+  filterByValue: Filter,
+  filterNull: FilterX,
+} as const
 
 function onPlainCellMenu(payload: { x: number; y: number; column: string; value: unknown }): void {
   cellMenu.value = payload
@@ -202,7 +278,7 @@ onMounted(async () => {
         </div>
         <div v-if="result">
           <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @mousedown.stop @click="onColumnsClick">
-            <Columns3 class="size-3" />
+            <MoreHorizontal class="size-3" />
           </UiButton>
           <UiPopoverMenu
             :open="!!columnsMenu"
@@ -210,10 +286,26 @@ onMounted(async () => {
             :y="columnsMenu?.y ?? 0"
             @close="columnsMenu = null"
           >
-            <UiPopoverItem v-for="column in result.columns" :key="column.name" @click="toggleColumn(column.name)">
-              <span class="w-3 shrink-0 text-primary">{{ hiddenColumns.has(column.name) ? '' : '✓' }}</span>
-              {{ column.name }}
-            </UiPopoverItem>
+            <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
+              <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
+              <input
+                v-model="columnsSearch"
+                class="w-24 bg-transparent text-2xs text-foreground outline-none"
+                spellcheck="false"
+                :placeholder="t('toolbar.searchColumns')"
+              />
+            </div>
+            <!-- scrollable list: scrolls inside the card, which the menu
+                 exempts from scroll-dismissal -->
+            <div class="max-h-56 overflow-y-auto">
+              <UiPopoverItem v-for="column in filteredColumns" :key="column.name" mono @click="toggleColumn(column.name)">
+                <span class="w-3 shrink-0 text-primary">{{ hiddenColumns.has(column.name) ? '' : '✓' }}</span>
+                {{ column.name }}
+              </UiPopoverItem>
+              <div v-if="filteredColumns.length === 0" class="px-2 py-1.5 text-2xs text-muted-foreground/60">
+                {{ t('toolbar.noColumnsMatch') }}
+              </div>
+            </div>
             <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
           </UiPopoverMenu>
         </div>
@@ -232,8 +324,8 @@ onMounted(async () => {
         :data-epoch="pageEpoch"
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
+        @header-menu="onHeaderMenu"
         @cell-focus="workspace.previewCell = $event"
-        @sort-toggle="onSortToggle"
         @load-more="loadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
@@ -282,8 +374,56 @@ onMounted(async () => {
       :y="cellMenu?.y ?? 0"
       @close="cellMenu = null"
     >
-      <UiPopoverItem v-for="key in cellMenuKeys" :key="key" mono @click="showPlannedNotice()">
+      <UiPopoverItem
+        v-for="key in cellMenuKeys"
+        :key="key"
+        class="cursor-default text-muted-foreground/60"
+        @click="showPlannedNotice()"
+      >
+        <component :is="cellMenuIcons[key]" class="size-3 shrink-0" />
         {{ t(`cellMenu.${key}`) }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+          {{ t('editorMenu.planned') }}
+        </span>
+      </UiPopoverItem>
+    </UiPopoverMenu>
+
+    <!-- header menu (right-clicked column): the sort segment first —
+         one row, three states, the active one highlighted -->
+    <UiPopoverMenu :open="!!headerMenu" :x="headerMenu?.x ?? 0" :y="headerMenu?.y ?? 0" @close="headerMenu = null">
+      <div class="mb-1 flex items-center justify-between">
+        <button
+          v-for="option in sortOptions"
+          :key="option.label"
+          :title="option.label"
+          class="flex h-6 cursor-pointer items-center gap-1 rounded px-2 text-muted-foreground hover:bg-foreground/5"
+          :class="sortDirOf(headerMenu?.column) === option.dir ? 'bg-primary/10 text-primary' : ''"
+          @click="pickSort(option.dir)"
+        >
+          <component :is="option.icon" class="size-3" />
+          <span>{{ option.short }}</span>
+        </button>
+      </div>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem @click="copyColumnName(headerMenu?.column ?? '')">
+        <Copy class="size-3 shrink-0" />
+        {{ t('headerMenu.copyName') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
+        <EyeOff class="size-3 shrink-0" />
+        {{ t('headerMenu.hide') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem class="cursor-default text-muted-foreground/60" @click="showPlannedNotice()">
+        <Filter class="size-3 shrink-0" />
+        {{ t('headerMenu.filter') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+          {{ t('editorMenu.planned') }}
+        </span>
+      </UiPopoverItem>
+      <UiPopoverItem class="cursor-default text-muted-foreground/60" @click="showPlannedNotice()">
+        <PenLine class="size-3 shrink-0" />
+        {{ t('headerMenu.editColumn') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
           {{ t('editorMenu.planned') }}
         </span>

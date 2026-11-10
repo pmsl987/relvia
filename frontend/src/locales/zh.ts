@@ -71,6 +71,18 @@ export default {
   toolbar: {
     columns: '显示 / 隐藏列',
     showAll: '显示全部',
+    searchColumns: '搜索列',
+    noColumnsMatch: '没有匹配的列',
+  },
+  headerMenu: {
+    sortAsc: '升序',
+    sortDesc: '降序',
+    removeSort: '移除排序',
+    sortNone: '移除',
+    copyName: '复制列名',
+    hide: '隐藏此列',
+    filter: '筛选此列',
+    editColumn: '批量修改列值',
   },
   menu: {
     file: '文件',

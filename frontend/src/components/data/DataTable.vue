@@ -41,9 +41,10 @@ const emit = defineEmits<{
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
   /** Right-click on a plain cell — the host renders the cell menu. */
   cellMenu: [payload: { x: number; y: number; column: string; value: unknown }]
+  /** Right-click on a column header — the host renders the header menu. */
+  headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
   /** Projection of the focused cell for the preview panel (null = none). */
   cellFocus: [cell: { column: string; type: string; value: unknown } | null]
-  sortToggle: [column: string]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()
@@ -61,9 +62,13 @@ const settings = useSettingsStore()
 function onCellContext(
   event: MouseEvent,
   column: string,
+  columnIndex: number,
   value: unknown,
   rowIndex: number,
 ): void {
+  // The right-clicked cell is also the anchor: once the menu closes,
+  // keyboard nav and the preview panel continue from it.
+  focusCell(rowIndex, columnIndex)
   if (column === props.primaryKey || fkSet.value.has(column)) {
     emit('endpointMenu', { column, value, rowIndex, event })
     return
@@ -216,6 +221,34 @@ function display(value: unknown): string {
   return String(value)
 }
 
+// --- column selection: clicking a header selects the whole column —
+// the editing vocabulary (select, then act) that batch column edits
+// will build on. Sorting lives in the header context menu (a three-
+// state segment: asc / desc / none), not on the plain click. ---
+const selectedColumn = ref<number | null>(null)
+
+function selectColumn(columnIndex: number): void {
+  selectedColumn.value = columnIndex
+}
+
+function onHeaderContext(event: MouseEvent, column: string, columnIndex: number): void {
+  selectColumn(columnIndex)
+  emit('headerMenu', { x: event.clientX, y: event.clientY, column, columnIndex })
+}
+
+// A cell focus supersedes the column selection: the finer-grained pick
+// wins, same as Excel. Hiding the selected column clears it too — the
+// highlight would otherwise point at nothing.
+watch(
+  () => props.hiddenColumns,
+  (hidden) => {
+    if (selectedColumn.value === null) return
+    if (hidden && hidden.includes(props.columns[selectedColumn.value]?.name)) {
+      selectedColumn.value = null
+    }
+  },
+)
+
 // --- cell focus: the single focused cell renders as an input covering
 // the whole cell — caret sits at the end, text is selectable (Ctrl+A/C
 // copies the full value, immune to the cell's truncate), long values
@@ -251,6 +284,7 @@ function cellClasses(column: string, value: unknown): string[] {
 }
 
 function focusCell(row: number, column: number): void {
+  selectedColumn.value = null
   const current = focusedCell.value
   // Re-clicking the focused cell keeps the user's caret/selection — the
   // swap-in would otherwise re-select and wipe it.
@@ -292,6 +326,7 @@ watch(
   () => props.dataEpoch,
   () => {
     focusedCell.value = null
+    selectedColumn.value = null
     if (viewport.value) viewport.value.scrollTop = 0
     scrollLeft.value = 0
     if (header.value) header.value.style.transform = ''
@@ -346,8 +381,11 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           v-for="view in visibleColumns"
           :key="view.column.name"
           class="absolute top-0 h-7 cursor-pointer truncate px-2 font-semibold"
+          :class="view.index === selectedColumn ? 'text-primary' : ''"
           :style="{ left: view.left + 'px', width: view.width + 'px' }"
-          @click="emit('sortToggle', view.column.name)"
+          :data-col="view.index"
+          @click="selectColumn(view.index)"
+          @contextmenu.prevent.stop="onHeaderContext($event, view.column.name, view.index)"
         >
           {{ view.column.name }}
           <span
@@ -356,6 +394,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
           >
             PK
           </span>
+          <!-- active sort indicator (the menu segment shows the full state) -->
           <ArrowUp
             v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"
             class="ml-0.5 inline size-2.5 text-muted-foreground"
@@ -402,13 +441,20 @@ function onFocusedKeydown(event: KeyboardEvent): void {
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
+              view.index === selectedColumn ? 'bg-primary/5' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
             :data-cell="`${virtualRow.index},${view.index}`"
             @click="focusCell(virtualRow.index, view.index)"
             @contextmenu.prevent.stop="
-              onCellContext($event, view.column.name, rows[virtualRow.index][view.index], virtualRow.index)
+              onCellContext(
+                $event,
+                view.column.name,
+                view.index,
+                rows[virtualRow.index][view.index],
+                virtualRow.index,
+              )
             "
           >
             <input

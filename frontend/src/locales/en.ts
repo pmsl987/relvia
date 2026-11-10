@@ -71,6 +71,18 @@ export default {
   toolbar: {
     columns: 'Show / hide columns',
     showAll: 'Show all',
+    searchColumns: 'Search columns',
+    noColumnsMatch: 'No matching columns',
+  },
+  headerMenu: {
+    sortAsc: 'Sort ascending',
+    sortDesc: 'Sort descending',
+    removeSort: 'Remove sort',
+    sortNone: 'Clear',
+    copyName: 'Copy column name',
+    hide: 'Hide column',
+    filter: 'Filter column',
+    editColumn: 'Edit column values',
   },
   menu: {
     file: 'File',
