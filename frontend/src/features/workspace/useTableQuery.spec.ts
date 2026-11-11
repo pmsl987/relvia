@@ -161,4 +161,42 @@ describe('useTableQuery continuous loading', () => {
     // exactly the data request and its count — no append attempt
     expect(mockedExec).toHaveBeenCalledTimes(2)
   })
+
+  it('a superseded append clears its flag — scroll loading survives a refresh mid-append', async () => {
+    let releaseAppend!: (value: QueryResult) => void
+    const appendHeld = new Promise<QueryResult>((resolve) => (releaseAppend = resolve))
+    mockedExec
+      .mockResolvedValueOnce(page([['a', 1], ['b', 2]], 2500)) // load #1 data
+      .mockResolvedValueOnce(page([['a', 1]], 2500)) // load #1 count
+      .mockImplementationOnce(() => appendHeld) // append, held in flight
+      .mockResolvedValueOnce(page([['x', 9]], 2500)) // refresh data
+      .mockResolvedValue(page([['a', 1]], 2500)) // refresh count + later calls
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+    query.loadMore()
+    await settled()
+    expect(query.appending.value).toBe(true)
+
+    query.refresh() // supersedes the in-flight append
+    await settled()
+
+    releaseAppend(page([['c', 3]], 2500)) // the stale append finally lands
+    await settled()
+    // the regression: the superseded run used to leave appending set,
+    // silently blocking every later loadMore for the tab's life
+    expect(query.appending.value).toBe(false)
+    expect(query.result.value?.rows).toEqual([['x', 9]]) // stale rows discarded
+
+    const callsBefore = mockedExec.mock.calls.length
+    query.loadMore()
+    await settled()
+    expect(mockedExec.mock.calls.length).toBeGreaterThan(callsBefore)
+  })
 })

@@ -47,9 +47,11 @@ export function useTableQuery(params: () => TableQueryParams) {
   /** Bumped when a replace completes — coordinates into the old rows
    *  (focus, selection) are stale from there on; appends keep them. */
   const pageEpoch = ref(0)
-  // The in-flight id: lets the stop button abort the exact query
-  // (query.cancel); empty while idle.
+  // The in-flight ids: lets the stop button abort the exact queries
+  // (query.cancel) — the data load and its sidecar COUNT each carry
+  // one; empty while idle.
   const queryId = ref('')
+  const countQueryId = ref('')
   const cancelRequested = ref(false)
   let timerId: ReturnType<typeof setInterval> | undefined
   // Bumped per load(); a count arriving for a superseded load is
@@ -74,10 +76,13 @@ export function useTableQuery(params: () => TableQueryParams) {
   onBeforeUnmount(stopElapsed)
 
   async function cancelLoad(): Promise<void> {
-    if (!queryId.value || cancelRequested.value) return
+    if (cancelRequested.value) return
+    if (!queryId.value && !countQueryId.value) return
     cancelRequested.value = true
     // Best effort: the exec call itself resolves the UI either way.
-    await cancelQuery(queryId.value).catch(() => {})
+    for (const id of [queryId.value, countQueryId.value]) {
+      if (id) await cancelQuery(id).catch(() => {})
+    }
   }
 
   /** The effective sort: the user's terms with the PK appended as the
@@ -153,6 +158,11 @@ export function useTableQuery(params: () => TableQueryParams) {
         stopElapsed()
         queryId.value = ''
         busy.value = false
+      } else if (mode === 'append') {
+        // A superseded append still clears its own flag: the newer load
+        // owns `loading`, but nothing else will ever clear `appending`
+        // — left set, loadMore would be blocked for the tab's life.
+        busy.value = false
       }
     }
   }
@@ -180,9 +190,13 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   /** Fetch the total on its own (limit-1 data query carries only the
    *  COUNT) and patch it into the page it belongs to. A superseding
-   *  load's serial discards a late arrival. */
+   *  load's serial discards a late arrival. Carries its own query id
+   *  so Stop reaches it too — a COUNT on a big table can outlast the
+   *  data page. */
   async function countTotal(serial: number): Promise<void> {
     const spec = params()
+    const countId = uuid()
+    countQueryId.value = countId
     try {
       const counted = await executeQuery({
         conn_id: spec.connectionId,
@@ -191,6 +205,7 @@ export function useTableQuery(params: () => TableQueryParams) {
         where: spec.where,
         page: { offset: 0, limit: 1 },
         include_total: true,
+        query_id: countId,
       })
       if (serial !== loadSerial || !result.value) return
       if (counted.total !== undefined) {
@@ -199,6 +214,8 @@ export function useTableQuery(params: () => TableQueryParams) {
       }
     } catch {
       // The count is a bonus readout, not a result — stay quiet.
+    } finally {
+      if (countQueryId.value === countId) countQueryId.value = ''
     }
   }
 
