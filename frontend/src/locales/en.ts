@@ -166,7 +166,6 @@ export default {
     planned: 'planned',
   },
   filter: {
-    wherePlaceholder: "phone = '138…' AND status = 1",
     run: 'Run',
     clear: 'Clear filter',
     fieldHeader: 'Fields',

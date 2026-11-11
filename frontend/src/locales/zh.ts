@@ -166,7 +166,6 @@ export default {
     planned: '规划中',
   },
   filter: {
-    wherePlaceholder: "phone = '138…' AND status = 1",
     run: '运行',
     clear: '清空筛选',
     fieldHeader: '字段',
