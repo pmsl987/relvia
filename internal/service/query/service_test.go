@@ -50,7 +50,9 @@ func (conn *blockingConn) ExecSql(ctx context.Context, statement, schema string,
 	return domain.Result{}, ctx.Err()
 }
 func (conn *blockingConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
-	return domain.ApplyResult{}, nil
+	close(conn.entered)
+	<-ctx.Done()
+	return domain.ApplyResult{}, ctx.Err()
 }
 
 // scriptableDriver hands out one fixed conn; the name is unique per
@@ -113,5 +115,32 @@ func TestCancelAbortsInFlightQuery(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled query must surface context.Canceled, got %v", err)
+	}
+}
+
+func TestCancelAbortsInFlightApply(t *testing.T) {
+	entered := make(chan struct{})
+	service := newTestService(t, &blockingConn{entered: entered})
+	ctx := context.Background()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.ApplyChanges(ctx, ApplyChangesRequest{
+			ConnID:  "conn-q",
+			QueryID: "apply-1",
+			ChangeSet: domain.ChangeSet{
+				KeyColumns: []string{"id"},
+				Updates:   []domain.RowUpdate{{KeyValues: []any{1}, Sets: []domain.CellChange{{Column: "name", Value: "x"}}}},
+			},
+		})
+		done <- err
+	}()
+
+	<-entered // the transaction holds the connection; cancel from the outside
+	if _, err := service.Cancel(ctx, CancelRequest{QueryID: "apply-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled apply must surface context.Canceled, got %v", err)
 	}
 }

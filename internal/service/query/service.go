@@ -90,19 +90,29 @@ func (service *Service) ExecSql(ctx context.Context, request SqlRequest) (domain
 }
 
 // ApplyChangesRequest is the wire form of one edit-buffer submission:
-// the change set against the connection's table.
+// the change set against the connection's table; query_id makes the
+// transaction cancellable (spec-api: query.cancel).
 type ApplyChangesRequest struct {
-	ConnID string `json:"conn_id"`
+	ConnID  string `json:"conn_id"`
+	QueryID string `json:"query_id,omitempty"`
 	domain.ChangeSet
 }
 
 // ApplyChanges commits buffered grid edits as one transaction.
+// Cancellation: a request carrying a query_id can be aborted with
+// query.cancel — the open transaction rolls back whole.
 func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRequest) (domain.ApplyResult, error) {
 	conn, err := service.resolver.Connect(ctx, request.ConnID)
 	if err != nil {
 		return domain.ApplyResult{}, err
 	}
-	return conn.ApplyChanges(ctx, request.ChangeSet)
+	var result domain.ApplyResult
+	err = service.cancellable(ctx, request.QueryID, func(execCtx context.Context) error {
+		var applyErr error
+		result, applyErr = conn.ApplyChanges(execCtx, request.ChangeSet)
+		return applyErr
+	})
+	return result, err
 }
 
 // CancelRequest names an in-flight query.

@@ -82,6 +82,7 @@
 
 - 请求可携带客户端生成的 `query_id`。
 - `query.cancel({query_id})` 取消在途请求；被取消的调用返回错误码 `query.cancelled`。
+- `query.apply_changes` 携带 `query_id` 时同样可被 `query.cancel` 取消：进行中的事务整体回滚，不会部分提交。
 - 桌面与浏览器两通道行为一致，不依赖传输层的隐式断连感知。
 
 ## 6. 事件
@@ -96,7 +97,7 @@
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys | 库表列与外键元数据 |
-| query | exec / exec_sql / cancel | 结构化查询、自由只读语句执行与取消 |
+| query | exec / exec_sql / apply_changes / cancel | 结构化查询、自由只读语句执行与取消、编辑缓冲单事务提交 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | history | list / clear | 查询历史 |
 | preference | get / set | 偏好 |
