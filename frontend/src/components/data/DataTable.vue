@@ -520,7 +520,7 @@ function onEditBlur(): void {
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
               view.index === selectedColumn ? 'bg-primary/5' : '',
-              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-warning/10' : '',
+              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-primary/10' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
@@ -544,7 +544,7 @@ function onEditBlur(): void {
               "
               :value="display(rows[virtualRow.index][view.index])"
               class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none"
-              :class="editing ? 'ring-2 ring-warning ring-inset' : 'ring-1 ring-primary ring-inset'"
+              :class="editing ? 'ring-1 ring-foreground ring-inset' : 'ring-1 ring-primary ring-inset'"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
               @keydown="onFocusedKeydown"

@@ -22,11 +22,11 @@ import {
   MoreHorizontal,
   PenLine,
   Play,
-  RotateCcw,
   RotateCw,
   Search,
   Table2,
   TriangleAlert,
+  Undo2,
   X,
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
@@ -77,8 +77,16 @@ const {
   primaryKey: primaryKey.value,
 }))
 
-const { fkColumns, menu, closeMenu, onCellMenu, dialogTarget, openDialog, closeDialog, dialogOpenInTab } =
-  useEndpointJump(() => props.tab)
+const {
+  fkColumns,
+  menu,
+  closeMenu,
+  onCellMenu,
+  dialogTarget,
+  openDialog,
+  closeDialog,
+  dialogOpenInTab,
+} = useEndpointJump(() => props.tab)
 
 // --- edit buffer: staged cells overlay the loaded rows; the grid
 // renders the merged view and never sees the original set. ---
@@ -98,7 +106,7 @@ const edit = useTableEdit(() => ({
   primaryKey: editable.value ? primaryKey.value : undefined,
   original: (row, column) => {
     const index = columnIndexOf(column)
-    return index === -1 ? null : result.value?.rows[row]?.[index] ?? null
+    return index === -1 ? null : (result.value?.rows[row]?.[index] ?? null)
   },
 }))
 
@@ -198,8 +206,18 @@ function sortDirOf(column: string | undefined): 'asc' | 'desc' | null {
 // state highlights, including "none": the segment always shows where
 // the column stands.
 const sortOptions = computed(() => [
-  { dir: 'asc' as const, icon: ArrowUp, short: t('headerMenu.sortAsc'), label: t('headerMenu.sortAsc') },
-  { dir: 'desc' as const, icon: ArrowDown, short: t('headerMenu.sortDesc'), label: t('headerMenu.sortDesc') },
+  {
+    dir: 'asc' as const,
+    icon: ArrowUp,
+    short: t('headerMenu.sortAsc'),
+    label: t('headerMenu.sortAsc'),
+  },
+  {
+    dir: 'desc' as const,
+    icon: ArrowDown,
+    short: t('headerMenu.sortDesc'),
+    label: t('headerMenu.sortDesc'),
+  },
   { dir: null, icon: X, short: t('headerMenu.sortNone'), label: t('headerMenu.removeSort') },
 ])
 
@@ -230,7 +248,6 @@ async function copyColumnName(name: string): Promise<void> {
   headerMenu.value = null
 }
 
-
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---
 const exportMenu = ref<{ x: number; y: number } | null>(null)
@@ -243,6 +260,12 @@ function anchorBelow(event: MouseEvent, width: number): { x: number; y: number }
 
 function onExportClick(event: MouseEvent): void {
   exportMenu.value = exportMenu.value ? null : anchorBelow(event, 160)
+}
+
+/** Export entries are planned shells: notice first, then close. */
+function plannedExport(): void {
+  showPlannedNotice()
+  exportMenu.value = null
 }
 
 function onColumnsClick(event: MouseEvent): void {
@@ -323,117 +346,167 @@ onMounted(async () => {
          cover that row briefly, which is fine: acting on the buttons
          implies the popup is closed) -->
     <div class="flex shrink-0 items-center border-b border-border">
-      <div class="min-w-0 max-w-[28rem] flex-1">
-        <FilterBar
-          ref="filterBarEl"
-          :text="whereText"
-          :columns="columnsMeta"
-          :relation-columns="fkColumns"
-          @run="onFilterRun"
-        />
-      </div>
+      <FilterBar
+        ref="filterBarEl"
+        class="min-w-0 flex-1"
+        :text="whereText"
+        :columns="columnsMeta"
+        :relation-columns="fkColumns"
+        @run="onFilterRun"
+      />
     </div>
 
-    <!-- action row: hugging the grid's top edge. Every item holds its
-         size — a narrow window clips the row's tail instead of
-         squashing buttons into each other -->
-    <div class="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2 py-0.5">
-      <button
-        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-primary hover:bg-foreground/5 hover:text-foreground"
+    <!-- action row: three fixed groups — query (acts on the filter
+         above), edit (acts on the staged buffer; future row ops join
+         here), view (acts on the result set). New buttons join a
+         group; selection-scoped verbs stay in context menus. A narrow
+         window scrolls the row — every item holds its size -->
+    <div
+      class="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2 py-0.5"
+    >
+      <!-- query group -->
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="h-6"
         :title="t('filter.run')"
         @click="filterBarEl?.run()"
       >
         <Play class="size-3" />
-      </button>
-      <button
-        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+      </UiButton>
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="h-6"
         :title="t('filter.clear')"
         @click="filterBarEl?.clear()"
       >
         <X class="size-3" />
-      </button>
-      <div class="flex shrink-0 items-center gap-0.5">
-        <span
-          v-if="edit.pending.value.rows > 0"
-          class="flex shrink-0 items-center gap-1 pr-1 text-2xs text-warning"
+      </UiButton>
+
+      <div class="flex-1" />
+
+      <!-- edit group: always present, disabled while clean — appearing
+           on demand would shift the row -->
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="h-6"
+        :title="t('edit.discard')"
+        :disabled="edit.pending.value.rows === 0"
+        @click="edit.reset()"
+      >
+        <Undo2 class="size-3" />
+      </UiButton>
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="h-6"
+        :title="t('edit.apply')"
+        :disabled="edit.pending.value.rows === 0 || edit.applying.value"
+        @click="onApply"
+      >
+        <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
+        <Check v-else class="size-3" />
+      </UiButton>
+
+      <div class="mx-0.5 h-4 w-px shrink-0 bg-border" />
+
+      <!-- view group -->
+      <UiButton
+        variant="ghost"
+        size="sm"
+        class="h-6"
+        :title="t('workspace.refresh')"
+        :disabled="loading"
+        @click="refresh"
+      >
+        <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
+      </UiButton>
+      <div class="shrink-0">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :title="t('exportMenu.title')"
+          @mousedown.stop
+          @click="onExportClick"
         >
-          {{ t('edit.pendingShort', { rows: edit.pending.value.rows }) }}
-          <UiButton
-            variant="default"
-            size="sm"
-            class="h-6 px-1.5 text-2xs"
-            :title="t('edit.apply')"
-            :disabled="edit.applying.value"
-            @click="onApply"
-          >
-            <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
-            <Check v-else class="size-3" />
-            {{ t('edit.apply') }}
-          </UiButton>
-          <UiButton variant="ghost" size="sm" :title="t('edit.discard')" @click="edit.reset()">
-            <RotateCcw class="size-3" />
-          </UiButton>
-        </span>
-        <UiButton variant="ghost" size="sm" :title="t('workspace.refresh')" :disabled="loading" @click="refresh">
-          <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
+          <Download class="size-3" />
         </UiButton>
-        <div class="shrink-0">
-          <UiButton variant="ghost" size="sm" :title="t('exportMenu.title')" @mousedown.stop @click="onExportClick">
-            <Download class="size-3" />
-          </UiButton>
-          <UiPopoverMenu
-            :open="!!exportMenu"
-            :x="exportMenu?.x ?? 0"
-            :y="exportMenu?.y ?? 0"
-            @close="exportMenu = null"
+        <UiPopoverMenu
+          :open="!!exportMenu"
+          :x="exportMenu?.x ?? 0"
+          :y="exportMenu?.y ?? 0"
+          @close="exportMenu = null"
+        >
+          <UiPopoverItem
+            v-for="key in ['csvLoaded', 'csvAll', 'jsonLoaded', 'jsonAll']"
+            :key="key"
+            @click="plannedExport"
           >
-            <UiPopoverItem v-for="key in ['csvLoaded', 'csvAll', 'jsonLoaded', 'jsonAll']" :key="key" @click="showPlannedNotice(); exportMenu = null">
-              {{ t(`exportMenu.${key}`) }}
-            </UiPopoverItem>
-          </UiPopoverMenu>
-        </div>
-        <div v-if="result" class="shrink-0">
-          <UiButton variant="ghost" size="sm" :title="t('toolbar.columns')" @mousedown.stop @click="onColumnsClick">
-            <MoreHorizontal class="size-3" />
-          </UiButton>
-          <UiPopoverMenu
-            :open="!!columnsMenu"
-            :x="columnsMenu?.x ?? 0"
-            :y="columnsMenu?.y ?? 0"
-            @close="columnsMenu = null"
-          >
-            <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
-              <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
-              <input
-                ref="columnsSearchEl"
-                v-model="columnsSearch"
-                class="w-24 bg-transparent text-2xs text-foreground outline-none"
-                spellcheck="false"
-                :placeholder="t('toolbar.searchColumns')"
-                @contextmenu.prevent.stop="columnsEditMenu = { x: $event.clientX, y: $event.clientY }"
-              />
-            </div>
-            <!-- scrollable list: scrolls inside the card, which the menu
+            {{ t(`exportMenu.${key}`) }}
+          </UiPopoverItem>
+        </UiPopoverMenu>
+      </div>
+      <div v-if="result" class="shrink-0">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :title="t('toolbar.columns')"
+          @mousedown.stop
+          @click="onColumnsClick"
+        >
+          <MoreHorizontal class="size-3" />
+        </UiButton>
+        <UiPopoverMenu
+          :open="!!columnsMenu"
+          :x="columnsMenu?.x ?? 0"
+          :y="columnsMenu?.y ?? 0"
+          @close="columnsMenu = null"
+        >
+          <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
+            <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
+            <input
+              ref="columnsSearchEl"
+              v-model="columnsSearch"
+              class="w-24 bg-transparent text-2xs text-foreground outline-none"
+              spellcheck="false"
+              :placeholder="t('toolbar.searchColumns')"
+              @contextmenu.prevent.stop="columnsEditMenu = { x: $event.clientX, y: $event.clientY }"
+            />
+          </div>
+          <!-- scrollable list: scrolls inside the card, which the menu
                  exempts from scroll-dismissal -->
-            <div class="max-h-56 overflow-y-auto">
-              <UiPopoverItem v-for="column in filteredColumns" :key="column.name" mono @click="toggleColumn(column.name)">
-                <span class="w-3 shrink-0 text-primary">{{ hiddenColumns.has(column.name) ? '' : '✓' }}</span>
-                {{ column.name }}
-              </UiPopoverItem>
-              <div v-if="filteredColumns.length === 0" class="px-2 py-1.5 text-2xs text-muted-foreground/60">
-                {{ t('toolbar.noColumnsMatch') }}
-              </div>
+          <div class="max-h-56 overflow-y-auto">
+            <UiPopoverItem
+              v-for="column in filteredColumns"
+              :key="column.name"
+              mono
+              @click="toggleColumn(column.name)"
+            >
+              <span class="w-3 shrink-0 text-foreground">{{
+                hiddenColumns.has(column.name) ? '' : '✓'
+              }}</span>
+              {{ column.name }}
+            </UiPopoverItem>
+            <div
+              v-if="filteredColumns.length === 0"
+              class="px-2 py-1.5 text-2xs text-muted-foreground/60"
+            >
+              {{ t('toolbar.noColumnsMatch') }}
             </div>
-            <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
-          </UiPopoverMenu>
-          <UiEditMenu
-            :input="columnsSearchEl"
-            :open="!!columnsEditMenu"
-            :x="columnsEditMenu?.x ?? 0"
-            :y="columnsEditMenu?.y ?? 0"
-            @close="columnsEditMenu = null"
-          />
-        </div>
+          </div>
+          <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
+        </UiPopoverMenu>
+        <UiEditMenu
+          :input="columnsSearchEl"
+          :open="!!columnsEditMenu"
+          :x="columnsEditMenu?.x ?? 0"
+          :y="columnsEditMenu?.y ?? 0"
+          @close="columnsEditMenu = null"
+        />
       </div>
     </div>
 
@@ -481,7 +554,7 @@ onMounted(async () => {
       v-if="result"
       :result="result"
       :appending="appending"
-      :dirty="edit.pending.value.rows > 0"
+      :pending-rows="edit.pending.value.rows"
       :apply-error="edit.applyError.value"
     />
 
@@ -525,7 +598,12 @@ onMounted(async () => {
 
     <!-- header menu (right-clicked column): the sort segment first —
          one row, three states, the active one highlighted -->
-    <UiPopoverMenu :open="!!headerMenu" :x="headerMenu?.x ?? 0" :y="headerMenu?.y ?? 0" @close="headerMenu = null">
+    <UiPopoverMenu
+      :open="!!headerMenu"
+      :x="headerMenu?.x ?? 0"
+      :y="headerMenu?.y ?? 0"
+      @close="headerMenu = null"
+    >
       <div class="mb-1 flex items-center justify-between">
         <button
           v-for="option in sortOptions"
@@ -567,7 +645,12 @@ onMounted(async () => {
 
     <!-- endpoint jump menu (right-clicked relation cell) -->
     <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="closeMenu">
-      <UiPopoverItem v-for="target in menu?.targets ?? []" :key="target.label" mono @click="openDialog(target)">
+      <UiPopoverItem
+        v-for="target in menu?.targets ?? []"
+        :key="target.label"
+        mono
+        @click="openDialog(target)"
+      >
         <Table2 class="size-3 text-primary" />
         {{ target.label }}
       </UiPopoverItem>

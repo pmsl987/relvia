@@ -2,9 +2,9 @@
 /**
  * Status footer of a table tab: executed-SQL readout (click to copy)
  * and the loading progress — rows accumulate as the user scrolls, so
- * the readout is loaded-of-total, not page numbers. Staged edits turn
- * the bottom line warning (the dirty indicator) and surface the last
- * apply failure; the commit buttons themselves live in the toolbar.
+ * the readout is loaded-of-total, not page numbers. Staged edits add
+ * a modified-rows count to the stats and surface the last apply
+ * failure; the commit buttons themselves live in the toolbar.
  */
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
@@ -14,26 +14,20 @@ defineProps<{
   result: QueryResult
   /** The next page is arriving (scrolling continues meanwhile). */
   appending: boolean
-  /** True while edits are staged — turns the bottom line warning. */
-  dirty?: boolean
+  /** Rows with staged edits; 0 when clean. */
+  pendingRows?: number
   /** Last apply failure (shown inline until the next attempt). */
   applyError?: string
 }>()
 
 const { t } = useI18n()
-
 </script>
 
 <template>
   <div
-    class="flex h-7 shrink-0 items-center justify-between border-t px-3 font-mono text-2xs text-muted-foreground"
-    :class="dirty ? 'border-warning/60' : 'border-border'"
+    class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-2xs text-muted-foreground"
   >
-    <span
-      v-if="applyError"
-      class="min-w-0 flex-1 truncate text-error"
-      :title="applyError"
-    >
+    <span v-if="applyError" class="min-w-0 flex-1 truncate text-error" :title="applyError">
       {{ applyError }}
     </span>
     <span
@@ -44,6 +38,9 @@ const { t } = useI18n()
       {{ result.sql }}
     </span>
     <div class="flex shrink-0 items-center gap-3">
+      <span v-if="pendingRows" class="shrink-0 font-medium text-foreground">
+        {{ t('edit.modified', { rows: pendingRows.toLocaleString() }) }}
+      </span>
       <span class="shrink-0">
         {{ t('workspace.loaded', { count: result.rows.length.toLocaleString() }) }}
         <template v-if="result.total !== undefined">

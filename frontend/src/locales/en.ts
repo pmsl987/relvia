@@ -81,10 +81,9 @@ export default {
     selectAll: 'Select all',
   },
   edit: {
-    pending: '{rows} rows · {cells} cells pending',
-    pendingShort: '{rows} rows pending',
+    modified: '{rows} modified',
     apply: 'Apply',
-    discard: 'Discard',
+    discard: 'Revert',
   },
   headerMenu: {
     sortAsc: 'Sort ascending',

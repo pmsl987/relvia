@@ -81,8 +81,7 @@ export default {
     selectAll: '全选',
   },
   edit: {
-    pending: '{rows} 行 · {cells} 处未提交',
-    pendingShort: '{rows} 行未提交',
+    modified: '已修改 {rows} 行',
     apply: '应用',
     discard: '还原',
   },
