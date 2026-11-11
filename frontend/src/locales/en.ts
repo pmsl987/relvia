@@ -84,6 +84,8 @@ export default {
   edit: {
     modified: '{rows} modified',
     apply: 'Apply',
+    applying: 'Applying…',
+    applyCancelled: 'Apply cancelled — staged edits kept',
     discard: 'Revert',
   },
   headerMenu: {

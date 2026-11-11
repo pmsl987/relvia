@@ -9,6 +9,8 @@
 import { computed, ref } from 'vue'
 import { rpc, RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
+import { cancelQuery } from './tableQuery'
 
 export function useTableEdit(context: () => {
   connectionId: string
@@ -48,6 +50,7 @@ export function useTableEdit(context: () => {
 
   /** Stage one cell. Reverting to the original value unstages it. */
   function stageCell(row: number, column: string, value: unknown): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
     const original = context().original(row, column)
     const rowCells = buffer.value.get(row) ?? new Map<string, unknown>()
     if (valuesEqual(value, original)) {
@@ -65,6 +68,7 @@ export function useTableEdit(context: () => {
    *  Same cell semantics as stageCell (equal-to-original drops out,
    *  overwriting prior stages), one Map swap for the whole range. */
   function stageColumn(column: string, value: unknown, rows: number): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
     const next = new Map(buffer.value)
     for (let row = 0; row < rows; row++) {
       const rowCells = next.get(row)
@@ -90,34 +94,82 @@ export function useTableEdit(context: () => {
 
   const applying = ref(false)
   const applyError = ref('')
+  const applyCancelled = ref(false)
+  // The in-flight apply's query_id (query.cancel target); empty while idle.
+  const applyId = ref('')
+  const cancelRequested = ref(false)
 
-  /** Commit the buffer: one transaction server-side, requery on
-   *  success, buffer survives a failure for the user to fix and retry. */
+  /** Stop is the primary control; this is only the dead-link backstop —
+   *  large transactions can outgrow the 30s rpc default. */
+  const APPLY_TIMEOUT_MS = 300_000
+
+  /** Abort the in-flight apply; the server-side transaction rolls back
+   *  and the buffer survives for a retry. */
+  async function cancelApply(): Promise<void> {
+    if (cancelRequested.value || !applyId.value) return
+    cancelRequested.value = true
+    // Best effort: the apply call itself resolves the UI either way.
+    await cancelQuery(applyId.value).catch(() => {})
+  }
+
+  /** Commit the buffer: one transaction server-side, cancellable via
+   *  query.cancel (Stop rolls back), requery on success, buffer
+   *  survives a failure for the user to fix and retry. */
   async function apply(): Promise<boolean> {
     const info = context()
     const updates = changeSet.value
     if (!info.primaryKey || !updates || applying.value) return false
+    const runId = uuid()
     applying.value = true
     applyError.value = ''
+    applyCancelled.value = false
+    cancelRequested.value = false
+    applyId.value = runId
     try {
-      await rpc('query.apply_changes', {
-        conn_id: info.connectionId,
-        schema: info.schema,
-        table: info.table,
-        key_columns: [info.primaryKey],
-        updates,
-      })
+      await rpc(
+        'query.apply_changes',
+        {
+          conn_id: info.connectionId,
+          query_id: runId,
+          schema: info.schema,
+          table: info.table,
+          key_columns: [info.primaryKey],
+          updates,
+        },
+        { timeoutMs: APPLY_TIMEOUT_MS },
+      )
       reset()
       return true
     } catch (error) {
-      applyError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      // Ensure the server side rolled back even when the give-up was
+      // not user-initiated (timeout, dead link); cancelling a finished
+      // apply is a no-op.
+      await cancelQuery(runId).catch(() => {})
+      if (cancelRequested.value) {
+        applyCancelled.value = true
+      } else {
+        applyError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      }
       return false
     } finally {
+      applyId.value = ''
       applying.value = false
     }
   }
 
-  return { buffer, pending, changeSet, applying, applyError, stageCell, stageColumn, reset, apply }
+  return {
+    buffer,
+    pending,
+    changeSet,
+    applying,
+    applyError,
+    applyCancelled,
+    stageCell,
+    stageColumn,
+    reset,
+    apply,
+    cancelApply,
+  }
 }
 
 // The driver returns JSON scalars; the grid stages strings and null.

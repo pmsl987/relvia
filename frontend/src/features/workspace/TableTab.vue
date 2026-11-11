@@ -520,7 +520,7 @@ onMounted(async () => {
         size="sm"
         class="h-6"
         :title="t('edit.discard')"
-        :disabled="edit.pending.value.rows === 0"
+        :disabled="edit.pending.value.rows === 0 || edit.applying.value"
         @click="edit.reset()"
       >
         <Undo2 class="size-3" />
@@ -647,7 +647,7 @@ onMounted(async () => {
         :sort="sort"
         :hidden-columns="[...hiddenColumns]"
         :data-epoch="pageEpoch"
-        :editable="editable"
+        :editable="editable && !edit.applying.value"
         :changed-cells="changedCells"
         :filled-columns="[...filledColumns]"
         @endpoint-menu="onCellMenu"
@@ -685,6 +685,7 @@ onMounted(async () => {
       :appending="appending"
       :pending-rows="edit.pending.value.rows"
       :apply-error="edit.applyError.value"
+      :apply-cancelled="edit.applyCancelled.value"
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
@@ -698,6 +699,22 @@ onMounted(async () => {
       <button
         class="ml-3 flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-xs text-muted-foreground hover:border-error/50 hover:bg-error/10 hover:text-error"
         @click="cancelLoad"
+      >
+        <CircleStop class="size-3" />
+        <span>{{ t('workspace.stop') }}</span>
+      </button>
+    </UiOverlay>
+
+    <!-- apply overlay: the transaction owns the tab exclusively — no
+         edits mid-commit; Stop rolls the transaction back, the buffer
+         survives. Never coexists with the loading overlay: onApply
+         awaits the apply before reloading -->
+    <UiOverlay v-if="edit.applying.value">
+      <Loader2 class="size-4 animate-spin text-muted-foreground" />
+      <span class="ml-2 text-xs text-muted-foreground">{{ t('edit.applying') }}</span>
+      <button
+        class="ml-3 flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-xs text-muted-foreground hover:border-error/50 hover:bg-error/10 hover:text-error"
+        @click="edit.cancelApply"
       >
         <CircleStop class="size-3" />
         <span>{{ t('workspace.stop') }}</span>

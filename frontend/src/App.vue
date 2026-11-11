@@ -266,7 +266,11 @@ onMounted(() => void relationsStore.loadEdges())
           @resize="workspace.setBottomHeight"
           @resized="workspace.persist()"
         >
-          <CellPreview :cell="workspace.previewCell" @edit="onPreviewEdit" />
+          <CellPreview
+            :cell="workspace.previewCell"
+            :edit-locked="!!workspace.tabStatus[workspace.previewCell?.tabId ?? '']?.busy"
+            @edit="onPreviewEdit"
+          />
         </UiDock>
       </div>
       <!-- right dock: exists only while summoned; the first view (DDL)

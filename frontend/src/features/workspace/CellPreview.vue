@@ -15,6 +15,9 @@ import { useI18n } from 'vue-i18n'
 const props = defineProps<{
   /** The focused cell's projection, or null when nothing is focused. */
   cell: { row: number; column: string; type: string; value: unknown; tabId?: string; editable?: boolean } | null
+  /** The owning tab is mid-apply: the buffer is frozen, the dock mirrors
+   *  that instead of swallowing keystrokes. */
+  editLocked?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -85,9 +88,12 @@ function onTextareaInput(event: Event): void {
         v-if="cell"
         ref="textareaEl"
         v-model="draft"
-        :readonly="!cell.editable"
+        :readonly="!cell.editable || editLocked"
         class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-2xs leading-5 text-foreground outline-none"
-        :class="[isNull && !draft ? 'text-muted-foreground/60 italic' : '', cell.editable ? 'cursor-text' : '']"
+        :class="[
+          isNull && !draft ? 'text-muted-foreground/60 italic' : '',
+          cell.editable && !editLocked ? 'cursor-text' : '',
+        ]"
         spellcheck="false"
         @input="onTextareaInput"
         @compositionstart="composing = true"

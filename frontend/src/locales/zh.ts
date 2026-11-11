@@ -84,6 +84,8 @@ export default {
   edit: {
     modified: '已修改 {rows} 行',
     apply: '应用',
+    applying: '正在写入…',
+    applyCancelled: '已取消写入，修改仍保留',
     discard: '还原',
   },
   headerMenu: {

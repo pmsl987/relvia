@@ -18,6 +18,8 @@ defineProps<{
   pendingRows?: number
   /** Last apply failure (shown inline until the next attempt). */
   applyError?: string
+  /** The last apply was stopped by the user; the buffer survives. */
+  applyCancelled?: boolean
 }>()
 
 const { t } = useI18n()
@@ -29,6 +31,9 @@ const { t } = useI18n()
   >
     <span v-if="applyError" class="min-w-0 flex-1 truncate text-error" :title="applyError">
       {{ applyError }}
+    </span>
+    <span v-else-if="applyCancelled" class="min-w-0 flex-1 truncate">
+      {{ t('edit.applyCancelled') }}
     </span>
     <span
       v-else-if="result.sql"
