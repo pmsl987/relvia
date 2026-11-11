@@ -2,16 +2,25 @@
 /**
  * Value view of the bottom dock: mirrors the focused cell's full
  * content — long TEXT/JSON values that truncate in the grid stay
- * readable here. The dock owns height, dismissal, and persistence;
- * this is pure content. A shell for future bottom-dock tabs (DDL /
- * row detail) grows from the header pill pattern in App.vue.
+ * readable here. Two-way with the grid per the edit spec: the
+ * displayed value follows the cell live (grid typing lands here
+ * keystroke by keystroke), and for editable cells this textarea
+ * stages into the same buffer live — one buffer, two editors, both
+ * directions per keystroke. The dock owns height, dismissal, and
+ * persistence; this is pure content.
  */
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
   /** The focused cell's projection, or null when nothing is focused. */
-  cell: { column: string; type: string; value: unknown } | null
+  cell: { row: number; column: string; type: string; value: unknown; tabId?: string; editable?: boolean } | null
+}>()
+
+const emit = defineEmits<{
+  /** Live dock-side edit; empty text stages NULL, same rule as grid
+   *  edits. */
+  edit: [text: string]
 }>()
 
 const { t } = useI18n()
@@ -33,6 +42,36 @@ function display(value: unknown): string {
   }
   return String(value)
 }
+
+// Local draft: the textarea is bound here, not to the projection —
+// otherwise an incoming grid update would clobber an in-progress edit
+// here (the controlled-input trap). Sync on change unless the user is
+// the one editing.
+const draft = ref('')
+const textareaEl = ref<HTMLTextAreaElement | null>(null)
+
+watch(
+  () => props.cell,
+  (cell) => {
+    if (document.activeElement !== textareaEl.value) draft.value = cell ? display(cell.value) : ''
+  },
+  { immediate: true, deep: true },
+)
+
+// Live staging, symmetric with the grid→dock direction: every
+// keystroke (outside IME composition) lands in the owning tab's
+// buffer, so the grid cell follows character by character. Staging
+// the current value is a no-op; typing back to the original unwinds
+// the buffer (the equality check drops it there).
+const composing = ref(false)
+
+function onTextareaInput(event: Event): void {
+  const cell = props.cell
+  if (!cell?.editable || composing.value) return
+  const text = (event.target as HTMLTextAreaElement).value
+  if (text === display(cell.value)) return
+  emit('edit', text)
+}
 </script>
 
 <template>
@@ -44,11 +83,15 @@ function display(value: unknown): string {
     <div class="flex min-h-0 flex-1 flex-col">
       <textarea
         v-if="cell"
-        readonly
+        ref="textareaEl"
+        v-model="draft"
+        :readonly="!cell.editable"
         class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-2xs leading-5 text-foreground outline-none"
-        :class="isNull ? 'text-muted-foreground/60 italic' : ''"
-        :value="display(cell.value)"
+        :class="[isNull && !draft ? 'text-muted-foreground/60 italic' : '', cell.editable ? 'cursor-text' : '']"
         spellcheck="false"
+        @input="onTextareaInput"
+        @compositionstart="composing = true"
+        @compositionend="composing = false"
       />
       <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.previewHint') }}</p>
     </div>

@@ -35,11 +35,30 @@ export type WorkspaceTab = TableTab | QueryTab | CanvasTab
 
 /** Focused-cell projection shown in the bottom dock; the owning tab
  *  writes it, the dock reads it — lifted out of the tab component when
- *  the preview became a shell-level panel. */
+ *  the preview became a shell-level panel. row/tabId/editable enable
+ *  the return direction: an edit made in the dock routes back into
+ *  the owning tab's edit buffer. */
 export interface PreviewCell {
+  row: number
   column: string
   type: string
   value: unknown
+  /** Owning tab; set by table tabs (the only editable hosts). */
+  tabId?: string
+  /** False (or absent) on hosts that cannot edit — the dock stays
+   *  read-only for them. */
+  editable?: boolean
+}
+
+/** One dock-side edit, addressed to the owning tab's buffer. seq
+ *  separates consecutive edits of the same cell. */
+export interface PreviewEdit {
+  tabId: string
+  row: number
+  column: string
+  /** Raw text; empty string stages NULL (same rule as grid edits). */
+  text: string
+  seq: number
 }
 
 const STORAGE_KEY = 'kingfisher.workspace'
@@ -101,12 +120,14 @@ export const useWorkspaceStore = defineStore('workspace', {
     tabFilters: Record<string, string>
     closeCount: number
     previewCell: PreviewCell | null
+    previewEdit: PreviewEdit | null
   } => ({
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
     tabFilters: {}, // jump-injected filters, one-shot per tab
     closeCount: 0, // bumps on every close; reshapes the KeepAlive cache
     previewCell: null, // focused-cell mirror for the bottom dock
+    previewEdit: null, // dock→tab edit channel, consumed by the owning tab
   }),
 
   getters: {
@@ -146,6 +167,12 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.activeTabId = tabId
       this.previewCell = null // the bottom-dock mirror belongs to a tab's focus
       this.persist() // without this, a reload restores a stale active tab
+    },
+
+    /** Route a dock-side cell edit to the owning tab's buffer; the tab
+     *  consumes and clears it. */
+    stagePreviewEdit(edit: Omit<PreviewEdit, 'seq'>): void {
+      this.previewEdit = { ...edit, seq: this.previewEdit ? this.previewEdit.seq + 1 : 1 }
     },
 
     /** Mouse-back navigation: pop the tab history. Returns the tab to

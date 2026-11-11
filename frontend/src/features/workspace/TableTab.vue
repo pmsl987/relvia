@@ -163,6 +163,25 @@ watch(loading, (busy) => {
   if (busy) workspace.previewCell = null
 })
 
+// Preview-panel wiring: the grid's live projection lands in the dock
+// tagged with this tab; edits made in the dock come back through the
+// store channel and stage into the same buffer as grid edits (spec:
+// both ends write one buffer, committing on blur).
+function onCellFocus(
+  cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
+): void {
+  workspace.previewCell = cell ? { ...cell, tabId: props.tab.id } : null
+}
+
+watch(
+  () => workspace.previewEdit,
+  (request) => {
+    if (!request || request.tabId !== props.tab.id) return
+    workspace.previewEdit = null
+    edit.stageCell(request.row, request.column, request.text === '' ? null : request.text)
+  },
+)
+
 // Jump injection: another tab set this tab's filter — adopt it as the
 // WHERE text and run (the bar is controlled, writing state is the
 // whole mechanism).
@@ -525,7 +544,7 @@ onMounted(async () => {
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
-        @cell-focus="workspace.previewCell = $event"
+        @cell-focus="onCellFocus"
         @cell-edit="onCellEdit"
         @load-more="loadMore"
       />

@@ -30,6 +30,14 @@ const workspace = useWorkspaceStore()
 
 const isDev = import.meta.env.DEV // template expressions cannot host import.meta
 
+/** Dock-side cell edit: hand it to the owning tab through the store
+ *  channel (only table tabs are editable hosts). */
+function onPreviewEdit(text: string): void {
+  const cell = workspace.previewCell
+  if (!cell?.tabId) return
+  workspace.stagePreviewEdit({ tabId: cell.tabId, row: cell.row, column: cell.column, text })
+}
+
 
 const connectionsOpen = ref(false)
 const settingsOpen = ref(false)
@@ -258,7 +266,7 @@ onMounted(() => void relationsStore.loadEdges())
           @resize="workspace.setBottomHeight"
           @resized="workspace.persist()"
         >
-          <CellPreview :cell="workspace.previewCell" />
+          <CellPreview :cell="workspace.previewCell" @edit="onPreviewEdit" />
         </UiDock>
       </div>
       <!-- right dock: exists only while summoned; the first view (DDL)

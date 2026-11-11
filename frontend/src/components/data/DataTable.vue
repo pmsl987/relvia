@@ -47,8 +47,13 @@ const emit = defineEmits<{
   cellMenu: [payload: { x: number; y: number; column: string; value: unknown }]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
-  /** Projection of the focused cell for the preview panel (null = none). */
-  cellFocus: [cell: { column: string; type: string; value: unknown } | null]
+  /** Projection of the focused cell for the preview panel (null =
+   *  none). Emitted on focus change AND while the value moves — the
+   *  dock mirrors the cell live. `editable`/`row` let the host route
+   *  preview-side edits back into its buffer. */
+  cellFocus: [
+    cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
+  ]
   /** A committed cell edit; empty text means NULL (edit spec: clearing
    *  a cell stages NULL — one rule, no per-type splitting). */
   cellEdit: [payload: { row: number; column: string; text: string }]
@@ -272,6 +277,17 @@ const focusedCell = ref<{ row: number; column: number } | null>(null)
 const editing = ref(false)
 const composing = ref(false)
 
+// The edit session's local state. The draft is the single source the
+// input is bound to while editing — binding the cell's stored value
+// instead would re-apply it on every mid-typing re-render and wipe
+// the keystroke that caused the render (the "first char vanishes"
+// trap of controlled inputs). Divergence is measured against the
+// baseline: the changed-state ring tracks "actually edited", not
+// "edit mode entered" (F2 alone alters nothing).
+const editDraft = ref('')
+const editBaseline = ref('')
+const editDiverged = ref(false)
+
 function editingInput(): HTMLInputElement | null {
   const cell = focusedCell.value
   if (!cell) return null
@@ -284,28 +300,36 @@ function editingInput(): HTMLInputElement | null {
 function beginEdit(select: boolean): void {
   if (!props.editable) return
   editing.value = true
+  const input = editingInput()
+  editDraft.value = input?.value ?? ''
+  editBaseline.value = editDraft.value
+  editDiverged.value = false
   if (select) {
     // Typing entry replaces the cell: select all so the first key
     // overwrites the value.
-    editingInput()?.select()
+    input?.select()
   }
+}
+
+function onEditInput(event: Event): void {
+  editDraft.value = (event.target as HTMLInputElement).value
+  editDiverged.value = editDraft.value !== editBaseline.value
 }
 
 function commitEdit(): void {
   const cell = focusedCell.value
   if (!editing.value || !cell) return
-  const input = editingInput()
   const column = props.columns[cell.column]
   editing.value = false
-  if (input && column) {
-    emit('cellEdit', { row: cell.row, column: column.name, text: input.value })
+  editDiverged.value = false
+  if (column) {
+    emit('cellEdit', { row: cell.row, column: column.name, text: editDraft.value })
   }
 }
 
 function cancelEdit(): void {
   editing.value = false
-  const input = editingInput()
-  if (input) input.value = display(props.rows[focusedCell.value?.row ?? 0]?.[focusedCell.value?.column ?? 0])
+  editDiverged.value = false
 }
 
 /** Style shared by the plain cell and its focused input — the NULL
@@ -342,21 +366,31 @@ function focusCell(row: number, column: number): void {
   focusedCell.value = { row, column }
 }
 
-// On every focus change: project the cell for the preview panel, then
-// focus the swapped-in input with the caret at the end (container query,
-// not a per-item ref — virtual rows remount and would null it; same
-// lesson as the FilterBar popup).
-watch(focusedCell, (cell) => {
-  if (!cell) {
-    emit('cellFocus', null)
-    return
-  }
+// Live projection of the focused cell — the draft while editing, the
+// merged value otherwise — so the preview dock follows keystroke by
+// keystroke, not only on focus arrival.
+const focusedProjection = computed(() => {
+  const cell = focusedCell.value
+  if (!cell) return null
   const column = props.columns[cell.column]
-  emit('cellFocus', {
+  return {
+    row: cell.row,
     column: column?.name ?? '',
     type: column?.type ?? '',
-    value: props.rows[cell.row]?.[cell.column],
-  })
+    editable: props.editable,
+    value: editing.value ? editDraft.value : (props.rows[cell.row]?.[cell.column] ?? null),
+  }
+})
+
+watch(focusedProjection, (projection) => {
+  emit('cellFocus', projection)
+})
+
+// On every focus change: swap in the input with the caret at the end
+// (container query, not a per-item ref — virtual rows remount and
+// would null it; same lesson as the FilterBar popup).
+watch(focusedCell, (cell) => {
+  if (!cell) return
   void nextTick(() => {
     const input = viewport.value?.querySelector<HTMLInputElement>(
       `[data-cell="${cell.row},${cell.column}"] input`,
@@ -433,9 +467,18 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     }
     return
   }
-  // Any printable key starts a replacing edit (spreadsheet entry).
-  if (!editing.value && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-    beginEdit(true)
+  // Printable keys start a replacing edit (spreadsheet entry);
+  // Backspace starts a tail edit instead — the nav caret sits at the
+  // value's end, so the stroke trims the last character and further
+  // strokes keep trimming. Clearing a whole value is Ctrl+A + Delete
+  // territory, not one stroke. Delete itself stays reserved for the
+  // planned row-delete key.
+  if (
+    !editing.value &&
+    ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
+      event.key === 'Backspace')
+  ) {
+    beginEdit(event.key.length === 1)
   }
 }
 
@@ -520,7 +563,7 @@ function onEditBlur(): void {
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
               view.index === selectedColumn ? 'bg-primary/5' : '',
-              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-primary/10' : '',
+              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
@@ -542,11 +585,12 @@ function onEditBlur(): void {
                 focusedCell.row === virtualRow.index &&
                 focusedCell.column === view.index
               "
-              :value="display(rows[virtualRow.index][view.index])"
+              :value="editing ? editDraft : display(rows[virtualRow.index][view.index])"
               class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none"
-              :class="editing ? 'ring-1 ring-foreground ring-inset' : 'ring-1 ring-primary ring-inset'"
+              :class="editing && editDiverged ? 'ring-1 ring-success ring-inset' : 'ring-1 ring-primary ring-inset'"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
+              @input="onEditInput"
               @keydown="onFocusedKeydown"
               @blur="onEditBlur"
               @dblclick="beginEdit(false)"
