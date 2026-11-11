@@ -82,7 +82,7 @@
      readouts, badges. Semantic tokens so a future font-size setting can
      scale them in one place. */
   --text-2xs: 0.6875rem; /* 11px — dense data surfaces */
-  --text-3xs: 0.625rem;  /* 10px — status bars and stats */
+  --text-3xs: 0.625rem; /* 10px — status bars and stats */
   --text-4xs: 0.5625rem; /* 9px — badges */
 
   --radius-sm: 4px;
@@ -156,6 +156,58 @@
 
 .scrollbar-none::-webkit-scrollbar {
   display: none;
+}
+
+/* Tab busy sweep: a tinted fill advances across the tab while one of
+   its data operations runs, a brighter band riding its leading edge;
+   the loop resets and repeats. */
+.tab-busy {
+  overflow: hidden;
+}
+
+.tab-busy::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 100%;
+  background: color-mix(in oklab, var(--primary) 25%, transparent);
+  transform-origin: left;
+  transform: scaleX(0);
+  animation: tab-busy-fill 1.2s linear infinite;
+}
+
+.tab-busy::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 30%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--primary) 25%, transparent),
+    transparent
+  );
+  animation: tab-busy-sweep 1.2s linear infinite;
+}
+
+@keyframes tab-busy-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes tab-busy-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(333%);
+  }
 }
 
 /* Teleported layers (menus, dialogs) leave the app container's color

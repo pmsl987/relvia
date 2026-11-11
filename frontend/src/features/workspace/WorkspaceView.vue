@@ -156,6 +156,7 @@ function copyTabName(): void {
             ? 'border-border bg-card text-foreground shadow-1'
             : 'border-transparent text-muted-foreground hover:bg-foreground/5',
           tab.id === draggingTabId ? 'opacity-80 shadow-2 ring-1 ring-primary/50' : '',
+          workspace.tabStatus[tab.id]?.busy ? 'tab-busy' : '',
         ]"
         :style="
           draggingTabId && tab.id !== draggingTabId
@@ -172,6 +173,11 @@ function copyTabName(): void {
         <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
         <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
         {{ tabTitle(tab) }}
+        <!-- dirty dot: staged edits live in this tab's buffer -->
+        <span
+          v-if="workspace.tabStatus[tab.id]?.pending"
+          class="size-1.5 shrink-0 rounded-full bg-success"
+        />
         <span
           data-tab-close
           class="rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100"

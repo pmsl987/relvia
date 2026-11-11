@@ -94,9 +94,15 @@ const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExe
 
 // A new run invalidates the focused-cell mirror in the bottom dock —
 // the projected cell belongs to a result set about to disappear.
-watch(running, (busy) => {
-  if (busy) workspace.previewCell = null
-})
+// The run state also feeds the tab-strip busy sweep.
+watch(
+  running,
+  (busy) => {
+    if (busy) workspace.previewCell = null
+    workspace.setTabStatus(props.tab.id, { busy, pending: 0 })
+  },
+  { immediate: true },
+)
 
 const selectedId = ref('')
 
@@ -241,6 +247,7 @@ onMounted(() => {
   window.addEventListener('mouseup', onSplitEnd)
 })
 onBeforeUnmount(() => {
+  workspace.clearTabStatus(props.tab.id)
   shellObserver.disconnect()
   window.removeEventListener('mousemove', onSplitMove)
   window.removeEventListener('mouseup', onSplitEnd)

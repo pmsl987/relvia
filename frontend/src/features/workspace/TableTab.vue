@@ -5,7 +5,7 @@
  * lifecycle (useTableQuery) — this component is the composition layer,
  * the pieces own their logic.
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -166,6 +166,20 @@ function onFilterRun(text: string): void {
 // The run/clear buttons live in the action row but drive the filter
 // bar's internal draft through its exposed handles.
 const filterBarEl = ref<InstanceType<typeof FilterBar> | null>(null)
+
+// Tab-strip mirror: this tab's busy/dirty status lives in the store so
+// the strip can signal it while another tab is active.
+watch(
+  [loading, edit.applying, () => edit.pending.value.rows],
+  () => {
+    workspace.setTabStatus(props.tab.id, {
+      busy: loading.value || edit.applying.value,
+      pending: edit.pending.value.rows,
+    })
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => workspace.clearTabStatus(props.tab.id))
 
 // A replacing load invalidates the focused-cell mirror in the bottom
 // dock — the projected cell belongs to a result set about to disappear.

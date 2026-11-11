@@ -121,6 +121,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: number
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
+    tabStatus: Record<string, { busy: boolean; pending: number }>
   } => ({
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
@@ -128,6 +129,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: 0, // bumps on every close; reshapes the KeepAlive cache
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
+    tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
   }),
 
   getters: {
@@ -246,6 +248,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (index < 0) return
       this.tabs.splice(index, 1)
       delete this.tabFilters[id]
+      delete this.tabStatus[id]
       if (this.activeTabId === id) {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
@@ -262,13 +265,26 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (ids.length === 0) return
       const doomed = new Set(ids)
       this.tabs = this.tabs.filter((tab) => !doomed.has(tab.id))
-      for (const id of ids) delete this.tabFilters[id]
+      for (const id of ids) {
+        delete this.tabFilters[id]
+        delete this.tabStatus[id]
+      }
       if (doomed.has(this.activeTabId)) {
         this.activeTabId = this.tabs[0]?.id ?? ''
         this.previewCell = null // closes bypass activateTab; same reset applies
       }
       this.closeCount++
       this.persist()
+    },
+
+    /** Per-tab live status for the tab strip (busy sweep, dirty dot);
+     *  owned by the mounted tab component, cleared on close. */
+    setTabStatus(id: string, status: { busy: boolean; pending: number }): void {
+      this.tabStatus[id] = status
+    },
+
+    clearTabStatus(id: string): void {
+      delete this.tabStatus[id]
     },
 
     /** Clamp the sidebar width without persisting — the drag loop calls
