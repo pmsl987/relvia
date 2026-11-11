@@ -61,6 +61,28 @@ export function useTableEdit(context: () => {
     buffer.value = new Map(buffer.value)
   }
 
+  /** Column fill: stage one value across a row range in one batch.
+   *  Same cell semantics as stageCell (equal-to-original drops out,
+   *  overwriting prior stages), one Map swap for the whole range. */
+  function stageColumn(column: string, value: unknown, rows: number): void {
+    const next = new Map(buffer.value)
+    for (let row = 0; row < rows; row++) {
+      const rowCells = next.get(row)
+      if (valuesEqual(value, context().original(row, column))) {
+        if (!rowCells?.has(column)) continue
+        const pruned = new Map(rowCells)
+        pruned.delete(column)
+        if (pruned.size === 0) next.delete(row)
+        else next.set(row, pruned)
+      } else {
+        const cells = new Map(rowCells ?? [])
+        cells.set(column, value)
+        next.set(row, cells)
+      }
+    }
+    buffer.value = next
+  }
+
   /** Drop every staged edit. */
   function reset(): void {
     buffer.value = new Map()
@@ -95,7 +117,7 @@ export function useTableEdit(context: () => {
     }
   }
 
-  return { buffer, pending, changeSet, applying, applyError, stageCell, reset, apply }
+  return { buffer, pending, changeSet, applying, applyError, stageCell, stageColumn, reset, apply }
 }
 
 // The driver returns JSON scalars; the grid stages strings and null.

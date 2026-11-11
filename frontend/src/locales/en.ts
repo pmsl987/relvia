@@ -50,6 +50,7 @@ export default {
     empty: 'Create a connection first under "Database Connections"',
   },
   cellMenu: {
+    setNull: 'Set NULL',
     copyValue: 'Copy value',
     copyRowCsv: 'Copy row as CSV',
     filterByValue: 'Filter by this value',
@@ -94,6 +95,13 @@ export default {
     hide: 'Hide column',
     filter: 'Filter column',
     editColumn: 'Edit column values',
+    fillLoaded: '{count} loaded',
+    fillTitle: 'Write the value into {count} loaded rows of {column}',
+    fillPlaceholder: 'Value; empty = NULL',
+    fillWrite: 'Write',
+    fillCancel: 'Cancel',
+    fillBlockedPk: 'The primary key column cannot be edited',
+    fillBlockedNoPk: 'Table has no single-column primary key; not editable',
   },
   menu: {
     file: 'File',

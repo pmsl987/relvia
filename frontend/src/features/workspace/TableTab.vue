@@ -5,12 +5,13 @@
  * lifecycle (useTableQuery) — this component is the composition layer,
  * the pieces own their logic.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  CircleOff,
   CircleStop,
   Copy,
   Download,
@@ -140,7 +141,16 @@ const changedCells = computed(() => {
 })
 
 function onCellEdit(payload: { row: number; column: string; text: string }): void {
-  edit.stageCell(payload.row, payload.column, payload.text === '' ? null : payload.text)
+  edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
+}
+
+/** Clearing a cell means '' on string columns (the NOT NULL DEFAULT ''
+ *  table convention makes NULL a constraint violation there) and NULL
+ *  everywhere else, where '' is not representable. */
+function emptyValue(text: string, column: string): string | null {
+  if (text !== '') return text
+  const type = result.value?.columns.find((c) => c.name === column)?.type ?? ''
+  return type.toUpperCase().includes('CHAR') || type.toUpperCase().includes('TEXT') ? '' : null
 }
 
 async function onApply(): Promise<void> {
@@ -178,7 +188,7 @@ watch(
   (request) => {
     if (!request || request.tabId !== props.tab.id) return
     workspace.previewEdit = null
-    edit.stageCell(request.row, request.column, request.text === '' ? null : request.text)
+    edit.stageCell(request.row, request.column, emptyValue(request.text, request.column))
   },
 )
 
@@ -315,9 +325,20 @@ function showAllColumns(): void {
   columnsMenu.value = null
 }
 
-// --- cell context menu (shell): entries surface the planned notice
-// until the actions land in the implementation phase. ---
-const cellMenu = ref<{ x: number; y: number; column: string; value: unknown } | null>(null)
+// --- cell context menu: real staging actions plus shells that
+// surface the planned notice until they land. ---
+const cellMenu = ref<{ x: number; y: number; row: number; column: string; value: unknown } | null>(
+  null,
+)
+
+/** Explicit NULL entry (Navicat-style): typing can only clear to ''
+ *  or NULL by the column-type rule; NULL-as-data goes through here. */
+function setCellNull(): void {
+  const target = cellMenu.value
+  if (!target) return
+  edit.stageCell(target.row, target.column, null)
+  cellMenu.value = null
+}
 
 // TODO(phase-4): implement copy value / copy row as CSV / filter by
 // this value / filter NULL — the menu actions are shells for now.
@@ -329,8 +350,81 @@ const cellMenuIcons = {
   filterNull: FilterX,
 } as const
 
-function onPlainCellMenu(payload: { x: number; y: number; column: string; value: unknown }): void {
+function onPlainCellMenu(
+  payload: { x: number; y: number; row: number; column: string; value: unknown },
+): void {
   cellMenu.value = payload
+}
+
+// --- column fill: one value staged into every loaded row of a column
+// (the header menu's edit entry). While a fill is pending the loaded
+// range is frozen — appending rows would mix filled and unfilled rows
+// under one column. ---
+const fillMenu = ref<{ x: number; y: number; column: string } | null>(null)
+const fillValue = ref('')
+const fillInputEl = ref<HTMLInputElement | null>(null)
+const fillEditMenu = ref<{ x: number; y: number } | null>(null)
+const filledColumns = ref<Set<string>>(new Set())
+
+const loadedCount = computed(() => result.value?.rows.length ?? 0)
+
+function openFillMenu(column: string): void {
+  const anchor = headerMenu.value
+  headerMenu.value = null
+  if (!anchor) return
+  fillValue.value = ''
+  fillMenu.value = { x: anchor.x, y: anchor.y, column }
+  // The popover mounts invisible until it measures itself; focusing
+  // before that silently fails (hidden elements refuse focus), so
+  // wait a frame past the mount flush.
+  void nextTick(() =>
+    requestAnimationFrame(() => {
+      fillInputEl.value?.focus()
+      fillInputEl.value?.select()
+    }),
+  )
+}
+
+function applyFill(): void {
+  const column = fillMenu.value?.column
+  if (!column || loadedCount.value === 0) return
+  edit.stageColumn(column, emptyValue(fillValue.value, column), loadedCount.value)
+  filledColumns.value = new Set(filledColumns.value).add(column)
+  fillMenu.value = null
+}
+
+/** Typed entry (column selected, keystroke): the stroke is the fill
+ *  editor's first character, caret at its end. Open menus mean the
+ *  user's keyboard belongs elsewhere. */
+function onColumnFill(payload: { key: string; column: string; x: number; y: number }): void {
+  if (headerMenu.value || cellMenu.value || exportMenu.value || columnsMenu.value || fillMenu.value)
+    return
+  if (payload.column === primaryKey.value) return
+  fillValue.value = payload.key
+  fillMenu.value = { x: payload.x, y: payload.y, column: payload.column }
+  void nextTick(() =>
+    requestAnimationFrame(() => {
+      const input = fillInputEl.value
+      if (!input) return
+      input.focus()
+      input.setSelectionRange(input.value.length, input.value.length)
+    }),
+  )
+}
+
+// The buffer emptying (revert, successful apply) ends the freeze and
+// the header badges.
+watch(
+  () => edit.buffer.value.size,
+  (size) => {
+    if (size === 0) filledColumns.value = new Set()
+  },
+)
+
+// The grid's infinite scroll is gated behind the freeze here — the
+// query hook itself knows nothing about fills.
+function onLoadMore(): void {
+  if (filledColumns.value.size === 0) loadMore()
 }
 
 // The bottom dock overlays the shell's lower edge. Query tabs honor it
@@ -541,12 +635,14 @@ onMounted(async () => {
         :data-epoch="pageEpoch"
         :editable="editable"
         :changed-cells="changedCells"
+        :filled-columns="[...filledColumns]"
         @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
         @cell-focus="onCellFocus"
         @cell-edit="onCellEdit"
-        @load-more="loadMore"
+        @column-fill="onColumnFill"
+        @load-more="onLoadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
       <UiStatePanel
@@ -594,13 +690,19 @@ onMounted(async () => {
       </button>
     </UiOverlay>
 
-    <!-- plain-cell context menu (shell — actions arrive in phase 4) -->
+    <!-- plain-cell context menu: NULL staging is real, the rest are
+         shells until their phase lands -->
     <UiPopoverMenu
       :open="!!cellMenu"
       :x="cellMenu?.x ?? 0"
       :y="cellMenu?.y ?? 0"
       @close="cellMenu = null"
     >
+      <UiPopoverItem v-if="editable" @click="setCellNull">
+        <CircleOff class="size-3 shrink-0" />
+        {{ t('cellMenu.setNull') }}
+      </UiPopoverItem>
+      <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem
         v-for="key in cellMenuKeys"
         :key="key"
@@ -653,14 +755,67 @@ onMounted(async () => {
           {{ t('editorMenu.planned') }}
         </span>
       </UiPopoverItem>
-      <UiPopoverItem class="cursor-default text-muted-foreground/60" @click="showPlannedNotice()">
+      <UiPopoverItem
+        v-if="editable && headerMenu?.column !== primaryKey"
+        @click="openFillMenu(headerMenu?.column ?? '')"
+      >
         <PenLine class="size-3 shrink-0" />
         {{ t('headerMenu.editColumn') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('editorMenu.planned') }}
+          {{ t('headerMenu.fillLoaded', { count: loadedCount.toLocaleString() }) }}
         </span>
       </UiPopoverItem>
+      <UiPopoverItem
+        v-else
+        class="cursor-default text-muted-foreground/60"
+        :title="
+          headerMenu?.column === primaryKey
+            ? t('headerMenu.fillBlockedPk')
+            : t('headerMenu.fillBlockedNoPk')
+        "
+      >
+        <PenLine class="size-3 shrink-0" />
+        {{ t('headerMenu.editColumn') }}
+      </UiPopoverItem>
     </UiPopoverMenu>
+
+    <!-- column fill: one value staged into every loaded row — a buffer
+         batch, the database still knows nothing -->
+    <UiPopoverMenu
+      :open="!!fillMenu"
+      :x="fillMenu?.x ?? 0"
+      :y="fillMenu?.y ?? 0"
+      @close="fillMenu = null"
+    >
+      <div class="w-72 p-2">
+        <div class="mb-1.5 text-2xs text-muted-foreground">
+          {{ t('headerMenu.fillTitle', { column: fillMenu?.column, count: loadedCount.toLocaleString() }) }}
+        </div>
+        <input
+          ref="fillInputEl"
+          v-model="fillValue"
+          class="w-full rounded border border-border bg-card px-1.5 py-1 font-mono text-2xs text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary/25"
+          :placeholder="t('headerMenu.fillPlaceholder')"
+          spellcheck="false"
+          @keydown.enter.prevent="applyFill"
+          @keydown.esc="fillMenu = null"
+          @contextmenu.prevent.stop="fillEditMenu = { x: $event.clientX, y: $event.clientY }"
+        />
+        <div class="mt-2 flex justify-end gap-1">
+          <UiButton variant="ghost" size="sm" @click="fillMenu = null">
+            {{ t('headerMenu.fillCancel') }}
+          </UiButton>
+          <UiButton size="sm" @click="applyFill">{{ t('headerMenu.fillWrite') }}</UiButton>
+        </div>
+      </div>
+    </UiPopoverMenu>
+    <UiEditMenu
+      :input="fillInputEl"
+      :open="!!fillEditMenu"
+      :x="fillEditMenu?.x ?? 0"
+      :y="fillEditMenu?.y ?? 0"
+      @close="fillEditMenu = null"
+    />
 
     <!-- endpoint jump menu (right-clicked relation cell) -->
     <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="closeMenu">

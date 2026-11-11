@@ -50,6 +50,7 @@ export default {
     empty: '先在「数据库连接」里创建连接',
   },
   cellMenu: {
+    setNull: '设为 NULL',
     copyValue: '复制值',
     copyRowCsv: '复制行为 CSV',
     filterByValue: '以此值筛选',
@@ -94,6 +95,13 @@ export default {
     hide: '隐藏此列',
     filter: '筛选此列',
     editColumn: '批量修改列值',
+    fillLoaded: '已加载 {count} 行',
+    fillTitle: '将值写入「{column}」的已加载 {count} 行',
+    fillPlaceholder: '值；留空 = NULL',
+    fillWrite: '写入',
+    fillCancel: '取消',
+    fillBlockedPk: '主键列不可修改',
+    fillBlockedNoPk: '此表缺少单列主键，不可编辑',
   },
   menu: {
     file: '文件',

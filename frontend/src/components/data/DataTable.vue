@@ -39,12 +39,15 @@ const props = defineProps<{
   editable?: boolean
   /** Staged cells ("row,col") rendered with the unsaved marker. */
   changedCells?: Set<string>
+  /** Columns with a pending batch fill — header badge + frozen range. */
+  filledColumns?: string[]
 }>()
 
 const emit = defineEmits<{
   endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
-  /** Right-click on a plain cell — the host renders the cell menu. */
-  cellMenu: [payload: { x: number; y: number; column: string; value: unknown }]
+  /** Right-click on a plain cell — the host renders the cell menu.
+   *  `row` addresses the buffer for staging actions. */
+  cellMenu: [payload: { x: number; y: number; row: number; column: string; value: unknown }]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
   /** Projection of the focused cell for the preview panel (null =
@@ -54,9 +57,12 @@ const emit = defineEmits<{
   cellFocus: [
     cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
   ]
-  /** A committed cell edit; empty text means NULL (edit spec: clearing
-   *  a cell stages NULL — one rule, no per-type splitting). */
+  /** A committed cell edit; the host maps empty text to '' or NULL by
+   *  the column's type. */
   cellEdit: [payload: { row: number; column: string; text: string }]
+  /** Typing with a column selected (Navicat-style fill entry): the
+   *  host opens its fill flow anchored under the column header. */
+  columnFill: [payload: { key: string; column: string; x: number; y: number }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()
@@ -85,7 +91,7 @@ function onCellContext(
     emit('endpointMenu', { column, value, rowIndex, event })
     return
   }
-  emit('cellMenu', { x: event.clientX, y: event.clientY, column, value })
+  emit('cellMenu', { x: event.clientX, y: event.clientY, row: rowIndex, column, value })
 }
 
 const viewport = ref<HTMLElement | null>(null)
@@ -117,6 +123,7 @@ onMounted(() => {
   })
   if (viewport.value) widthObserver.observe(viewport.value)
   requestAnimationFrame(() => virtualizer.value?._willUpdate())
+  document.addEventListener('keydown', onColumnTypeKeydown)
 })
 onActivated(() => virtualizer.value?._willUpdate())
 
@@ -168,7 +175,10 @@ const visibleColumns = computed(() => {
 
 let widthObserver: ResizeObserver | undefined
 
-onBeforeUnmount(() => widthObserver?.disconnect())
+onBeforeUnmount(() => {
+  widthObserver?.disconnect()
+  document.removeEventListener('keydown', onColumnTypeKeydown)
+})
 
 // Column resize drag. The body cursor is locked for the drag — see the
 // WebView2 cursor workaround in App.vue, which skips flips while locked.
@@ -239,8 +249,13 @@ function display(value: unknown): string {
 // state segment: asc / desc / none), not on the plain click. ---
 const selectedColumn = ref<number | null>(null)
 
+// Column and cell selection are mutually exclusive (Excel parity): the
+// last pick wins. Clearing the cell focus on column select is what
+// routes typing to the column (the fill entry) instead of the cell
+// editor.
 function selectColumn(columnIndex: number): void {
   selectedColumn.value = columnIndex
+  focusedCell.value = null
 }
 
 function onHeaderContext(event: MouseEvent, column: string, columnIndex: number): void {
@@ -434,6 +449,37 @@ function moveFocus(rowDelta: number, columnDelta: number): void {
   })
 }
 
+// Navicat-style fill entry: a keystroke with a column selected routes
+// to the column, not a cell (the selection cleared the cell focus, so
+// nothing else owns the keyboard). Strokes aimed at some control's own
+// input — filter bar, menus, dialogs — are that control's; the host
+// opens its fill flow anchored under the column header, with the
+// stroke as the first character.
+function onColumnTypeKeydown(event: KeyboardEvent): void {
+  if (selectedColumn.value === null || editing.value) return
+  const target = event.target as HTMLElement | null
+  if (
+    target &&
+    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+  ) {
+    return
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (event.key.length !== 1 && event.key !== 'Backspace') return
+  if (!props.editable) return
+  const index = selectedColumn.value
+  const column = props.columns[index]
+  if (!column || column.name === props.primaryKey) return
+  event.preventDefault()
+  const rect = header.value?.querySelector(`[data-col="${index}"]`)?.getBoundingClientRect()
+  emit('columnFill', {
+    key: event.key === 'Backspace' ? '' : event.key,
+    column: column.name,
+    x: rect?.left ?? 0,
+    y: (rect?.bottom ?? 0) + 6,
+  })
+}
+
 function onFocusedKeydown(event: KeyboardEvent): void {
   if (!focusedCell.value) return
   if (event.key === 'Escape') {
@@ -441,8 +487,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     if (editing.value) cancelEdit()
     else focusedCell.value = null
     return
-  }
-  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
+  }  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
     event.preventDefault()
     beginEdit(false)
     return
@@ -515,6 +560,12 @@ function onEditBlur(): void {
           >
             PK
           </span>
+          <!-- fill marker: the whole loaded range of this column is
+               staged with one value -->
+          <span
+            v-if="filledColumns?.includes(view.column.name)"
+            class="ml-0.5 inline-block size-1 rounded-full bg-success"
+          />
           <!-- active sort indicator (the menu segment shows the full state) -->
           <ArrowUp
             v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"
