@@ -1,10 +1,10 @@
 /**
- * Edit buffer for one table tab: cell edits staged in memory (the
- * server knows nothing until apply), the changed-cell bookkeeping the
- * grid renders from, and the apply lifecycle. Display value = buffer
- * ?? original; a cell reverted to its original leaves the buffer (no
- * no-op UPDATEs); a replacing load (dataEpoch) drops the buffer;
- * clearing a cell means NULL.
+ * Edit buffer for one table tab: cell edits and row deletes staged in
+ * memory (the server knows nothing until apply), the changed-cell
+ * bookkeeping the grid renders from, and the apply lifecycle. Display
+ * value = buffer ?? original; a cell reverted to its original leaves
+ * the buffer (no no-op UPDATEs); a replacing load (dataEpoch) drops
+ * the buffer; clearing a cell means NULL.
  */
 import { computed, ref } from 'vue'
 import { rpc, RpcError } from '@/api/rpc'
@@ -23,8 +23,10 @@ export function useTableEdit(context: () => {
 }) {
   // row -> (column -> staged value); null stages NULL.
   const buffer = ref(new Map<number, Map<string, unknown>>())
+  // Rows staged for delete, keyed by row index like the buffer.
+  const deletedRows = ref(new Set<number>())
 
-  /** The buffer as a wire change set; empty when nothing is staged. */
+  /** The buffer as a wire change set; null when nothing is staged. */
   const changeSet = computed(() => {
     const info = context()
     if (!info.primaryKey) return null
@@ -33,24 +35,37 @@ export function useTableEdit(context: () => {
       sets: { column: string; value: unknown }[]
     }[] = []
     for (const [row, cells] of buffer.value) {
-      if (cells.size === 0) continue
+      if (cells.size === 0 || deletedRows.value.has(row)) continue
       updates.push({
         key_values: [info.original(row, info.primaryKey)],
         sets: [...cells].map(([column, value]) => ({ column, value })),
       })
     }
-    return updates.length ? updates : null
+    const key = info.primaryKey // narrowed once; closures below lose it
+    const deletes = [...deletedRows.value].map((row) => ({
+      key_values: [info.original(row, key)],
+    }))
+    if (!updates.length && !deletes.length) return null
+    return {
+      updates: updates.length ? updates : undefined,
+      deletes: deletes.length ? deletes : undefined,
+    }
   })
 
   const pending = computed(() => {
     let cells = 0
     for (const rowCells of buffer.value.values()) cells += rowCells.size
-    return { rows: buffer.value.size, cells }
+    return {
+      rows: buffer.value.size + deletedRows.value.size,
+      cells,
+      deleted: deletedRows.value.size,
+    }
   })
 
   /** Stage one cell. Reverting to the original value unstages it. */
   function stageCell(row: number, column: string, value: unknown): void {
     if (applying.value) return // the transaction owns the buffer while in flight
+    if (deletedRows.value.has(row)) return // a staged delete owns the row
     const original = context().original(row, column)
     const rowCells = buffer.value.get(row) ?? new Map<string, unknown>()
     if (valuesEqual(value, original)) {
@@ -69,6 +84,26 @@ export function useTableEdit(context: () => {
     stageCell(row, column, context().original(row, column))
   }
 
+  /** Stage a row delete: the row leaves by its original key, so its
+   *  staged cells are meaningless — and un-deleting does not restore
+   *  them (the user re-edits). */
+  function stageDelete(row: number): void {
+    if (applying.value || deletedRows.value.has(row)) return
+    deletedRows.value = new Set(deletedRows.value).add(row)
+    if (buffer.value.has(row)) {
+      const next = new Map(buffer.value)
+      next.delete(row)
+      buffer.value = next
+    }
+  }
+
+  function unstageDelete(row: number): void {
+    if (applying.value || !deletedRows.value.has(row)) return
+    const next = new Set(deletedRows.value)
+    next.delete(row)
+    deletedRows.value = next
+  }
+
   /** Column fill: stage one value across a row range in one batch.
    *  Same cell semantics as stageCell (equal-to-original drops out,
    *  overwriting prior stages), one Map swap for the whole range. */
@@ -76,6 +111,7 @@ export function useTableEdit(context: () => {
     if (applying.value) return // the transaction owns the buffer while in flight
     const next = new Map(buffer.value)
     for (let row = 0; row < rows; row++) {
+      if (deletedRows.value.has(row)) continue
       const rowCells = next.get(row)
       if (valuesEqual(value, context().original(row, column))) {
         if (!rowCells?.has(column)) continue
@@ -95,6 +131,7 @@ export function useTableEdit(context: () => {
   /** Drop every staged edit. */
   function reset(): void {
     buffer.value = new Map()
+    deletedRows.value = new Set()
   }
 
   const applying = ref(false)
@@ -122,8 +159,8 @@ export function useTableEdit(context: () => {
    *  survives a failure for the user to fix and retry. */
   async function apply(): Promise<boolean> {
     const info = context()
-    const updates = changeSet.value
-    if (!info.primaryKey || !updates || applying.value) return false
+    const changes = changeSet.value
+    if (!info.primaryKey || !changes || applying.value) return false
     const runId = uuid()
     applying.value = true
     applyError.value = ''
@@ -139,7 +176,8 @@ export function useTableEdit(context: () => {
           schema: info.schema,
           table: info.table,
           key_columns: [info.primaryKey],
-          updates,
+          updates: changes.updates,
+          deletes: changes.deletes,
         },
         { timeoutMs: APPLY_TIMEOUT_MS },
       )
@@ -164,6 +202,7 @@ export function useTableEdit(context: () => {
 
   return {
     buffer,
+    deletedRows,
     pending,
     changeSet,
     applying,
@@ -171,6 +210,8 @@ export function useTableEdit(context: () => {
     applyCancelled,
     stageCell,
     unstageCell,
+    stageDelete,
+    unstageDelete,
     stageColumn,
     reset,
     apply,
