@@ -126,7 +126,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
     tabFilters: {}, // jump-injected filters, one-shot per tab
-    closeCount: 0, // bumps on every close; reshapes the KeepAlive cache
+    closeCount: 0, // bumps on every close; kept for store spec assertions
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
@@ -258,9 +258,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
-    /** Batch close (close-others / close-to-the-right): filters once and
-     *  reshapes the cache a single time. Falls back to the first tab
-     *  when the active one is among the closed. */
+    /** Batch close (close-others / close-to-the-right). Falls back to
+     *  the first tab when the active one is among the closed. */
     closeTabs(ids: string[]): void {
       if (ids.length === 0) return
       const doomed = new Set(ids)

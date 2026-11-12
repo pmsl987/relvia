@@ -19,19 +19,6 @@ import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
 
-const activeTableTab = computed(() => {
-  const tab = workspace.activeTab
-  return tab?.kind === 'table' ? tab : undefined
-})
-const activeQueryTab = computed(() => {
-  const tab = workspace.activeTab
-  return tab?.kind === 'query' ? tab : undefined
-})
-const activeCanvasTab = computed(() => {
-  const tab = workspace.activeTab
-  return tab?.kind === 'canvas' ? tab : undefined
-})
-
 function tabTitle(tab: WorkspaceTab): string {
   if (tab.kind === 'table') return `${tab.schema}.${tab.table}`
   if (tab.kind === 'canvas') return t('relations.title')
@@ -93,15 +80,6 @@ function onTabStripWheel(event: WheelEvent): void {
   strip.scrollLeft += delta
 }
 
-/** KeepAlive has no per-key eviction — a closed tab's instance (rows,
- *  query history, scroll) would linger in the cache until LRU pushed it
- *  out. Bumping the key on close frees the whole cache; opening tabs
- *  leaves it alone (nothing to evict). Surviving tabs remount (and
- *  refetch) once per close, which the low frequency of closing makes
- *  cheap. The cap tracks the open set so no live tab is ever the one
- *  being evicted. */
-const cacheKey = computed(() => workspace.closeCount)
-const cacheMax = computed(() => Math.max(1, workspace.tabs.length))
 
 // --- tab context menu: desktop conventions (close variants + copy
 // name); middle-click closes directly, no menu. ---
@@ -224,14 +202,24 @@ function copyTabName(): void {
       </template>
     </UiPopoverMenu>
 
-    <!-- pane content (single pane v1). KeepAlive caches each tab's state
-         (result, filters, widths, scroll) — switching is instant; fresh
-         data comes from the tab's explicit refresh action. -->
+    <!-- pane content (single pane v1). One KeepAlive per tab: closing a
+         tab unmounts only its own v-for node (and its cached instance),
+         so survivors keep their state — rows, scroll, staged edits.
+         Drag-reorder moves the keyed KeepAlive nodes along with the
+         tabs; the cache set is bounded by the open tabs themselves. -->
     <div class="flex min-h-0 min-w-0 flex-1">
-      <KeepAlive :key="cacheKey" :max="cacheMax">
-        <TableTab v-if="activeTableTab" :tab="activeTableTab" :key="activeTableTab.id" />
-        <QueryTab v-else-if="activeQueryTab" :tab="activeQueryTab" :key="activeQueryTab.id" />
-        <RelationsView v-else-if="activeCanvasTab" key="canvas" />
+      <KeepAlive v-for="tab in workspace.tabs" :key="tab.id">
+        <TableTab
+          v-if="tab.kind === 'table' && tab.id === workspace.activeTabId"
+          :tab="tab"
+        />
+        <QueryTab
+          v-else-if="tab.kind === 'query' && tab.id === workspace.activeTabId"
+          :tab="tab"
+        />
+        <RelationsView
+          v-else-if="tab.kind === 'canvas' && tab.id === workspace.activeTabId"
+        />
       </KeepAlive>
       <UiStatePanel
         v-if="!workspace.activeTab"
