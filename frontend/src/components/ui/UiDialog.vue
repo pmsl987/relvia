@@ -6,8 +6,11 @@ withDefaults(
     title: string
     /** sm 28rem (forms), lg 56rem (content tables). */
     size?: 'sm' | 'lg'
+    /** Danger confirms stay up until explicitly answered — a stray
+     *  backdrop click must not dismiss them. Escape still closes. */
+    dismissable?: boolean
   }>(),
-  { size: 'sm' },
+  { size: 'sm', dismissable: true },
 )
 const emit = defineEmits<{ close: [] }>()
 
@@ -20,7 +23,10 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 <template>
   <div class="fixed inset-0 z-50 flex items-center justify-center">
-    <div class="absolute inset-0 bg-black/40" @click="emit('close')" />
+    <div
+      class="absolute inset-0 bg-black/25 backdrop-blur-sm"
+      @click="dismissable && emit('close')"
+    />
     <div
       class="relative rounded-lg border border-border bg-card p-6 shadow-2"
       :class="size === 'lg' ? 'max-w-[min(56rem,92vw)]' : 'max-w-[min(28rem,92vw)]'"

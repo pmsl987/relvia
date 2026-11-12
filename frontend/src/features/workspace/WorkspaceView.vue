@@ -251,6 +251,7 @@ function copyTabName(): void {
     <UiDialog
       v-if="confirmClose"
       :title="t('workspace.closeConfirmTitle')"
+      :dismissable="false"
       @close="confirmClose = null"
     >
       <div class="space-y-3">

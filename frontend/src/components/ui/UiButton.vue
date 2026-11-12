@@ -2,9 +2,10 @@
 /**
  * The action control, desktop convention: every variant is a compact
  * filled block (12px text, 4px radius, 26px tall). The border stays on
- * all variants — transparent on primary/ghost/danger — so mixed rows
- * share one box height and text baselines line up. primary uses an
- * 85% fill (full saturation reads heavy at this size); hover restores it.
+ * all variants — transparent on primary/danger — so mixed rows share
+ * one box height and text baselines line up. primary and danger use an
+ * 85% fill (full saturation reads heavy at this size); hover restores
+ * it.
  */
 withDefaults(
   defineProps<{
@@ -28,7 +29,7 @@ withDefaults(
       'border-transparent bg-primary/85 text-primary-foreground hover:bg-primary': variant === 'primary',
       'border-border bg-card text-foreground hover:bg-foreground/5': variant === 'default',
       'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground': variant === 'ghost',
-      'border-transparent text-error hover:bg-error/10': variant === 'danger',
+      'border-transparent bg-error/85 text-error-foreground hover:bg-error': variant === 'danger',
     }"
   >
     <slot />
