@@ -3,8 +3,11 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	"github.com/ykan821/kingfisher/internal/filter"
@@ -147,6 +150,12 @@ func applyError(where string, err error) error {
 	params := map[string]any{"reason": err.Error()}
 	if where != "" {
 		params["where"] = where
+	}
+	// The protocol-level code survives server localization; the text
+	// message does not.
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		params["err_code"] = mysqlErr.Number
 	}
 	return domain.NewError(domain.ErrCodeQueryApplyFailed, params, "")
 }
