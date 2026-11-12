@@ -69,6 +69,7 @@ const {
   cancelled,
   elapsedMs,
   pageEpoch,
+  scrollEpoch,
   load,
   loadMore,
   cancelLoad,
@@ -156,7 +157,8 @@ function emptyValue(text: string, column: string): string | null {
 }
 
 async function onApply(): Promise<void> {
-  if (await edit.apply()) load()
+  // A refetch in place: the rows around the applied edits stay in view.
+  if (await edit.apply()) load(false)
 }
 
 // The toast announces an apply failure; the footer keeps the durable
@@ -752,6 +754,7 @@ onMounted(async () => {
         :sort="sort"
         :hidden-columns="[...hiddenColumns]"
         :data-epoch="pageEpoch"
+        :scroll-reset-epoch="scrollEpoch"
         :editable="editable && !edit.applying.value"
         :changed-cells="changedCells"
         :deleted-rows="edit.deletedRows.value"

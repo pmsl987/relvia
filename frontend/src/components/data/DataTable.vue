@@ -35,6 +35,10 @@ const props = defineProps<{
   /** Bumped by the host whenever the rows are replaced (not appended):
    *  coordinates into the old rows are stale from there on. */
   dataEpoch?: number
+  /** Bumped only on a requery (new filter/sort): snap the viewport
+   *  back to the top-left. A refetch of the same query bumps dataEpoch
+   *  alone and keeps the scroll. */
+  scrollResetEpoch?: number
   /** False on tables the host cannot edit (no single-column PK). */
   editable?: boolean
   /** Staged cells ("row,col") rendered with the unsaved marker. */
@@ -430,15 +434,25 @@ watch(focusedCell, (cell) => {
 })
 
 // Rows replaced (new page / refresh): the stored coordinates no longer
-// point at what the user clicked, and the scroll offset points into a
-// different result set. Appends keep both — the prefix is untouched,
-// which is why the signal is an explicit epoch, not the rows reference.
+// point at what the user clicked. The scroll itself resets only on a
+// requery (scrollResetEpoch) — a refetch of the same query keeps the
+// viewport and swaps the values in place. Appends keep both — the
+// prefix is untouched, which is why the signal is an explicit epoch,
+// not the rows reference.
 watch(
   () => props.dataEpoch,
   () => {
     focusedCell.value = null
     selectedColumn.value = null
     editing.value = false
+  },
+)
+
+// A requery (new filter/sort): the result set is different, so the
+// viewport goes back to the top-left.
+watch(
+  () => props.scrollResetEpoch,
+  () => {
     if (viewport.value) viewport.value.scrollTop = 0
     scrollLeft.value = 0
     if (header.value) header.value.style.transform = ''

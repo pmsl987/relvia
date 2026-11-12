@@ -47,6 +47,10 @@ export function useTableQuery(params: () => TableQueryParams) {
   /** Bumped when a replace completes — coordinates into the old rows
    *  (focus, selection) are stale from there on; appends keep them. */
   const pageEpoch = ref(0)
+  // Bumped only by a requery (new filter/sort); the grid snaps back to
+  // the top-left on this signal, not on dataEpoch — a refetch keeps
+  // the scroll.
+  const scrollEpoch = ref(0)
   // The in-flight ids: lets the stop button abort the exact queries
   // (query.cancel) — the data load and its sidecar COUNT each carry
   // one; empty while idle.
@@ -118,7 +122,10 @@ export function useTableQuery(params: () => TableQueryParams) {
   // runId guards the state against out-of-order completion: a slow
   // load superseded by a newer one must not write results, errors, or
   // tear down the loading state the newer load owns.
-  async function run(request: QueryParams, mode: 'replace' | 'append'): Promise<void> {
+  // `requery` tells a replace apart: a new filter/sort snaps the view
+  // back to the top (scrollEpoch); a refetch of the same query keeps
+  // the scroll and only swaps the values.
+  async function run(request: QueryParams, mode: 'replace' | 'append', requery = true): Promise<void> {
     const runId = uuid()
     const busy = mode === 'replace' ? loading : appending
     busy.value = true
@@ -135,6 +142,7 @@ export function useTableQuery(params: () => TableQueryParams) {
       } else {
         result.value = data
         pageEpoch.value++
+        if (requery) scrollEpoch.value++
       }
       const total = result.value.total
       hasMore.value = total !== undefined
@@ -167,11 +175,14 @@ export function useTableQuery(params: () => TableQueryParams) {
     }
   }
 
-  /** First (or reset) load: back to the top. The rows arrive without
+  /** First (or reset) load. `requery` (the default) snaps the view back
+   *  to the top — new filters/sorts read from their first row; a
+   *  refetch of the same query passes false and keeps the scroll.
+   *  The rows arrive without
    *  the total — COUNT(*) on a big table costs seconds and must not
    *  hold the first screen hostage; the count runs alongside and fills
    *  in when it lands. */
-  function load(): void {
+  function load(requery = true): void {
     const spec = params()
     const serial = ++loadSerial
     void run(
@@ -184,6 +195,7 @@ export function useTableQuery(params: () => TableQueryParams) {
         page: { offset: 0, limit: settings.pageSize },
       },
       'replace',
+      requery,
     )
     void countTotal(serial)
   }
@@ -241,10 +253,11 @@ export function useTableQuery(params: () => TableQueryParams) {
     )
   }
 
-  /** Re-run from the top of the current filter/sort (cached tabs have
-   *  no implicit refresh — this is the explicit one). */
+  /** Re-run the current filter/sort in place: same query, fresh values,
+   *  scroll kept (cached tabs have no implicit refresh — this is the
+   *  explicit one). */
   function refresh(): void {
-    load()
+    load(false)
   }
 
   return {
@@ -256,6 +269,7 @@ export function useTableQuery(params: () => TableQueryParams) {
     elapsedMs,
     hasMore,
     pageEpoch,
+    scrollEpoch,
     load,
     loadMore,
     cancelLoad,

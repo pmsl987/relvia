@@ -199,4 +199,29 @@ describe('useTableQuery continuous loading', () => {
     await settled()
     expect(mockedExec.mock.calls.length).toBeGreaterThan(callsBefore)
   })
+
+  it('bumps the scroll reset on a requery, not on a refetch', async () => {
+    mockedExec.mockResolvedValue(page([['a', 1]]))
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load() // first load: a requery by default
+    await settled()
+    expect(query.pageEpoch.value).toBe(1)
+    expect(query.scrollEpoch.value).toBe(1)
+
+    query.refresh() // same query, fresh values — the scroll keeps
+    await settled()
+    expect(query.pageEpoch.value).toBe(2)
+    expect(query.scrollEpoch.value).toBe(1)
+
+    query.load() // a new filter/sort reads from its first row
+    await settled()
+    expect(query.pageEpoch.value).toBe(3)
+    expect(query.scrollEpoch.value).toBe(2)
+  })
 })
