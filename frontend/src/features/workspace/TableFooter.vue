@@ -16,6 +16,8 @@ defineProps<{
   appending: boolean
   /** Rows with staged edits; 0 when clean. */
   pendingRows?: number
+  /** Rows staged for deletion; shown beside the modified count. */
+  pendingDeletes?: number
   /** Last apply failure (shown inline until the next attempt). */
   applyError?: string
   /** The last apply was stopped by the user; the buffer survives. */
@@ -48,8 +50,14 @@ const { t } = useI18n()
       {{ result.sql }}
     </span>
     <div class="flex shrink-0 items-center gap-3">
-      <span v-if="pendingRows" class="shrink-0 font-medium text-foreground">
-        {{ t('edit.modified', { rows: pendingRows.toLocaleString() }) }}
+      <span v-if="pendingRows || pendingDeletes" class="shrink-0 font-medium text-foreground">
+        <template v-if="pendingRows">
+          {{ t('edit.modified', { rows: pendingRows.toLocaleString() }) }}
+        </template>
+        <template v-if="pendingRows && pendingDeletes"> · </template>
+        <template v-if="pendingDeletes">
+          {{ t('edit.deleted', { rows: pendingDeletes.toLocaleString() }) }}
+        </template>
       </span>
       <span class="shrink-0">
         {{ t('workspace.loaded', { count: result.rows.length.toLocaleString() }) }}

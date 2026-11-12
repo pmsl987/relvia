@@ -26,6 +26,7 @@ import {
   RotateCw,
   Search,
   Table2,
+  Trash2,
   TriangleAlert,
   Undo2,
   X,
@@ -164,7 +165,7 @@ async function onApply(): Promise<void> {
 const reloadGuard = ref<(() => void) | null>(null)
 
 function guardReload(action: () => void): void {
-  if (edit.buffer.value.size === 0) {
+  if (edit.pending.value.rows === 0) {
     action()
     return
   }
@@ -396,6 +397,20 @@ function undoCellEdit(): void {
   cellMenu.value = null
 }
 
+/** The Delete key and the menu entry share this toggle: one key, one
+ *  meaning. */
+function onRowDelete(row: number): void {
+  if (edit.deletedRows.value.has(row)) edit.unstageDelete(row)
+  else edit.stageDelete(row)
+}
+
+function toggleMenuRowDelete(): void {
+  const target = cellMenu.value
+  if (!target) return
+  onRowDelete(target.row)
+  cellMenu.value = null
+}
+
 // TODO(phase-4): implement the copy and filter actions — the entries
 // below are shells grouped into submenus until they land.
 const cellMenuGroups = [
@@ -490,11 +505,12 @@ function onColumnFill(payload: { key: string; column: string; x: number; y: numb
 const droppedRows = ref(0)
 
 // The buffer emptying (revert, successful apply) ends the freeze and
-// the header badges.
+// the header badges. Pending rows, not buffer size: a staged delete
+// must also clear the dropped-rows notice and keep the freeze honest.
 watch(
-  () => edit.buffer.value.size,
-  (size) => {
-    if (size === 0) filledColumns.value = new Set()
+  () => edit.pending.value.rows,
+  (rows) => {
+    if (rows === 0) filledColumns.value = new Set()
     else droppedRows.value = 0
   },
 )
@@ -505,7 +521,7 @@ watch(
 // Appends never bump the epoch, and apply() empties the buffer before
 // its reload, so neither path shows the notice.
 watch(pageEpoch, () => {
-  if (edit.buffer.value.size > 0) {
+  if (edit.pending.value.rows > 0) {
     droppedRows.value = edit.pending.value.rows
     edit.reset()
   } else {
@@ -727,12 +743,14 @@ onMounted(async () => {
         :data-epoch="pageEpoch"
         :editable="editable && !edit.applying.value"
         :changed-cells="changedCells"
+        :deleted-rows="edit.deletedRows.value"
         :filled-columns="[...filledColumns]"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
         @cell-focus="onCellFocus"
         @cell-edit="onCellEdit"
         @column-fill="onColumnFill"
+        @row-delete="({ row }) => onRowDelete(row)"
         @load-more="onLoadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
@@ -760,7 +778,8 @@ onMounted(async () => {
       v-if="result"
       :result="result"
       :appending="appending"
-      :pending-rows="edit.pending.value.rows"
+      :pending-rows="edit.pending.value.rows - edit.pending.value.deleted"
+      :pending-deletes="edit.pending.value.deleted"
       :apply-error="edit.applyError.value"
       :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
@@ -833,14 +852,31 @@ onMounted(async () => {
         <Undo2 class="size-3 shrink-0" />
         {{ t('cellMenu.undo') }}
       </UiPopoverItem>
-      <!-- set-NULL hides on the PK column: NOT NULL is guaranteed there,
+      <!-- set-NULL hides on the PK column (NOT NULL is guaranteed there)
+           and on staged-deleted rows (the delete owns the row);
            offering a doomed action is worse than omitting it -->
       <UiPopoverItem
-        v-if="cellMenu && editable && cellMenu.column !== primaryKey"
+        v-if="
+          cellMenu &&
+          editable &&
+          cellMenu.column !== primaryKey &&
+          !edit.deletedRows.value.has(cellMenu.row)
+        "
         @click="setCellNull"
       >
         <CircleOff class="size-3 shrink-0" />
         {{ t('cellMenu.setNull') }}
+      </UiPopoverItem>
+      <UiPopoverItem
+        v-if="editable && cellMenu && edit.deletedRows.value.has(cellMenu.row)"
+        @click="toggleMenuRowDelete"
+      >
+        <Undo2 class="size-3 shrink-0" />
+        {{ t('cellMenu.undeleteRow') }}
+      </UiPopoverItem>
+      <UiPopoverItem v-else-if="editable && cellMenu" @click="toggleMenuRowDelete">
+        <Trash2 class="size-3 shrink-0" />
+        {{ t('cellMenu.deleteRow') }}
       </UiPopoverItem>
       <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
       <UiSubmenuItem v-for="group in cellMenuGroups" :key="group.key">

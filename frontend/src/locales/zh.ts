@@ -63,6 +63,8 @@ export default {
     filter: '筛选',
     setNull: '设为 NULL',
     undo: '撤销改动',
+    deleteRow: '删除行',
+    undeleteRow: '撤销删除',
     copyValue: '复制值',
     copyRowCsv: '复制行为 CSV',
     filterByValue: '以此值筛选',
@@ -95,6 +97,7 @@ export default {
   },
   edit: {
     modified: '已修改 {rows} 行',
+    deleted: '删除 {rows} 行',
     apply: '应用',
     applying: '正在写入…',
     applyCancelled: '已取消写入，修改仍保留',

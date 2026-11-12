@@ -64,6 +64,8 @@ export default {
     filter: 'Filter',
     setNull: 'Set NULL',
     undo: 'Undo change',
+    deleteRow: 'Delete row',
+    undeleteRow: 'Undo delete',
     copyValue: 'Copy value',
     copyRowCsv: 'Copy row as CSV',
     filterByValue: 'Filter by this value',
@@ -96,6 +98,7 @@ export default {
   },
   edit: {
     modified: '{rows} modified',
+    deleted: '{rows} deleted',
     apply: 'Apply',
     applying: 'Applying…',
     applyCancelled: 'Apply cancelled — staged edits kept',
