@@ -276,3 +276,21 @@ textarea,
 .selectable {
   user-select: text;
 }
+
+/* The error toast settles with two ripple pulses — the bottom-left is
+   a low-attention zone, and the ring gives the eye a second catch. */
+@keyframes toast-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in oklab, var(--error) 40%, transparent),
+      var(--shadow-2);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 8px transparent;
+  }
+}
+
+.toast-attention {
+  animation: toast-pulse 700ms ease-out 250ms 2;
+}
