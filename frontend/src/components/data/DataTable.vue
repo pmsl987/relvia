@@ -39,6 +39,8 @@ const props = defineProps<{
   editable?: boolean
   /** Staged cells ("row,col") rendered with the unsaved marker. */
   changedCells?: Set<string>
+  /** Rows staged for delete, rendered dimmed; the host owns the set. */
+  deletedRows?: Set<number>
   /** Columns with a pending batch fill — header badge + frozen range. */
   filledColumns?: string[]
 }>()
@@ -62,6 +64,9 @@ const emit = defineEmits<{
   /** Typing with a column selected (Navicat-style fill entry): the
    *  host opens its fill flow anchored under the column header. */
   columnFill: [payload: { key: string; column: string; x: number; y: number }]
+  /** Delete pressed with a cell focused and not editing; the host
+   *  toggles the row's staged delete. */
+  rowDelete: [payload: { row: number }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()
@@ -309,6 +314,7 @@ function editingInput(): HTMLInputElement | null {
 function beginEdit(): void {
   if (!props.editable) return
   const cell = focusedCell.value
+  if (cell && props.deletedRows?.has(cell.row)) return
   const input = editingInput()
   const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
   // A NULL cell edits from empty: appending to the 'NULL' placeholder
@@ -398,7 +404,7 @@ const focusedProjection = computed(() => {
     row: cell.row,
     column: column?.name ?? '',
     type: column?.type ?? '',
-    editable: props.editable,
+    editable: props.editable && !props.deletedRows?.has(cell.row),
     value: editing.value ? editDraft.value : (props.rows[cell.row]?.[cell.column] ?? null),
   }
 })
@@ -518,10 +524,17 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     }
     return
   }
+  // Delete on a focused cell (not editing — the caret owns it there)
+  // toggles the row's staged delete; the host owns the state machine.
+  if (event.key === 'Delete' && !editing.value) {
+    if (!props.editable || event.ctrlKey || event.metaKey || event.altKey) return
+    event.preventDefault()
+    emit('rowDelete', { row: focusedCell.value.row })
+    return
+  }
   // Printable keys and Backspace start a tail edit: the nav caret sits
   // at the value's end, so typing appends and Backspace trims. Clearing
-  // a whole value is Ctrl+A + Delete territory, not one stroke. Delete
-  // itself stays reserved for the planned row-delete key.
+  // a whole value is Ctrl+A + Delete territory, not one stroke.
   if (
     !editing.value &&
     ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
@@ -608,6 +621,7 @@ function onEditBlur(): void {
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
           class="absolute left-0 top-0 font-mono text-2xs"
+          :class="deletedRows?.has(virtualRow.index) ? 'bg-error/10 opacity-60' : ''"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
         >
           <div
