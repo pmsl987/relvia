@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * Living catalog of the ui primitives (#/dev/ui). The single place to
- * verify the design language: every variant renders here, so drift in
- * any primitive is visible side by side.
+ * The design studio's catalog page (#/dev/design): every primitive and
+ * variant on one page, so drift in any of them is visible side by
+ * side. The per-component Doc pages carry the usage rules; this is the
+ * flat matrix for regression passes.
  */
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -29,7 +30,7 @@ const toastOpen = ref(false)
 </script>
 
 <template>
-  <main class="h-full overflow-auto p-6 text-sm">
+  <div class="p-6 text-sm">
     <h1 class="mb-1 text-lg font-semibold">UI Catalog</h1>
     <p class="mb-6 text-xs text-muted-foreground">
       {{ t('uiCatalog.hint') }}
@@ -184,5 +185,5 @@ const toastOpen = ref(false)
         <p class="text-sm text-muted-foreground">dialog content</p>
       </UiDialog>
     </section>
-  </main>
+  </div>
 </template>

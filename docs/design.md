@@ -3,7 +3,7 @@
 The single source of truth for values is `frontend/src/style.css`; this
 document is the readable specification (purpose, constraints, and the
 decision path for new UI). The living reference of every component and
-variant is the dev-only catalog route `#/dev/ui`. Violations of the
+variant is the dev-only design-studio catalog page (`#/dev/design`). Violations of the
 machine-checked rules fail CI via `npm run design:audit`.
 
 ## Layered structure

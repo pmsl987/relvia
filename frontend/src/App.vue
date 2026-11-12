@@ -183,12 +183,9 @@ function closeConnections(): void {
   schemaTree.value?.reloadConnections()
 }
 
-// Dev-only routes: #/dev/ui renders the primitives matrix, #/dev/design
-// the shape studio. Async components behind a DEV gate keep them out of
-// production builds.
-const UiCatalog = import.meta.env.DEV
-  ? defineAsyncComponent(() => import('@/features/dev/UiCatalog.vue'))
-  : null
+// Dev-only route: #/dev/design renders the design studio (the flat
+// catalog matrix, per-component docs, and product forms). Async
+// component behind a DEV gate keeps it out of production builds.
 const DesignStudio = import.meta.env.DEV
   ? defineAsyncComponent(() => import('@/features/design/DesignStudio.vue'))
   : null
@@ -259,8 +256,7 @@ onMounted(() => void relationsStore.loadEdges())
   <erTeleport v-if="erTeleport" />
 
   <!-- dev routes: bypass the shell on purpose -->
-  <UiCatalog v-if="devRoute === '#/dev/ui' && UiCatalog" class="h-screen bg-background text-foreground" />
-  <DesignStudio v-else-if="devRoute === '#/dev/design' && DesignStudio" class="h-screen bg-background text-foreground" />
+  <DesignStudio v-if="devRoute === '#/dev/design' && DesignStudio" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
     <!-- top menu bar: global actions (placement grammar level 1) -->

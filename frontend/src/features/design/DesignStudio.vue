@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
  * Design studio (#/dev/design): the component reference and the product
- * forms, rendered with real primitives. The catalog (#/dev/ui) is the
- * flat primitive matrix; this is the library-style reference — one page
- * per component with variants and usage rules, plus the proposed
+ * forms, rendered with real primitives. The catalog page leads — the
+ * flat primitive matrix for regression passes — followed by one page
+ * per component with variants and usage rules, and the proposed
  * product forms accepted here before implementation.
  */
 import { computed, ref, type Component } from 'vue'
 import { ArrowLeft } from 'lucide-vue-next'
+import CatalogPage from './CatalogPage.vue'
 import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
@@ -35,6 +36,7 @@ const groups: { label: string; pages: Page[] }[] = [
   {
     label: 'Components',
     pages: [
+      { key: 'catalog', label: 'Catalog', component: CatalogPage },
       { key: 'badge', label: 'Badge', component: BadgeDoc },
       { key: 'button', label: 'Button', component: ButtonDoc },
       { key: 'dialog', label: 'Dialog', component: DialogDoc },
@@ -61,7 +63,7 @@ const groups: { label: string; pages: Page[] }[] = [
 ]
 
 const allPages = groups.flatMap((group) => group.pages)
-const active = ref('button')
+const active = ref('catalog')
 const activePage = computed(() => allPages.find((page) => page.key === active.value) ?? allPages[0])
 
 // Templates cannot reach globals — a clearing jump back to the shell.
