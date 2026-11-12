@@ -98,6 +98,10 @@ export default {
     applying: 'Applying…',
     applyCancelled: 'Apply cancelled — staged edits kept',
     droppedByReload: 'Reload dropped {rows} staged row(s)',
+    reloadConfirmTitle: 'Reload data?',
+    reloadConfirmBody: '{rows} modified row(s) are not applied yet; reloading discards them.',
+    reloadConfirmDiscard: 'Discard and reload',
+    cancel: 'Cancel',
     discard: 'Revert',
   },
   headerMenu: {

@@ -32,6 +32,7 @@ import {
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
@@ -156,10 +157,33 @@ async function onApply(): Promise<void> {
   if (await edit.apply()) load()
 }
 
+// A reload replaces the rows and drops staged edits (their row indices
+// would point into the new set). User-initiated reloads confirm the
+// loss first; the jump-injection path reloads directly — its intent is
+// explicit — and the epoch watcher below still drops and notices.
+const reloadGuard = ref<(() => void) | null>(null)
+
+function guardReload(action: () => void): void {
+  if (edit.buffer.value.size === 0) {
+    action()
+    return
+  }
+  reloadGuard.value = action
+}
+
+function proceedReload(): void {
+  const action = reloadGuard.value
+  reloadGuard.value = null
+  edit.reset()
+  action?.()
+}
+
 /** Commit the WHERE text and re-run from the top. */
 function onFilterRun(text: string): void {
-  whereText.value = text
-  load()
+  guardReload(() => {
+    whereText.value = text
+    load()
+  })
 }
 
 // The run/clear buttons live in the action row but drive the filter
@@ -234,13 +258,17 @@ const sort = computed(() => {
 })
 
 function onSortToggle(column: string, dir: 'asc' | 'desc'): void {
-  orderTerms.value = [{ column, dir }]
-  load()
+  guardReload(() => {
+    orderTerms.value = [{ column, dir }]
+    load()
+  })
 }
 
 function clearSort(): void {
-  orderTerms.value = []
-  load()
+  guardReload(() => {
+    orderTerms.value = []
+    load()
+  })
 }
 
 /** The menu column's current radio state: asc / desc / null (= none). */
@@ -596,7 +624,7 @@ onMounted(async () => {
         class="h-6"
         :title="t('workspace.refresh')"
         :disabled="loading"
-        @click="refresh"
+        @click="guardReload(refresh)"
       >
         <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
       </UiButton>
@@ -712,7 +740,7 @@ onMounted(async () => {
         v-else-if="cancelled"
         :message="t('workspace.cancelled')"
         :action-label="t('workspace.retry')"
-        @action="refresh"
+        @action="guardReload(refresh)"
       />
       <!-- query failed: the grid's "why is there no content" state -->
       <UiStatePanel
@@ -722,7 +750,7 @@ onMounted(async () => {
         tone="error"
         mono
         :action-label="t('workspace.retry')"
-        @action="refresh"
+        @action="guardReload(refresh)"
       />
     </div>
 
@@ -946,5 +974,27 @@ onMounted(async () => {
       :open-in-tab="dialogOpenInTab"
       @close="closeDialog"
     />
+
+    <!-- reload guard: the pending reload waits for the discard answer -->
+    <UiDialog
+      v-if="reloadGuard"
+      :title="t('edit.reloadConfirmTitle')"
+      :dismissable="false"
+      @close="reloadGuard = null"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{ t('edit.reloadConfirmBody', { rows: edit.pending.value.rows }) }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="reloadGuard = null">
+            {{ t('edit.cancel') }}
+          </UiButton>
+          <UiButton variant="danger" @click="proceedReload">
+            {{ t('edit.reloadConfirmDiscard') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
   </div>
 </template>
