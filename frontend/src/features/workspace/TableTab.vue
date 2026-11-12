@@ -34,6 +34,7 @@ import {
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import UiToast from '@/components/ui/UiToast.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
@@ -157,6 +158,16 @@ function emptyValue(text: string, column: string): string | null {
 async function onApply(): Promise<void> {
   if (await edit.apply()) load()
 }
+
+// The toast announces an apply failure; the footer keeps the durable
+// readout after it fades.
+const applyToast = ref(false)
+watch(
+  () => edit.applyError.value,
+  (message) => {
+    if (message) applyToast.value = true
+  },
+)
 
 // A reload replaces the rows and drops staged edits (their row indices
 // would point into the new set). User-initiated reloads confirm the
@@ -1032,5 +1043,8 @@ onMounted(async () => {
         </div>
       </div>
     </UiDialog>
+
+    <!-- apply failure: transient announcement (footer keeps the record) -->
+    <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
   </div>
 </template>

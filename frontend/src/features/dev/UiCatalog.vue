@@ -17,6 +17,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
+import UiToast from '@/components/ui/UiToast.vue'
 import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
 const { t } = useI18n()
@@ -24,6 +25,7 @@ const dialogOpen = ref(false)
 const overlayOpen = ref(false)
 const menuOpen = ref(false)
 const sampleText = ref('sample')
+const toastOpen = ref(false)
 </script>
 
 <template>
@@ -159,6 +161,18 @@ const sampleText = ref('sample')
         <UiResizeHandle direction="col" />
         <div class="flex w-40 items-center justify-center text-xs text-muted-foreground">panel</div>
       </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Toast
+      </h2>
+      <UiButton variant="default" size="sm" @click="toastOpen = true">fire toast</UiButton>
+      <UiToast
+        v-if="toastOpen"
+        message="Apply failed (delete id=5): the row is referenced by another table (foreign key)"
+        @close="toastOpen = false"
+      />
     </section>
 
     <section>
