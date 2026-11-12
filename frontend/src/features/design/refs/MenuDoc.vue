@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { SquareCode, Table as TableIcon } from 'lucide-vue-next'
+import { Copy, SquareCode, Table as TableIcon } from 'lucide-vue-next'
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 
 const open = ref(false)
 const x = ref(0)
@@ -36,6 +37,14 @@ function toggle(event: MouseEvent): void {
           <TableIcon class="size-3 text-primary" />
           shop.orders
         </UiPopoverItem>
+        <UiSubmenuItem>
+          <Copy class="size-3 text-muted-foreground" />
+          Copy
+          <template #submenu>
+            <UiPopoverItem>Value</UiPopoverItem>
+            <UiPopoverItem>Row as CSV</UiPopoverItem>
+          </template>
+        </UiSubmenuItem>
         <div class="mx-1.5 my-0.5 border-t border-border" />
         <UiPopoverItem class="cursor-default text-muted-foreground/60">
           Export…
@@ -45,11 +54,16 @@ function toggle(event: MouseEvent): void {
       <template #notes>
         Escape and backdrop click dismiss. Rows: icon (optional, size-3),
         label, shortcut right-aligned in 3xs muted. mono rows for database
-        identifiers. Unimplemented entries stay visible but muted with a
-        planned tag — shells must not hide future actions. Separators are a
-        border-t div with mx-1.5 my-0.5; no third component for them. Keep a
-        menu under 8 items — past that, group or move to a dialog.
+        identifiers. A SubmenuItem expands its submenu slot on hover —
+        use it to fold a growing group (2+ targets, related actions) and
+        keep the top level under 8 items; the flyout flips at the
+        viewport edge. Unimplemented entries stay visible but muted with
+        a planned tag — shells must not hide future actions. Separators
+        are a border-t div with mx-1.5 my-0.5; no third component for
+        them. Keep a menu under 8 items — past that, group or move to a
+        dialog.
       </template>
     </DocSection>
   </DocShell>
 </template>
+

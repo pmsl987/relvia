@@ -16,7 +16,8 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
-import { GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
+import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
+import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
 const { t } = useI18n()
 const dialogOpen = ref(false)
@@ -120,6 +121,14 @@ const sampleText = ref('sample')
           <TableIcon class="size-3 text-primary" />
           shop.orders
         </UiPopoverItem>
+        <UiSubmenuItem>
+          <Copy class="size-3 text-muted-foreground" />
+          copy
+          <template #submenu>
+            <UiPopoverItem>value</UiPopoverItem>
+            <UiPopoverItem>row as CSV</UiPopoverItem>
+          </template>
+        </UiSubmenuItem>
       </UiPopoverMenu>
     </section>
 
