@@ -50,7 +50,11 @@ export default {
     empty: 'Create a connection first under "Database Connections"',
   },
   cellMenu: {
+    related: 'Related',
+    copy: 'Copy',
+    filter: 'Filter',
     setNull: 'Set NULL',
+    undo: 'Undo change',
     copyValue: 'Copy value',
     copyRowCsv: 'Copy row as CSV',
     filterByValue: 'Filter by this value',

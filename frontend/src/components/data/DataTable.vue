@@ -44,9 +44,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  endpointMenu: [payload: { column: string; value: unknown; rowIndex: number; event: MouseEvent }]
-  /** Right-click on a plain cell — the host renders the cell menu.
-   *  `row` addresses the buffer for staging actions. */
+  /** Right-click on a cell — the host renders the cell menu (relation
+   *  jumps included). `row` addresses the buffer for staging actions. */
   cellMenu: [payload: { x: number; y: number; row: number; column: string; value: unknown }]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
@@ -74,9 +73,8 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 // apart from an empty string).
 const settings = useSettingsStore()
 
-/** A cell whose column participates in a relation: right-click opens the
- *  jump menu (prototype's pk-relation-menu, generalized to any endpoint
- *  column). Plain cells raise the generic cell menu instead. */
+/** Every cell raises the same menu (staging, jumps, copy); the host
+ *  decides what shows for the column. */
 function onCellContext(
   event: MouseEvent,
   column: string,
@@ -87,10 +85,6 @@ function onCellContext(
   // The right-clicked cell is also the anchor: once the menu closes,
   // keyboard nav and the preview panel continue from it.
   focusCell(rowIndex, columnIndex)
-  if (column === props.primaryKey || fkSet.value.has(column)) {
-    emit('endpointMenu', { column, value, rowIndex, event })
-    return
-  }
   emit('cellMenu', { x: event.clientX, y: event.clientY, row: rowIndex, column, value })
 }
 

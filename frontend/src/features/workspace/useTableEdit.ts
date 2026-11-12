@@ -64,6 +64,11 @@ export function useTableEdit(context: () => {
     buffer.value = new Map(buffer.value)
   }
 
+  /** Drop one cell's staged edit (staging the original unstages). */
+  function unstageCell(row: number, column: string): void {
+    stageCell(row, column, context().original(row, column))
+  }
+
   /** Column fill: stage one value across a row range in one batch.
    *  Same cell semantics as stageCell (equal-to-original drops out,
    *  overwriting prior stages), one Map swap for the whole range. */
@@ -165,6 +170,7 @@ export function useTableEdit(context: () => {
     applyError,
     applyCancelled,
     stageCell,
+    unstageCell,
     stageColumn,
     reset,
     apply,

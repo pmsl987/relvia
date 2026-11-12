@@ -34,6 +34,7 @@ import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { fetchColumns, type ColumnMeta } from '@/features/schema-tree/schemaTree'
@@ -80,9 +81,7 @@ const {
 
 const {
   fkColumns,
-  menu,
-  closeMenu,
-  onCellMenu,
+  jumpTargets,
   dialogTarget,
   openDialog,
   closeDialog,
@@ -354,20 +353,45 @@ function setCellNull(): void {
   cellMenu.value = null
 }
 
-// TODO(phase-4): implement copy value / copy row as CSV / filter by
-// this value / filter NULL — the menu actions are shells for now.
-const cellMenuKeys = ['copyValue', 'copyRowCsv', 'filterByValue', 'filterNull'] as const
-const cellMenuIcons = {
-  copyValue: Copy,
-  copyRowCsv: FileSpreadsheet,
-  filterByValue: Filter,
-  filterNull: FilterX,
-} as const
+/** Drop this cell's staged edit; only offered on a changed cell. */
+function undoCellEdit(): void {
+  const target = cellMenu.value
+  if (!target) return
+  edit.unstageCell(target.row, target.column)
+  cellMenu.value = null
+}
+
+// TODO(phase-4): implement the copy and filter actions — the entries
+// below are shells grouped into submenus until they land.
+const cellMenuGroups = [
+  {
+    key: 'copy',
+    items: ['copyValue', 'copyRowCsv'] as const,
+    icons: { copyValue: Copy, copyRowCsv: FileSpreadsheet } as const,
+  },
+  {
+    key: 'filter',
+    items: ['filterByValue', 'filterNull'] as const,
+    icons: { filterByValue: Filter, filterNull: FilterX } as const,
+  },
+]
 
 function onPlainCellMenu(
   payload: { x: number; y: number; row: number; column: string; value: unknown },
 ): void {
   cellMenu.value = payload
+}
+
+// Relation jumps lead the menu: one target goes straight in, 2+ fold
+// into a submenu so the top level never grows with the graph.
+const cellJumpTargets = computed(() =>
+  cellMenu.value ? jumpTargets(cellMenu.value.column, cellMenu.value.value) : [],
+)
+
+/** Menu pick: close the menu, preview the target in the dialog. */
+function jumpToTarget(target: (typeof cellJumpTargets.value)[number]): void {
+  cellMenu.value = null
+  openDialog(target)
 }
 
 // --- column fill: one value staged into every loaded row of a column
@@ -650,7 +674,6 @@ onMounted(async () => {
         :editable="editable && !edit.applying.value"
         :changed-cells="changedCells"
         :filled-columns="[...filledColumns]"
-        @endpoint-menu="onCellMenu"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
         @cell-focus="onCellFocus"
@@ -721,31 +744,68 @@ onMounted(async () => {
       </button>
     </UiOverlay>
 
-    <!-- plain-cell context menu: NULL staging is real, the rest are
-         shells until their phase lands -->
+    <!-- cell context menu: relation jumps lead, staging actions follow,
+         the planned copy/filter groups fold into submenus -->
     <UiPopoverMenu
       :open="!!cellMenu"
       :x="cellMenu?.x ?? 0"
       :y="cellMenu?.y ?? 0"
       @close="cellMenu = null"
     >
-      <UiPopoverItem v-if="editable" @click="setCellNull">
+      <UiSubmenuItem v-if="cellJumpTargets.length">
+        <Table2 class="size-3 shrink-0" />
+        {{ t('cellMenu.related') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+          {{ cellJumpTargets.length }}
+        </span>
+        <template #submenu>
+          <UiPopoverItem
+            v-for="target in cellJumpTargets"
+            :key="target.label"
+            mono
+            @click="jumpToTarget(target)"
+          >
+            <Table2 class="size-3 shrink-0" />
+            {{ target.label }}
+          </UiPopoverItem>
+        </template>
+      </UiSubmenuItem>
+      <div v-if="cellJumpTargets.length" class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem
+        v-if="editable && cellMenu && edit.buffer.value.get(cellMenu.row)?.has(cellMenu.column)"
+        @click="undoCellEdit"
+      >
+        <Undo2 class="size-3 shrink-0" />
+        {{ t('cellMenu.undo') }}
+      </UiPopoverItem>
+      <!-- set-NULL hides on the PK column: NOT NULL is guaranteed there,
+           offering a doomed action is worse than omitting it -->
+      <UiPopoverItem
+        v-if="cellMenu && editable && cellMenu.column !== primaryKey"
+        @click="setCellNull"
+      >
         <CircleOff class="size-3 shrink-0" />
         {{ t('cellMenu.setNull') }}
       </UiPopoverItem>
       <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem
-        v-for="key in cellMenuKeys"
-        :key="key"
-        class="cursor-default text-muted-foreground/60"
-        @click="showPlannedNotice()"
-      >
-        <component :is="cellMenuIcons[key]" class="size-3 shrink-0" />
-        {{ t(`cellMenu.${key}`) }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('editorMenu.planned') }}
-        </span>
-      </UiPopoverItem>
+      <UiSubmenuItem v-for="group in cellMenuGroups" :key="group.key">
+        <component :is="group.icons[group.items[0]]" class="size-3 shrink-0" />
+        {{ t(`cellMenu.${group.key}`) }}
+        <template #submenu>
+          <UiPopoverItem
+            v-for="item in group.items"
+            :key="item"
+            class="cursor-default text-muted-foreground/60"
+            @click="showPlannedNotice()"
+          >
+            <component :is="group.icons[item]" class="size-3 shrink-0" />
+            {{ t(`cellMenu.${item}`) }}
+            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+              {{ t('editorMenu.planned') }}
+            </span>
+          </UiPopoverItem>
+        </template>
+      </UiSubmenuItem>
     </UiPopoverMenu>
 
     <!-- header menu (right-clicked column): the sort segment first —
@@ -847,19 +907,6 @@ onMounted(async () => {
       :y="fillEditMenu?.y ?? 0"
       @close="fillEditMenu = null"
     />
-
-    <!-- endpoint jump menu (right-clicked relation cell) -->
-    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="closeMenu">
-      <UiPopoverItem
-        v-for="target in menu?.targets ?? []"
-        :key="target.label"
-        mono
-        @click="openDialog(target)"
-      >
-        <Table2 class="size-3 text-primary" />
-        {{ target.label }}
-      </UiPopoverItem>
-    </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->
     <FKCellDialog

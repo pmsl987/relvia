@@ -50,7 +50,11 @@ export default {
     empty: '先在「数据库连接」里创建连接',
   },
   cellMenu: {
+    related: '关联表',
+    copy: '复制',
+    filter: '筛选',
     setNull: '设为 NULL',
+    undo: '撤销改动',
     copyValue: '复制值',
     copyRowCsv: '复制行为 CSV',
     filterByValue: '以此值筛选',
