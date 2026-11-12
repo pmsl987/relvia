@@ -91,8 +91,8 @@ export default {
   headerMenu: {
     sortAsc: '升序',
     sortDesc: '降序',
-    removeSort: '移除排序',
-    sortNone: '移除',
+    removeSort: '无排序',
+    sortNone: '无',
     copyName: '复制列名',
     hide: '隐藏此列',
     filter: '筛选此列',
