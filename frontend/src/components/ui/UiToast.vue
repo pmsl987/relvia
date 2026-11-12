@@ -31,7 +31,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   >
     <div
       v-if="visible"
-      class="fixed right-3 bottom-3 z-50 flex max-w-md items-start gap-1.5 rounded border border-error/40 bg-card px-2.5 py-2 text-xs text-error shadow-2"
+      class="fixed bottom-3 left-3 z-50 flex max-w-md items-start gap-1.5 rounded border border-error/40 bg-card px-2.5 py-2 text-xs text-error shadow-2"
     >
       <TriangleAlert class="mt-px size-3 shrink-0" />
       <span class="min-w-0 flex-1">{{ message }}</span>
