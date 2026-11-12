@@ -29,9 +29,11 @@ export default defineConfig(({ command }) => ({
     },
   },
   server: {
-    // Bind IPv4 explicitly — on Windows the default (localhost) can bind
-    // ::1 only, and 127.0.0.1 browsers/webviews get connection refused.
-    host: '127.0.0.1',
+    // LAN-exposed: bind all IPv4 interfaces (explicitly IPv4 — on
+    // Windows the default (localhost) can bind ::1 only, and 127.0.0.1
+    // browsers/webviews get connection refused). /rpc proxies to the
+    // loopback-only backend, so the database port stays local.
+    host: '0.0.0.0',
     proxy: {
       '/rpc': 'http://127.0.0.1:8787',
     },
