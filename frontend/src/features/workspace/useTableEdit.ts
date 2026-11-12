@@ -8,7 +8,7 @@
  */
 import { computed, ref } from 'vue'
 import { rpc, RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { applyErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { cancelQuery } from './tableQuery'
 
@@ -191,7 +191,8 @@ export function useTableEdit(context: () => {
       if (cancelRequested.value) {
         applyCancelled.value = true
       } else {
-        applyError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+        applyError.value =
+          error instanceof RpcError ? applyErrorMessage(error, changes, info.primaryKey) : String(error)
       }
       return false
     } finally {

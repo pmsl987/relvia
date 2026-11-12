@@ -289,6 +289,12 @@ export default {
     },
     query: {
       apply_failed: 'Apply failed: {reason}',
+      apply_update_failed: 'Apply failed (update {pk}): {reason}',
+      apply_delete_failed: 'Apply failed (delete {pk}): {reason}',
+      apply_insert_failed: 'Apply failed (insert row): {reason}',
+      fk_parent: 'the row is referenced by another table (foreign key); handle the referencing rows first',
+      fk_missing: 'the foreign key value has no matching parent row',
+      duplicate: 'unique key conflict — the value already exists',
     },
     rpc: {
       internal: 'Internal server error',

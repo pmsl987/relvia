@@ -288,6 +288,12 @@ export default {
     },
     query: {
       apply_failed: '写入失败：{reason}',
+      apply_update_failed: '写入失败（修改 {pk}）：{reason}',
+      apply_delete_failed: '写入失败（删除 {pk}）：{reason}',
+      apply_insert_failed: '写入失败（新增行）：{reason}',
+      fk_parent: '该行正被其他表引用（外键约束），先处理引用它的行',
+      fk_missing: '外键值在关联表中不存在',
+      duplicate: '唯一键冲突，该值已存在',
     },
     rpc: {
       internal: '服务内部错误',
