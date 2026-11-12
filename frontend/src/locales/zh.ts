@@ -96,6 +96,7 @@ export default {
     apply: '应用',
     applying: '正在写入…',
     applyCancelled: '已取消写入，修改仍保留',
+    droppedByReload: '重新加载数据，已丢弃 {rows} 行未保存的修改',
     discard: '还原',
   },
   headerMenu: {

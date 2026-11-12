@@ -450,14 +450,33 @@ function onColumnFill(payload: { key: string; column: string; x: number; y: numb
   )
 }
 
+// Rows dropped by a replacing load, for the footer notice; a fresh
+// stage clears it (the watch below).
+const droppedRows = ref(0)
+
 // The buffer emptying (revert, successful apply) ends the freeze and
 // the header badges.
 watch(
   () => edit.buffer.value.size,
   (size) => {
     if (size === 0) filledColumns.value = new Set()
+    else droppedRows.value = 0
   },
 )
+
+// A replacing load swaps the row array under row-index-keyed edits:
+// staged indices would merge onto (and apply against) the new rows,
+// so the buffer drops — with the notice above when something was lost.
+// Appends never bump the epoch, and apply() empties the buffer before
+// its reload, so neither path shows the notice.
+watch(pageEpoch, () => {
+  if (edit.buffer.value.size > 0) {
+    droppedRows.value = edit.pending.value.rows
+    edit.reset()
+  } else {
+    droppedRows.value = 0
+  }
+})
 
 // The grid's infinite scroll is gated behind the freeze here — the
 // query hook itself knows nothing about fills.
@@ -708,6 +727,7 @@ onMounted(async () => {
       :appending="appending"
       :pending-rows="edit.pending.value.rows"
       :apply-error="edit.applyError.value"
+      :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
     />
 

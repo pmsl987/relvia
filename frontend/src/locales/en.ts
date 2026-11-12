@@ -97,6 +97,7 @@ export default {
     apply: 'Apply',
     applying: 'Applying…',
     applyCancelled: 'Apply cancelled — staged edits kept',
+    droppedByReload: 'Reload dropped {rows} staged row(s)',
     discard: 'Revert',
   },
   headerMenu: {
