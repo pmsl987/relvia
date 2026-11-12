@@ -122,6 +122,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
+    closeWindowRequested: boolean
   } => ({
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
@@ -130,6 +131,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
+    closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
   }),
 
   getters: {

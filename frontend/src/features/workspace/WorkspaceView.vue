@@ -12,6 +12,7 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { copyText } from '@/lib/clipboard'
+import { desktopAllowClose } from '@/api/rpc'
 import TableTab from './TableTab.vue'
 import QueryTab from './QueryTab.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
@@ -131,17 +132,40 @@ function proceedClose(): void {
 }
 
 /** What the dialog is about to discard, for its body copy. */
-const closeStakes = computed(() => {
+function stakesOf(ids: string[]): { tabs: number; dirty: number; rows: number } {
   let dirty = 0
   let rows = 0
-  for (const id of confirmClose.value?.ids ?? []) {
+  for (const id of ids) {
     const status = workspace.tabStatus[id]
     if (!status) continue
     if (status.pending > 0 || status.busy) dirty++
     rows += status.pending
   }
-  return { tabs: confirmClose.value?.ids.length ?? 0, dirty, rows }
-})
+  return { tabs: ids.length, dirty, rows }
+}
+
+const closeStakes = computed(() => stakesOf(confirmClose.value?.ids ?? []))
+
+// Native close handshake (desktop): the shell asks, the quit dialog
+// answers. Confirming closes the window without touching the tabs —
+// the process is going away either way.
+const quitConfirm = ref(false)
+const quitStakes = computed(() =>
+  stakesOf(workspace.tabs.filter((tab) => tabAtRisk(tab.id)).map((tab) => tab.id)),
+)
+
+watch(
+  () => workspace.closeWindowRequested,
+  (requested) => {
+    if (requested) quitConfirm.value = true
+  },
+)
+
+function answerQuit(confirmed: boolean): void {
+  quitConfirm.value = false
+  workspace.closeWindowRequested = false
+  if (confirmed) void desktopAllowClose()
+}
 
 function closeOthers(id: string): void {
   requestCloseTabs(workspace.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))
@@ -268,6 +292,32 @@ function copyTabName(): void {
           </UiButton>
           <UiButton variant="danger" @click="proceedClose">
             {{ t('workspace.closeConfirmDiscard') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <!-- native close guard (desktop shell): same stakes, quitting the app -->
+    <UiDialog
+      v-if="quitConfirm"
+      :title="t('workspace.quitConfirmTitle')"
+      :dismissable="false"
+      @close="answerQuit(false)"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{
+            quitStakes.rows > 0
+              ? t('workspace.closeConfirmBodyEdits', quitStakes)
+              : t('workspace.closeConfirmBodyBusy', quitStakes)
+          }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="answerQuit(false)">
+            {{ t('workspace.closeConfirmCancel') }}
+          </UiButton>
+          <UiButton variant="danger" @click="answerQuit(true)">
+            {{ t('workspace.quitConfirmDiscard') }}
           </UiButton>
         </div>
       </div>

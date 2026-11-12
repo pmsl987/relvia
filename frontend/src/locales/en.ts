@@ -49,6 +49,8 @@ export default {
       '{tabs} tab(s) will close; {dirty} still have a query running. Closing aborts it on the server.',
     closeConfirmCancel: 'Cancel',
     closeConfirmDiscard: 'Discard and close',
+    quitConfirmTitle: 'Quit Kingfisher?',
+    quitConfirmDiscard: 'Discard and quit',
   },
   schemaTree: {
     sectionTitle: 'Connections',

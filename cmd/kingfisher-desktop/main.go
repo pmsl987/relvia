@@ -7,8 +7,10 @@ import (
 	"log"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
+	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
 	kingfisherwails "github.com/ykan821/kingfisher/internal/transport/wails"
 )
 
@@ -23,13 +25,18 @@ func main() {
 		}
 	}()
 
-	app := application.New(kingfisherwails.Options(kingfisher))
-	app.Window.NewWithOptions(application.WebviewWindowOptions{
+	bridge := kingfisherwails.NewBridge(kingfisherhttp.NewAppDispatcher(kingfisher))
+	app := application.New(kingfisherwails.Options(bridge))
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:   "main",
 		Title:  "Kingfisher",
 		Width:  1280,
 		Height: 800,
 	})
+	// The native close asks the frontend first; AllowClose (the
+	// confirmed path) closes for real.
+	bridge.BindWindow(window)
+	window.RegisterHook(events.Common.WindowClosing, bridge.WindowClosingHook)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

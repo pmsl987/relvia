@@ -20,6 +20,7 @@ import { useTheme, useUiScale } from '@/lib/theme'
 import { ensureTableIndex, type TableRef } from '@/features/command-palette/useTableIndex'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
+import { desktopAllowClose, desktopOnCloseRequested, isDesktop } from '@/api/rpc'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
 
@@ -146,9 +147,10 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // Staged edits and in-flight queries die on reload or window close;
 // flip the native confirm while any tab holds work. Mirrors the
-// tabAtRisk predicate in WorkspaceView — keep them in sync. (Whether
-// WebView2 fires this on native window close is unverified.)
+// tabAtRisk predicate in WorkspaceView — keep them in sync. The
+// desktop shell has its own handshake (below), so it stays out.
 function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (isDesktop()) return
   const atRisk = Object.values(workspace.tabStatus).some(
     (status) => status.pending > 0 || status.busy,
   )
@@ -158,6 +160,21 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 }
 onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
 onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
+
+// Desktop close handshake: the native X asks (Go hook cancels the
+// close); a clean workspace answers immediately, a dirty one defers
+// to the quit dialog in WorkspaceView, which answers on its behalf.
+let offCloseRequested: (() => void) | undefined
+onMounted(() => {
+  offCloseRequested = desktopOnCloseRequested(() => {
+    const atRisk = Object.values(workspace.tabStatus).some(
+      (status) => status.pending > 0 || status.busy,
+    )
+    if (atRisk) workspace.closeWindowRequested = true
+    else void desktopAllowClose()
+  })
+})
+onUnmounted(() => offCloseRequested?.())
 
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 

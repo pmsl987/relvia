@@ -9,19 +9,19 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/ykan821/kingfisher/internal/app"
 	"github.com/ykan821/kingfisher/internal/domain"
 	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
 )
 
-// Options builds the Wails application options for the assembled services.
-func Options(a *app.App) application.Options {
+// Options builds the Wails application options over the assembled
+// bridge.
+func Options(bridge *Bridge) application.Options {
 	return application.Options{
 		Name: "Kingfisher",
 		Services: []application.Service{
 			// One bridge binding covers every wire method; the shared
 			// dispatcher is the same one the HTTP transport uses.
-			application.NewService(NewBridge(kingfisherhttp.NewAppDispatcher(a))),
+			application.NewService(bridge),
 		},
 		MarshalError: marshalError,
 		Assets: application.AssetOptions{

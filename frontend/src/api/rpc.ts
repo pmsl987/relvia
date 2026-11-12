@@ -50,6 +50,32 @@ export function isDesktop(): boolean {
   return hasWails()
 }
 
+/** Bridge bindings outside the dispatcher (window-close handshake).
+ *  Names mirror the Go-side wails.Bridge methods. */
+const IPC_BRIDGE_PACKAGE = 'github.com/ykan821/kingfisher/internal/transport/wails.Bridge.'
+
+/** Subscribe to the desktop shell's close-request event; returns an
+ *  unsubscribe. Browser mode: a no-op subscription. */
+export function desktopOnCloseRequested(callback: () => void): () => void {
+  if (!hasWails()) return () => {}
+  let unsubscribe: (() => void) | undefined
+  let disposed = false
+  void import('@wailsio/runtime').then(({ Events }) => {
+    if (disposed) return
+    unsubscribe = Events.On('app:close-requested', callback)
+  })
+  return () => {
+    disposed = true
+    unsubscribe?.()
+  }
+}
+
+/** Answer the close request with "confirmed" (the window then closes). */
+export async function desktopAllowClose(): Promise<void> {
+  const { Call } = await import('@wailsio/runtime')
+  await Call.ByName(`${IPC_BRIDGE_PACKAGE}AllowClose`)
+}
+
 export async function rpc<T>(method: string, params?: unknown, options?: RpcOptions): Promise<T> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
   if (hasWails()) return callIpc<T>(method, timeoutMs, params)

@@ -48,6 +48,8 @@ export default {
     closeConfirmBodyBusy: '将关闭 {tabs} 个标签页，其中 {dirty} 个仍有请求在运行；关闭将中止服务端查询。',
     closeConfirmCancel: '取消',
     closeConfirmDiscard: '放弃并关闭',
+    quitConfirmTitle: '退出 Kingfisher？',
+    quitConfirmDiscard: '放弃并退出',
   },
   schemaTree: {
     sectionTitle: '连接',
