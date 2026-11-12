@@ -6,6 +6,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Network, SquareCode, X } from 'lucide-vue-next'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
@@ -96,16 +98,58 @@ function onTabContext(tabId: string, event: MouseEvent): void {
 }
 
 function onTabAuxClick(event: MouseEvent, tabId: string): void {
-  if (event.button === 1) workspace.closeTab(tabId)
+  if (event.button === 1) requestCloseTab(tabId)
 }
 
+/** Closing loses work when a tab holds staged edits (pending) or has a
+ *  query in flight (busy). The beforeunload guard in App.vue mirrors
+ *  this predicate. */
+function tabAtRisk(id: string): boolean {
+  const status = workspace.tabStatus[id]
+  return !!status && (status.pending > 0 || status.busy)
+}
+
+// single preserves closeTab's neighbor fallback vs closeTabs' first tab.
+const confirmClose = ref<{ ids: string[]; single: boolean } | null>(null)
+
+function requestCloseTab(id: string): void {
+  if (tabAtRisk(id)) confirmClose.value = { ids: [id], single: true }
+  else workspace.closeTab(id)
+}
+
+function requestCloseTabs(ids: string[]): void {
+  if (ids.some((id) => tabAtRisk(id))) confirmClose.value = { ids, single: false }
+  else workspace.closeTabs(ids)
+}
+
+function proceedClose(): void {
+  const request = confirmClose.value
+  confirmClose.value = null
+  if (!request) return
+  if (request.single) workspace.closeTab(request.ids[0])
+  else workspace.closeTabs(request.ids)
+}
+
+/** What the dialog is about to discard, for its body copy. */
+const closeStakes = computed(() => {
+  let dirty = 0
+  let rows = 0
+  for (const id of confirmClose.value?.ids ?? []) {
+    const status = workspace.tabStatus[id]
+    if (!status) continue
+    if (status.pending > 0 || status.busy) dirty++
+    rows += status.pending
+  }
+  return { tabs: confirmClose.value?.ids.length ?? 0, dirty, rows }
+})
+
 function closeOthers(id: string): void {
-  workspace.closeTabs(workspace.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))
+  requestCloseTabs(workspace.tabs.filter((tab) => tab.id !== id).map((tab) => tab.id))
 }
 
 function closeRight(id: string): void {
   const index = workspace.tabs.findIndex((tab) => tab.id === id)
-  workspace.closeTabs(workspace.tabs.slice(index + 1).map((tab) => tab.id))
+  requestCloseTabs(workspace.tabs.slice(index + 1).map((tab) => tab.id))
 }
 
 function copyTabName(): void {
@@ -159,7 +203,7 @@ function copyTabName(): void {
         <span
           data-tab-close
           class="rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100"
-          @click.stop="workspace.closeTab(tab.id)"
+          @click.stop="requestCloseTab(tab.id)"
         >
           <X class="size-2.5" />
         </span>
@@ -181,7 +225,7 @@ function copyTabName(): void {
       @close="tabMenu = null"
     >
       <template v-if="menuTab">
-        <UiPopoverItem @click="workspace.closeTab(menuTab.id); tabMenu = null">
+        <UiPopoverItem @click="requestCloseTab(menuTab.id); tabMenu = null">
           {{ t('workspace.close') }}
         </UiPopoverItem>
         <UiPopoverItem
@@ -201,6 +245,32 @@ function copyTabName(): void {
         </UiPopoverItem>
       </template>
     </UiPopoverMenu>
+
+    <!-- close guard: tabs with unapplied edits or running queries
+         confirm before their work is lost -->
+    <UiDialog
+      v-if="confirmClose"
+      :title="t('workspace.closeConfirmTitle')"
+      @close="confirmClose = null"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{
+            closeStakes.rows > 0
+              ? t('workspace.closeConfirmBodyEdits', closeStakes)
+              : t('workspace.closeConfirmBodyBusy', closeStakes)
+          }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="confirmClose = null">
+            {{ t('workspace.closeConfirmCancel') }}
+          </UiButton>
+          <UiButton variant="danger" @click="proceedClose">
+            {{ t('workspace.closeConfirmDiscard') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <!-- pane content (single pane v1). One KeepAlive per tab: closing a
          tab unmounts only its own v-for node (and its cached instance),

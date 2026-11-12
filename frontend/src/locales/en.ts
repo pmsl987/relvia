@@ -42,6 +42,13 @@ export default {
     previewHint: 'Click a cell to inspect its full value',
     previewCollapse: 'Collapse preview',
     previewExpand: 'Expand preview',
+    closeConfirmTitle: 'Close tab(s)?',
+    closeConfirmBodyEdits:
+      '{tabs} tab(s) will close; {dirty} hold unapplied edits ({rows} modified row(s)). Closing discards them.',
+    closeConfirmBodyBusy:
+      '{tabs} tab(s) will close; {dirty} still have a query running. Closing does not stop the server-side query.',
+    closeConfirmCancel: 'Cancel',
+    closeConfirmDiscard: 'Discard and close',
   },
   schemaTree: {
     sectionTitle: 'Connections',

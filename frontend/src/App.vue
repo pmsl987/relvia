@@ -144,6 +144,21 @@ function onGlobalKeydown(event: KeyboardEvent): void {
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
+// Staged edits and in-flight queries die on reload or window close;
+// flip the native confirm while any tab holds work. Mirrors the
+// tabAtRisk predicate in WorkspaceView — keep them in sync. (Whether
+// WebView2 fires this on native window close is unverified.)
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  const atRisk = Object.values(workspace.tabStatus).some(
+    (status) => status.pending > 0 || status.busy,
+  )
+  if (!atRisk) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
+
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 
 function closeConnections(): void {
