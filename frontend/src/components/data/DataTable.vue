@@ -312,18 +312,28 @@ function editingInput(): HTMLInputElement | null {
   )
 }
 
-function beginEdit(select: boolean): void {
+function beginEdit(): void {
   if (!props.editable) return
-  editing.value = true
+  const cell = focusedCell.value
   const input = editingInput()
-  editDraft.value = input?.value ?? ''
-  editBaseline.value = editDraft.value
+  const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
+  // A NULL cell edits from empty: appending to the 'NULL' placeholder
+  // would stage its literal text.
+  const initial = isNullish(raw) ? '' : display(raw)
+  editing.value = true
+  editDraft.value = initial
+  editBaseline.value = initial
   editDiverged.value = false
-  if (select) {
-    // Typing entry replaces the cell: select all so the first key
-    // overwrites the value.
-    input?.select()
-  }
+  // Sync the DOM value before returning: the typing entry's first
+  // keystroke lands before Vue re-renders and must not hit the stale
+  // placeholder.
+  if (input && input.value !== initial) input.value = initial
+  // The caret lands at the tail on every entry path: a dblclick brings
+  // the browser's word selection (a space-free value = the whole
+  // value) and the typing entry must append too, not overwrite.
+  // Clearing a value is Ctrl+A + Delete territory.
+  const end = initial.length
+  input?.setSelectionRange(end, end)
 }
 
 function onEditInput(event: Event): void {
@@ -337,7 +347,9 @@ function commitEdit(): void {
   const column = props.columns[cell.column]
   editing.value = false
   editDiverged.value = false
-  if (column) {
+  // Entering edit without a keystroke changes nothing (a NULL cell's
+  // empty draft would otherwise stage '' on a plain F2 + Enter).
+  if (column && editDraft.value !== editBaseline.value) {
     emit('cellEdit', { row: cell.row, column: column.name, text: editDraft.value })
   }
 }
@@ -489,7 +501,7 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     return
   }  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
     event.preventDefault()
-    beginEdit(false)
+    beginEdit()
     return
   }
   if (event.key === 'Enter' && editing.value) {
@@ -512,18 +524,16 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     }
     return
   }
-  // Printable keys start a replacing edit (spreadsheet entry);
-  // Backspace starts a tail edit instead — the nav caret sits at the
-  // value's end, so the stroke trims the last character and further
-  // strokes keep trimming. Clearing a whole value is Ctrl+A + Delete
-  // territory, not one stroke. Delete itself stays reserved for the
-  // planned row-delete key.
+  // Printable keys and Backspace start a tail edit: the nav caret sits
+  // at the value's end, so typing appends and Backspace trims. Clearing
+  // a whole value is Ctrl+A + Delete territory, not one stroke. Delete
+  // itself stays reserved for the planned row-delete key.
   if (
     !editing.value &&
     ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
       event.key === 'Backspace')
   ) {
-    beginEdit(event.key.length === 1)
+    beginEdit()
   }
 }
 
@@ -644,7 +654,7 @@ function onEditBlur(): void {
               @input="onEditInput"
               @keydown="onFocusedKeydown"
               @blur="onEditBlur"
-              @dblclick="beginEdit(false)"
+              @dblclick="beginEdit()"
               @compositionstart="composing = true"
               @compositionend="composing = false"
             />
