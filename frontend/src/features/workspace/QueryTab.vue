@@ -248,6 +248,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
+  // Closing after the discard confirm also stops the server-side run.
+  if (running.value) void cancel()
   shellObserver.disconnect()
   window.removeEventListener('mousemove', onSplitMove)
   window.removeEventListener('mouseup', onSplitEnd)

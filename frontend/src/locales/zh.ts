@@ -45,7 +45,7 @@ export default {
     closeConfirmTitle: '关闭标签页？',
     closeConfirmBodyEdits:
       '将关闭 {tabs} 个标签页，其中 {dirty} 个有未应用的修改（共 {rows} 行），关闭后将被丢弃。',
-    closeConfirmBodyBusy: '将关闭 {tabs} 个标签页，其中 {dirty} 个仍有查询在运行；关闭不会中止服务端查询。',
+    closeConfirmBodyBusy: '将关闭 {tabs} 个标签页，其中 {dirty} 个仍有请求在运行；关闭将中止服务端查询。',
     closeConfirmCancel: '取消',
     closeConfirmDiscard: '放弃并关闭',
   },

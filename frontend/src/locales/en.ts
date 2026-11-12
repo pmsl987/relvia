@@ -46,7 +46,7 @@ export default {
     closeConfirmBodyEdits:
       '{tabs} tab(s) will close; {dirty} hold unapplied edits ({rows} modified row(s)). Closing discards them.',
     closeConfirmBodyBusy:
-      '{tabs} tab(s) will close; {dirty} still have a query running. Closing does not stop the server-side query.',
+      '{tabs} tab(s) will close; {dirty} still have a query running. Closing aborts it on the server.',
     closeConfirmCancel: 'Cancel',
     closeConfirmDiscard: 'Discard and close',
   },

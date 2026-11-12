@@ -178,7 +178,14 @@ watch(
   },
   { immediate: true },
 )
-onBeforeUnmount(() => workspace.clearTabStatus(props.tab.id))
+// Closing the tab (after the discard confirm) kills its in-flight
+// work: the load (and its COUNT sidecar) cancels, an applying
+// transaction rolls back server-side.
+onBeforeUnmount(() => {
+  workspace.clearTabStatus(props.tab.id)
+  if (edit.applying.value) void edit.cancelApply()
+  else if (loading.value) void cancelLoad()
+})
 
 // A replacing load invalidates the focused-cell mirror in the bottom
 // dock — the projected cell belongs to a result set about to disappear.
