@@ -1,5 +1,4 @@
 export default {
-  uiCatalog: { hint: 'Living reference of the design language: every primitive and variant.' },
   app: {
     title: 'Kingfisher',
   },

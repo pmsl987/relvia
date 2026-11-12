@@ -1,5 +1,4 @@
 export default {
-  uiCatalog: { hint: '设计语言的活参照：所有原语与变体的正确形态。' },
   app: {
     title: 'Kingfisher',
   },

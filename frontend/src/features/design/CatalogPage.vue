@@ -6,7 +6,6 @@
  * flat matrix for regression passes.
  */
 import { ref } from 'vue'
-import { useI18n } from 'vue-i18n'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
@@ -21,7 +20,6 @@ import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
-const { t } = useI18n()
 const dialogOpen = ref(false)
 const overlayOpen = ref(false)
 const menuOpen = ref(false)
@@ -31,10 +29,7 @@ const toastOpen = ref(false)
 
 <template>
   <div class="p-6 text-sm">
-    <h1 class="mb-1 text-lg font-semibold">UI Catalog</h1>
-    <p class="mb-6 text-xs text-muted-foreground">
-      {{ t('uiCatalog.hint') }}
-    </p>
+    <h1 class="mb-6 text-lg font-semibold">UI Catalog</h1>
 
     <section class="mb-6">
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
