@@ -620,8 +620,8 @@ function onEditBlur(): void {
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 font-mono text-2xs"
-          :class="deletedRows?.has(virtualRow.index) ? 'bg-error/10 opacity-60' : ''"
+          class="absolute left-0 top-0 w-full font-mono text-2xs"
+          :class="deletedRows?.has(virtualRow.index) ? 'bg-error/15' : ''"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
         >
           <div
