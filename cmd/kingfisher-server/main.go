@@ -5,6 +5,7 @@ import (
 	"context"
 	"flag"
 	"log/slog"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -41,9 +42,25 @@ func main() {
 	}
 	defer kingfisherhttp.ReleasePidFile(*dataDir)
 
+	// A non-loopback bind puts the RPC — and every saved connection's
+	// reach — on the network, and there is no authentication yet.
+	if host, _, splitErr := net.SplitHostPort(*addr); splitErr != nil || !isLoopbackBind(host) {
+		slog.Warn("non-loopback bind: no authentication; anyone who can reach this address can use the server", "addr", *addr)
+	}
+
 	server := kingfisherhttp.New(application, *addr)
 	if err := server.Run(ctx); err != nil {
 		slog.Error("server exited", "err", err)
 		os.Exit(1)
 	}
+}
+
+// isLoopbackBind reports whether the listen host stays on this machine;
+// an empty host (":port") binds every interface.
+func isLoopbackBind(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
