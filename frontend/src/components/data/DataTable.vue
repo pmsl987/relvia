@@ -6,7 +6,7 @@
  * widths default to a type heuristic; dragging a header cell's right
  * edge overrides it (double-click the edge to reset).
  */
-import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
@@ -128,7 +128,14 @@ onMounted(() => {
   requestAnimationFrame(() => virtualizer.value?._willUpdate())
   document.addEventListener('keydown', onColumnTypeKeydown)
 })
-onActivated(() => virtualizer.value?._willUpdate())
+// Deactivated instances stay alive (KeepAlive unmounts nothing), so
+// document-level listening is armed only while activated; the repeated
+// add is idempotent for the mount path.
+onActivated(() => {
+  virtualizer.value?._willUpdate()
+  document.addEventListener('keydown', onColumnTypeKeydown)
+})
+onDeactivated(() => document.removeEventListener('keydown', onColumnTypeKeydown))
 
 /** Manual width overrides per column name, set by header-edge drags. */
 const widthOverrides = ref<Record<string, number>>({})
