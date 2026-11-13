@@ -102,24 +102,16 @@ function onTabAuxClick(event: MouseEvent, tabId: string): void {
   if (event.button === 1) requestCloseTab(tabId)
 }
 
-/** Closing loses work when a tab holds staged edits (pending) or has a
- *  query in flight (busy). The beforeunload guard in App.vue mirrors
- *  this predicate. */
-function tabAtRisk(id: string): boolean {
-  const status = workspace.tabStatus[id]
-  return !!status && (status.pending > 0 || status.busy)
-}
-
 // single preserves closeTab's neighbor fallback vs closeTabs' first tab.
 const confirmClose = ref<{ ids: string[]; single: boolean } | null>(null)
 
 function requestCloseTab(id: string): void {
-  if (tabAtRisk(id)) confirmClose.value = { ids: [id], single: true }
+  if (workspace.tabAtRisk(id)) confirmClose.value = { ids: [id], single: true }
   else workspace.closeTab(id)
 }
 
 function requestCloseTabs(ids: string[]): void {
-  if (ids.some((id) => tabAtRisk(id))) confirmClose.value = { ids, single: false }
+  if (ids.some((id) => workspace.tabAtRisk(id))) confirmClose.value = { ids, single: false }
   else workspace.closeTabs(ids)
 }
 
@@ -138,7 +130,7 @@ function stakesOf(ids: string[]): { tabs: number; dirty: number; rows: number } 
   for (const id of ids) {
     const status = workspace.tabStatus[id]
     if (!status) continue
-    if (status.pending > 0 || status.busy) dirty++
+    if (workspace.tabAtRisk(id)) dirty++
     rows += status.pending
   }
   return { tabs: ids.length, dirty, rows }
@@ -151,7 +143,7 @@ const closeStakes = computed(() => stakesOf(confirmClose.value?.ids ?? []))
 // the process is going away either way.
 const quitConfirm = ref(false)
 const quitStakes = computed(() =>
-  stakesOf(workspace.tabs.filter((tab) => tabAtRisk(tab.id)).map((tab) => tab.id)),
+  stakesOf(workspace.tabs.filter((tab) => workspace.tabAtRisk(tab.id)).map((tab) => tab.id)),
 )
 
 watch(

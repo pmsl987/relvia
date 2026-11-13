@@ -145,6 +145,17 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (active?.kind === 'table' || active?.kind === 'query') return active
       return [...state.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
     },
+    /** A tab holds unsaved work — staged edits or a query in flight.
+     *  The single predicate behind every close/discard guard. */
+    tabAtRisk(state): (id: string) => boolean {
+      return (id) => {
+        const status = state.tabStatus[id]
+        return !!status && (status.pending > 0 || status.busy)
+      }
+    },
+    anyTabAtRisk(): boolean {
+      return this.tabs.some((tab) => this.tabAtRisk(tab.id))
+    },
   },
 
   actions: {

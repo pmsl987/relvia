@@ -146,15 +146,11 @@ onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
 onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // Staged edits and in-flight queries die on reload or window close;
-// flip the native confirm while any tab holds work. Mirrors the
-// tabAtRisk predicate in WorkspaceView — keep them in sync. The
-// desktop shell has its own handshake (below), so it stays out.
+// flip the native confirm while any tab holds work. The desktop shell
+// has its own handshake (below), so it stays out.
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (isDesktop()) return
-  const atRisk = Object.values(workspace.tabStatus).some(
-    (status) => status.pending > 0 || status.busy,
-  )
-  if (!atRisk) return
+  if (!workspace.anyTabAtRisk) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -167,10 +163,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
 let offCloseRequested: (() => void) | undefined
 onMounted(() => {
   offCloseRequested = desktopOnCloseRequested(() => {
-    const atRisk = Object.values(workspace.tabStatus).some(
-      (status) => status.pending > 0 || status.busy,
-    )
-    if (atRisk) workspace.closeWindowRequested = true
+    if (workspace.anyTabAtRisk) workspace.closeWindowRequested = true
     else void desktopAllowClose()
   })
 })
