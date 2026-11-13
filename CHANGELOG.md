@@ -26,5 +26,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Hiding a column with unapplied edits asks first; confirming hides the column and discards those edits (they would otherwise apply invisibly).
+- Upgraded Wails v3 from beta.25 to 3.1.0; the JavaScript runtime is pinned to the same version.
 - Dev pages consolidated: the primitive catalog is the design studio's leading page (`#/dev/design`); the `#/dev/ui` route is gone.
 - The vite dev server listens on the LAN for device testing; the RPC backend stays loopback-only behind the proxy.
