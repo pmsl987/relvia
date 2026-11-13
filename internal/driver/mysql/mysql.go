@@ -78,6 +78,10 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	settings["charset"] = "utf8mb4"
 	settings["parseTime"] = "true"
 	settings["interpolateParams"] = "true"
+	// Stacked statements stay off no matter what user params carry:
+	// the raw WHERE channel feeds user text into single-statement
+	// calls — one call, one statement is the invariant they run on.
+	settings["multiStatements"] = "false"
 	// Affected-row counts report matched rows, not changed values — the
 	// edit applier treats a zero count as "row vanished", and without
 	// this a no-op rewrite of identical values would read as missing.
