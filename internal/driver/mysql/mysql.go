@@ -88,7 +88,12 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		settings["transaction_read_only"] = "1"
 	}
 	// Timeouts live on the Config fields only — duplicating them in
-	// Params would emit two competing DSN keys.
+	// Params would emit two competing DSN keys. Dial and write keep
+	// deadlines; reads are uncapped like every desktop client — MySQL
+	// sends nothing while a query executes, so a read deadline would
+	// silently become a query time limit. The real per-query limit is
+	// context cancellation (Stop button, closing a tab), and capping
+	// long statements server-side is the DBA's lever, not the client's.
 	dsnConfig := mysql.Config{
 		User:                 config.User,
 		Passwd:               config.Password,
@@ -97,7 +102,7 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		DBName:               config.Database,
 		Params:               settings,
 		Timeout:              5 * time.Second,
-		ReadTimeout:          10 * time.Second,
+		ReadTimeout:          0,
 		WriteTimeout:         10 * time.Second,
 		AllowNativePasswords: true,
 	}

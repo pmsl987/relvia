@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - An unreachable connection no longer breaks the ER view: relation lookup keeps manual edges and the reachable connections' foreign keys instead of failing wholesale.
 - Driver failures surface as translated messages: an unreachable host names its endpoint ("could not reach host:port") instead of a generic internal error.
 - The schema tree announces per-node fetch failures as a toast; its error banner stays reserved for the connection list itself failing (no tree to show).
+- Long queries no longer fail at 10 seconds: reads are uncapped like every desktop client (MySQL sends nothing while a query executes, so a read deadline was a hidden query time limit); Stop and closing a tab still cancel in-flight queries.
 
 ### Changed
 
