@@ -8,11 +8,8 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// One call = one statement is the execution model the raw WHERE
-// channel relies on; a user param must not switch the driver into
-// batch mode behind it. The DSN is parsed back because that is the
-// exact path the driver takes — string matching would not prove the
-// override chain.
+// The DSN is parsed back through the driver's own parser — string
+// matching would not prove the override chain.
 func TestBuildDSNPinsMultiStatementsOff(t *testing.T) {
 	config := domain.ConnConfig{
 		Name:     "t",

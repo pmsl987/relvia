@@ -69,8 +69,8 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		return "", domain.NewError(domain.ErrCodeConnInvalid,
 			map[string]any{"field": "host"}, "host and port are required")
 	}
-	// Params fill first: the read-only variable below must stay
-	// non-overridable — user params never weaken the invariant.
+	// Params fill first so the client-owned keys below overwrite any
+	// user copy.
 	settings := map[string]string{}
 	for key, value := range config.Params {
 		settings[key] = value
@@ -92,12 +92,9 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		settings["transaction_read_only"] = "1"
 	}
 	// Timeouts live on the Config fields only — duplicating them in
-	// Params would emit two competing DSN keys. Dial and write keep
-	// deadlines; reads are uncapped like every desktop client — MySQL
-	// sends nothing while a query executes, so a read deadline would
-	// silently become a query time limit. The real per-query limit is
-	// context cancellation (Stop button, closing a tab), and capping
-	// long statements server-side is the DBA's lever, not the client's.
+	// Params would emit two competing DSN keys. Reads are uncapped:
+	// MySQL sends nothing while a query executes, so a read deadline
+	// would silently cap query time; cancellation is the user's lever.
 	dsnConfig := mysql.Config{
 		User:                 config.User,
 		Passwd:               config.Password,

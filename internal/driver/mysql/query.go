@@ -230,13 +230,11 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	}, nil
 }
 
-// ExecSql runs one free-form statement (the SQL editor channel) — the
-// server's own privileges are the only gate, like any database client.
-// When schema is set it becomes the statement's current database (USE +
-// statement run on one pinned pool connection: separate calls could land
-// on different sessions and race the USE). The statement is passed to
-// the server verbatim; results stop at rowCap with Truncated set when
-// the statement itself produced more.
+// ExecSql runs one free-form statement (the SQL editor channel); the
+// server's own privileges are the only gate. When schema is set it
+// becomes the statement's current database (USE + statement run on one
+// pinned pool connection: separate calls could land on different
+// sessions and race the USE).
 func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
 	if rowCap <= 0 || rowCap > domain.MaxPageLimit {
 		rowCap = domain.MaxPageLimit

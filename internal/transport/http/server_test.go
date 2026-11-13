@@ -153,9 +153,7 @@ func TestSPAFallback(t *testing.T) {
 	}
 }
 
-// The endpoint carries no authentication, so browsers must not reach
-// it from just any page: a cross-origin POST fires its side effects
-// even though same-origin policy hides the response.
+// The /rpc guard: only same-machine callers speaking JSON get in.
 func TestRPCGuardsBrowserCallers(t *testing.T) {
 	testServer := newTestServer(t)
 	client := testServer.Client()
