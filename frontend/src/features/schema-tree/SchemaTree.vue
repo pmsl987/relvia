@@ -28,6 +28,7 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiToast from '@/components/ui/UiToast.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { tableRefKey } from '@/features/relations/relationTypes'
@@ -61,6 +62,11 @@ const { connectedColumnSets, pinnedColumnSets } = useErCardState()
 const connections = ref<ConnConfig[]>([])
 const loadingConnections = ref(true)
 const loadError = ref('')
+
+/** A per-node fetch failure announced as a toast — a transient
+ *  operation result. Durable reachability stays visible as the
+ *  connection status dot (unreachable = grey). */
+const loadToast = ref('')
 
 const expandedConnections = ref(new Set<string>())
 const expandedSchemas = ref(new Set<string>())
@@ -295,14 +301,16 @@ function persistExpansion(): void {
 }
 
 /** Loaders shared by toggles and the reload restore; each fetches only
- *  what is missing and reports errors through the tree banner. */
+ *  what is missing and announces failures through the toast. The banner
+ *  (loadError) stays reserved for the connection list itself failing —
+ *  the one case with no tree to show. */
 async function ensureSchemas(connectionId: string): Promise<boolean> {
   if (schemasByConnection.value[connectionId]) return true
   try {
     schemasByConnection.value[connectionId] = sortSchemas(await fetchSchemas(connectionId))
     return true
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     return false
   }
 }
@@ -314,7 +322,7 @@ async function ensureTables(connectionId: string, schemaName: string): Promise<b
     tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
     return true
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     return false
   }
 }
@@ -334,7 +342,7 @@ async function ensureColumns(
     columnsByTable.value[key] = columns
     foreignKeysByTable.value[key] = foreignKeys
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
   }
 }
 
@@ -511,18 +519,20 @@ function openDdlFromMenu(): void {
       <p v-if="loadingConnections" class="px-2 py-1 text-3xs text-muted-foreground">
         {{ t('schemaTree.loading') }}
       </p>
-      <p v-else-if="loadError" class="px-2 py-1 text-3xs text-error">{{ loadError }}</p>
-      <div v-else-if="connections.length === 0" class="px-2 py-2">
-        <p class="text-3xs text-muted-foreground">{{ t('schemaTree.empty') }}</p>
-        <button
-          class="mt-1 cursor-pointer text-3xs text-primary hover:underline"
-          @click="emit('open-connections')"
-        >
-          {{ t('connections.new') }}
-        </button>
-      </div>
-
       <template v-else>
+        <!-- The banner covers the one fatal case: the connection list
+             itself failed, leaving no tree to show. Per-node fetch
+             failures announce as toasts instead. -->
+        <p v-if="loadError" class="px-2 py-1 text-3xs text-error">{{ loadError }}</p>
+        <div v-if="connections.length === 0" class="px-2 py-2">
+          <p class="text-3xs text-muted-foreground">{{ t('schemaTree.empty') }}</p>
+          <button
+            class="mt-1 cursor-pointer text-3xs text-primary hover:underline"
+            @click="emit('open-connections')"
+          >
+            {{ t('connections.new') }}
+          </button>
+        </div>
         <div v-for="connection in visibleConnections" :key="connection.id">
           <!-- connection root: status dot + name + hover-revealed manage -->
           <div
@@ -711,5 +721,7 @@ function openDdlFromMenu(): void {
     <UiDialog v-if="ddlTarget" :title="`${ddlTarget.schema}.${ddlTarget.table}`" @close="ddlTarget = null">
       <UiStatePanel :message="t('tableMenu.ddlPlanned')" />
     </UiDialog>
+
+    <UiToast v-if="loadToast" :message="loadToast" @close="loadToast = ''" />
   </div>
 </template>
