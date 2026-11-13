@@ -47,6 +47,51 @@ function harness(originals: unknown[][]) {
   }))
 }
 
+describe('useTableEdit columnPending', () => {
+  it('counts staged cells across rows for one column only', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageCell(0, 'name', 'x')
+    edit.stageCell(1, 'name', 'y')
+    edit.stageCell(1, 'id', 9)
+    expect(edit.columnPending('name')).toBe(2)
+    expect(edit.columnPending('id')).toBe(1)
+    expect(edit.columnPending('absent')).toBe(0)
+  })
+
+  it('drops to zero once every cell reverts to its original', () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'x')
+    edit.unstageCell(0, 'name')
+    expect(edit.columnPending('name')).toBe(0)
+  })
+
+  it('excludes rows staged for delete (their cells left the buffer)', () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'x')
+    edit.stageDelete(0)
+    expect(edit.columnPending('name')).toBe(0)
+  })
+
+  it('unstageColumn drops the column everywhere and prunes empty rows', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageCell(0, 'name', 'x')
+    edit.stageCell(0, 'id', 9)
+    edit.stageCell(1, 'name', 'y')
+    edit.unstageColumn('name')
+    expect(edit.columnPending('name')).toBe(0)
+    expect(edit.columnPending('id')).toBe(1)
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [1], sets: [{ column: 'id', value: 9 }] }],
+    })
+  })
+})
+
 describe('useTableEdit stageColumn', () => {
   it('stages every row of the range in one batch', () => {
     const edit = harness([

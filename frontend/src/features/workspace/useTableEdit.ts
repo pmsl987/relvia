@@ -128,6 +128,31 @@ export function useTableEdit(context: () => {
     buffer.value = next
   }
 
+  /** Staged cell count for one column — the hide guard's signal. */
+  function columnPending(column: string): number {
+    let count = 0
+    for (const cells of buffer.value.values()) if (cells.has(column)) count++
+    return count
+  }
+
+  /** Unstage every cell of one column (hide-with-discard); rows left
+   *  empty leave the buffer. Deleted rows are row-level state, not
+   *  touched. */
+  function unstageColumn(column: string): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
+    const next = new Map<number, Map<string, unknown>>()
+    for (const [row, cells] of buffer.value) {
+      if (!cells.has(column)) {
+        next.set(row, cells)
+        continue
+      }
+      const pruned = new Map(cells)
+      pruned.delete(column)
+      if (pruned.size > 0) next.set(row, pruned)
+    }
+    buffer.value = next
+  }
+
   /** Drop every staged edit. */
   function reset(): void {
     buffer.value = new Map()
@@ -214,6 +239,8 @@ export function useTableEdit(context: () => {
     stageDelete,
     unstageDelete,
     stageColumn,
+    columnPending,
+    unstageColumn,
     reset,
     apply,
     cancelApply,

@@ -328,10 +328,8 @@ function onHeaderMenu(payload: { x: number; y: number; column: string }): void {
 }
 
 function hideColumn(name: string): void {
-  const next = new Set(hiddenColumns.value)
-  next.add(name)
-  hiddenColumns.value = next
   headerMenu.value = null
+  requestHide(name)
 }
 
 async function copyColumnName(name: string): Promise<void> {
@@ -376,9 +374,32 @@ const filteredColumns = computed(() => {
 })
 
 function toggleColumn(name: string): void {
+  if (hiddenColumns.value.has(name)) {
+    const next = new Set(hiddenColumns.value)
+    next.delete(name)
+    hiddenColumns.value = next
+  } else {
+    requestHide(name)
+  }
+}
+
+// --- hide guard: staged edits on a hidden column would apply
+// invisibly — hide discards them, after a confirm. ---
+const hideGuard = ref<string | null>(null)
+
+function requestHide(name: string): void {
+  if (edit.columnPending(name) > 0) {
+    hideGuard.value = name
+    return
+  }
+  doHideColumn(name)
+}
+
+function doHideColumn(name: string): void {
+  hideGuard.value = null
+  edit.unstageColumn(name)
   const next = new Set(hiddenColumns.value)
-  if (next.has(name)) next.delete(name)
-  else next.add(name)
+  next.add(name)
   hiddenColumns.value = next
 }
 
@@ -1042,6 +1063,28 @@ onMounted(async () => {
           </UiButton>
           <UiButton variant="danger" @click="proceedReload">
             {{ t('edit.reloadConfirmDiscard') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <!-- hide guard: edits on a hidden column would apply invisibly -->
+    <UiDialog
+      v-if="hideGuard"
+      :title="t('edit.hideConfirmTitle')"
+      :dismissable="false"
+      @close="hideGuard = null"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{ t('edit.hideConfirmBody', { column: hideGuard, n: edit.columnPending(hideGuard) }) }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="hideGuard = null">
+            {{ t('edit.cancel') }}
+          </UiButton>
+          <UiButton variant="danger" @click="doHideColumn(hideGuard)">
+            {{ t('edit.hideConfirmDiscard') }}
           </UiButton>
         </div>
       </div>

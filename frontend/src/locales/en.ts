@@ -105,6 +105,10 @@ export default {
     reloadConfirmTitle: 'Reload data?',
     reloadConfirmBody: '{rows} modified row(s) are not applied yet; reloading discards them.',
     reloadConfirmDiscard: 'Discard and reload',
+    hideConfirmTitle: 'Hide this column?',
+    hideConfirmBody:
+      'Column "{column}" has {n} uncommitted edit(s); hiding discards them.',
+    hideConfirmDiscard: 'Discard and hide',
     cancel: 'Cancel',
     discard: 'Revert',
   },
