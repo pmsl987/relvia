@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The SQL editor runs any statement — the client-side read whitelist is gone. Grid editing already made writes a first-class feature, and the server account's own privileges are the only gate, as in any database client. Read-only connections still reject writes server-side.
 - Hiding a column with unapplied edits asks first; confirming hides the column and discards those edits (they would otherwise apply invisibly).
 - Upgraded Wails v3 from beta.25 to 3.1.0; the JavaScript runtime is pinned to the same version.
 - Dev pages consolidated: the primitive catalog is the design studio's leading page (`#/dev/design`); the `#/dev/ui` route is gone.

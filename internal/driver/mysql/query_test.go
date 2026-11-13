@@ -125,34 +125,3 @@ func TestBuildSelectOffsetWindow(t *testing.T) {
 		t.Fatalf("args must pass through, got %#v", args)
 	}
 }
-
-// The whitelist gate stands before the server: keyword extraction must
-// survive comments, whitespace, and case, or a masked write would be
-// misclassified as a read.
-func TestFirstKeyword(t *testing.T) {
-	cases := []struct {
-		statement string
-		want      string
-		ok        bool
-	}{
-		{"SELECT 1", "SELECT", true},
-		{"  select * from t", "SELECT", true},
-		{"-- leading comment\nSHOW TABLES", "SHOW", true},
-		{"# hash comment\nDESCRIBE t", "DESCRIBE", true},
-		{"/* block */ explain select 1", "EXPLAIN", true},
-		{"with cte as (select 1) select * from cte", "WITH", true},
-		{"UPDATE t SET id = 1", "UPDATE", true},
-		{"select(", "SELECT", true}, // parenthesized join, no space
-		{"(SELECT 1) UNION (SELECT 2)", "SELECT", true}, // leading parenthesis
-		{"", "", false},
-		{"-- only a comment", "", false},
-		{"/* unterminated", "", false},
-	}
-	for _, test := range cases {
-		keyword, ok := firstKeyword(test.statement)
-		if keyword != test.want || ok != test.ok {
-			t.Errorf("firstKeyword(%q) = (%q, %v), want (%q, %v)",
-				test.statement, keyword, ok, test.want, test.ok)
-		}
-	}
-}

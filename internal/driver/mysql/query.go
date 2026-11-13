@@ -230,37 +230,23 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	}, nil
 }
 
-// ExecSql runs one free-form read statement (the SQL editor channel).
-// The first keyword must belong to the read whitelist — layered on the
-// session-level read-only invariant, accidental writes fail here with
-// a clear error instead of a server error. When schema is set it
-// becomes the statement's current database (USE + statement run on one
-// pinned pool connection: separate calls could land on different
-// sessions and race the USE). The statement is passed to the server
-// verbatim; results stop at rowCap with Truncated set when the
-// statement itself produced more.
+// ExecSql runs one free-form statement (the SQL editor channel) — the
+// server's own privileges are the only gate, like any database client.
+// When schema is set it becomes the statement's current database (USE +
+// statement run on one pinned pool connection: separate calls could land
+// on different sessions and race the USE). The statement is passed to
+// the server verbatim; results stop at rowCap with Truncated set when
+// the statement itself produced more.
 func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
 	if rowCap <= 0 || rowCap > domain.MaxPageLimit {
 		rowCap = domain.MaxPageLimit
-	}
-	keyword, ok := firstKeyword(statement)
-	if !ok {
-		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
-			map[string]any{"reason": "statement is empty"}, "")
-	}
-	switch keyword {
-	case "SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "WITH":
-	default:
-		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
-			map[string]any{"reason": "only read statements are supported", "keyword": keyword}, "")
 	}
 
 	var rows *sql.Rows
 	if schema != "" {
 		pinned, err := conn.db.Conn(ctx)
 		if err != nil {
-			return domain.Result{}, domain.NewError("query.failed",
-				map[string]any{"keyword": keyword}, err.Error())
+			return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
 		}
 		defer pinned.Close()
 		if _, err := pinned.ExecContext(ctx, "USE "+filter.QuoteIdent(schema)); err != nil {
@@ -270,8 +256,7 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 		started := time.Now()
 		rows, err = pinned.QueryContext(ctx, statement)
 		if err != nil {
-			return domain.Result{}, domain.NewError("query.failed",
-				map[string]any{"keyword": keyword}, err.Error())
+			return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
 		}
 		defer rows.Close()
 		return collectResult(rows, statement, rowCap, started)
@@ -280,8 +265,7 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 	started := time.Now()
 	rows, err := conn.db.QueryContext(ctx, statement)
 	if err != nil {
-		return domain.Result{}, domain.NewError("query.failed",
-			map[string]any{"keyword": keyword}, err.Error())
+		return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
 	}
 	defer rows.Close()
 	return collectResult(rows, statement, rowCap, started)
@@ -295,36 +279,6 @@ func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Ti
 	result.Sql = statement
 	return result, nil
 }
-
-// firstKeyword returns the uppercased first keyword of a statement,
-// skipping leading whitespace and comments (--, #, /* */).
-func firstKeyword(statement string) (string, bool) {
-	text := statement
-	for {
-		text = strings.TrimLeft(text, " \t\r\n")
-		switch {
-		case strings.HasPrefix(text, "--") || strings.HasPrefix(text, "#"):
-			if index := strings.IndexByte(text, '\n'); index >= 0 {
-				text = text[index+1:]
-				continue
-			}
-			return "", false
-		case strings.HasPrefix(text, "/*"):
-			end := strings.Index(text, "*/")
-			if end < 0 {
-				return "", false
-			}
-			text = text[end+2:]
-		default:
-			fields := strings.Fields(text)
-			if len(fields) == 0 {
-				return "", false
-			}
-			return strings.ToUpper(strings.Trim(fields[0], "(;")), true
-		}
-	}
-}
-
 // encodeCell applies the wire cell-encoding rules by database type.
 func encodeCell(raw sql.RawBytes, databaseType string) any {
 	if raw == nil {
