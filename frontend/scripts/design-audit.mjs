@@ -1,9 +1,9 @@
 /**
  * Design-system invariants as a runnable check (the 2026-10 design
  * refresh, enforced): token-only font sizes, a primary-color budget,
- * no hardcoded colors outside token fallbacks, inset hover shape, and
- * step-only spacing. Run via `npm run design:audit`; CI runs it with
- * the frontend suite.
+ * no hardcoded colors outside token fallbacks, inset hover shape,
+ * step-only spacing, and named-or-default motion. Run via
+ * `npm run design:audit`; CI runs it with the frontend suite.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -76,6 +76,13 @@ for (const path of walk(SRC)) {
     // Hardcoded colors are allowed only as CSS-var read fallbacks.
     if ((/#[0-9a-fA-F]{6}\b/.test(line) || /\brgb\(/.test(line)) && !line.includes('tokenColor(')) {
       violations.push(`${at} hardcoded color — use a design token`)
+    }
+
+    // Motion is named or default: state feedback rides Tailwind's
+    // implicit timing, ambient/attention loops are keyframes in
+    // style.css, explicit curves are theme tokens (ease-back-out).
+    if (/\b(?:ease|duration|delay|animate)-\[/.test(line)) {
+      violations.push(`${at} arbitrary motion value — use a token or style.css keyframes`)
     }
 
     // Inset hover: menu/list rows highlight as an inset rounded block.

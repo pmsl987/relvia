@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The transient notice: slides in from the bottom-right, self-dismisses.
+ * The transient notice: slides in from the bottom-left, self-dismisses.
  * A toast announces — the durable record stays where it belongs (the
  * footer readout), so nothing that must survive goes in here.
  */
@@ -24,7 +24,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 
 <template>
   <Transition
-    enter-active-class="transition duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+    enter-active-class="transition duration-300 ease-back-out"
     enter-from-class="translate-y-4 opacity-0"
     leave-active-class="transition duration-150 ease-in"
     leave-to-class="translate-y-2 opacity-0"
