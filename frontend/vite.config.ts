@@ -29,11 +29,12 @@ export default defineConfig(({ command }) => ({
     },
   },
   server: {
-    // LAN-exposed: bind all IPv4 interfaces (explicitly IPv4 — on
-    // Windows the default (localhost) can bind ::1 only, and 127.0.0.1
-    // browsers/webviews get connection refused). /rpc proxies to the
-    // loopback-only backend, so the database port stays local.
-    host: '0.0.0.0',
+    // 5173 carries a persistent self-claimed port exclusion (admin:
+    // `netsh int ipv4 add excludedportrange protocol=tcp
+    // startport=5173 numberofports=1`) so Hyper-V's boot-time dynamic
+    // ranges can never take it. /rpc proxies to the loopback-only
+    // backend, so the database port stays local.
+    host: '127.0.0.1',
     proxy: {
       '/rpc': 'http://127.0.0.1:8787',
     },
