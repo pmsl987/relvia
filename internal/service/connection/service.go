@@ -76,23 +76,33 @@ func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (s
 	return struct{}{}, nil
 }
 
-// Test dials the saved connection and reports liveness and true
-// connect latency (the ping is the first round trip on a fresh pool).
-func (service *Service) Test(ctx context.Context, ref domain.ConnectionRef) (domain.ConnectionTestResult, error) {
-	config, err := service.store.GetConnection(ctx, ref.ID)
+// LoadConfig returns a saved connection's config with its credential
+// attached; a missing credential means passwordless. Every dial site
+// (pooled or probe) resolves through this one path.
+func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, connectionID string) (domain.ConnConfig, error) {
+	config, err := store.GetConnection(ctx, connectionID)
 	if err != nil {
-		return domain.ConnectionTestResult{}, err
+		return domain.ConnConfig{}, err
 	}
-
-	password, err := service.secrets.Get(config.ID)
+	password, err := secrets.Get(config.ID)
 	switch {
 	case err == nil:
 		config.Password = password
 	case errors.Is(err, secret.ErrNotFound):
-		// No stored credential: dial passwordless.
+		// No stored credential: connect passwordless.
 	default:
-		return domain.ConnectionTestResult{}, domain.NewError(domain.ErrCodeConnCredential,
-			map[string]any{"id": ref.ID}, err.Error())
+		return domain.ConnConfig{}, domain.NewError(domain.ErrCodeConnCredential,
+			map[string]any{"id": connectionID}, err.Error())
+	}
+	return config, nil
+}
+
+// Test dials the saved connection and reports liveness and true
+// connect latency (the ping is the first round trip on a fresh pool).
+func (service *Service) Test(ctx context.Context, ref domain.ConnectionRef) (domain.ConnectionTestResult, error) {
+	config, err := LoadConfig(ctx, service.store, service.secrets, ref.ID)
+	if err != nil {
+		return domain.ConnectionTestResult{}, err
 	}
 
 	drv, err := kingfisherdriver.Lookup(config.Driver)

@@ -6,10 +6,9 @@ package connector
 
 import (
 	"context"
-	"errors"
 
-	"github.com/ykan821/kingfisher/internal/domain"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	"github.com/ykan821/kingfisher/internal/service/connection"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/store"
 )
@@ -29,21 +28,9 @@ func New(manager *kingfisherdriver.Manager, store *store.Store, secrets secret.S
 // Connect returns the pooled connection for a saved connection ID. The
 // pool is owned by the manager: never close it.
 func (resolver *Resolver) Connect(ctx context.Context, connectionID string) (kingfisherdriver.Conn, error) {
-	config, err := resolver.store.GetConnection(ctx, connectionID)
+	config, err := connection.LoadConfig(ctx, resolver.store, resolver.secrets, connectionID)
 	if err != nil {
 		return nil, err
 	}
-
-	password, err := resolver.secrets.Get(config.ID)
-	switch {
-	case err == nil:
-		config.Password = password
-	case errors.Is(err, secret.ErrNotFound):
-		// No stored credential: connect passwordless.
-	default:
-		return nil, domain.NewError(domain.ErrCodeConnCredential,
-			map[string]any{"id": connectionID}, err.Error())
-	}
-
 	return resolver.manager.Get(ctx, config)
 }
