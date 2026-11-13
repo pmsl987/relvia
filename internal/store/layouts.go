@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -13,7 +15,7 @@ func (s *Store) GetLayout(ctx context.Context, connectionID, schema string) (str
 		`SELECT positions FROM relation_layouts WHERE connection_id = ? AND schema = ?`,
 		connectionID, schema).Scan(&positions)
 	if err != nil {
-		if err.Error() == "sql: no rows in result set" {
+		if errors.Is(err, sql.ErrNoRows) {
 			return "{}", nil
 		}
 		return "", fmt.Errorf("store: get layout: %w", err)
