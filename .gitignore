@@ -36,6 +36,9 @@ docs/*
 !docs/assets
 !docs/assets/**
 
+# Agent instructions: shared protocol is linked from the notes repo
+# by docs/setup.sh; the personal copy never leaves its machine
+/CLAUDE.md
 claude.local.md
 .claude/settings.local.json
 
