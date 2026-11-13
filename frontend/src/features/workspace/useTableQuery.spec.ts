@@ -91,7 +91,10 @@ describe('useTableQuery continuous loading', () => {
         ['b', 2],
       ], 2500),
     )
-    mockedExec.mockResolvedValue(page([['c', 3]], 2500)) // count + append
+    mockedExec.mockResolvedValueOnce(page([['a', 1]], 2500)) // count
+    // append — the real append request carries no include_total, so its
+    // response carries no count; the first load's total must survive
+    mockedExec.mockResolvedValueOnce(page([['c', 3]]))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -111,6 +114,7 @@ describe('useTableQuery continuous loading', () => {
     expect(request.cursor).toEqual({ columns: ['name', 'id'], values: ['b', 2] })
     expect(request.page.offset).toBe(0)
     expect(query.result.value?.rows).toHaveLength(3)
+    expect(query.result.value?.total).toBe(2500)
     expect(query.hasMore.value).toBe(true)
   })
 
@@ -121,7 +125,8 @@ describe('useTableQuery continuous loading', () => {
         [null, 2],
       ]),
     )
-    mockedExec.mockResolvedValue(page([['c', 3]], 2500))
+    mockedExec.mockResolvedValueOnce(page([['a', 1]], 2500)) // count
+    mockedExec.mockResolvedValueOnce(page([['c', 3]])) // append
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',

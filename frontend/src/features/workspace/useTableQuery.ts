@@ -138,7 +138,9 @@ export function useTableQuery(params: () => TableQueryParams) {
       const data = await executeQuery({ ...request, query_id: runId })
       if (queryId.value !== runId) return
       if (mode === 'append' && result.value) {
-        result.value = { ...data, rows: [...result.value.rows, ...data.rows] }
+        // The append page carries no count (no include_total) — the
+        // first load's total stays the readout for the accumulated set.
+        result.value = { ...data, total: result.value.total, rows: [...result.value.rows, ...data.rows] }
       } else {
         result.value = data
         pageEpoch.value++
