@@ -132,12 +132,11 @@ func (service *Service) Lookup(ctx context.Context, request domain.RelationLooku
 func edgePairKey(fromConn, fromSchema, fromTable, fromColumn,
 	toConn, toSchema, toTable, toColumn string,
 ) string {
-	left := fromConn + "." + fromSchema + "." + fromTable + "." + fromColumn
-	right := toConn + "." + toSchema + "." + toTable + "." + toColumn
-	if left > right {
-		left, right = right, left
-	}
-	return left + "|" + right
+	pair := sortedPair(
+		fromConn+"."+fromSchema+"."+fromTable+"."+fromColumn,
+		toConn+"."+toSchema+"."+toTable+"."+toColumn,
+	)
+	return pair[0] + "|" + pair[1]
 }
 
 // Delete removes a relation by ID.
@@ -189,14 +188,19 @@ func (service *Service) validateUnique(ctx context.Context, relation domain.Rela
 // endpointPair returns the sorted, fully qualified endpoint pair as the
 // relation's identity for uniqueness checks.
 func endpointPair(relation domain.Relation) [2]string {
-	pair := [2]string{
-		relation.FromConnectionID + "." + relation.FromSchema + "." + relation.FromTable + "." + relation.FromColumn,
-		relation.ToConnectionID + "." + relation.ToSchema + "." + relation.ToTable + "." + relation.ToColumn,
+	return sortedPair(
+		relation.FromConnectionID+"."+relation.FromSchema+"."+relation.FromTable+"."+relation.FromColumn,
+		relation.ToConnectionID+"."+relation.ToSchema+"."+relation.ToTable+"."+relation.ToColumn,
+	)
+}
+
+// sortedPair puts two endpoints in canonical order: the unordered pair
+// is the relation's identity across lookup dedup and uniqueness checks.
+func sortedPair(left, right string) [2]string {
+	if left > right {
+		left, right = right, left
 	}
-	if pair[0] > pair[1] {
-		pair[0], pair[1] = pair[1], pair[0]
-	}
-	return pair
+	return [2]string{left, right}
 }
 
 func (service *Service) validate(relation domain.Relation) error {
