@@ -26,10 +26,14 @@ withDefaults(
     :class="{
       'px-3': size === 'md',
       'px-2': size === 'sm',
-      'border-transparent bg-primary/85 text-primary-foreground hover:bg-primary': variant === 'primary',
-      'border-border bg-card text-foreground hover:bg-foreground/5': variant === 'default',
-      'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground': variant === 'ghost',
-      'border-transparent bg-error/85 text-error-foreground hover:bg-error': variant === 'danger',
+      'border-transparent bg-primary/85 text-primary-foreground hover:bg-primary active:brightness-90':
+        variant === 'primary',
+      'border-border bg-card text-foreground hover:bg-foreground/5 active:bg-foreground/10':
+        variant === 'default',
+      'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10':
+        variant === 'ghost',
+      'border-transparent bg-error/85 text-error-foreground hover:bg-error active:brightness-90':
+        variant === 'danger',
     }"
   >
     <slot />
