@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ykan821/kingfisher/internal/app"
@@ -78,6 +80,19 @@ type rpcError struct {
 const maxRequestBody = 1 << 20 // 1 MiB
 
 func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
+	// The endpoint carries no authentication, so web pages must not be
+	// able to reach it: a cross-origin POST fires its side effects even
+	// though same-origin policy hides the response. The JSON content
+	// type forces the CORS preflight this server never grants, and a
+	// Host naming this machine directly turns away DNS-rebound domains.
+	if !isLocalHost(r.Host) {
+		writeJSON(w, http.StatusForbidden, rpcResponse{Error: &rpcError{Code: "rpc.forbidden"}})
+		return
+	}
+	if mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mediaType != "application/json" {
+		writeJSON(w, http.StatusUnsupportedMediaType, rpcResponse{Error: &rpcError{Code: "rpc.unsupported_media_type"}})
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 	var req rpcRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -91,6 +106,19 @@ func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rpcResponse{OK: true, Data: data})
+}
+
+// isLocalHost reports whether the Host header names this machine
+// directly: localhost or an IP literal, with or without port. A
+// DNS-rebound request keeps the attacker's domain in the Host, which
+// is exactly what gets rejected; IP literals survive because binding
+// a LAN address on purpose is an operator decision.
+func isLocalHost(hostport string) bool {
+	name := hostport
+	if withoutPort, _, err := net.SplitHostPort(hostport); err == nil {
+		name = withoutPort
+	}
+	return net.ParseIP(name) != nil || strings.EqualFold(name, "localhost")
 }
 
 // toRPCError maps service errors to the wire contract.

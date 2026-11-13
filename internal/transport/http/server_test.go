@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -149,6 +150,70 @@ func TestSPAFallback(t *testing.T) {
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
 		t.Fatalf("status: %d", res.StatusCode)
+	}
+}
+
+// The endpoint carries no authentication, so browsers must not reach
+// it from just any page: a cross-origin POST fires its side effects
+// even though same-origin policy hides the response.
+func TestRPCGuardsBrowserCallers(t *testing.T) {
+	testServer := newTestServer(t)
+	client := testServer.Client()
+	const ping = `{"method":"system.ping"}`
+
+	// A DNS-rebound request keeps the attacker's domain in Host.
+	rebound, err := http.NewRequest(http.MethodPost, testServer.URL+"/rpc", strings.NewReader(ping))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	rebound.Host = "evil.example:8787"
+	res, err := client.Do(rebound)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer res.Body.Close()
+	var body map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if res.StatusCode != http.StatusForbidden || body["error"].(map[string]any)["code"] != "rpc.forbidden" {
+		t.Fatalf("rebound host: status=%d body=%v", res.StatusCode, body)
+	}
+
+	// A cross-site form post cannot carry the JSON content type.
+	res, err = client.Post(testServer.URL+"/rpc", "application/x-www-form-urlencoded", strings.NewReader(ping))
+	if err != nil {
+		t.Fatalf("post form: %v", err)
+	}
+	defer res.Body.Close()
+	body = nil
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if res.StatusCode != http.StatusUnsupportedMediaType ||
+		body["error"].(map[string]any)["code"] != "rpc.unsupported_media_type" {
+		t.Fatalf("form post: status=%d body=%v", res.StatusCode, body)
+	}
+}
+
+func TestIsLocalHost(t *testing.T) {
+	direct := []string{
+		"localhost", "LOCALHOST:8787",
+		"127.0.0.1:8787", "[::1]:8787", "192.168.1.5:8787",
+	}
+	rebound := []string{
+		"", ":8787",
+		"evil.example:8787", "localhost.evil.example", "127.0.0.1.evil.example",
+	}
+	for _, host := range direct {
+		if !isLocalHost(host) {
+			t.Errorf("isLocalHost(%q) = false, want true", host)
+		}
+	}
+	for _, host := range rebound {
+		if isLocalHost(host) {
+			t.Errorf("isLocalHost(%q) = true, want false", host)
+		}
 	}
 }
 
