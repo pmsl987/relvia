@@ -3,10 +3,25 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
+
+// wrapQueryError classifies a failed pool query so the client gets a
+// stable code instead of rpc.internal: a dial failure names the
+// endpoint, everything else rides as the raw reason.
+func (conn *Conn) wrapQueryError(err error) error {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) && opErr.Op == "dial" {
+		return domain.NewError(domain.ErrCodeDriverDial,
+			map[string]any{"host": conn.host, "port": conn.port}, err.Error())
+	}
+	return domain.NewError(domain.ErrCodeDriverQuery,
+		map[string]any{"reason": err.Error()}, "")
+}
 
 // Schemas lists every schema on the server, system schemas included;
 // ordering and grouping of system schemas is a frontend concern.
@@ -14,7 +29,7 @@ func (conn *Conn) Schemas(ctx context.Context) ([]domain.Schema, error) {
 	rows, err := conn.db.QueryContext(ctx,
 		`SELECT schema_name FROM information_schema.schemata ORDER BY schema_name`)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list schemas: %w", err)
+		return nil, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 
@@ -37,7 +52,7 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 		WHERE table_schema = ?
 		ORDER BY table_name`, schema)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list tables: %w", err)
+		return nil, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 
@@ -71,7 +86,7 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ordinal_position`, schema, table)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list columns: %w", err)
+		return nil, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 
@@ -107,7 +122,7 @@ func (conn *Conn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 		  AND kcu.table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys')
 		ORDER BY kcu.table_schema, kcu.table_name, kcu.constraint_name, kcu.ordinal_position`)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list all foreign keys: %w", err)
+		return nil, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 
@@ -129,7 +144,7 @@ func (conn *Conn) ForeignKeys(ctx context.Context, schema, table string) ([]doma
 		  AND kcu.referenced_table_name IS NOT NULL
 		ORDER BY kcu.constraint_name, kcu.ordinal_position`, schema, table)
 	if err != nil {
-		return nil, fmt.Errorf("mysql: list foreign keys: %w", err)
+		return nil, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 

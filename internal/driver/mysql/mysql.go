@@ -32,7 +32,7 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 		return nil, domain.NewError(domain.ErrCodeDriverDial,
 			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
 	}
-	return &Conn{db: db}, nil
+	return &Conn{db: db, host: config.Host, port: config.Port}, nil
 }
 
 // openPool builds a Conn from a raw DSN (shared with integration tests).
@@ -44,9 +44,13 @@ func openPool(dsn string) (*Conn, error) {
 	return &Conn{db: db}, nil
 }
 
-// Conn wraps the database/sql pool.
+// Conn wraps the database/sql pool. host/port are kept for error params
+// — the pool is lazy, so a failed dial surfaces on the first query,
+// long after the config is out of scope.
 type Conn struct {
-	db *sql.DB
+	db   *sql.DB
+	host string
+	port int
 }
 
 // Ping performs the dial (on a fresh pool) or verifies liveness.

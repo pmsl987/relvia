@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Replacing loads drop staged edits instead of merging them onto the new rows by stale indices.
 - A backgrounded table tab no longer reacts to typing: its column-fill key listener stays armed only while the tab is active.
 - An unreachable connection no longer breaks the ER view: relation lookup keeps manual edges and the reachable connections' foreign keys instead of failing wholesale.
+- Driver failures surface as translated messages: an unreachable host names its endpoint ("could not reach host:port") instead of a generic internal error.
 
 ### Changed
 

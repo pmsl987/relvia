@@ -32,6 +32,7 @@ const (
 	ErrCodeDriverUnknown     = "driver.unknown"
 	ErrCodeDriverDial        = "driver.dial_failed"
 	ErrCodeDriverPing        = "driver.ping_failed"
+	ErrCodeDriverQuery       = "driver.query_failed"
 	ErrCodeRpcBadParams      = "rpc.bad_params"
 	ErrCodeRpcInternal       = "rpc.internal"
 	ErrCodeRpcUnknownMethod  = "rpc.unknown_method"

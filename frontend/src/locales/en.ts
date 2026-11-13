@@ -281,8 +281,9 @@ export default {
     },
     driver: {
       unknown: 'Unsupported database type',
-      dial_failed: 'Could not reach the database; check host and network',
+      dial_failed: 'Could not reach {host}:{port}; check host and network',
       ping_failed: 'Database not responding',
+      query_failed: 'Query failed: {reason}',
     },
     relation: {
       not_found: 'Relation not found',
