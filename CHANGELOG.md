@@ -15,11 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Loss guards: closing a tab, reloading with staged edits, or quitting all ask before discarding; closing a tab aborts its in-flight query or apply on the server.
 - Apply failures name the failing row by its primary key and translate common MySQL constraint errors (foreign-key references, missing parent, duplicate key) instead of echoing driver text; an error toast announces the failure while the footer keeps the readout.
 - Refresh refetches in place and keeps the scroll position; a new filter or sort snaps back to the top.
+- The server binary warns on startup when bound to a non-loopback address — it carries no authentication yet.
 
 ### Fixed
 
 - Closing one tab no longer discards the other tabs' cached state (staged edits, scroll, column widths survive).
 - Replacing loads drop staged edits instead of merging them onto the new rows by stale indices.
+- A backgrounded table tab no longer reacts to typing: its column-fill key listener stays armed only while the tab is active.
 
 ### Changed
 
