@@ -93,16 +93,17 @@ func (service *Service) Lookup(ctx context.Context, request domain.RelationLooku
 		return nil, err
 	}
 	for _, connection := range connections {
+		// An unreachable connection keeps its manual edges but
+		// contributes no FK edges. The pool is lazy — the dial happens
+		// on the first query — so unreachability surfaces here, not at
+		// Connect.
 		conn, err := service.resolver.Connect(ctx, connection.ID)
 		if err != nil {
-			// Unreachable connection: its manual edges still show, its
-			// declared FKs do not (no metadata source).
 			continue
 		}
 		foreignKeys, err := conn.AllForeignKeys(ctx)
 		if err != nil {
-			return nil, domain.NewError(domain.ErrCodeRelationEndpoint,
-				map[string]any{"connection": connection.ID}, err.Error())
+			continue
 		}
 		for _, foreignKey := range foreignKeys {
 			key := edgePairKey(connection.ID, foreignKey.Schema, foreignKey.Table, foreignKey.Column,

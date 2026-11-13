@@ -58,6 +58,23 @@ func (fakeRelationDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (k
 	return fakeRelationConn{}, nil
 }
 
+// fakeDownConn mimics an unreachable host: the pool is lazy, so the
+// dial error surfaces on the first metadata call, not at Connect.
+type fakeDownConn struct{ kingfisherdriver.Conn }
+
+func (fakeDownConn) Ping(ctx context.Context) error { return errors.New("dial tcp: i/o timeout") }
+func (fakeDownConn) Close() error                   { return nil }
+func (fakeDownConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return nil, errors.New("dial tcp: i/o timeout")
+}
+
+type fakeDownDriver struct{}
+
+func (fakeDownDriver) Name() string { return "fake-down" }
+func (fakeDownDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (kingfisherdriver.Conn, error) {
+	return fakeDownConn{}, nil
+}
+
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	kingfisherdriver.Register(fakeRelationDriver{})
@@ -81,10 +98,15 @@ func newTestService(t *testing.T) *Service {
 
 func seedConnection(t *testing.T, service *Service, id string) string {
 	t.Helper()
+	return seedConnectionDriver(t, service, id, "fake-rel")
+}
+
+func seedConnectionDriver(t *testing.T, service *Service, id, driver string) string {
+	t.Helper()
 	// Store a connection directly (the relation service only reads it).
 	ctx := context.Background()
 	config := domain.ConnConfig{
-		ID: id, Name: "Test " + id, Driver: "fake-rel",
+		ID: id, Name: "Test " + id, Driver: driver,
 		Host: "h", Port: 1, User: "u", Database: "shop",
 	}
 	if err := service.store.SaveConnection(ctx, config); err != nil {
@@ -214,6 +236,43 @@ func TestSaveRejectsDuplicatePair(t *testing.T) {
 	updated.FromCard = "1"
 	if _, err := service.Save(ctx, updated); err != nil {
 		t.Fatalf("update existing: %v", err)
+	}
+}
+
+func TestLookupSkipsUnreachableConnections(t *testing.T) {
+	service := newTestService(t)
+	kingfisherdriver.Register(fakeDownDriver{})
+	healthy := seedConnection(t, service, "conn-ok")
+	seedConnectionDriver(t, service, "conn-down", "fake-down")
+	ctx := context.Background()
+
+	if _, err := service.Save(ctx, validRelation(healthy, healthy)); err != nil {
+		t.Fatalf("seed save: %v", err)
+	}
+
+	edges, err := service.Lookup(ctx, domain.RelationLookupRequest{})
+	if err != nil {
+		t.Fatalf("lookup must survive an unreachable connection: %v", err)
+	}
+	for _, edge := range edges {
+		if edge.FromConnectionID == "conn-down" || edge.ToConnectionID == "conn-down" {
+			t.Fatalf("down connection contributed an edge: %+v", edge)
+		}
+	}
+	// The manual edge plus the healthy connection's FK edge must both
+	// survive (1 manual + 1 fk, mirroring the merged-lookup test).
+	manualCount, fkCount := 0, 0
+	for _, edge := range edges {
+		switch edge.Source {
+		case "manual":
+			manualCount++
+		case "fk":
+			fkCount++
+		}
+	}
+	if manualCount != 1 || fkCount != 1 {
+		t.Fatalf("expected 1 manual + 1 fk edge despite the down connection, got %d/%d: %+v",
+			manualCount, fkCount, edges)
 	}
 }
 
