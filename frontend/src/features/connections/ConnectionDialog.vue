@@ -4,8 +4,8 @@ import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import DriverIcon from '@/components/data/DriverIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import UiWindow from '@/components/ui/UiWindow.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import {
@@ -104,32 +104,32 @@ async function submit(): Promise<void> {
 </script>
 
 <template>
-  <UiDialog
-    size="md"
+  <UiWindow
     :title="editing?.id ? t('connections.editTitle') : t('connections.newTitle')"
+    class="w-[40rem]"
     @close="emit('close')"
   >
-    <form class="space-y-4" @submit.prevent="submit">
-      <div class="flex gap-6">
-        <div class="flex w-32 shrink-0 flex-col gap-1 border-r border-border pr-4">
+    <form class="flex min-h-0 flex-1 flex-col" @submit.prevent="submit">
+      <div class="flex min-h-0 flex-1">
+        <nav class="flex w-36 shrink-0 flex-col gap-0.5 border-r border-border p-1.5">
           <button
             v-for="driver in DRIVERS"
             :key="driver.value"
             type="button"
-            class="flex items-center gap-2 rounded px-2 py-1.5 text-sm"
+            class="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs"
             :class="
               form.driver === driver.value
-                ? 'bg-accent/60 text-foreground'
-                : 'text-muted-foreground hover:bg-foreground/5'
+                ? 'bg-accent font-medium text-foreground'
+                : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
             "
             @click="selectDriver(driver)"
           >
             <DriverIcon :driver="driver.value" state="brand" class="size-4" />
             {{ driver.label }}
           </button>
-        </div>
+        </nav>
 
-        <div class="min-w-0 flex-1 space-y-3">
+        <div class="min-w-0 flex-1 space-y-3 overflow-auto p-4">
           <label class="block">
             <span class="mb-1 block text-xs text-muted-foreground">
               {{ t('connections.name') }}
@@ -179,7 +179,7 @@ async function submit(): Promise<void> {
             />
           </label>
 
-          <div class="flex items-center justify-between gap-3 pt-1">
+          <div class="flex items-center justify-between gap-3">
             <UiCheckbox v-model="form.readonly">{{ t('connections.readonly') }}</UiCheckbox>
             <span class="text-2xs text-muted-foreground">{{ t('connections.readonlyHint') }}</span>
           </div>
@@ -188,7 +188,7 @@ async function submit(): Promise<void> {
         </div>
       </div>
 
-      <div class="flex items-center justify-between gap-3 border-t border-border pt-4">
+      <div class="flex h-11 shrink-0 items-center justify-between gap-3 border-t border-border px-4">
         <div class="flex min-w-0 items-center gap-2">
           <UiButton variant="default" :disabled="testing" @click="runTest">
             {{ testing ? t('connections.testing') : t('connections.test') }}
@@ -211,5 +211,5 @@ async function submit(): Promise<void> {
         </div>
       </div>
     </form>
-  </UiDialog>
+  </UiWindow>
 </template>
