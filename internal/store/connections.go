@@ -15,7 +15,7 @@ import (
 // the multi-user evolution without modelling users yet.
 const ownerLocal = "local"
 
-const connectionColumns = `id, name, driver, host, port, user, database, params`
+const connectionColumns = `id, name, driver, host, port, user, database, params, readonly`
 
 // ListConnections returns all saved connections ordered by name.
 func (s *Store) ListConnections(ctx context.Context) ([]domain.ConnConfig, error) {
@@ -65,8 +65,8 @@ func (s *Store) SaveConnection(ctx context.Context, config domain.ConnConfig) er
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO connections (id, owner, name, driver, host, port, user, database, params, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO connections (id, owner, name, driver, host, port, user, database, params, readonly, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			driver = excluded.driver,
@@ -75,9 +75,10 @@ func (s *Store) SaveConnection(ctx context.Context, config domain.ConnConfig) er
 			user = excluded.user,
 			database = excluded.database,
 			params = excluded.params,
+			readonly = excluded.readonly,
 			updated_at = excluded.updated_at`,
 		config.ID, ownerLocal, config.Name, config.Driver, config.Host, config.Port,
-		config.User, config.Database, string(params), now, now)
+		config.User, config.Database, string(params), config.ReadOnly, now, now)
 	if err != nil {
 		return fmt.Errorf("store: save connection: %w", err)
 	}
@@ -131,7 +132,7 @@ func scanConnection(row rowScanner) (domain.ConnConfig, error) {
 	var config domain.ConnConfig
 	var params string
 	if err := row.Scan(&config.ID, &config.Name, &config.Driver, &config.Host, &config.Port,
-		&config.User, &config.Database, &params); err != nil {
+		&config.User, &config.Database, &params, &config.ReadOnly); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return config, err
 		}

@@ -77,6 +77,46 @@ func TestConnectionCRUD(t *testing.T) {
 	}
 }
 
+// The read-only pin must survive save and load, and a follow-up save
+// must be able to clear it — the form round-trips the whole config.
+func TestConnectionReadOnlyRoundtrip(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	config := domain.ConnConfig{
+		ID: "conn-ro", Name: "pinned", Driver: "mysql",
+		Host: "127.0.0.1", Port: 3306, User: "root", Database: "shop",
+		ReadOnly: true,
+	}
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	loaded, err := store.GetConnection(ctx, config.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !loaded.ReadOnly {
+		t.Fatal("read-only pin lost on load")
+	}
+
+	// Stored as the integer the migration declares.
+	var raw int
+	if err := store.db.QueryRowContext(ctx,
+		`SELECT readonly FROM connections WHERE id = ?`, config.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if raw != 1 {
+		t.Fatalf("readonly stored as %d, want 1", raw)
+	}
+
+	config.ReadOnly = false
+	if err := store.SaveConnection(ctx, config); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if reloaded, _ := store.GetConnection(ctx, config.ID); reloaded.ReadOnly {
+		t.Fatal("upsert did not clear the read-only pin")
+	}
+}
+
 func TestConnectionNilParamsAndTimestamps(t *testing.T) {
 	ctx := context.Background()
 	store := openTestStore(t)

@@ -102,6 +102,9 @@ var migrations = []string{
 	`ALTER TABLE relations ADD COLUMN to_card TEXT NOT NULL DEFAULT '1'`,
 	`UPDATE relations SET from_card = 'N' WHERE type IN ('1:N', 'N:N')`,
 	`UPDATE relations SET to_card = 'N' WHERE type = 'N:N'`,
+	// 5: connections carry an explicit read-only pin (the user's choice
+	// at save time; existing rows stay read-write).
+	`ALTER TABLE connections ADD COLUMN readonly INTEGER NOT NULL DEFAULT 0`,
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {
