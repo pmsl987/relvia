@@ -10,7 +10,6 @@ import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import {
   ChevronsDownUp,
-  ChevronDown,
   ChevronRight,
   Database,
   GitBranch,
@@ -639,9 +638,9 @@ function openDdlFromMenu(): void {
             @click="onConnectionRowClick($event, connection)"
             @contextmenu.prevent="onConnectionContext($event, connection)"
           >
-            <component
-              :is="expandedConnections.has(connection.id) ? ChevronDown : ChevronRight"
-              class="size-3 shrink-0 text-muted-foreground"
+            <ChevronRight
+              class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+              :class="expandedConnections.has(connection.id) ? 'rotate-90' : ''"
             />
             <Loader2
               v-if="connectionStates[connection.id]?.status === 'loading'"
@@ -677,17 +676,15 @@ function openDdlFromMenu(): void {
           <div v-if="expandedConnections.has(connection.id)" class="ml-3">
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
-                class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
+                class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
                 @click="onSchemaRowClick($event, connection.id, schema.name)"
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
-                <component
-                  :is="
-                    expandedSchemas.has(schemaKey(connection.id, schema.name))
-                      ? ChevronDown
-                      : ChevronRight
+                <ChevronRight
+                  class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                  :class="
+                    expandedSchemas.has(schemaKey(connection.id, schema.name)) ? 'rotate-90' : ''
                   "
-                  class="size-3 shrink-0 text-muted-foreground"
                 />
                 <Database class="size-3 shrink-0 text-muted-foreground" />
                 <span
@@ -696,13 +693,21 @@ function openDdlFromMenu(): void {
                 >
                   {{ schema.name }}
                 </span>
+                <!-- table count once fetched: passive — absent until the
+                     schema has been expanded at least once -->
+                <span
+                  v-if="tablesBySchema[schemaKey(connection.id, schema.name)]"
+                  class="ml-auto shrink-0 pr-1 text-4xs text-muted-foreground"
+                >
+                  {{ tablesBySchema[schemaKey(connection.id, schema.name)]?.length }}
+                </span>
               </button>
 
               <!-- tables -->
               <div v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))" class="ml-3">
                 <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
                   <button
-                    class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
+                    class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
                     :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
@@ -718,13 +723,13 @@ function openDdlFromMenu(): void {
                       class="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
                       @click.stop="toggleTable(connection.id, schema.name, table.name)"
                     >
-                      <component
-                        :is="
+                      <ChevronRight
+                        class="size-3 text-muted-foreground transition-transform group-hover:text-foreground"
+                        :class="
                           expandedTables.has(tableKey(connection.id, schema.name, table.name))
-                            ? ChevronDown
-                            : ChevronRight
+                            ? 'rotate-90'
+                            : ''
                         "
-                        class="size-3 text-muted-foreground"
                       />
                     </span>
                     <TableIcon class="size-3 shrink-0 text-muted-foreground" />
