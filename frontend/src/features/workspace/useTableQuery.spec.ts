@@ -229,4 +229,25 @@ describe('useTableQuery continuous loading', () => {
     expect(query.pageEpoch.value).toBe(3)
     expect(query.scrollEpoch.value).toBe(2)
   })
+
+  it('bumps the epoch when a replace fails — the edit buffer must not outlive its rows', async () => {
+    mockedExec
+      .mockRejectedValueOnce(new Error('dial tcp: connection refused')) // data
+      .mockResolvedValue(page([['a', 1]], 2500)) // counts land quietly after
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+
+    expect(query.result.value).toBeNull()
+    expect(query.error.value).not.toBe('')
+    // Without the bump a staged buffer survives with the page gone; apply
+    // would then key every change on null and fail the whole transaction.
+    expect(query.pageEpoch.value).toBe(1)
+  })
 })

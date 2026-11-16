@@ -162,7 +162,14 @@ export function useTableQuery(params: () => TableQueryParams) {
       // A failed replace clears the stale page: keeping old rows/stats
       // while the query failed reads as "current data". A failed append
       // keeps them — the loaded prefix is still complete and valid.
-      if (mode === 'replace') result.value = null
+      if (mode === 'replace') {
+        result.value = null
+        // The rows the edit buffer staged against are gone with the
+        // page; bumping the epoch routes the buffer through the same
+        // drop-with-notice path a successful replace takes. Otherwise
+        // the buffer outlives its rows and apply would key on null.
+        pageEpoch.value++
+      }
     } finally {
       if (queryId.value === runId) {
         stopElapsed()
