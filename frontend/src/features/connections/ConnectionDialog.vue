@@ -6,6 +6,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { rpcErrorMessage } from '@/lib/errors'
+import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import { saveConnection, type ConnConfig, type ConnectionForm } from '@/api/connection'
 
 const props = defineProps<{ editing: ConnConfig | null }>()
@@ -22,6 +23,7 @@ const emptyForm = (): ConnectionForm => ({
   user: 'root',
   password: '',
   database: '',
+  readonly: false,
 })
 
 const form = ref<ConnectionForm>(emptyForm())
@@ -33,7 +35,13 @@ watch(
   (editing) => {
     saveError.value = ''
     form.value = editing
-      ? { ...emptyForm(), ...editing, port: String(editing.port), password: '' }
+      ? {
+          ...emptyForm(),
+          ...editing,
+          port: String(editing.port),
+          password: '',
+          readonly: editing.readonly ?? false,
+        }
       : emptyForm()
   },
   { immediate: true },
@@ -98,6 +106,11 @@ async function submit(): Promise<void> {
           :placeholder="editing ? t('connections.passwordKeep') : ''"
         />
       </label>
+
+      <div class="flex items-center justify-between gap-3 pt-1">
+        <UiCheckbox v-model="form.readonly">{{ t('connections.readonly') }}</UiCheckbox>
+        <span class="text-2xs text-muted-foreground">{{ t('connections.readonlyHint') }}</span>
+      </div>
 
       <p v-if="saveError" class="text-xs text-error">{{ saveError }}</p>
 

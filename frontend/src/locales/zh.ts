@@ -255,6 +255,8 @@ export default {
     database: '默认数据库',
     password: '密码',
     passwordKeep: '留空保持不变',
+    readonly: '只读',
+    readonlyHint: '连接后由服务器拒绝写语句',
     actions: '操作',
     test: '测试',
     testing: '测试中…',

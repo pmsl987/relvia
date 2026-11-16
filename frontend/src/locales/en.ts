@@ -257,6 +257,8 @@ export default {
     database: 'Default Database',
     password: 'Password',
     passwordKeep: 'leave blank to keep',
+    readonly: 'Read-only',
+    readonlyHint: 'the server rejects write statements on this session',
     actions: 'Actions',
     test: 'Test',
     testing: 'testing…',

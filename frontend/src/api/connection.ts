@@ -11,6 +11,8 @@ export interface ConnConfig {
   user: string
   database: string
   params?: Record<string, string>
+  /** User-marked read-only: the server rejects writes on the session. */
+  readonly?: boolean
 }
 
 /** Form shape: like ConnConfig plus the password field (write-only).
@@ -24,6 +26,7 @@ export interface ConnectionForm {
   user: string
   password: string
   database: string
+  readonly: boolean
 }
 
 export interface ConnectionTestResult {
