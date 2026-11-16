@@ -7,7 +7,12 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
-import { saveConnection, type ConnConfig, type ConnectionForm } from '@/api/connection'
+import {
+  saveConnection,
+  testConnectionForm,
+  type ConnConfig,
+  type ConnectionForm,
+} from '@/api/connection'
 
 const props = defineProps<{ editing: ConnConfig | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -30,10 +35,16 @@ const form = ref<ConnectionForm>(emptyForm())
 const saving = ref(false)
 const saveError = ref('')
 
+// Probe state: cleared on any edit, so a result always describes the
+// values currently on screen.
+const testing = ref(false)
+const testResult = ref<{ ok: boolean; text: string } | null>(null)
+
 watch(
   () => props.editing,
   (editing) => {
     saveError.value = ''
+    testResult.value = null
     form.value = editing
       ? {
           ...emptyForm(),
@@ -46,6 +57,24 @@ watch(
   },
   { immediate: true },
 )
+
+watch(form, () => (testResult.value = null), { deep: true })
+
+async function runTest(): Promise<void> {
+  testing.value = true
+  testResult.value = null
+  try {
+    const result = await testConnectionForm(form.value)
+    testResult.value = { ok: true, text: t('connections.testOk', { ms: result.latency_ms }) }
+  } catch (error) {
+    testResult.value = {
+      ok: false,
+      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+    }
+  } finally {
+    testing.value = false
+  }
+}
 
 async function submit(): Promise<void> {
   saving.value = true
@@ -63,7 +92,7 @@ async function submit(): Promise<void> {
 
 <template>
   <UiDialog
-    :title="editing ? t('connections.editTitle') : t('connections.newTitle')"
+    :title="editing?.id ? t('connections.editTitle') : t('connections.newTitle')"
     @close="emit('close')"
   >
     <form class="space-y-3" @submit.prevent="submit">
@@ -103,7 +132,7 @@ async function submit(): Promise<void> {
         <UiInput
           v-model="form.password"
           type="password"
-          :placeholder="editing ? t('connections.passwordKeep') : ''"
+          :placeholder="editing?.id ? t('connections.passwordKeep') : ''"
         />
       </label>
 
@@ -113,9 +142,19 @@ async function submit(): Promise<void> {
       </div>
 
       <p v-if="saveError" class="text-xs text-error">{{ saveError }}</p>
+      <p
+        v-if="testResult"
+        class="text-xs"
+        :class="testResult.ok ? 'text-success' : 'text-error'"
+      >
+        {{ testResult.text }}
+      </p>
 
       <div class="flex justify-end gap-2 pt-1">
         <UiButton variant="default" @click="emit('close')">{{ t('connections.cancel') }}</UiButton>
+        <UiButton variant="default" :disabled="testing" @click="runTest">
+          {{ testing ? t('connections.testing') : t('connections.test') }}
+        </UiButton>
         <UiButton variant="primary" type="submit" :disabled="saving">
           {{ saving ? t('connections.saving') : t('connections.save') }}
         </UiButton>

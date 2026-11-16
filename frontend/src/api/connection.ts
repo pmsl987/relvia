@@ -50,3 +50,12 @@ export function deleteConnection(id: string): Promise<unknown> {
 export function testConnection(id: string): Promise<ConnectionTestResult> {
   return rpc<ConnectionTestResult>('connection.test', { id })
 }
+
+/** Probe the form as filled in — no save needed. An empty password on
+ *  an existing id resolves to the stored credential (server side). */
+export function testConnectionForm(form: ConnectionForm): Promise<ConnectionTestResult> {
+  return rpc<ConnectionTestResult>('connection.test_config', {
+    ...form,
+    port: Number(form.port),
+  })
+}
