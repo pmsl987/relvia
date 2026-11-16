@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { rpc } from '@/api/rpc'
-import { cancelQuery } from '@/api/query'
+import { applyChanges, cancelQuery } from '@/api/query'
 import { useTableEdit } from './useTableEdit'
 
+// RpcError stays a value import in the composable (instanceof checks).
 vi.mock('@/api/rpc', () => ({
-  rpc: vi.fn(),
   RpcError: class extends Error {},
 }))
 vi.mock('@/api/query', () => ({
+  applyChanges: vi.fn(() => Promise.resolve()),
   cancelQuery: vi.fn(() => Promise.resolve()),
 }))
 
@@ -16,19 +16,21 @@ vi.mock('@/lib/errors', () => ({
   applyErrorMessage: (error: unknown): string => String(error),
 }))
 
-const mockedRpc = vi.mocked(rpc)
+const mockedApply = vi.mocked(applyChanges)
 const mockedCancel = vi.mocked(cancelQuery)
+
+const appliedNothing = { updated_rows: 0, deleted_rows: 0, inserted_rows: 0 }
 
 /** A promise the test settles on its own schedule (a slow apply). */
 function held(): {
-  promise: Promise<unknown>
+  promise: Promise<typeof appliedNothing>
   resolve: () => void
   reject: (error: unknown) => void
 } {
   let resolve!: () => void
   let reject!: (error: unknown) => void
-  const promise = new Promise<unknown>((res, rej) => {
-    resolve = () => res(undefined)
+  const promise = new Promise<typeof appliedNothing>((res, rej) => {
+    resolve = () => res(appliedNothing)
     reject = rej
   })
   return { promise, resolve, reject }
@@ -245,9 +247,9 @@ describe('useTableEdit row delete', () => {
     ])
     edit.stageCell(0, 'name', 'edited')
     edit.stageDelete(1)
-    mockedRpc.mockResolvedValue(undefined)
+    mockedApply.mockResolvedValue(appliedNothing)
     await edit.apply()
-    expect(mockedRpc.mock.calls.at(-1)?.[1]).toEqual({
+    expect(mockedApply.mock.calls.at(-1)?.[0]).toEqual({
       conn_id: 'c',
       query_id: expect.any(String),
       schema: 's',
@@ -261,18 +263,18 @@ describe('useTableEdit row delete', () => {
   it('a delete-only apply omits updates', async () => {
     const edit = harness([[1, 'a']])
     edit.stageDelete(0)
-    mockedRpc.mockResolvedValue(undefined)
+    mockedApply.mockResolvedValue(appliedNothing)
     await edit.apply()
-    const payload = mockedRpc.mock.calls.at(-1)?.[1] as Record<string, unknown>
-    expect(payload.deletes).toEqual([{ key_values: [1] }])
-    expect(payload.updates).toBeUndefined()
+    const payload = mockedApply.mock.calls.at(-1)?.[0]
+    expect(payload?.deletes).toEqual([{ key_values: [1] }])
+    expect(payload?.updates).toBeUndefined()
   })
 
   it('does not call the server with nothing staged', async () => {
     const edit = harness([[1, 'a']])
-    mockedRpc.mockClear()
+    mockedApply.mockClear()
     expect(await edit.apply()).toBe(false)
-    expect(mockedRpc).not.toHaveBeenCalled()
+    expect(mockedApply).not.toHaveBeenCalled()
   })
 
   it('freezes delete staging while an apply is in flight', async () => {
@@ -282,7 +284,7 @@ describe('useTableEdit row delete', () => {
     ])
     edit.stageDelete(0)
     const slow = held()
-    mockedRpc.mockReturnValue(slow.promise)
+    mockedApply.mockReturnValue(slow.promise)
     const running = edit.apply()
 
     edit.stageDelete(1)
@@ -296,7 +298,7 @@ describe('useTableEdit row delete', () => {
   it('keeps staged deletes when the apply fails', async () => {
     const edit = harness([[1, 'a']])
     edit.stageDelete(0)
-    mockedRpc.mockRejectedValue(new Error('fk'))
+    mockedApply.mockRejectedValue(new Error("fk"))
     expect(await edit.apply()).toBe(false)
     expect(edit.applyError.value).toBe('Error: fk')
     expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
@@ -311,7 +313,7 @@ describe('useTableEdit apply lifecycle', () => {
     ])
     edit.stageCell(0, 'name', 'edited')
     const slow = held()
-    mockedRpc.mockReturnValue(slow.promise)
+    mockedApply.mockReturnValue(slow.promise)
     const running = edit.apply()
 
     // The transaction owns the buffer: mid-apply stages must not land
@@ -329,12 +331,12 @@ describe('useTableEdit apply lifecycle', () => {
     const edit = harness([[1, 'a']])
     edit.stageCell(0, 'name', 'edited')
     const slow = held()
-    mockedRpc.mockReturnValue(slow.promise)
+    mockedApply.mockReturnValue(slow.promise)
     const running = edit.apply()
 
-    const requestId = (mockedRpc.mock.calls.at(-1)?.[1] as { query_id?: string })?.query_id
+    const requestId = (mockedApply.mock.calls.at(-1)?.[0] as { query_id?: string })?.query_id
     expect(requestId).toEqual(expect.any(String))
-    expect(mockedRpc.mock.calls.at(-1)?.[2]).toEqual({ timeoutMs: 300_000 })
+    expect(mockedApply.mock.calls.at(-1)?.[1]).toEqual({ timeoutMs: 300_000 })
     await edit.cancelApply()
     expect(mockedCancel).toHaveBeenCalledWith(requestId)
 

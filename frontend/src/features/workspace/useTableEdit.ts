@@ -7,10 +7,10 @@
  * the buffer; clearing a cell means NULL.
  */
 import { computed, ref } from 'vue'
-import { rpc, RpcError } from '@/api/rpc'
+import { RpcError } from '@/api/rpc'
 import { applyErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
-import { cancelQuery } from '@/api/query'
+import { applyChanges, cancelQuery, type RowDelete, type RowUpdate } from '@/api/query'
 
 export function useTableEdit(context: () => {
   connectionId: string
@@ -26,14 +26,13 @@ export function useTableEdit(context: () => {
   // Rows staged for delete, keyed by row index like the buffer.
   const deletedRows = ref(new Set<number>())
 
-  /** The buffer as a wire change set; null when nothing is staged. */
-  const changeSet = computed(() => {
+  /** The buffer as row changes for the wire; null when nothing is staged.
+   *  The full change-set envelope (schema/table/keys) is assembled at
+   *  apply time from the context. */
+  const changeSet = computed<{ updates?: RowUpdate[]; deletes?: RowDelete[] } | null>(() => {
     const info = context()
     if (!info.primaryKey) return null
-    const updates: {
-      key_values: unknown[]
-      sets: { column: string; value: unknown }[]
-    }[] = []
+    const updates: RowUpdate[] = []
     for (const [row, cells] of buffer.value) {
       if (cells.size === 0 || deletedRows.value.has(row)) continue
       updates.push({
@@ -43,7 +42,7 @@ export function useTableEdit(context: () => {
     }
     const key = info.primaryKey // narrowed once; closures below lose it
     const deletes = [...deletedRows.value].map((row) => ({
-      key_values: [info.original(row, key)],
+      key_values: [info.original(row, key)] as unknown[],
     }))
     if (!updates.length && !deletes.length) return null
     return {
@@ -193,8 +192,7 @@ export function useTableEdit(context: () => {
     cancelRequested.value = false
     applyId.value = runId
     try {
-      await rpc(
-        'query.apply_changes',
+      await applyChanges(
         {
           conn_id: info.connectionId,
           query_id: runId,

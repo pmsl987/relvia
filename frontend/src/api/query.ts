@@ -1,7 +1,7 @@
 /** Query API and shared wire types (mirror of the Go query service,
  *  spec-api shapes). */
 
-import { rpc } from '@/api/rpc'
+import { rpc, type RpcOptions } from '@/api/rpc'
 
 export interface ResultColumn {
   name: string
@@ -31,13 +31,62 @@ export interface Cursor {
   values: unknown[]
 }
 
+/** Structured filter AST — the typed alternative to raw WHERE text.
+ *  Discriminated on `kind`, mirroring the Go domain decoder. */
+export type FilterValue = string | number | boolean | null
+
+export type LogicalOp = 'and' | 'or'
+
+export type CompareOp =
+  | 'eq'
+  | 'ne'
+  | 'gt'
+  | 'ge'
+  | 'lt'
+  | 'le'
+  | 'like'
+  | 'not_like'
+  | 'in'
+  | 'not_in'
+
+export interface LogicalFilter {
+  kind: 'logical'
+  op: LogicalOp
+  parts: FilterNode[]
+}
+
+export interface CompareFilter {
+  kind: 'compare'
+  column: string
+  op: CompareOp
+  /** Scalar for most operators; array for in / not_in. */
+  value: FilterValue | FilterValue[]
+}
+
+export interface IsNullFilter {
+  kind: 'is_null'
+  column: string
+  negate: boolean
+}
+
+export interface BetweenFilter {
+  kind: 'between'
+  column: string
+  min: FilterValue
+  max: FilterValue
+}
+
+export type FilterNode = LogicalFilter | CompareFilter | IsNullFilter | BetweenFilter
+
 export interface QueryParams {
   conn_id: string
   schema: string
   table: string
+  /** Explicit column projection; omitted = all columns. */
+  columns?: string[]
   /** Raw WHERE text, spliced verbatim server-side. */
   where?: string
-  filter?: unknown
+  filter?: FilterNode
   order?: { column: string; dir: 'asc' | 'desc' }[]
   /** Keyset position: continues after the last delivered row. */
   cursor?: Cursor
@@ -46,8 +95,62 @@ export interface QueryParams {
   include_total?: boolean
 }
 
+// ---- Edit buffer submission (spec-api: one transaction per change set) ----
+
+export interface CellChange {
+  column: string
+  value: unknown
+}
+
+export interface RowUpdate {
+  key_values: unknown[]
+  sets: CellChange[]
+}
+
+export interface RowDelete {
+  key_values: unknown[]
+}
+
+export interface RowInsert {
+  values: CellChange[]
+}
+
+export interface ChangeSet {
+  schema: string
+  table: string
+  key_columns: string[]
+  updates?: RowUpdate[]
+  deletes?: RowDelete[]
+  inserts?: RowInsert[]
+}
+
+export interface ApplyResult {
+  updated_rows: number
+  deleted_rows: number
+  inserted_rows: number
+}
+
+export interface ApplyChangesParams {
+  conn_id: string
+  query_id?: string
+  schema: string
+  table: string
+  key_columns: string[]
+  updates?: RowUpdate[]
+  deletes?: RowDelete[]
+  inserts?: RowInsert[]
+}
+
 export function executeQuery(params: QueryParams): Promise<QueryResult> {
   return rpc<QueryResult>('query.exec', params)
+}
+
+/** Commit one edit-buffer change set as a single transaction. */
+export function applyChanges(
+  params: ApplyChangesParams,
+  options?: RpcOptions,
+): Promise<ApplyResult> {
+  return rpc<ApplyResult>('query.apply_changes', params, options)
 }
 
 /** Run one free-form read-only statement (the SQL editor channel); the
