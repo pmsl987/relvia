@@ -62,12 +62,6 @@ function closeConnectionForm(): void {
   schemaTree.value?.reloadConnections()
 }
 
-/** Duplicate = the create form pre-filled from an existing connection
- *  (new id, so the password is not carried over). */
-function duplicateConnection(config: ConnConfig): void {
-  openConnectionForm({ ...config, id: '' })
-}
-
 // --- menu action dispatch: the shell orchestrates (stores, dialogs);
 // the bar itself only reports which entry ran ---
 function runMenuAction(action: MenuAction): void {
@@ -171,7 +165,6 @@ onMounted(() => void relationsStore.loadEdges())
           :relations-mode="workspace.activeTab?.kind === 'canvas'"
           @create-connection="openConnectionForm(null)"
           @edit-connection="openConnectionForm"
-          @duplicate-connection="duplicateConnection"
           @open-connections="connectionsOpen = true"
           @open-relations="workspace.openCanvas()"
         />

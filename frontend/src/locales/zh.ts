@@ -263,7 +263,6 @@ export default {
     testing: '测试中…',
     testOk: '连通（{ms}ms）',
     edit: '编辑',
-    duplicate: '复制连接',
     refresh: '刷新',
     collapse: '收起',
     remove: '删除',

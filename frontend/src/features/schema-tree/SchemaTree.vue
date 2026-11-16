@@ -12,7 +12,6 @@ import {
   ChevronsDownUp,
   ChevronDown,
   ChevronRight,
-  Copy,
   Database,
   GitBranch,
   KeyRound,
@@ -63,7 +62,6 @@ import { isSystemSchema, sortSchemas } from './schemaTree'
 const emit = defineEmits<{
   'create-connection': []
   'edit-connection': [config: ConnConfig]
-  'duplicate-connection': [config: ConnConfig]
   'open-connections': []
   'open-relations': []
 }>()
@@ -462,12 +460,6 @@ function editConnectionFromMenu(): void {
   if (connection) emit('edit-connection', connection)
 }
 
-function duplicateConnectionFromMenu(): void {
-  const connection = connectionOfMenu()
-  closeConnectionMenu()
-  if (connection) emit('duplicate-connection', connection)
-}
-
 // Inline test outcome on the connection row (same pill vocabulary as
 // the manager panel).
 const connectionTests = ref<Record<string, { ok: boolean; text: string }>>({})
@@ -835,10 +827,6 @@ function openDdlFromMenu(): void {
       <UiPopoverItem @click="editConnectionFromMenu">
         <Pencil class="size-3 text-muted-foreground" />
         {{ t('connections.edit') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="duplicateConnectionFromMenu">
-        <Copy class="size-3 text-muted-foreground" />
-        {{ t('connections.duplicate') }}
       </UiPopoverItem>
       <UiPopoverItem @click="testConnectionFromMenu">
         <Plug class="size-3 text-muted-foreground" />

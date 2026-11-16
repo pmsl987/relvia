@@ -265,7 +265,6 @@ export default {
     testing: 'testing…',
     testOk: 'reachable ({ms}ms)',
     edit: 'Edit',
-    duplicate: 'Duplicate',
     refresh: 'Refresh',
     collapse: 'Collapse',
     remove: 'Delete',
