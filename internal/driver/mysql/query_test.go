@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"strings"
@@ -123,5 +124,22 @@ func TestBuildSelectOffsetWindow(t *testing.T) {
 	}
 	if len(args) != 1 {
 		t.Fatalf("args must pass through, got %#v", args)
+	}
+}
+
+// The guard fires before the pool is touched, so a bare Conn exercises
+// the validation path without a server.
+func TestQueryRejectsCursorWithIncludeTotal(t *testing.T) {
+	conn := &Conn{}
+	spec := domain.QuerySpec{
+		Schema:       "app",
+		Table:        "users",
+		IncludeTotal: true,
+		Cursor:       &domain.Cursor{Columns: []string{"id"}, Values: []any{42}},
+	}
+	_, err := conn.Query(context.Background(), spec)
+	var domainErr *domain.Error
+	if !errors.As(err, &domainErr) || domainErr.Code != domain.ErrCodeRpcBadParams {
+		t.Fatalf("expected rpc bad params, got %#v", err)
 	}
 }

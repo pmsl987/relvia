@@ -22,6 +22,14 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "schema and table are required"}, "")
 	}
+	// Cursor pages append to a result whose total the first page already
+	// set; the combination has no meaning and would poison the COUNT
+	// arguments (the keyset predicate never reaches countRows), so the
+	// contract rejects it up front.
+	if spec.Cursor != nil && spec.IncludeTotal {
+		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
+			map[string]any{"reason": "cursor and include_total are mutually exclusive"}, "")
+	}
 	var where string
 	var args []any
 	if raw := strings.TrimSpace(spec.Where); raw != "" {
