@@ -367,7 +367,7 @@ function onColumnsClick(event: MouseEvent): void {
 // need a filter, not a taller list.
 const columnsSearch = ref('')
 // Component ref: the underlying element rides its exposed inputEl.
-const columnsSearchInput = useTemplateRef<InstanceType<typeof UiInput>>('columnsSearch')
+const columnsSearchField = useTemplateRef<InstanceType<typeof UiInput>>('columnsSearchField')
 const columnsEditMenu = ref<{ x: number; y: number } | null>(null)
 const filteredColumns = computed(() => {
   const columns = result.value?.columns ?? []
@@ -727,7 +727,7 @@ onMounted(async () => {
           <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
             <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
             <UiInput
-              ref="columnsSearch"
+              ref="columnsSearchField"
               v-model="columnsSearch"
               bare
               class="w-24"
@@ -760,7 +760,7 @@ onMounted(async () => {
           <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
         </UiPopoverMenu>
         <UiEditMenu
-          :input="columnsSearchInput?.inputEl ?? null"
+          :input="columnsSearchField?.inputEl ?? null"
           :open="!!columnsEditMenu"
           :x="columnsEditMenu?.x ?? 0"
           :y="columnsEditMenu?.y ?? 0"
