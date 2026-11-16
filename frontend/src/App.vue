@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ScanEye, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
-import UiCommandPalette, { type PaletteItem } from '@/components/ui/UiCommandPalette.vue'
+import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
@@ -14,15 +14,18 @@ import CellPreview from '@/features/workspace/CellPreview.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
-import { paletteCommands, type MenuAction } from '@/lib/commands'
+import { useSidebarResize } from '@/features/shell/useSidebarResize'
+import { useCommandPalette } from '@/features/shell/useCommandPalette'
+import { useCloseGuard } from '@/features/shell/useCloseGuard'
+import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
 import { useTheme, useUiScale } from '@/lib/theme'
-import { ensureTableIndex, type TableRef } from '@/features/command-palette/useTableIndex'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
-import { desktopAllowClose, desktopOnCloseRequested, isDesktop } from '@/api/rpc'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
+const { effectiveSidebarWidth, effectiveDockWidth, onResizeStart } = useSidebarResize()
+useCloseGuard()
 
 const { t } = useI18n()
 const { setMode } = useTheme()
@@ -38,7 +41,6 @@ function onPreviewEdit(text: string): void {
   if (!cell?.tabId) return
   workspace.stagePreviewEdit({ tabId: cell.tabId, row: cell.row, column: cell.column, text })
 }
-
 
 const connectionsOpen = ref(false)
 const settingsOpen = ref(false)
@@ -84,90 +86,7 @@ function runMenuAction(action: MenuAction): void {
   }
 }
 
-// --- command palette: commands come from the shared registry, table
-// entries from the session-cached index; execution rides the same
-// dispatch as the menubar (openTable equals a tree double-click). ---
-const paletteOpen = ref(false)
-const tableIndex = ref<TableRef[]>([])
-
-type PalettePayload = { kind: 'action'; action: MenuAction } | { kind: 'table'; table: TableRef }
-
-const paletteItems = computed<PaletteItem[]>(() => [
-  ...paletteCommands().map((entry): PaletteItem => ({
-    id: `cmd:${entry.id}`,
-    title: t(entry.titleKey),
-    label: entry.action.shortcut,
-    group: t(entry.groupKey),
-    planned: entry.action.planned,
-    payload: { kind: 'action', action: entry.action } satisfies PalettePayload,
-  })),
-  ...tableIndex.value.map(
-    (table): PaletteItem => ({
-      id: `tbl:${table.connectionId}:${table.schema}.${table.table}`,
-      title: `${table.schema}.${table.table}`,
-      label: table.connectionName,
-      group: t('palette.tables'),
-      payload: { kind: 'table', table } satisfies PalettePayload,
-    }),
-  ),
-])
-
-watch(paletteOpen, (open) => {
-  if (open) void ensureTableIndex().then((tables) => (tableIndex.value = tables))
-})
-
-function onPaletteRun(item: PaletteItem): void {
-  const payload = item.payload as PalettePayload
-  if (payload.kind === 'action') {
-    runMenuAction(payload.action)
-    return
-  }
-  workspace.openTable(payload.table.connectionId, payload.table.schema, payload.table.table)
-}
-
-// Double-Shift summons the palette (the Search Everywhere convention);
-// any other keypress resets the pairing window so shift-letter typing
-// never trips it.
-let lastShiftAt = 0
-function onGlobalKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Shift' && !event.ctrlKey && !event.altKey && !event.metaKey) {
-    if (event.repeat) return
-    if (event.timeStamp - lastShiftAt < 300) {
-      lastShiftAt = 0
-      paletteOpen.value = !paletteOpen.value
-      return
-    }
-    lastShiftAt = event.timeStamp
-    return
-  }
-  lastShiftAt = 0
-}
-onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown))
-
-// Staged edits and in-flight queries die on reload or window close;
-// flip the native confirm while any tab holds work. The desktop shell
-// has its own handshake (below), so it stays out.
-function onBeforeUnload(event: BeforeUnloadEvent): void {
-  if (isDesktop()) return
-  if (!workspace.anyTabAtRisk) return
-  event.preventDefault()
-  event.returnValue = ''
-}
-onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
-onUnmounted(() => window.removeEventListener('beforeunload', onBeforeUnload))
-
-// Desktop close handshake: the native X asks (Go hook cancels the
-// close); a clean workspace answers immediately, a dirty one defers
-// to the quit dialog in WorkspaceView, which answers on its behalf.
-let offCloseRequested: (() => void) | undefined
-onMounted(() => {
-  offCloseRequested = desktopOnCloseRequested(() => {
-    if (workspace.anyTabAtRisk) workspace.closeWindowRequested = true
-    else void desktopAllowClose()
-  })
-})
-onUnmounted(() => offCloseRequested?.())
+const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({ runAction: runMenuAction })
 
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 
@@ -185,56 +104,13 @@ const DesignStudio = import.meta.env.DEV
 const devRoute = ref(import.meta.env.DEV ? location.hash : '')
 const onHashChange = () => (devRoute.value = location.hash)
 onMounted(() => window.addEventListener('hashchange', onHashChange))
-
-// Sidebar resize (D14): drag the border, clamp 180–400, persisted.
-const resizing = ref(false)
-function onResizeStart(event: MouseEvent): void {
-  event.preventDefault()
-  resizing.value = true
-}
-function onResizeMove(event: MouseEvent): void {
-  if (resizing.value) workspace.setSidebarWidth(event.clientX)
-}
+onUnmounted(() => window.removeEventListener('hashchange', onHashChange))
 
 // The right dock's first view is contextual: it follows the active
 // table tab.
 const dockTable = computed(() => {
   const tab = workspace.activeTab
   return tab?.kind === 'table' ? tab : undefined
-})
-
-// Render-time clamp: the saved width must never eat the main area on a
-// narrow window; the preference itself stays untouched.
-const viewportWidth = ref(window.innerWidth)
-const MIN_MAIN_WIDTH = 480
-const effectiveSidebarWidth = computed(() =>
-  Math.min(workspace.sidebarWidth, Math.max(180, viewportWidth.value - MIN_MAIN_WIDTH)),
-)
-// Same contract for the dock, minus what the sidebar and the tool
-// strip already claim (w-8 = 32px).
-const effectiveDockWidth = computed(() =>
-  Math.min(
-    workspace.dockWidth,
-    Math.max(200, viewportWidth.value - effectiveSidebarWidth.value - 32 - MIN_MAIN_WIDTH),
-  ),
-)
-function onWindowResize(): void {
-  viewportWidth.value = window.innerWidth
-}
-onMounted(() => window.addEventListener('resize', onWindowResize))
-onUnmounted(() => window.removeEventListener('resize', onWindowResize))
-function onResizeEnd(): void {
-  if (!resizing.value) return
-  resizing.value = false
-  workspace.persist()
-}
-onMounted(() => {
-  window.addEventListener('mousemove', onResizeMove)
-  window.addEventListener('mouseup', onResizeEnd)
-})
-onUnmounted(() => {
-  window.removeEventListener('mousemove', onResizeMove)
-  window.removeEventListener('mouseup', onResizeEnd)
 })
 
 // Relations + declared FKs feed cross-table highlighting in the
