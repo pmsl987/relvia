@@ -11,6 +11,7 @@ import { ArrowLeft } from 'lucide-vue-next'
 import CatalogPage from './CatalogPage.vue'
 import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
+import CheckboxDoc from './refs/CheckboxDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
 import IconButtonDoc from './refs/IconButtonDoc.vue'
 import InputDoc from './refs/InputDoc.vue'
@@ -39,6 +40,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'catalog', label: 'Catalog', component: CatalogPage },
       { key: 'badge', label: 'Badge', component: BadgeDoc },
       { key: 'button', label: 'Button', component: ButtonDoc },
+      { key: 'checkbox', label: 'Checkbox', component: CheckboxDoc },
       { key: 'dialog', label: 'Dialog', component: DialogDoc },
       { key: 'icon-button', label: 'Icon Button', component: IconButtonDoc },
       { key: 'input', label: 'Input', component: InputDoc },

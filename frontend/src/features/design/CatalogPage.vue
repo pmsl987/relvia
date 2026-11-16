@@ -8,6 +8,7 @@
 import { ref } from 'vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
@@ -24,6 +25,7 @@ const dialogOpen = ref(false)
 const overlayOpen = ref(false)
 const menuOpen = ref(false)
 const sampleText = ref('sample')
+const sampleChecked = ref(true)
 const toastOpen = ref(false)
 </script>
 
@@ -43,6 +45,17 @@ const toastOpen = ref(false)
         <UiButton variant="primary" disabled>disabled</UiButton>
         <UiButton variant="ghost" size="sm">ghost sm</UiButton>
         <UiButton variant="default" size="sm">default sm</UiButton>
+      </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Checkbox
+      </h2>
+      <div class="flex flex-wrap items-center gap-4">
+        <UiCheckbox v-model="sampleChecked">checked</UiCheckbox>
+        <UiCheckbox :model-value="false">unchecked</UiCheckbox>
+        <UiCheckbox :model-value="true" disabled>disabled</UiCheckbox>
       </div>
     </section>
 
