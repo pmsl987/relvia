@@ -45,11 +45,11 @@ func New(dataDir string) (*App, error) {
 		_ = storeInstance.Close() // cleanup path: the open error is what matters
 		return nil, err
 	}
-	manager := kingfisherdriver.NewManager()
+	manager := kingfisherdriver.NewManager(trackedConnectionIDs(storeInstance))
 	resolver := connector.New(manager, storeInstance, secrets)
 	return &App{
 		System:     system.New(),
-		Connection: connection.New(storeInstance, secrets),
+		Connection: connection.New(storeInstance, secrets, manager),
 		Metadata:   metadata.New(resolver),
 		Query:      query.New(resolver),
 		Relation:   relation.New(storeInstance, resolver),
@@ -71,6 +71,23 @@ func DefaultDataDir() string {
 		return filepath.Join(dir, "kingfisher")
 	}
 	return "data"
+}
+
+// trackedConnectionIDs adapts the store to the pool's orphan sweep:
+// pooled connections whose config row is gone are closed on the next
+// reaper tick.
+func trackedConnectionIDs(storeInstance *store.Store) kingfisherdriver.Tracker {
+	return func(ctx context.Context) (map[string]struct{}, error) {
+		configs, err := storeInstance.ListConnections(ctx)
+		if err != nil {
+			return nil, err
+		}
+		tracked := make(map[string]struct{}, len(configs))
+		for _, config := range configs {
+			tracked[config.ID] = struct{}{}
+		}
+		return tracked, nil
+	}
 }
 
 // openSecrets picks the credential backend: a master-passphrase file when

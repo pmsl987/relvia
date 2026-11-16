@@ -16,21 +16,22 @@ import (
 	"github.com/ykan821/kingfisher/internal/store"
 )
 
-// Service orchestrates connection configs (store) and credentials
-// (secret store).
+// Service orchestrates connection configs (store), credentials (secret
+// store), and the connection pool (manager).
 //
 // Ordering discipline (orphan prevention): Save writes the config row
-// before the credential, Delete removes the credential before the row.
-// A failure at any step leaves a state that a retry converges from —
-// never an unreferenced credential.
+// before the credential; Delete removes the credential, then the row,
+// then the pooled connection. A failure at any step leaves a state that
+// a retry converges from — never an unreferenced credential.
 type Service struct {
 	store   *store.Store
 	secrets secret.Store
+	manager *kingfisherdriver.Manager
 }
 
 // New builds the connection service.
-func New(store *store.Store, secrets secret.Store) *Service {
-	return &Service{store: store, secrets: secrets}
+func New(store *store.Store, secrets secret.Store, manager *kingfisherdriver.Manager) *Service {
+	return &Service{store: store, secrets: secrets, manager: manager}
 }
 
 // List returns all saved connections, without passwords.
@@ -63,7 +64,10 @@ func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (dom
 }
 
 // Delete removes the credential first, then the config row together with
-// its dependent data (relations, ER layouts) in one transaction. A missing
+// its dependent data (relations, ER layouts) in one transaction, then the
+// pooled connection. The pool goes last: while the row exists another
+// request can re-dial it; once the row is gone no new taker can appear,
+// so the teardown covers exactly the in-flight users. A missing
 // credential is tolerated; a failing one aborts before anything is gone,
 // so a retry can always finish the cleanup.
 func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (struct{}, error) {
@@ -73,6 +77,7 @@ func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (s
 	if err := service.store.DeleteConnectionCascade(ctx, ref.ID); err != nil {
 		return struct{}{}, err
 	}
+	service.manager.Remove(ref.ID)
 	return struct{}{}, nil
 }
 

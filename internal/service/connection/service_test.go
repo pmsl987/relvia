@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
@@ -36,11 +37,13 @@ func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain
 }
 
 // fakeDriver dials successfully or fails on demand. A non-empty
-// requiredPassword makes the dial password-sensitive.
+// requiredPassword makes the dial password-sensitive; a non-nil conn is
+// returned instead of the default so tests can observe its lifecycle.
 type fakeDriver struct {
 	name             string
 	failDial         bool
 	requiredPassword string
+	conn             kingfisherdriver.Conn
 }
 
 func (driver fakeDriver) Name() string { return driver.name }
@@ -51,6 +54,9 @@ func (driver fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) 
 	}
 	if driver.requiredPassword != "" && config.Password != driver.requiredPassword {
 		return nil, domain.NewError(domain.ErrCodeDriverDial, nil, "wrong password")
+	}
+	if driver.conn != nil {
+		return driver.conn, nil
 	}
 	return fakeConn{}, nil
 }
@@ -67,7 +73,9 @@ func newTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("open secrets: %v", err)
 	}
-	return New(storeInstance, secrets)
+	manager := kingfisherdriver.NewManager()
+	t.Cleanup(manager.Close)
+	return New(storeInstance, secrets, manager)
 }
 
 func validConfig() domain.ConnConfig {
@@ -173,7 +181,7 @@ func (flaky *flakySecret) Delete(key string) error {
 func TestSaveCredentialFailureIsRetryable(t *testing.T) {
 	base := newTestService(t)
 	flaky := &flakySecret{Store: base.secrets, failSet: true}
-	service := New(base.store, flaky)
+	service := New(base.store, flaky, base.manager)
 	ctx := context.Background()
 
 	if _, err := service.Save(ctx, validConfig()); err == nil {
@@ -199,7 +207,7 @@ func TestSaveCredentialFailureIsRetryable(t *testing.T) {
 func TestDeleteCredentialFailureIsRetryable(t *testing.T) {
 	base := newTestService(t)
 	flaky := &flakySecret{Store: base.secrets, failDelete: true}
-	service := New(base.store, flaky)
+	service := New(base.store, flaky, base.manager)
 	ctx := context.Background()
 
 	saved, err := base.Save(ctx, validConfig())
@@ -222,6 +230,50 @@ func TestDeleteCredentialFailureIsRetryable(t *testing.T) {
 	}
 	if _, err := base.secrets.Get(saved.ID); !errors.Is(err, secret.ErrNotFound) {
 		t.Fatalf("credential not deleted after retry: %v", err)
+	}
+}
+
+// closeRecordingConn reports Close through a channel — Delete tears the
+// pool down in the background.
+type closeRecordingConn struct {
+	fakeConn
+	closed chan struct{}
+}
+
+func (conn *closeRecordingConn) Close() error {
+	close(conn.closed)
+	return nil
+}
+
+// Deleting a connection closes its pooled connection along with the row.
+func TestDeleteClosesPooledConnection(t *testing.T) {
+	conn := &closeRecordingConn{closed: make(chan struct{})}
+	kingfisherdriver.Register(fakeDriver{name: "fake-pooled", conn: conn})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	pooled := validConfig()
+	pooled.Driver = "fake-pooled"
+	saved, err := service.Save(ctx, pooled)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	config, err := LoadConfig(ctx, service.store, service.secrets, saved.ID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := service.manager.Get(ctx, config); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+
+	if _, err := service.Delete(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete must close the pooled connection")
 	}
 }
 

@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -106,6 +107,107 @@ func TestManagerCloseClosesPools(t *testing.T) {
 	manager.Close()
 	if fake.closed != 1 {
 		t.Fatalf("Close must close pooled conns: closed=%d", fake.closed)
+	}
+}
+
+// closeSignalConn reports Close through a channel — Remove tears down in
+// the background, so tests need an observable signal.
+type closeSignalConn struct {
+	Conn
+	closed chan struct{}
+}
+
+func (conn *closeSignalConn) Close() error {
+	close(conn.closed)
+	return nil
+}
+
+type signalDriver struct{ conn *closeSignalConn }
+
+func (driver *signalDriver) Name() string { return "fake-signal" }
+func (driver *signalDriver) Connect(ctx context.Context, config domain.ConnConfig) (Conn, error) {
+	return driver.conn, nil
+}
+
+// Remove must drop the entry synchronously and close its connection in
+// the background; a missing id is a no-op.
+func TestManagerRemoveClosesPool(t *testing.T) {
+	conn := &closeSignalConn{closed: make(chan struct{})}
+	Register(&signalDriver{conn: conn})
+	manager := NewManager()
+	defer manager.Close()
+	ctx := context.Background()
+
+	config := domain.ConnConfig{ID: "conn-rm", Driver: "fake-signal", Host: "h", Port: 1, User: "u"}
+	if _, err := manager.Get(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+
+	manager.Remove("missing-id") // no-op
+	manager.Remove(config.ID)
+	if _, ok := manager.entries[config.ID]; ok {
+		t.Fatal("Remove must drop the pool entry")
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Remove must close the pooled connection")
+	}
+}
+
+// Pools whose ID the tracker no longer reports are reaped even while
+// fresh; a tracked id keeps its pool.
+func TestReapRemovesUntrackedPools(t *testing.T) {
+	conn := &closeSignalConn{closed: make(chan struct{})}
+	Register(&signalDriver{conn: conn})
+	tracked := map[string]struct{}{"conn-x": {}}
+	manager := NewManager(func(ctx context.Context) (map[string]struct{}, error) {
+		return tracked, nil
+	})
+	defer manager.Close()
+	ctx := context.Background()
+
+	config := domain.ConnConfig{ID: "conn-x", Driver: "fake-signal", Host: "h", Port: 1, User: "u"}
+	if _, err := manager.Get(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+
+	manager.reapUntracked()
+	if _, ok := manager.entries[config.ID]; !ok {
+		t.Fatal("a tracked id must keep its pool")
+	}
+
+	delete(tracked, config.ID) // the config row is gone now
+	manager.reapUntracked()
+	if _, ok := manager.entries[config.ID]; ok {
+		t.Fatal("an untracked id must be reaped")
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reaping must close the untracked connection")
+	}
+}
+
+// A failing tracker lookup must not read as "nothing is tracked".
+func TestReapKeepsPoolsWhenTrackerFails(t *testing.T) {
+	fake := &countingDriver{name: "fake-pool"}
+	Register(fake)
+	manager := NewManager(func(ctx context.Context) (map[string]struct{}, error) {
+		return nil, errors.New("store busy")
+	})
+	defer manager.Close()
+	ctx := context.Background()
+
+	if _, err := manager.Get(ctx, testConfig()); err != nil {
+		t.Fatal(err)
+	}
+	manager.reapUntracked()
+	if _, ok := manager.entries[testConfig().ID]; !ok {
+		t.Fatal("a tracker failure must keep the pools")
+	}
+	if fake.closed != 0 {
+		t.Fatal("a tracker failure must not close anything")
 	}
 }
 
