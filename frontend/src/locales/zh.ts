@@ -159,6 +159,7 @@ export default {
   menuItems: {
     file: {
       'newQuery': '新建查询',
+      'newConnection': '新建连接',
       'closeTab': '关闭标签页',
       'export': '导出…',
     },
@@ -262,11 +263,18 @@ export default {
     testing: '测试中…',
     testOk: '连通（{ms}ms）',
     edit: '编辑',
+    duplicate: '复制连接',
+    refresh: '刷新',
+    collapse: '收起',
     remove: '删除',
     confirmRemove: '确认删除？',
+    deleteTitle: '删除连接「{name}」？',
+    deleteWarning: '将同时删除该连接上的关系与画布布局数据，不可恢复。',
     save: '保存',
     saving: '保存中…',
     cancel: '取消',
+    filterPlaceholder: '搜索名称或主机',
+    noMatch: '没有匹配的连接',
   },
   palette: {
     placeholder: '输入命令或表名…',

@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Database, Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
+import { Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
 import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiInput from '@/components/ui/UiInput.vue'
+import DriverIcon from '@/components/data/DriverIcon.vue'
 import { rpcErrorMessage } from '@/lib/errors'
-import ConnectionDialog from './ConnectionDialog.vue'
 import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
+
+const emit = defineEmits<{ create: []; edit: [config: ConnConfig] }>()
 
 const { t } = useI18n()
 
@@ -14,8 +17,17 @@ const connections = ref<ConnConfig[]>([])
 const loading = ref(true)
 const loadError = ref('')
 
-const dialogOpen = ref(false)
-const editing = ref<ConnConfig | null>(null)
+// Name or user@host:port substring filter.
+const filter = ref('')
+
+const filteredConnections = computed(() => {
+  const keyword = filter.value.trim().toLowerCase()
+  if (!keyword) return connections.value
+  return connections.value.filter((config) => {
+    const endpoint = `${config.user}@${config.host}:${config.port}`.toLowerCase()
+    return config.name.toLowerCase().includes(keyword) || endpoint.includes(keyword)
+  })
+})
 
 // Per-row transient state: test outcome, delete confirmation.
 const testResult = ref<Record<string, { ok: boolean; text: string }>>({})
@@ -35,13 +47,11 @@ async function load(): Promise<void> {
 }
 
 function openCreate(): void {
-  editing.value = null
-  dialogOpen.value = true
+  emit('create')
 }
 
 function openEdit(config: ConnConfig): void {
-  editing.value = config
-  dialogOpen.value = true
+  emit('edit', config)
 }
 
 async function runTest(config: ConnConfig): Promise<void> {
@@ -77,11 +87,6 @@ async function remove(config: ConnConfig): Promise<void> {
   }
 }
 
-function onSaved(): void {
-  dialogOpen.value = false
-  void load()
-}
-
 onMounted(load)
 </script>
 
@@ -98,24 +103,26 @@ onMounted(load)
         </UiButton>
       </div>
 
+      <UiInput v-model="filter" :placeholder="t('connections.filterPlaceholder')" />
+
       <p v-if="loading" class="px-2 py-2 text-xs text-muted-foreground">
         {{ t('connections.loading') }}
       </p>
       <p v-else-if="loadError" class="px-2 py-2 text-xs text-error">{{ loadError }}</p>
-      <p v-else-if="connections.length === 0" class="px-2 py-3 text-xs text-muted-foreground">
-        {{ t('connections.empty') }}
+      <p v-else-if="filteredConnections.length === 0" class="px-2 py-3 text-xs text-muted-foreground">
+        {{ filter ? t('connections.noMatch') : t('connections.empty') }}
       </p>
 
       <!-- one row per connection: identity left, hover-revealed actions right -->
       <div
-        v-for="config in connections"
+        v-for="config in filteredConnections"
         :key="config.id"
         class="group flex items-center gap-3 rounded px-2 py-2 hover:bg-foreground/5"
       >
         <div
-          class="flex size-7 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground"
+          class="flex size-7 shrink-0 items-center justify-center rounded bg-muted"
         >
-          <Database class="size-4" />
+          <DriverIcon :driver="config.driver" class="size-4" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">
@@ -159,12 +166,5 @@ onMounted(load)
         </div>
       </div>
     </div>
-
-    <ConnectionDialog
-      v-if="dialogOpen"
-      :editing="editing"
-      @close="dialogOpen = false"
-      @saved="onSaved"
-    />
   </div>
 </template>

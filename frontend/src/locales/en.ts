@@ -161,6 +161,7 @@ export default {
   menuItems: {
     file: {
       'newQuery': 'New query',
+      'newConnection': 'New connection',
       'closeTab': 'Close tab',
       'export': 'Export…',
     },
@@ -264,11 +265,18 @@ export default {
     testing: 'testing…',
     testOk: 'reachable ({ms}ms)',
     edit: 'Edit',
+    duplicate: 'Duplicate',
+    refresh: 'Refresh',
+    collapse: 'Collapse',
     remove: 'Delete',
     confirmRemove: 'Confirm delete?',
+    deleteTitle: 'Delete connection "{name}"?',
+    deleteWarning: 'Its relations and canvas layouts are deleted with it. This cannot be undone.',
     save: 'Save',
     saving: 'saving…',
     cancel: 'Cancel',
+    filterPlaceholder: 'Search name or host',
+    noMatch: 'No matching connections',
   },
   palette: {
     placeholder: 'Type a command or table name…',

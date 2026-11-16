@@ -20,6 +20,7 @@ export const menus: Menu[] = [
     key: 'file',
     items: [
       { key: 'newQuery', shortcut: 'Ctrl+T' },
+      { key: 'newConnection' },
       { key: 'closeTab', shortcut: 'Ctrl+W', planned: true },
       { key: 'export', planned: true },
     ],

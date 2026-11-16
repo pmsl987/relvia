@@ -7,6 +7,7 @@ import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
+import ConnectionDialog from '@/features/connections/ConnectionDialog.vue'
 import SettingsDialog from '@/features/settings/SettingsDialog.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
@@ -22,6 +23,7 @@ import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/li
 import { useTheme, useUiScale } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
+import type { ConnConfig } from '@/api/connection'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
 const { effectiveSidebarWidth, effectiveDockWidth, onResizeStart } = useSidebarResize()
@@ -45,6 +47,27 @@ function onPreviewEdit(text: string): void {
 const connectionsOpen = ref(false)
 const settingsOpen = ref(false)
 
+// Connection form as a shell-level modal (single layer everywhere):
+// the tree "+", the context menu, and the manager panel all open this
+// one instance. null = closed; editing null = creating.
+const connectionForm = ref<{ editing: ConnConfig | null } | null>(null)
+
+function openConnectionForm(editing: ConnConfig | null): void {
+  connectionsOpen.value = false
+  connectionForm.value = { editing }
+}
+
+function closeConnectionForm(): void {
+  connectionForm.value = null
+  schemaTree.value?.reloadConnections()
+}
+
+/** Duplicate = the create form pre-filled from an existing connection
+ *  (new id, so the password is not carried over). */
+function duplicateConnection(config: ConnConfig): void {
+  openConnectionForm({ ...config, id: '' })
+}
+
 // --- menu action dispatch: the shell orchestrates (stores, dialogs);
 // the bar itself only reports which entry ran ---
 function runMenuAction(action: MenuAction): void {
@@ -55,6 +78,10 @@ function runMenuAction(action: MenuAction): void {
   if (action.key === 'newQuery') {
     const context = workspace.latestContextTab
     if (context) workspace.openQuery(context.connectionId, context.schema)
+    return
+  }
+  if (action.key === 'newConnection') {
+    openConnectionForm(null)
     return
   }
   if (action.key === 'commandPalette') {
@@ -142,6 +169,9 @@ onMounted(() => void relationsStore.loadEdges())
         <SchemaTree
           ref="schemaTree"
           :relations-mode="workspace.activeTab?.kind === 'canvas'"
+          @create-connection="openConnectionForm(null)"
+          @edit-connection="openConnectionForm"
+          @duplicate-connection="duplicateConnection"
           @open-connections="connectionsOpen = true"
           @open-relations="workspace.openCanvas()"
         />
@@ -223,7 +253,18 @@ onMounted(() => void relationsStore.loadEdges())
       </div>
     </div>
 
-    <ConnectionsDialog v-if="connectionsOpen" @close="closeConnections" />
+    <ConnectionsDialog
+      v-if="connectionsOpen"
+      @create="openConnectionForm(null)"
+      @edit="openConnectionForm"
+      @close="closeConnections"
+    />
+    <ConnectionDialog
+      v-if="connectionForm"
+      :editing="connectionForm.editing"
+      @close="connectionForm = null"
+      @saved="closeConnectionForm"
+    />
     <SettingsDialog v-if="settingsOpen" @close="settingsOpen = false" />
 
     <!-- command palette: Ctrl+K summon, entries from the shell -->

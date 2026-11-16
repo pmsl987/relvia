@@ -9,22 +9,36 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import {
+  ChevronsDownUp,
   ChevronDown,
   ChevronRight,
+  Copy,
   Database,
   GitBranch,
   KeyRound,
+  Loader2,
   Network,
+  Pencil,
+  Plug,
   Plus,
+  RefreshCw,
   Settings2,
   FileText,
   SquareCode,
   Table as TableIcon,
+  Trash2,
 } from 'lucide-vue-next'
-import { listConnections, type ConnConfig } from '@/api/connection'
+import DriverIcon from '@/components/data/DriverIcon.vue'
+import {
+  deleteConnection,
+  listConnections,
+  testConnection,
+  type ConnConfig,
+} from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
@@ -46,7 +60,13 @@ import {
 } from '@/api/metadata'
 import { isSystemSchema, sortSchemas } from './schemaTree'
 
-const emit = defineEmits<{ 'open-connections': []; 'open-relations': [] }>()
+const emit = defineEmits<{
+  'create-connection': []
+  'edit-connection': [config: ConnConfig]
+  'duplicate-connection': [config: ConnConfig]
+  'open-connections': []
+  'open-relations': []
+}>()
 
 // Relations mode adapts row affordances: table rows become draggable
 // onto the ER canvas and carry an on-canvas marker. Workspace behavior
@@ -62,9 +82,18 @@ const connections = ref<ConnConfig[]>([])
 const loadingConnections = ref(true)
 const loadError = ref('')
 
+/** Per-connection probe state; an absent entry means never probed.
+ *  Schemas loaded = reachable ("online"), so the dot and the row-level
+ *  status share one source of truth. */
+interface ConnectionState {
+  status: 'loading' | 'online' | 'error'
+  message?: string
+}
+const connectionStates = ref<Record<string, ConnectionState>>({})
+
 /** A per-node fetch failure announced as a toast — a transient
- *  operation result. Durable reachability stays visible as the
- *  connection status dot (unreachable = grey). */
+ *  operation result. Connection-level failures surface inline under
+ *  the connection row instead (they persist until retried). */
 const loadToast = ref('')
 
 const expandedConnections = ref(new Set<string>())
@@ -91,10 +120,25 @@ function tableRowClass(key: string): string {
   return ''
 }
 
-/** A green dot once this connection's schemas have loaded — the tree's
- *  "known reachable" signal, Mac status-dot style. */
-function connectionOnline(connectionId: string): boolean {
-  return !!schemasByConnection.value[connectionId]
+/** Error detail for the row's hover title (empty unless failed). */
+function connectionError(connectionId: string): string {
+  const state = connectionStates.value[connectionId]
+  return state?.status === 'error' ? (state.message ?? '') : ''
+}
+
+/** The icon color IS the status: brand = reachable, muted = never
+ *  probed, error = failed (the spinner replaces it while loading). */
+function driverIconState(connectionId: string): 'brand' | 'muted' | 'error' {
+  const status = connectionStates.value[connectionId]?.status
+  if (status === 'online') return 'brand'
+  if (status === 'error') return 'error'
+  return 'muted'
+}
+
+function connectionTitle(connection: ConnConfig): string {
+  const base = `${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`
+  const error = connectionError(connection.id)
+  return error ? `${base} · ${error}` : base
 }
 
 /** Relations affordances apply to every connection (global canvas). */
@@ -179,20 +223,17 @@ function onTreeKeydown(event: KeyboardEvent): void {
   }
 }
 
-/** Searching implies expanding: load schemas of every connection. */
+/** Searching implies expanding: load schemas of every connection. A
+ *  failure stays silent — the user never clicked that connection, so
+ *  it keeps its unprobed tone and still matches by name. */
 async function preloadSchemasForSearch(): Promise<void> {
   await Promise.all(
     connections.value
       .filter((connection) => !schemasByConnection.value[connection.id])
       .map(async (connection) => {
-        try {
-          schemasByConnection.value[connection.id] = sortSchemas(
-            await fetchSchemas(connection.id),
-          )
-          expandedConnections.value.add(connection.id)
-        } catch {
-          // Connection unreachable: its name still matches the filter.
-        }
+        expandedConnections.value.add(connection.id)
+        const reachable = await ensureSchemas(connection.id)
+        if (!reachable) delete connectionStates.value[connection.id]
       }),
   )
 }
@@ -272,44 +313,25 @@ function cancelPrefetch(): void {
 
 onBeforeUnmount(cancelPrefetch)
 
-// Expansion persistence: survives reloads (localStorage, like the
-// workspace tabs). Structured entries instead of flat keys, so the
-// restore never has to parse identifiers back apart.
-interface PersistedExpansion {
-  connections: string[]
-  schemas: { c: string; s: string }[]
-  tables: { c: string; s: string; t: string }[]
-}
-
-const EXPANSION_KEY = 'kingfisher.schemaTree'
-
-function persistExpansion(): void {
-  const persisted: PersistedExpansion = {
-    connections: [...expandedConnections.value],
-    schemas: [...expandedSchemas.value].map((key) => {
-      const [c, s] = key.split(':')
-      return { c, s }
-    }),
-    tables: [...expandedTables.value].map((key) => {
-      const [c, rest] = key.split(':')
-      const dot = rest.indexOf('.')
-      return { c, s: rest.slice(0, dot), t: rest.slice(dot + 1) }
-    }),
-  }
-  localStorage.setItem(EXPANSION_KEY, JSON.stringify(persisted))
-}
-
-/** Loaders shared by toggles and the reload restore; each fetches only
- *  what is missing and announces failures through the toast. The banner
- *  (loadError) stays reserved for the connection list itself failing —
- *  the one case with no tree to show. */
+/** Loaders behind the row toggles; each fetches only what is missing.
+ *  Connection-level failures land in the connection's status tone;
+ *  node-level ones announce through the toast. The banner (loadError)
+ *  stays reserved for the connection list itself failing — the one
+ *  case with no tree to show. Connections activate strictly on user
+ *  gesture: nothing fetches schemas on its own (no startup restore,
+ *  no background probe). */
 async function ensureSchemas(connectionId: string): Promise<boolean> {
   if (schemasByConnection.value[connectionId]) return true
+  connectionStates.value[connectionId] = { status: 'loading' }
   try {
     schemasByConnection.value[connectionId] = sortSchemas(await fetchSchemas(connectionId))
+    connectionStates.value[connectionId] = { status: 'online' }
     return true
   } catch (error) {
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    connectionStates.value[connectionId] = {
+      status: 'error',
+      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+    }
     return false
   }
 }
@@ -345,15 +367,26 @@ async function ensureColumns(
   }
 }
 
+/** First click toggles; the second click of a double-click is ignored,
+ *  so the desktop "double-click to open" gesture does not toggle the
+ *  row twice (expand then collapse). */
+function onConnectionRowClick(event: MouseEvent, connection: ConnConfig): void {
+  if (event.detail > 1) return
+  void toggleConnection(connection)
+}
+
+function onSchemaRowClick(event: MouseEvent, connectionId: string, schemaName: string): void {
+  if (event.detail > 1) return
+  void toggleSchema(connectionId, schemaName)
+}
+
 async function toggleConnection(connection: ConnConfig): Promise<void> {
   const expanded = expandedConnections.value
   if (expanded.has(connection.id)) {
     expanded.delete(connection.id)
-    persistExpansion()
     return
   }
   expanded.add(connection.id)
-  persistExpansion()
   await ensureSchemas(connection.id)
 }
 
@@ -362,11 +395,9 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   const expanded = expandedSchemas.value
   if (expanded.has(key)) {
     expanded.delete(key)
-    persistExpansion()
     return
   }
   expanded.add(key)
-  persistExpansion()
   await ensureTables(connectionId, schemaName)
 }
 
@@ -379,71 +410,139 @@ async function toggleTable(
   const expanded = expandedTables.value
   if (expanded.has(key)) {
     expanded.delete(key)
-    persistExpansion()
     return
   }
   expanded.add(key)
-  persistExpansion()
   await ensureColumns(connectionId, schemaName, tableName)
 }
 
-/** Restore the persisted expansion level by level — only the expanded
- *  paths are fetched, exactly what re-clicking them would load. */
-async function restoreExpansion(): Promise<void> {
-  let saved: PersistedExpansion
-  try {
-    saved = JSON.parse(localStorage.getItem(EXPANSION_KEY) ?? '') as PersistedExpansion
-  } catch {
-    return
-  }
-
-  const knownConnections = new Set(connections.value.map((connection) => connection.id))
-  for (const connectionId of saved.connections) {
-    if (!knownConnections.has(connectionId)) continue
-    expandedConnections.value.add(connectionId)
-    await ensureSchemas(connectionId)
-  }
-  for (const { c, s } of saved.schemas) {
-    const key = schemaKey(c, s)
-    if (!expandedConnections.value.has(c)) continue
-    expandedSchemas.value.add(key)
-    await ensureTables(c, s)
-  }
-  for (const { c, s, t } of saved.tables) {
-    const schemaKeyOfTable = schemaKey(c, s)
-    if (!expandedSchemas.value.has(schemaKeyOfTable)) continue
-    const loaded = tablesBySchema.value[schemaKeyOfTable] ?? []
-    if (!loaded.some((table) => table.name === t)) continue
-    expandedTables.value.add(tableKey(c, s, t))
-    await ensureColumns(c, s, t)
-  }
-}
-
 defineExpose({ reloadConnections: loadConnections })
-onMounted(async () => {
-  await loadConnections()
-  await restoreExpansion()
-})
+onMounted(loadConnections)
 
-// --- context menu: "New Query" on connections and schemas ---
-const contextMenu = ref<{ x: number; y: number; connectionId: string; schema?: string } | null>(null)
+// --- context menus ---
+const connectionMenu = ref<{ x: number; y: number; connection: ConnConfig } | null>(null)
+const schemaMenu = ref<{ x: number; y: number; connectionId: string; schema: string } | null>(null)
 
 function onConnectionContext(event: MouseEvent, connection: ConnConfig): void {
-  contextMenu.value = { x: event.clientX, y: event.clientY, connectionId: connection.id }
+  connectionMenu.value = { x: event.clientX, y: event.clientY, connection }
 }
 
 function onSchemaContext(event: MouseEvent, connectionId: string, schemaName: string): void {
-  contextMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
+  schemaMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
 }
 
-function newQueryFromMenu(): void {
-  const menu = contextMenu.value
-  if (!menu) return
-  // Connection-level entry defaults to the connection's database.
-  const schema =
-    menu.schema ?? connections.value.find((entry) => entry.id === menu.connectionId)?.database ?? ''
-  workspace.openQuery(menu.connectionId, schema)
-  contextMenu.value = null
+function closeConnectionMenu(): void {
+  connectionMenu.value = null
+}
+
+function connectionOfMenu(): ConnConfig | null {
+  return connectionMenu.value?.connection ?? null
+}
+
+function newQueryFromConnectionMenu(): void {
+  const connection = connectionOfMenu()
+  if (connection) workspace.openQuery(connection.id, connection.database)
+  closeConnectionMenu()
+}
+
+function newQueryFromSchemaMenu(): void {
+  const menu = schemaMenu.value
+  if (menu) workspace.openQuery(menu.connectionId, menu.schema)
+  schemaMenu.value = null
+}
+
+function createConnectionFromMenu(): void {
+  closeConnectionMenu()
+  emit('create-connection')
+}
+
+function editConnectionFromMenu(): void {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (connection) emit('edit-connection', connection)
+}
+
+function duplicateConnectionFromMenu(): void {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (connection) emit('duplicate-connection', connection)
+}
+
+// Inline test outcome on the connection row (same pill vocabulary as
+// the manager panel).
+const connectionTests = ref<Record<string, { ok: boolean; text: string }>>({})
+
+async function testConnectionFromMenu(): Promise<void> {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (!connection) return
+  connectionTests.value[connection.id] = { ok: true, text: t('connections.testing') }
+  try {
+    const result = await testConnection(connection.id)
+    connectionTests.value[connection.id] = {
+      ok: true,
+      text: t('connections.testOk', { ms: result.latency_ms }),
+    }
+  } catch (error) {
+    connectionTests.value[connection.id] = {
+      ok: false,
+      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+    }
+  }
+}
+
+/** Drop this connection's loaded data and re-fetch the schemas — the
+ *  on-demand-dial counterpart of "disconnect / reconnect". */
+async function refreshConnectionFromMenu(): Promise<void> {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (!connection) return
+  const prefix = `${connection.id}:`
+  delete schemasByConnection.value[connection.id]
+  for (const key of Object.keys(tablesBySchema.value)) {
+    if (key.startsWith(prefix)) delete tablesBySchema.value[key]
+  }
+  for (const key of Object.keys(columnsByTable.value)) {
+    if (key.startsWith(prefix)) delete columnsByTable.value[key]
+  }
+  for (const key of Object.keys(foreignKeysByTable.value)) {
+    if (key.startsWith(prefix)) delete foreignKeysByTable.value[key]
+  }
+  for (const key of [...expandedSchemas.value]) {
+    if (key.startsWith(prefix)) expandedSchemas.value.delete(key)
+  }
+  for (const key of [...expandedTables.value]) {
+    if (key.startsWith(prefix)) expandedTables.value.delete(key)
+  }
+  clearMetadataCache()
+  await ensureSchemas(connection.id)
+}
+
+function collapseConnectionFromMenu(): void {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (!connection) return
+  expandedConnections.value.delete(connection.id)
+}
+
+// Deletion is cascading (relations, ER layouts) — confirm first.
+const deletingConnection = ref<ConnConfig | null>(null)
+
+function askDeleteConnection(): void {
+  deletingConnection.value = connectionOfMenu()
+  closeConnectionMenu()
+}
+
+async function confirmDeleteConnection(): Promise<void> {
+  const target = deletingConnection.value
+  deletingConnection.value = null
+  if (!target) return
+  try {
+    await deleteConnection(target.id)
+    await loadConnections()
+  } catch (error) {
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  }
 }
 
 // --- table context menu: open data (existing) plus the DDL shell and
@@ -487,7 +586,7 @@ function openDdlFromMenu(): void {
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- section header: connections title + add -->
+    <!-- section header: connections title + relations / manage / add -->
     <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
       <span class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
         {{ t('schemaTree.sectionTitle') }}
@@ -502,8 +601,15 @@ function openDdlFromMenu(): void {
         </button>
         <button
           class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          :title="t('connections.new')"
+          :title="t('connections.title')"
           @click="emit('open-connections')"
+        >
+          <Settings2 class="size-3.5" />
+        </button>
+        <button
+          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          :title="t('connections.new')"
+          @click="emit('create-connection')"
         >
           <Plus class="size-3.5" />
         </button>
@@ -527,35 +633,52 @@ function openDdlFromMenu(): void {
           <p class="text-3xs text-muted-foreground">{{ t('schemaTree.empty') }}</p>
           <button
             class="mt-1 cursor-pointer text-3xs text-primary hover:underline"
-            @click="emit('open-connections')"
+            @click="emit('create-connection')"
           >
             {{ t('connections.new') }}
           </button>
         </div>
         <div v-for="connection in visibleConnections" :key="connection.id">
-          <!-- connection root: status dot + name + hover-revealed manage -->
+          <!-- connection root: type icon in a status tone (spinner while
+               loading) + name + readonly badge -->
           <div
             class="group flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
-            :title="`${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`"
-            @click="toggleConnection(connection)"
+            :title="connectionTitle(connection)"
+            @click="onConnectionRowClick($event, connection)"
             @contextmenu.prevent="onConnectionContext($event, connection)"
           >
             <component
               :is="expandedConnections.has(connection.id) ? ChevronDown : ChevronRight"
               class="size-3 shrink-0 text-muted-foreground"
             />
-            <span
-              class="size-2 shrink-0 rounded-full"
-              :class="connectionOnline(connection.id) ? 'bg-success' : 'bg-muted-foreground/40'"
+            <Loader2
+              v-if="connectionStates[connection.id]?.status === 'loading'"
+              class="size-3.5 shrink-0 animate-spin text-muted-foreground"
+            />
+            <DriverIcon
+              v-else
+              :driver="connection.driver"
+              :state="driverIconState(connection.id)"
+              class="size-4"
             />
             <span class="truncate font-medium">{{ connection.name }}</span>
-            <button
-              class="hidden shrink-0 cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground group-hover:block"
-              :title="t('connections.title')"
-              @click.stop="emit('open-connections')"
+            <span
+              v-if="connection.readonly"
+              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning"
             >
-              <Settings2 class="size-3" />
-            </button>
+              {{ t('connections.readonly') }}
+            </span>
+            <span
+              v-if="connectionTests[connection.id]"
+              class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
+              :class="
+                connectionTests[connection.id].ok
+                  ? 'bg-success/10 text-success'
+                  : 'bg-error/10 text-error'
+              "
+            >
+              {{ connectionTests[connection.id].text }}
+            </span>
           </div>
 
           <!-- schemas -->
@@ -563,7 +686,7 @@ function openDdlFromMenu(): void {
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
                 class="mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
-                @click="toggleSchema(connection.id, schema.name)"
+                @click="onSchemaRowClick($event, connection.id, schema.name)"
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
                 <component
@@ -680,18 +803,82 @@ function openDdlFromMenu(): void {
       </div>
     </div>
 
-    <!-- "New Query" context menu -->
+    <!-- schema context menu: "New Query" -->
     <UiPopoverMenu
-      :open="!!contextMenu"
-      :x="contextMenu?.x ?? 0"
-      :y="contextMenu?.y ?? 0"
-      @close="contextMenu = null"
+      :open="!!schemaMenu"
+      :x="schemaMenu?.x ?? 0"
+      :y="schemaMenu?.y ?? 0"
+      @close="schemaMenu = null"
     >
-      <UiPopoverItem @click="newQueryFromMenu">
-        <SquareCode class="size-3 text-primary" />
+      <UiPopoverItem @click="newQueryFromSchemaMenu">
+        <SquareCode class="size-3 text-muted-foreground" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
     </UiPopoverMenu>
+
+    <!-- connection context menu -->
+    <UiPopoverMenu
+      :open="!!connectionMenu"
+      :x="connectionMenu?.x ?? 0"
+      :y="connectionMenu?.y ?? 0"
+      @close="connectionMenu = null"
+    >
+      <UiPopoverItem @click="createConnectionFromMenu">
+        <Plus class="size-3 text-muted-foreground" />
+        {{ t('connections.new') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="newQueryFromConnectionMenu">
+        <SquareCode class="size-3 text-muted-foreground" />
+        {{ t('workspace.newQuery') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem @click="editConnectionFromMenu">
+        <Pencil class="size-3 text-muted-foreground" />
+        {{ t('connections.edit') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="duplicateConnectionFromMenu">
+        <Copy class="size-3 text-muted-foreground" />
+        {{ t('connections.duplicate') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="testConnectionFromMenu">
+        <Plug class="size-3 text-muted-foreground" />
+        {{ t('connections.test') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem @click="refreshConnectionFromMenu">
+        <RefreshCw class="size-3 text-muted-foreground" />
+        {{ t('connections.refresh') }}
+      </UiPopoverItem>
+      <UiPopoverItem
+        v-if="connectionMenu && expandedConnections.has(connectionMenu.connection.id)"
+        @click="collapseConnectionFromMenu"
+      >
+        <ChevronsDownUp class="size-3 text-muted-foreground" />
+        {{ t('connections.collapse') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem danger @click="askDeleteConnection">
+        <Trash2 class="size-3 text-error" />
+        {{ t('connections.remove') }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
+
+    <!-- delete confirmation: removal cascades to relation data -->
+    <UiDialog
+      v-if="deletingConnection"
+      :title="t('connections.deleteTitle', { name: deletingConnection.name })"
+      @close="deletingConnection = null"
+    >
+      <p class="text-xs text-muted-foreground">{{ t('connections.deleteWarning') }}</p>
+      <div class="mt-3 flex justify-end gap-2">
+        <UiButton variant="default" @click="deletingConnection = null">
+          {{ t('connections.cancel') }}
+        </UiButton>
+        <UiButton variant="danger" @click="confirmDeleteConnection">
+          {{ t('connections.remove') }}
+        </UiButton>
+      </div>
+    </UiDialog>
 
     <!-- table context menu (open data is live; DDL opens the shell) -->
     <UiPopoverMenu
@@ -701,11 +888,11 @@ function openDdlFromMenu(): void {
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="openTableFromMenu">
-        <TableIcon class="size-3 text-primary" />
+        <TableIcon class="size-3 text-muted-foreground" />
         {{ t('tableMenu.openData') }}
       </UiPopoverItem>
       <UiPopoverItem @click="openDdlFromMenu">
-        <FileText class="size-3 text-primary" />
+        <FileText class="size-3 text-muted-foreground" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
       <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">

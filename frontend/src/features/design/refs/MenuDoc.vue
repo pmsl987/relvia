@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Copy, SquareCode, Table as TableIcon } from 'lucide-vue-next'
+import { Copy, SquareCode, Table as TableIcon, Trash2 } from 'lucide-vue-next'
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -29,12 +29,12 @@ function toggle(event: MouseEvent): void {
       <UiButton variant="default" size="sm" @click="toggle">open menu</UiButton>
       <UiPopoverMenu :open="open" :x="x" :y="y" @close="open = false">
         <UiPopoverItem>
-          <SquareCode class="size-3 text-primary" />
+          <SquareCode class="size-3 text-muted-foreground" />
           New Query
           <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+T</span>
         </UiPopoverItem>
         <UiPopoverItem mono>
-          <TableIcon class="size-3 text-primary" />
+          <TableIcon class="size-3 text-muted-foreground" />
           shop.orders
         </UiPopoverItem>
         <UiSubmenuItem>
@@ -50,11 +50,16 @@ function toggle(event: MouseEvent): void {
           Export…
           <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">planned</span>
         </UiPopoverItem>
+        <UiPopoverItem danger>
+          <Trash2 class="size-3 text-error" />
+          Delete
+        </UiPopoverItem>
       </UiPopoverMenu>
       <template #notes>
         Escape and backdrop click dismiss. Rows: icon (optional, size-3),
         label, shortcut right-aligned in 3xs muted. mono rows for database
-        identifiers. A SubmenuItem expands its submenu slot on hover —
+        identifiers. danger rows mark destructive entries in the error
+        tone. A SubmenuItem expands its submenu slot on hover —
         use it to fold a growing group (2+ targets, related actions) and
         keep the top level under 8 items; the flyout flips at the
         viewport edge. Unimplemented entries stay visible but muted with
