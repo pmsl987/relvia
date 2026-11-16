@@ -13,6 +13,7 @@ import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
 import CheckboxDoc from './refs/CheckboxDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
+import DriverIconDoc from './refs/DriverIconDoc.vue'
 import IconButtonDoc from './refs/IconButtonDoc.vue'
 import InputDoc from './refs/InputDoc.vue'
 import MenuDoc from './refs/MenuDoc.vue'
@@ -42,6 +43,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'button', label: 'Button', component: ButtonDoc },
       { key: 'checkbox', label: 'Checkbox', component: CheckboxDoc },
       { key: 'dialog', label: 'Dialog', component: DialogDoc },
+      { key: 'driver-icon', label: 'Driver Icon', component: DriverIconDoc },
       { key: 'icon-button', label: 'Icon Button', component: IconButtonDoc },
       { key: 'input', label: 'Input', component: InputDoc },
       { key: 'menu', label: 'Popover Menu', component: MenuDoc },
