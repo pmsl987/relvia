@@ -1,6 +1,47 @@
-/** Real RPC API for relation management + the global ER canvas layout. */
+/** Relation management API and wire types (mirror of the Go relation
+ *  service). */
+
 import { rpc } from '@/api/rpc'
-import type { LookupEdge, Relation } from './relationTypes'
+
+export type RelationType = '1:N' | '1:1' | 'N:N'
+
+export type Cardinality = '1' | 'N'
+
+export interface Relation {
+  id: string
+  from_connection_id: string
+  from_schema: string
+  from_table: string
+  from_column: string
+  from_card: Cardinality
+  to_connection_id: string
+  to_schema: string
+  to_table: string
+  to_column: string
+  to_card: Cardinality
+  /** Display-only — the backend derives it from the endpoint cards. */
+  type: RelationType
+  name: string
+  note: string
+}
+
+/** One edge of the unified set: a manual relation or a declared FK. */
+export interface LookupEdge {
+  source: 'manual' | 'fk'
+  id?: string
+  type?: RelationType
+  name?: string
+  from_card?: Cardinality
+  to_card?: Cardinality
+  from_connection_id: string
+  from_schema: string
+  from_table: string
+  from_column: string
+  to_connection_id: string
+  to_schema: string
+  to_table: string
+  to_column: string
+}
 
 // ---- Relation CRUD ----
 

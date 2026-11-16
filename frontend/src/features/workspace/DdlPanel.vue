@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { Copy } from 'lucide-vue-next'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
-import { execSql } from './tableQuery'
+import { execSql } from '@/api/query'
 
 const props = defineProps<{
   connectionId: string

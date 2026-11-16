@@ -21,7 +21,7 @@ import {
   SquareCode,
   Table as TableIcon,
 } from 'lucide-vue-next'
-import { listConnections, type ConnConfig } from '@/features/connections/connection'
+import { listConnections, type ConnConfig } from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import UiDialog from '@/components/ui/UiDialog.vue'
@@ -31,7 +31,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
-import { tableRefKey } from '@/features/relations/relationTypes'
+import { tableRefKey } from '@/lib/relationModel'
 import { useErCardState } from '@/features/relations/erNodeData'
 import {
   clearMetadataCache,
@@ -39,13 +39,12 @@ import {
   fetchForeignKeys,
   fetchSchemas,
   fetchTables,
-  isSystemSchema,
-  sortSchemas,
   type ColumnMeta,
   type FK,
   type Schema,
   type TableMeta,
-} from './schemaTree'
+} from '@/api/metadata'
+import { isSystemSchema, sortSchemas } from './schemaTree'
 
 const emit = defineEmits<{ 'open-connections': []; 'open-relations': [] }>()
 

@@ -11,18 +11,16 @@
  * relation is shown — no relations means an empty canvas by design.
  */
 import { defineStore } from 'pinia'
-import { listConnections, type ConnConfig } from '@/features/connections/connection'
-import { fetchColumns } from '@/features/schema-tree/schemaTree'
-import { listRelations, lookupEdges } from '@/features/relations/relationApi'
+import { listConnections, type ConnConfig } from '@/api/connection'
+import { fetchColumns } from '@/api/metadata'
+import { listRelations, lookupEdges, type LookupEdge, type Relation } from '@/api/relation'
 import {
   lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
-  type LookupEdge,
   type MetaTable,
-  type Relation,
   type TableRef,
-} from '@/features/relations/relationTypes'
+} from '@/lib/relationModel'
 
 /** One endpoint of a column pair: a fully qualified column. */
 export interface ColumnEndpoint {

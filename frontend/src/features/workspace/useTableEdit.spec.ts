@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import { rpc } from '@/api/rpc'
-import { cancelQuery } from './tableQuery'
+import { cancelQuery } from '@/api/query'
 import { useTableEdit } from './useTableEdit'
 
 vi.mock('@/api/rpc', () => ({
   rpc: vi.fn(),
   RpcError: class extends Error {},
 }))
-vi.mock('./tableQuery', () => ({
+vi.mock('@/api/query', () => ({
   cancelQuery: vi.fn(() => Promise.resolve()),
 }))
 

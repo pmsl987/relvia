@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
-import type { ResultColumn } from '@/features/workspace/tableQuery'
+import type { ResultColumn } from '@/api/query'
 import {
   columnOffsets,
   columnWidth,

@@ -1,4 +1,4 @@
-import type { ResultColumn } from '@/features/workspace/tableQuery'
+import type { ResultColumn } from '@/api/query'
 
 /** Grid geometry shared by the data grid and its dialog-sized consumers. */
 export const ROW_HEIGHT = 28

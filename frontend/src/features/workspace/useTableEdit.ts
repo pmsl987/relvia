@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
 import { rpc, RpcError } from '@/api/rpc'
 import { applyErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
-import { cancelQuery } from './tableQuery'
+import { cancelQuery } from '@/api/query'
 
 export function useTableEdit(context: () => {
   connectionId: string

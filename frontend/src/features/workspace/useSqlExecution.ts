@@ -9,7 +9,7 @@ import { ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
-import { cancelQuery, execSql, type QueryResult } from './tableQuery'
+import { cancelQuery, execSql, type QueryResult } from '@/api/query'
 
 export interface HistoryEntry {
   id: string

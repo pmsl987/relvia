@@ -11,7 +11,7 @@
 import { computed, reactive } from 'vue'
 import type { ComputedRef } from 'vue'
 import { useRelationsStore, type PinnedCard } from '@/stores/relations'
-import { lookupEndpointRefs, relationEndpoints, tableRefKey, type TableRef } from './relationTypes'
+import { lookupEndpointRefs, relationEndpoints, tableRefKey, type TableRef } from '@/lib/relationModel'
 
 /** One edge of a column's relation list (see columnRelationsIndex). */
 export interface ColumnRelation {

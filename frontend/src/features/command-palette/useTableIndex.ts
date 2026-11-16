@@ -5,8 +5,8 @@
  * client-side filtering). System schemas stay out; they are noise for
  * "quickly open a table".
  */
-import { listConnections } from '@/features/connections/connection'
-import { fetchSchemas, fetchTables } from '@/features/schema-tree/schemaTree'
+import { listConnections } from '@/api/connection'
+import { fetchSchemas, fetchTables } from '@/api/metadata'
 
 export interface TableRef {
   connectionId: string

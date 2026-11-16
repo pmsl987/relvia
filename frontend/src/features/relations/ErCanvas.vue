@@ -19,11 +19,10 @@ import {
   lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
-  type LookupEdge,
   type MetaTable,
-  type Relation,
   type TableRef,
-} from './relationTypes'
+} from '@/lib/relationModel'
+import type { LookupEdge, Relation } from '@/api/relation'
 
 const props = defineProps<{
   tables: MetaTable[]

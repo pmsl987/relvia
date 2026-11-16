@@ -13,7 +13,7 @@ import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useSettingsStore } from '@/stores/settings'
-import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from './tableQuery'
+import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from '@/api/query'
 
 export interface TableQueryParams {
   connectionId: string

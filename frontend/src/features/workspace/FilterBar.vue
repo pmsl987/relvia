@@ -14,7 +14,7 @@ import {
   type HighlightSpan,
   type ParseFailure,
 } from './whereParser'
-import type { ColumnMeta } from '@/features/schema-tree/schemaTree'
+import type { ColumnMeta } from '@/api/metadata'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import { useWhereCompletion } from './useWhereCompletion'
 

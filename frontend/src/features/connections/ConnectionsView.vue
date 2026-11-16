@@ -6,7 +6,7 @@ import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import ConnectionDialog from './ConnectionDialog.vue'
-import { deleteConnection, listConnections, testConnection, type ConnConfig } from './connection'
+import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
 
 const { t } = useI18n()
 

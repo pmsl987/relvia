@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { executeQuery, type QueryResult } from './tableQuery'
+import { executeQuery, type QueryResult } from '@/api/query'
 import { useTableQuery } from './useTableQuery'
 
-vi.mock('./tableQuery', () => ({
+vi.mock('@/api/query', () => ({
   executeQuery: vi.fn(),
   cancelQuery: vi.fn(),
 }))

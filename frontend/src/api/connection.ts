@@ -1,4 +1,4 @@
-/** Typed API surface for connection management. */
+/** Connection management API (mirror of the Go connection service). */
 
 import { rpc } from '@/api/rpc'
 

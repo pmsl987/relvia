@@ -7,13 +7,9 @@
  * discipline costs nothing and survives refactors.
  */
 import { onMounted, onUnmounted, ref } from 'vue'
-import { isDesktop, rpc } from '@/api/rpc'
+import { isDesktop } from '@/api/rpc'
+import { memory, ping } from '@/api/system'
 import { useWorkspaceStore } from '@/stores/workspace'
-
-interface MemoryStats {
-  rss_bytes: number
-  heap_bytes: number
-}
 
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return ''
@@ -78,7 +74,7 @@ export function useShellBehaviors() {
     jsMemory.value = readJsHeap()
     if (!isDesktop()) return
     try {
-      const stats = await rpc<MemoryStats>('system.memory')
+      const stats = await memory()
       backendMemory.value = formatBytes(stats.rss_bytes)
     } catch {
       backendMemory.value = ''
@@ -92,7 +88,7 @@ export function useShellBehaviors() {
     window.history.pushState({ kingfisher: true }, '')
     void (async () => {
       try {
-        backendVersion.value = (await rpc<{ version: string }>('system.ping')).version
+        backendVersion.value = (await ping()).version
       } catch {
         backendVersion.value = ''
       }

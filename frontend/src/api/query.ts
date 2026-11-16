@@ -1,4 +1,5 @@
-/** Typed query API and shared wire types (spec-api). */
+/** Query API and shared wire types (mirror of the Go query service,
+ *  spec-api shapes). */
 
 import { rpc } from '@/api/rpc'
 

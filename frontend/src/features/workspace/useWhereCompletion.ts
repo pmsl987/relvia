@@ -6,7 +6,7 @@
  */
 import { computed, reactive, watch, nextTick, type Ref } from 'vue'
 import { insideStringLiteral } from './whereParser'
-import type { ColumnMeta } from '@/features/schema-tree/schemaTree'
+import type { ColumnMeta } from '@/api/metadata'
 
 const OPERATORS = [
   { insert: '=', label: 'filter.opEq' },

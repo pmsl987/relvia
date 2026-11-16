@@ -6,7 +6,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { rpcErrorMessage } from '@/lib/errors'
-import { saveConnection, type ConnConfig, type ConnectionForm } from './connection'
+import { saveConnection, type ConnConfig, type ConnectionForm } from '@/api/connection'
 
 const props = defineProps<{ editing: ConnConfig | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()

@@ -8,7 +8,7 @@
  */
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
-import type { QueryResult } from './tableQuery'
+import type { QueryResult } from '@/api/query'
 
 defineProps<{
   result: QueryResult

@@ -11,8 +11,9 @@ import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { onErConnect, onErUpdate, type AuthoringTarget } from './erAuthoring'
-import { saveRelation, deleteRelation } from './relationApi'
-import { deriveType, relationEndpoints, type Relation } from './relationTypes'
+import { saveRelation, deleteRelation } from '@/api/relation'
+import { deriveType, relationEndpoints } from '@/lib/relationModel'
+import type { Relation } from '@/api/relation'
 
 /** Localize a coded RPC error, fall back to the raw message. */
 function rpcFailureMessage(error: unknown): string {

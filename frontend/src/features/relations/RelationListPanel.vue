@@ -7,7 +7,8 @@
 import { useI18n } from 'vue-i18n'
 import { Pencil, Trash2 } from 'lucide-vue-next'
 import { useRelationsStore } from '@/stores/relations'
-import { relationEndpoints, tableRefKey, type Relation } from './relationTypes'
+import { relationEndpoints, tableRefKey } from '@/lib/relationModel'
+import type { Relation } from '@/api/relation'
 
 defineEmits<{
   edit: [relation: Relation]

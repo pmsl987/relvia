@@ -13,7 +13,7 @@ import { columnWidth, ROW_HEIGHT } from '@/components/data/columnSizing'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { toSqlLiteral } from './whereParser'
-import { executeQuery, type QueryResult } from './tableQuery'
+import { executeQuery, type QueryResult } from '@/api/query'
 
 const props = defineProps<{
   connectionId: string

@@ -18,8 +18,8 @@ import ErCanvas from './ErCanvas.vue'
 import ErCardinalityToggle from './ErCardinalityToggle.vue'
 import RelationListPanel from './RelationListPanel.vue'
 import { useRelationCrud } from './useRelationCrud'
-import { loadLayout, saveLayout } from './relationApi'
-import type { TableRef } from './relationTypes'
+import { loadLayout, saveLayout } from '@/api/relation'
+import type { TableRef } from '@/lib/relationModel'
 
 const { t } = useI18n()
 
