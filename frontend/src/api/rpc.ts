@@ -85,10 +85,17 @@ export async function rpc<T>(method: string, params?: unknown, options?: RpcOpti
 async function callIpc<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
   const { Call } = await import('@wailsio/runtime')
   const call = Call.ByName(IPC_BRIDGE_METHOD, { method, params: params ?? {} })
-  const timer = setTimeout(() => call.cancel(), timeoutMs)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    call.cancel()
+  }, timeoutMs)
   try {
     return (await call) as T
   } catch (e) {
+    // A rejection following our own cancel is the timeout — map it to
+    // the same code the HTTP path uses, not a cause-less unknown.
+    if (timedOut) throw new RpcError('rpc.timeout')
     throw toRpcError(e)
   } finally {
     clearTimeout(timer)
