@@ -370,8 +370,6 @@ function cancelEdit(): void {
   editDiverged.value = false
 }
 
-/** Style shared by the plain cell and its focused input — the NULL
- *  treatment and PK/FK decoration must read identically in both. */
 /** Numeric types right-align (magnitude comparison convention).
  *  Keyword matching stays immune to modifier order ("UNSIGNED BIGINT"
  *  vs "BIGINT UNSIGNED" — the driver reports the former). */
@@ -382,6 +380,8 @@ function isNumericColumn(type: string): boolean {
   return NUMERIC_KEYWORDS.some((keyword) => upper.includes(keyword))
 }
 
+/** Style shared by the plain cell and its focused input — the NULL
+ *  treatment and PK/FK decoration must read identically in both. */
 function cellClasses(column: string, value: unknown): string[] {
   return [
     isNullish(value) && settings.nullStyle === 'italic-gray' ? 'text-muted-foreground/60 italic' : '',
@@ -520,7 +520,8 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     if (editing.value) cancelEdit()
     else focusedCell.value = null
     return
-  }  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
+  }
+  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
     event.preventDefault()
     beginEdit()
     return
