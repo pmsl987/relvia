@@ -10,7 +10,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/filter"
 )
 
 // ApplyChanges commits the buffered edits as one transaction: updates,
@@ -70,7 +69,7 @@ func applyRowUpdate(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, u
 	sets := make([]string, len(update.Sets))
 	args := make([]any, 0, len(update.Sets)+1)
 	for index, set := range update.Sets {
-		sets[index] = filter.QuoteIdent(set.Column) + " = ?"
+		sets[index] = quoteIdent(set.Column) + " = ?"
 		args = append(args, set.Value)
 	}
 	table, whereArgs, err := keyedTable(changes, update.KeyValues)
@@ -100,7 +99,7 @@ func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, i
 	placeholders := make([]string, len(insert.Values))
 	args := make([]any, len(insert.Values))
 	for index, value := range insert.Values {
-		columns[index] = filter.QuoteIdent(value.Column)
+		columns[index] = quoteIdent(value.Column)
 		placeholders[index] = "?"
 		args[index] = value.Value
 	}
@@ -139,11 +138,11 @@ func keyedTable(changes domain.ChangeSet, keyValues []any) (string, []any, error
 }
 
 func keyWhere(changes domain.ChangeSet) string {
-	return filter.QuoteIdent(changes.KeyColumns[0]) + " = ?"
+	return quoteIdent(changes.KeyColumns[0]) + " = ?"
 }
 
 func qualifiedTable(changes domain.ChangeSet) string {
-	return filter.QuoteIdent(changes.Schema) + "." + filter.QuoteIdent(changes.Table)
+	return quoteIdent(changes.Schema) + "." + quoteIdent(changes.Table)
 }
 
 func applyError(where string, err error) error {

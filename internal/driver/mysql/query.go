@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/filter"
 )
 
 // defaultPageLimit applies when the request leaves the limit unset.
@@ -29,7 +28,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		where = raw // verbatim; channel controls see QuerySpec.Where
 	} else {
 		var err error
-		where, args, err = filter.RenderMySQL(spec.Filter)
+		where, args, err = renderFilter(spec.Filter)
 		if err != nil {
 			return domain.Result{}, err
 		}
@@ -105,7 +104,7 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 		quoted := make([]string, len(spec.Cursor.Columns))
 		placeholders := make([]string, len(spec.Cursor.Values))
 		for index, column := range spec.Cursor.Columns {
-			quoted[index] = filter.QuoteIdent(column)
+			quoted[index] = quoteIdent(column)
 			placeholders[index] = "?"
 		}
 		predicate := fmt.Sprintf("(%s) %s (%s)",
@@ -121,7 +120,7 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 
 	query := fmt.Sprintf("SELECT %s FROM %s.%s",
 		columnList(spec.Columns),
-		filter.QuoteIdent(spec.Schema), filter.QuoteIdent(spec.Table))
+		quoteIdent(spec.Schema), quoteIdent(spec.Table))
 	if where != "" {
 		query += " WHERE " + where
 	}
@@ -142,7 +141,7 @@ func columnList(columns []string) string {
 	}
 	quoted := make([]string, len(columns))
 	for index, column := range columns {
-		quoted[index] = filter.QuoteIdent(column)
+		quoted[index] = quoteIdent(column)
 	}
 	return strings.Join(quoted, ", ")
 }
@@ -157,14 +156,14 @@ func orderList(order []domain.OrderTerm) string {
 		if term.Dir == domain.SortDesc {
 			dir = "DESC"
 		}
-		terms[index] = filter.QuoteIdent(term.Column) + " " + dir
+		terms[index] = quoteIdent(term.Column) + " " + dir
 	}
 	return strings.Join(terms, ", ")
 }
 
 func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where string, args []any) (int64, error) {
 	query := fmt.Sprintf("SELECT COUNT(*) FROM %s.%s",
-		filter.QuoteIdent(spec.Schema), filter.QuoteIdent(spec.Table))
+		quoteIdent(spec.Schema), quoteIdent(spec.Table))
 	if where != "" {
 		query += " WHERE " + where
 	}
@@ -247,7 +246,7 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 			return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
 		}
 		defer pinned.Close()
-		if _, err := pinned.ExecContext(ctx, "USE "+filter.QuoteIdent(schema)); err != nil {
+		if _, err := pinned.ExecContext(ctx, "USE "+quoteIdent(schema)); err != nil {
 			return domain.Result{}, domain.NewError("query.failed",
 				map[string]any{"schema": schema}, err.Error())
 		}

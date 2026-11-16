@@ -1,7 +1,6 @@
-// Package filter renders domain filter expressions into dialect-specific,
-// parameterized SQL fragments. Values are always passed as query
-// arguments, never interpolated into the SQL text.
-package filter
+// Filter-tree rendering into the MySQL WHERE dialect. Values are always
+// passed as query arguments, never interpolated into the SQL text.
+package mysql
 
 import (
 	"errors"
@@ -11,9 +10,9 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// RenderMySQL renders a filter tree as a MySQL WHERE clause body
-// (without the WHERE keyword). A nil node renders as empty SQL.
-func RenderMySQL(node domain.FilterNode) (string, []any, error) {
+// renderFilter renders a filter tree as a WHERE clause body (without
+// the WHERE keyword). A nil node renders as empty SQL.
+func renderFilter(node domain.FilterNode) (string, []any, error) {
 	if node == nil {
 		return "", nil, nil
 	}
@@ -28,26 +27,26 @@ func renderNode(node domain.FilterNode) (string, []any, error) {
 	switch n := node.(type) {
 	case *domain.Logical:
 		if n == nil {
-			return "", nil, errors.New("filter: nil logical node")
+			return "", nil, errors.New("mysql: nil logical node")
 		}
 		return renderLogical(n)
 	case *domain.Compare:
 		if n == nil {
-			return "", nil, errors.New("filter: nil compare node")
+			return "", nil, errors.New("mysql: nil compare node")
 		}
 		return renderCompare(n)
 	case *domain.IsNull:
 		if n == nil {
-			return "", nil, errors.New("filter: nil is-null node")
+			return "", nil, errors.New("mysql: nil is-null node")
 		}
 		return renderIsNull(n)
 	case *domain.Between:
 		if n == nil {
-			return "", nil, errors.New("filter: nil between node")
+			return "", nil, errors.New("mysql: nil between node")
 		}
 		return renderBetween(n)
 	default:
-		return "", nil, fmt.Errorf("filter: unknown node type %T", node)
+		return "", nil, fmt.Errorf("mysql: unknown node type %T", node)
 	}
 }
 
@@ -55,17 +54,17 @@ func renderNode(node domain.FilterNode) (string, []any, error) {
 // surface as cryptic SQL syntax errors from the database.
 func requireColumn(name string) error {
 	if name == "" {
-		return errors.New("filter: empty column")
+		return errors.New("mysql: empty column")
 	}
 	return nil
 }
 
 func renderLogical(node *domain.Logical) (string, []any, error) {
 	if len(node.Parts) == 0 {
-		return "", nil, errors.New("filter: logical node has no parts")
+		return "", nil, errors.New("mysql: logical node has no parts")
 	}
 	if node.Op != domain.OpAnd && node.Op != domain.OpOr {
-		return "", nil, fmt.Errorf("filter: unknown logical op %q", node.Op)
+		return "", nil, fmt.Errorf("mysql: unknown logical op %q", node.Op)
 	}
 
 	fragments := make([]string, 0, len(node.Parts))
@@ -90,19 +89,19 @@ func renderCompare(node *domain.Compare) (string, []any, error) {
 		return renderIn(node)
 	}
 	if node.Value == nil {
-		return "", nil, fmt.Errorf("filter: op %q with nil value; use is_null instead", node.Op)
+		return "", nil, fmt.Errorf("mysql: op %q with nil value; use is_null instead", node.Op)
 	}
 	operator, ok := compareSQL[node.Op]
 	if !ok {
-		return "", nil, fmt.Errorf("filter: unknown compare op %q", node.Op)
+		return "", nil, fmt.Errorf("mysql: unknown compare op %q", node.Op)
 	}
-	return QuoteIdent(node.Column) + " " + operator + " ?", []any{node.Value}, nil
+	return quoteIdent(node.Column) + " " + operator + " ?", []any{node.Value}, nil
 }
 
 func renderIn(node *domain.Compare) (string, []any, error) {
 	values, ok := node.Value.([]any)
 	if !ok || len(values) == 0 {
-		return "", nil, fmt.Errorf("filter: op %q requires a non-empty list value", node.Op)
+		return "", nil, fmt.Errorf("mysql: op %q requires a non-empty list value", node.Op)
 	}
 
 	args := make([]any, len(values))
@@ -110,7 +109,7 @@ func renderIn(node *domain.Compare) (string, []any, error) {
 	for i, value := range values {
 		// NULL in an IN list never matches, silently dropping rows.
 		if value == nil {
-			return "", nil, fmt.Errorf("filter: op %q list contains nil", node.Op)
+			return "", nil, fmt.Errorf("mysql: op %q list contains nil", node.Op)
 		}
 		args[i] = value
 		placeholders[i] = "?"
@@ -120,7 +119,7 @@ func renderIn(node *domain.Compare) (string, []any, error) {
 	if node.Op == domain.OpNotIn {
 		not = " NOT"
 	}
-	sql := QuoteIdent(node.Column) + not + " IN (" + strings.Join(placeholders, ",") + ")"
+	sql := quoteIdent(node.Column) + not + " IN (" + strings.Join(placeholders, ",") + ")"
 	return sql, args, nil
 }
 
@@ -129,9 +128,9 @@ func renderIsNull(node *domain.IsNull) (string, []any, error) {
 		return "", nil, err
 	}
 	if node.Negate {
-		return QuoteIdent(node.Column) + " IS NOT NULL", nil, nil
+		return quoteIdent(node.Column) + " IS NOT NULL", nil, nil
 	}
-	return QuoteIdent(node.Column) + " IS NULL", nil, nil
+	return quoteIdent(node.Column) + " IS NULL", nil, nil
 }
 
 func renderBetween(node *domain.Between) (string, []any, error) {
@@ -139,9 +138,9 @@ func renderBetween(node *domain.Between) (string, []any, error) {
 		return "", nil, err
 	}
 	if node.Min == nil || node.Max == nil {
-		return "", nil, errors.New("filter: between with nil bound")
+		return "", nil, errors.New("mysql: between with nil bound")
 	}
-	return QuoteIdent(node.Column) + " BETWEEN ? AND ?", []any{node.Min, node.Max}, nil
+	return quoteIdent(node.Column) + " BETWEEN ? AND ?", []any{node.Min, node.Max}, nil
 }
 
 var compareSQL = map[domain.CompareOp]string{
@@ -155,8 +154,8 @@ var compareSQL = map[domain.CompareOp]string{
 	domain.OpNotLike: "NOT LIKE",
 }
 
-// QuoteIdent quotes a MySQL identifier. Identifiers cannot be
+// quoteIdent quotes a MySQL identifier. Identifiers cannot be
 // parameterized, so embedded backticks are doubled to defuse them.
-func QuoteIdent(name string) string {
+func quoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }

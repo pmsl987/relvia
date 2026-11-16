@@ -1,4 +1,4 @@
-package filter
+package mysql
 
 import (
 	"reflect"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestRenderNil(t *testing.T) {
-	sql, args, err := RenderMySQL(nil)
+	sql, args, err := renderFilter(nil)
 	if err != nil || sql != "" || args != nil {
 		t.Fatalf("nil node: got (%q, %v, %v)", sql, args, err)
 	}
@@ -30,7 +30,7 @@ func TestRenderCompare(t *testing.T) {
 		{&domain.Between{Column: "age", Min: 18, Max: 65}, "`age` BETWEEN ? AND ?", []any{18, 65}},
 	}
 	for _, c := range cases {
-		sql, args, err := RenderMySQL(c.node)
+		sql, args, err := renderFilter(c.node)
 		if err != nil {
 			t.Fatalf("%+v: unexpected error %v", c.node, err)
 		}
@@ -48,7 +48,7 @@ func TestRenderLogical(t *testing.T) {
 			&domain.IsNull{Column: "c"},
 		}},
 	}}
-	sql, args, err := RenderMySQL(n)
+	sql, args, err := renderFilter(n)
 	wantSQL := "(`a` = ?) AND ((`b` < ?) OR (`c` IS NULL))"
 	wantArgs := []any{1, 5}
 	if err != nil || sql != wantSQL || !reflect.DeepEqual(args, wantArgs) {
@@ -58,7 +58,7 @@ func TestRenderLogical(t *testing.T) {
 
 func TestRenderIdentifierEscaping(t *testing.T) {
 	n := &domain.Compare{Column: "evil``col", Op: domain.OpEq, Value: 1}
-	sql, _, err := RenderMySQL(n)
+	sql, _, err := renderFilter(n)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestRenderErrors(t *testing.T) {
 		&domain.Compare{Column: "a", Op: domain.OpIn, Value: []any{}},
 	}
 	for _, n := range cases {
-		if _, _, err := RenderMySQL(n); err == nil {
+		if _, _, err := renderFilter(n); err == nil {
 			t.Fatalf("%+v: expected error, got none", n)
 		}
 	}
@@ -91,7 +91,7 @@ func TestRenderNilValueRejected(t *testing.T) {
 		&domain.Between{Column: "a", Min: 10, Max: nil},
 	}
 	for _, node := range cases {
-		if _, _, err := RenderMySQL(node); err == nil {
+		if _, _, err := renderFilter(node); err == nil {
 			t.Fatalf("%+v: expected error for nil value", node)
 		}
 	}
@@ -102,7 +102,7 @@ func TestRenderNilValueRejected(t *testing.T) {
 func TestRenderValueStaysInArgs(t *testing.T) {
 	payload := "'; DROP TABLE users; --"
 	node := &domain.Compare{Column: "name", Op: domain.OpEq, Value: payload}
-	sql, args, err := RenderMySQL(node)
+	sql, args, err := renderFilter(node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRenderTypedNilNodesRejected(t *testing.T) {
 	var isNull *domain.IsNull
 	var between *domain.Between
 	for _, node := range []domain.FilterNode{logical, compare, isNull, between} {
-		if _, _, err := RenderMySQL(node); err == nil {
+		if _, _, err := renderFilter(node); err == nil {
 			t.Fatalf("%T: expected error for typed nil", node)
 		}
 	}
@@ -131,7 +131,7 @@ func TestRenderEmptyColumnRejected(t *testing.T) {
 		&domain.Between{Column: "", Min: 1, Max: 2},
 	}
 	for _, node := range cases {
-		if _, _, err := RenderMySQL(node); err == nil {
+		if _, _, err := renderFilter(node); err == nil {
 			t.Fatalf("%+v: expected error for empty column", node)
 		}
 	}
@@ -141,7 +141,7 @@ func TestRenderEmptyColumnRejected(t *testing.T) {
 // dropping rows.
 func TestRenderInListNilElementRejected(t *testing.T) {
 	node := &domain.Compare{Column: "status", Op: domain.OpIn, Value: []any{1, nil, 2}}
-	if _, _, err := RenderMySQL(node); err == nil {
+	if _, _, err := renderFilter(node); err == nil {
 		t.Fatal("expected error for nil element in IN list")
 	}
 }
