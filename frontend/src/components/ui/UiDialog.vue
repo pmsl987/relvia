@@ -4,8 +4,9 @@ import { onBeforeUnmount, onMounted } from 'vue'
 withDefaults(
   defineProps<{
     title: string
-    /** sm 28rem (forms), lg 56rem (content tables). */
-    size?: 'sm' | 'lg'
+    /** sm 28rem (compact forms), md 40rem (two-column forms), lg 56rem
+     *  (content tables). */
+    size?: 'sm' | 'md' | 'lg'
     /** Danger confirms stay up until explicitly answered — a stray
      *  backdrop click must not dismiss them. Escape still closes. */
     dismissable?: boolean
@@ -29,7 +30,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
     />
     <div
       class="relative rounded-lg border border-border bg-card p-6 shadow-2"
-      :class="size === 'lg' ? 'max-w-[min(56rem,92vw)]' : 'max-w-[min(28rem,92vw)]'"
+      :class="
+        size === 'lg'
+          ? 'max-w-[min(56rem,92vw)]'
+          : size === 'md'
+            ? 'max-w-[min(40rem,92vw)]'
+            : 'max-w-[min(28rem,92vw)]'
+      "
     >
       <h2 class="mb-4 text-base font-semibold">{{ title }}</h2>
       <slot />

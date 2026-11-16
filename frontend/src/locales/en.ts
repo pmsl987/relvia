@@ -251,7 +251,6 @@ export default {
     editTitle: 'Edit Connection',
     empty: 'No connections yet — click "New Connection" to start',
     loading: 'loading…',
-    type: 'Type',
     name: 'Name',
     host: 'Host',
     port: 'Port',
