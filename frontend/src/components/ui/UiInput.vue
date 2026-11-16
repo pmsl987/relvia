@@ -31,7 +31,7 @@ defineExpose({ inputEl })
     :value="modelValue"
     :placeholder="placeholder"
     :required="required"
-    class="w-full bg-transparent text-2xs text-foreground outline-none"
+    class="bg-transparent text-2xs text-foreground outline-none"
     :class="mono ? 'font-mono' : ''"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
   />

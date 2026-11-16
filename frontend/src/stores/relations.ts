@@ -1,7 +1,7 @@
 /**
  * Relations state — the single source of truth for the global ER canvas:
- * relations, the tables they touch (loaded lazily per endpoint via
- * schemaTree's memoized fetchers) and the canvas selection. The store
+ * relations, the tables they touch (loaded lazily per endpoint via the
+ * memoized metadata fetchers) and the canvas selection. The store
  * exposes load errors for the view to surface; save errors stay in the
  * view.
  *

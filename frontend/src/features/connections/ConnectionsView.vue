@@ -121,6 +121,12 @@ onMounted(load)
           <div class="flex items-center gap-2">
             <span class="truncate text-sm font-medium">{{ config.name }}</span>
             <span
+              v-if="config.readonly"
+              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning"
+            >
+              {{ t('connections.readonly') }}
+            </span>
+            <span
               v-if="testResult[config.id]"
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
               :class="testResult[config.id].ok ? 'bg-success/10 text-success' : 'bg-error/10 text-error'"
