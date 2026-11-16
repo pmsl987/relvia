@@ -5,7 +5,7 @@
  * lifecycle (useTableQuery) — this component is the composition layer,
  * the pieces own their logic.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -48,6 +48,7 @@ import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
 
@@ -365,7 +366,8 @@ function onColumnsClick(event: MouseEvent): void {
 // "…" panel: searchable column visibility — wide tables (50+ columns)
 // need a filter, not a taller list.
 const columnsSearch = ref('')
-const columnsSearchEl = ref<HTMLInputElement | null>(null)
+// Component ref: the underlying element rides its exposed inputEl.
+const columnsSearchInput = useTemplateRef<InstanceType<typeof UiInput>>('columnsSearch')
 const columnsEditMenu = ref<{ x: number; y: number } | null>(null)
 const filteredColumns = computed(() => {
   const columns = result.value?.columns ?? []
@@ -484,7 +486,8 @@ function jumpToTarget(target: (typeof cellJumpTargets.value)[number]): void {
 // under one column. ---
 const fillMenu = ref<{ x: number; y: number; column: string } | null>(null)
 const fillValue = ref('')
-const fillInputEl = ref<HTMLInputElement | null>(null)
+// Component ref: the underlying element rides its exposed inputEl.
+const fillInput = useTemplateRef<InstanceType<typeof UiInput>>('fillInput')
 const fillEditMenu = ref<{ x: number; y: number } | null>(null)
 const filledColumns = ref<Set<string>>(new Set())
 
@@ -501,8 +504,8 @@ function openFillMenu(column: string): void {
   // wait a frame past the mount flush.
   void nextTick(() =>
     requestAnimationFrame(() => {
-      fillInputEl.value?.focus()
-      fillInputEl.value?.select()
+      fillInput.value?.inputEl?.focus()
+      fillInput.value?.inputEl?.select()
     }),
   )
 }
@@ -526,7 +529,7 @@ function onColumnFill(payload: { key: string; column: string; x: number; y: numb
   fillMenu.value = { x: payload.x, y: payload.y, column: payload.column }
   void nextTick(() =>
     requestAnimationFrame(() => {
-      const input = fillInputEl.value
+      const input = fillInput.value?.inputEl
       if (!input) return
       input.focus()
       input.setSelectionRange(input.value.length, input.value.length)
@@ -723,10 +726,11 @@ onMounted(async () => {
         >
           <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
             <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
-            <input
-              ref="columnsSearchEl"
+            <UiInput
+              ref="columnsSearch"
               v-model="columnsSearch"
-              class="w-24 bg-transparent text-2xs text-foreground outline-none"
+              bare
+              class="w-24"
               spellcheck="false"
               :placeholder="t('toolbar.searchColumns')"
               @contextmenu.prevent.stop="columnsEditMenu = { x: $event.clientX, y: $event.clientY }"
@@ -756,7 +760,7 @@ onMounted(async () => {
           <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
         </UiPopoverMenu>
         <UiEditMenu
-          :input="columnsSearchEl"
+          :input="columnsSearchInput?.inputEl ?? null"
           :open="!!columnsEditMenu"
           :x="columnsEditMenu?.x ?? 0"
           :y="columnsEditMenu?.y ?? 0"
@@ -1008,12 +1012,12 @@ onMounted(async () => {
         <div class="mb-1.5 text-2xs text-muted-foreground">
           {{ t('headerMenu.fillTitle', { column: fillMenu?.column, count: loadedCount.toLocaleString() }) }}
         </div>
-        <input
-          ref="fillInputEl"
+        <UiInput
+          ref="fillInput"
           v-model="fillValue"
-          class="w-full rounded border border-border bg-card px-1.5 py-1 font-mono text-2xs text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary/25"
-          :placeholder="t('headerMenu.fillPlaceholder')"
+          mono
           spellcheck="false"
+          :placeholder="t('headerMenu.fillPlaceholder')"
           @keydown.enter.prevent="applyFill"
           @keydown.esc="fillMenu = null"
           @contextmenu.prevent.stop="fillEditMenu = { x: $event.clientX, y: $event.clientY }"
@@ -1027,7 +1031,7 @@ onMounted(async () => {
       </div>
     </UiPopoverMenu>
     <UiEditMenu
-      :input="fillInputEl"
+      :input="fillInput?.inputEl ?? null"
       :open="!!fillEditMenu"
       :x="fillEditMenu?.x ?? 0"
       :y="fillEditMenu?.y ?? 0"
