@@ -53,7 +53,7 @@
 - 单元格为 JSON 标量；`null` 表示 SQL NULL。
 - 大文本（超过 200 字符）在单元格中仅携带预览，完整内容按需经详情请求获取。
 - `total` 为近似计数，可能缺省（代价敏感场景跳过 COUNT）。
-- 深翻页走游标（keyset）通道：请求携带 `cursor: { columns, values }`（上一页最后一行在排序键上的取值）时，WHERE 追加行构造器谓词 `(\`a\`, \`b\`) > (?, ?)`（DESC 为 `<`）并忽略 `offset`——页深不影响查询成本。要求：`order` 非空、游标列与排序前缀一致、游标值不含 `null`（违反返回 bad params）。无稳定排序键时回退 `offset` 窗口。
+- 深翻页走游标（keyset）通道：请求携带 `cursor: { columns, values }`（上一页最后一行在排序键上的取值）时，WHERE 追加行构造器谓词 `(\`a\`, \`b\`) > (?, ?)`（DESC 为 `<`）并忽略 `offset`——页深不影响查询成本。要求：`order` 非空、游标列与排序前缀一致、游标值不含 `null`、不与 `include_total` 组合（违反返回 bad params）。无稳定排序键时回退 `offset` 窗口。
 
 ### 单元格编码规则
 
@@ -72,10 +72,11 @@
 
 ## 4. 自由语句通道
 
-`query.exec_sql`（`{ conn_id, sql, query_id? }`）执行单条只读语句（SELECT / SHOW / DESCRIBE / EXPLAIN / WITH），返回与 `query.exec` 相同的 `Result` 形状：
+`query.exec_sql`（`{ conn_id, sql, query_id? }`）执行单条语句，返回与 `query.exec` 相同的 `Result` 形状：
 
-- 首关键词白名单在驱动层校验，非白名单返回 bad params；
-- 连接在拨号时标记 `transaction_read_only`：会话在服务器侧拒绝一切写语句——只读是连接级不变量，不依赖语句解析；
+- 单语句执行，驱动侧 `multiStatements=false` 强制固定（堆叠语句报错）；
+- 语句级防线是服务器账号权限，客户端不拦截写语句；
+- 连接可选只读：`ConnConfig.ReadOnly` 拨号时置 `transaction_read_only=1`，服务器侧拒绝写语句，默认可写；
 - 结果行数上界 1000，超出时读取提前停止并置 `truncated: true`（语句本身保持原样，不注入 LIMIT）。
 
 ## 5. 查询取消
@@ -97,7 +98,7 @@
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys | 库表列与外键元数据 |
-| query | exec / exec_sql / apply_changes / cancel | 结构化查询、自由只读语句执行与取消、编辑缓冲单事务提交 |
+| query | exec / exec_sql / apply_changes / cancel | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | history | list / clear | 查询历史 |
 | preference | get / set | 偏好 |
