@@ -12,8 +12,10 @@ withDefaults(
     compact?: boolean
     /** Borderless transparent form for chrome-embedded micro inputs. */
     bare?: boolean
+    /** md: modal forms (text-sm); sm: toolbars and dense panels. */
+    size?: 'sm' | 'md'
   }>(),
-  { type: 'text', mono: false, compact: false, bare: false },
+  { type: 'text', mono: false, compact: false, bare: false, size: 'sm' },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -42,8 +44,11 @@ defineExpose({ inputEl })
     :value="modelValue"
     :placeholder="placeholder"
     :required="required"
-    class="w-full rounded border border-input bg-card px-2 py-1 text-xs outline-none focus:border-ring"
-    :class="[mono ? 'font-mono' : '', compact ? 'py-0.5' : '']"
+    class="w-full rounded border border-input bg-card outline-none focus:border-ring"
+    :class="[
+      mono ? 'font-mono' : '',
+      compact ? 'py-0.5' : size === 'md' ? 'px-3 py-1.5 text-sm' : 'px-2 py-1 text-xs',
+    ]"
     @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
   />
 </template>

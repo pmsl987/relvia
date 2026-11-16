@@ -249,6 +249,7 @@ export default {
     editTitle: '编辑连接',
     empty: '还没有连接，点击「新建连接」开始',
     loading: '加载中…',
+    type: '类型',
     name: '名称',
     host: '主机',
     port: '端口',

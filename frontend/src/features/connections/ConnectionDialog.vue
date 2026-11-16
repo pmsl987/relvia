@@ -6,6 +6,7 @@ import DriverIcon from '@/components/data/DriverIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import {
@@ -15,11 +16,13 @@ import {
   type ConnectionForm,
 } from '@/api/connection'
 
-/** Supported database types — the form's left column. Switching a type
+/** Supported database types — the form's type row. Switching a type
  *  resets the port to that type's default. */
 const DRIVERS = [
   { value: 'mysql', label: 'MySQL', defaultPort: '3306' },
 ] as const
+
+const driverOptions = DRIVERS.map(({ value, label }) => ({ value, label }))
 
 const props = defineProps<{ editing: ConnConfig | null }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -67,11 +70,14 @@ watch(
 
 watch(form, () => (testResult.value = null), { deep: true })
 
-function selectDriver(driver: (typeof DRIVERS)[number]): void {
-  if (form.value.driver === driver.value) return
-  form.value.driver = driver.value
-  form.value.port = driver.defaultPort
-}
+watch(
+  () => form.value.driver,
+  (driver, previous) => {
+    if (driver === previous) return
+    const match = DRIVERS.find((candidate) => candidate.value === driver)
+    if (match) form.value.port = match.defaultPort
+  },
+)
 
 async function runTest(): Promise<void> {
   testing.value = true
@@ -109,82 +115,69 @@ async function submit(): Promise<void> {
     @close="emit('close')"
   >
     <form class="space-y-3" @submit.prevent="submit">
-      <div class="flex gap-4">
-        <div class="flex w-28 shrink-0 flex-col gap-1 self-stretch border-r border-border pr-4">
-          <button
-            v-for="driver in DRIVERS"
-            :key="driver.value"
-            type="button"
-            class="flex items-center gap-2 rounded px-2 py-1.5 text-xs"
-            :class="
-              form.driver === driver.value
-                ? 'bg-accent/60 text-foreground'
-                : 'text-muted-foreground hover:bg-foreground/5'
-            "
-            @click="selectDriver(driver)"
-          >
-            <DriverIcon :driver="driver.value" state="brand" class="size-4" />
-            {{ driver.label }}
-          </button>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">{{ t('connections.type') }}</span>
+        <div class="flex items-center gap-2">
+          <DriverIcon :driver="form.driver" state="brand" class="size-4 shrink-0" />
+          <UiSelect v-model="form.driver" :options="driverOptions" size="md" />
         </div>
+      </label>
 
-        <div class="min-w-0 flex-1 space-y-3">
-          <label class="block">
-            <span class="mb-1 block text-xs text-muted-foreground">
-              {{ t('connections.name') }}
-            </span>
-            <UiInput v-model="form.name" required />
-          </label>
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">
+          {{ t('connections.name') }}
+        </span>
+        <UiInput v-model="form.name" size="md" required />
+      </label>
 
-          <div class="grid grid-cols-3 gap-3">
-            <label class="col-span-2 block">
-              <span class="mb-1 block text-xs text-muted-foreground">
-                {{ t('connections.host') }}
-              </span>
-              <UiInput v-model="form.host" mono required />
-            </label>
-            <label class="block">
-              <span class="mb-1 block text-xs text-muted-foreground">
-                {{ t('connections.port') }}
-              </span>
-              <UiInput v-model="form.port" type="number" mono required />
-            </label>
-          </div>
-
-          <div class="grid grid-cols-2 gap-3">
-            <label class="block">
-              <span class="mb-1 block text-xs text-muted-foreground">
-                {{ t('connections.user') }}
-              </span>
-              <UiInput v-model="form.user" required />
-            </label>
-            <label class="block">
-              <span class="mb-1 block text-xs text-muted-foreground">
-                {{ t('connections.database') }}
-              </span>
-              <UiInput v-model="form.database" mono />
-            </label>
-          </div>
-
-          <label class="block">
-            <span class="mb-1 block text-xs text-muted-foreground">
-              {{ t('connections.password') }}
-            </span>
-            <UiInput
-              v-model="form.password"
-              type="password"
-              :placeholder="editing?.id ? t('connections.passwordKeep') : ''"
-            />
-          </label>
-
-          <div class="flex items-center justify-between gap-3 pt-1">
-            <UiCheckbox v-model="form.readonly">{{ t('connections.readonly') }}</UiCheckbox>
-            <span class="text-2xs text-muted-foreground">{{ t('connections.readonlyHint') }}</span>
-          </div>
-
-          <p v-if="saveError" class="text-xs text-error">{{ saveError }}</p>
-        </div>
+      <div class="grid grid-cols-3 gap-3">
+        <label class="col-span-2 block">
+          <span class="mb-1 block text-xs text-muted-foreground">
+            {{ t('connections.host') }}
+          </span>
+          <UiInput v-model="form.host" size="md" mono required />
+        </label>
+        <label class="block">
+          <span class="mb-1 block text-xs text-muted-foreground">
+            {{ t('connections.port') }}
+          </span>
+          <UiInput v-model="form.port" size="md" type="number" mono required />
+        </label>
       </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block">
+          <span class="mb-1 block text-xs text-muted-foreground">
+            {{ t('connections.user') }}
+          </span>
+          <UiInput v-model="form.user" size="md" required />
+        </label>
+        <label class="block">
+          <span class="mb-1 block text-xs text-muted-foreground">
+            {{ t('connections.database') }}
+          </span>
+          <UiInput v-model="form.database" size="md" mono />
+        </label>
+      </div>
+
+      <label class="block">
+        <span class="mb-1 block text-xs text-muted-foreground">
+          {{ t('connections.password') }}
+        </span>
+        <UiInput
+          v-model="form.password"
+          size="md"
+          type="password"
+          :placeholder="editing?.id ? t('connections.passwordKeep') : ''"
+        />
+      </label>
+
+      <div class="flex items-center justify-between gap-3 pt-1">
+        <UiCheckbox v-model="form.readonly">{{ t('connections.readonly') }}</UiCheckbox>
+        <span class="text-2xs text-muted-foreground">{{ t('connections.readonlyHint') }}</span>
+      </div>
+
+      <p v-if="saveError" class="text-xs text-error">{{ saveError }}</p>
 
       <div class="flex items-center justify-between gap-3 pt-1">
         <div class="flex min-w-0 items-center gap-2">

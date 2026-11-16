@@ -25,8 +25,10 @@ const props = withDefaults(
     /** Fix the button width to the widest option: switching options
      *  never resizes the control. */
     fitContent?: boolean
+    /** md: modal forms (text-sm); sm: toolbars and dense panels. */
+    size?: 'sm' | 'md'
   }>(),
-  { placeholder: '', compact: false, variant: 'field', fitContent: false },
+  { placeholder: '', compact: false, variant: 'field', fitContent: false, size: 'sm' },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -133,8 +135,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
       :class="[
         variant === 'ghost'
           ? 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
-          : 'justify-between border border-input bg-card px-2 py-1 text-xs focus:border-ring' +
-              (compact ? ' py-0.5' : ''),
+          : 'justify-between border border-input bg-card focus:border-ring' +
+              (compact
+                ? ' py-0.5 px-2 text-xs'
+                : size === 'md'
+                  ? ' px-3 py-1.5 text-sm'
+                  : ' px-2 py-1 text-xs'),
       ]"
       @click="toggle"
     >

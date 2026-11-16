@@ -11,14 +11,21 @@ const compact = ref('status = active')
 <template>
   <DocShell name="Input" purpose="Single-line text field. mono and compact adapt it to data surfaces and chrome.">
     <DocSection title="Forms">
-      <div class="grid max-w-xl grid-cols-2 gap-3">
-        <UiInput v-model="standard" placeholder="label" />
-        <UiInput v-model="standard" mono placeholder="identifier" />
+      <div class="grid max-w-xl gap-3">
+        <div class="grid grid-cols-2 gap-3">
+          <UiInput v-model="standard" size="md" placeholder="label" />
+          <UiInput v-model="standard" size="md" mono placeholder="identifier" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <UiInput v-model="standard" placeholder="label" />
+          <UiInput v-model="standard" mono placeholder="identifier" />
+        </div>
       </div>
       <template #notes>
         mono: identifiers, SQL fragments, connection params — anything the
-        database sees. Plain: names and labels. Dialogs and forms use the
-        standard height.
+        database sees. Plain: names and labels. md (top): modal forms —
+        text-sm reads as a primary task surface. sm (bottom): dense panels
+        and toolbars.
       </template>
     </DocSection>
     <DocSection title="Chrome-embedded (compact)">
