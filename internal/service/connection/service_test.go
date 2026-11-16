@@ -35,10 +35,12 @@ func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain
 	return nil, nil
 }
 
-// fakeDriver dials successfully or fails on demand.
+// fakeDriver dials successfully or fails on demand. A non-empty
+// requiredPassword makes the dial password-sensitive.
 type fakeDriver struct {
-	name     string
-	failDial bool
+	name             string
+	failDial         bool
+	requiredPassword string
 }
 
 func (driver fakeDriver) Name() string { return driver.name }
@@ -46,6 +48,9 @@ func (driver fakeDriver) Name() string { return driver.name }
 func (driver fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
 	if driver.failDial {
 		return nil, domain.NewError(domain.ErrCodeDriverDial, nil, "boom")
+	}
+	if driver.requiredPassword != "" && config.Password != driver.requiredPassword {
+		return nil, domain.NewError(domain.ErrCodeDriverDial, nil, "wrong password")
 	}
 	return fakeConn{}, nil
 }
@@ -265,4 +270,47 @@ func TestConnectivity(t *testing.T) {
 
 func (fakeConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	return domain.Result{}, nil
+}
+
+// An unsaved config dials as given: the form's password reaches the
+// driver without any store roundtrip.
+func TestTestConfigDialsUnsavedConfig(t *testing.T) {
+	kingfisherdriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
+	service := newTestService(t)
+
+	config := validConfig()
+	config.Driver = "fake-password"
+	config.Password = "s3cret"
+	result, err := service.TestConfig(context.Background(), config)
+	if err != nil || !result.OK {
+		t.Fatalf("test unsaved config: %+v, %v", result, err)
+	}
+
+	config.Password = "wrong"
+	_, err = service.TestConfig(context.Background(), config)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeDriverDial {
+		t.Fatalf("wrong password must fail the dial, got %v", err)
+	}
+}
+
+// An empty password on an existing ID falls back to the stored
+// credential, mirroring the save contract.
+func TestTestConfigFallsBackToStoredCredential(t *testing.T) {
+	kingfisherdriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	saved, err := service.Save(ctx, validConfig())
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	edit := validConfigWithID(saved.ID)
+	edit.Driver = "fake-password"
+	edit.Password = ""
+	result, err := service.TestConfig(ctx, edit)
+	if err != nil || !result.OK {
+		t.Fatalf("stored credential must back an empty form password: %+v, %v", result, err)
+	}
 }

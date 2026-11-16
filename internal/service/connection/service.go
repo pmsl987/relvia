@@ -104,7 +104,32 @@ func (service *Service) Test(ctx context.Context, ref domain.ConnectionRef) (dom
 	if err != nil {
 		return domain.ConnectionTestResult{}, err
 	}
+	return probe(ctx, config)
+}
 
+// TestConfig dials the given config without saving it. An empty password
+// on an existing ID falls back to the stored credential — the same
+// "empty keeps the existing" contract as Save.
+func (service *Service) TestConfig(ctx context.Context, config domain.ConnConfig) (domain.ConnectionTestResult, error) {
+	if err := validate(config); err != nil {
+		return domain.ConnectionTestResult{}, err
+	}
+	if config.ID != "" && config.Password == "" {
+		password, err := service.secrets.Get(config.ID)
+		switch {
+		case err == nil:
+			config.Password = password
+		case errors.Is(err, secret.ErrNotFound):
+			// No stored credential: connect passwordless.
+		default:
+			return domain.ConnectionTestResult{}, domain.NewError(domain.ErrCodeConnCredential,
+				map[string]any{"id": config.ID}, err.Error())
+		}
+	}
+	return probe(ctx, config)
+}
+
+func probe(ctx context.Context, config domain.ConnConfig) (domain.ConnectionTestResult, error) {
 	drv, err := kingfisherdriver.Lookup(config.Driver)
 	if err != nil {
 		return domain.ConnectionTestResult{}, err
