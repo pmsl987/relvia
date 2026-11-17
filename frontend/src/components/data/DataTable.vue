@@ -424,10 +424,13 @@ function beginEdit(): void {
   editDraft.value = initial
   editBaseline.value = initial
   editDiverged.value = false
-  // Sync the DOM value before returning: the typing entry's first
-  // keystroke lands before Vue re-renders and must not hit the stale
-  // placeholder.
-  if (input && input.value !== initial) input.value = initial
+  // Sync the DOM before returning: the typing entry's first keystroke
+  // lands before Vue re-renders, so both the stale value and the
+  // selected-state readonly must go now, or that keystroke is lost.
+  if (input) {
+    if (input.value !== initial) input.value = initial
+    input.readOnly = false
+  }
   // The caret keeps the position its entry left: a click parked it at
   // the insertion spot, navigation at the tail (append), a dblclick
   // selects the whole value. Forcing the tail here overrode the caret
@@ -937,6 +940,7 @@ defineExpose({
               "
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
+              :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
               :class="[
                 // Navicat's three-state read: selected = deep fill,
