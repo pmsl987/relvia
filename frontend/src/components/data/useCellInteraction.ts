@@ -448,44 +448,27 @@ export function useCellInteraction(host: CellInteractionHost) {
       return
     }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      // In edit the horizontal arrows belong to the caret alone (the
+      // vertical strokes still walk the grid; leaving edit is
+      // Enter/Esc/Tab/click).
+      if (editing.value) return
+      // Selected state: arrows walk the grid, same as the vertical
+      // ones (the caret belongs to the edit state now — moving it
+      // invisibly here read as a dead key); Shift spans the
+      // selection instead. Word-jump modifiers have no cell meaning
+      // in this state and stay native.
+      if (hasWordModifier(event)) return
+      event.preventDefault()
       const columnDelta = event.key === 'ArrowLeft' ? -1 : 1
-      if (!editing.value) {
-        // Selected state: arrows walk the grid, same as the vertical
-        // ones (the caret belongs to the edit state now — moving it
-        // invisibly here read as a dead key); Shift spans the
-        // selection instead. Word-jump modifiers have no cell meaning
-        // in this state and stay native.
-        if (hasWordModifier(event)) return
-        event.preventDefault()
-        if (event.shiftKey) {
-          ensureSelectionAnchor()
-          moveFocus(0, columnDelta)
-          const moved = focusedCell.value
-          if (moved) extendSelection(moved)
-        } else {
-          clearSelection()
-          moveFocus(0, columnDelta)
-        }
-        return
-      }
-      // Horizontal arrows stay with the caret (mid-value placement,
-      // Ctrl word jumps, Shift selection). Only a collapsed caret
-      // already at the edge hands the stroke to the grid.
-      if (composing.value || hasModifier(event)) return
-      const input = editingInput()
-      if (!input) return
-      const collapsed = input.selectionStart === input.selectionEnd
-      const atEdge =
-        event.key === 'ArrowLeft'
-          ? input.selectionStart === 0
-          : input.selectionEnd === input.value.length
-      if (collapsed && atEdge) {
-        event.preventDefault()
-        commitEdit()
+      if (event.shiftKey) {
+        ensureSelectionAnchor()
+        moveFocus(0, columnDelta)
+        const moved = focusedCell.value
+        if (moved) extendSelection(moved)
+      } else {
         clearSelection()
         moveFocus(0, columnDelta)
       }
-      return
     }
     // Delete on a focused cell (not editing — the caret owns it there)
     // toggles the row's staged delete; the host owns the state machine.

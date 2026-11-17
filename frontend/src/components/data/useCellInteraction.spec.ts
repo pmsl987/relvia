@@ -371,24 +371,18 @@ describe('keyboard navigation', () => {
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
   })
 
-  it('editing horizontal arrows hand over only at a collapsed edge caret', () => {
+  it('editing horizontal arrows never leave the cell (even at the edge)', () => {
     const h = harness()
     const { grid, events } = focused(h, 1, 1)
     const input = { selectionStart: 0, selectionEnd: 0, value: 'abc', focus: vi.fn(), setSelectionRange: vi.fn(), select: vi.fn(), scrollIntoView: vi.fn() }
     h.viewport.value = { querySelector: () => input } as unknown as HTMLElement
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'abc' } } as unknown as Event)
-    // caret mid-value: the stroke stays with the input
-    input.selectionStart = 1
+    // collapsed at the left edge: still the caret's stroke, not the grid's
     grid.cellKeydown(key('ArrowLeft'))
     expect(grid.editing.value).toBe(true)
-    // collapsed at the left edge: commit and step left
-    input.selectionStart = 0
-    input.selectionEnd = 0
-    grid.cellKeydown(key('ArrowLeft'))
-    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'abc' })
-    expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
-    expect(grid.editing.value).toBe(false)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(events.cellEdit).not.toHaveBeenCalled()
   })
 
   it('editing vertical arrows commit and walk (the caret never moves them)', () => {
