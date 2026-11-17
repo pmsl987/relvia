@@ -476,8 +476,12 @@ function focusCell(row: number, column: number): void {
   if (current && current.row === row && current.column === column) return
   // Leaving an edit by mouse: commit before the focus moves. The blur
   // path cannot cover this — the input is removed from the DOM on the
-  // focus change, and a removed element never fires blur.
-  if (editing.value) commitEdit()
+  // focus change, and a removed element never fires blur. Mid-IME the
+  // draft holds pinyin, so the move aborts like the blur path does.
+  if (editing.value) {
+    if (composing.value) cancelEdit()
+    else commitEdit()
+  }
   focusedCell.value = { row, column }
 }
 
@@ -643,6 +647,10 @@ function hasWordModifier(event: KeyboardEvent): boolean {
 
 function onFocusedKeydown(event: KeyboardEvent): void {
   if (!focusedCell.value) return
+  // While composing, Enter/Esc/Tab belong to the IME (confirm or
+  // cancel the composition), not to the grid — treating them as
+  // commit/cancel/reply would rip the edit out mid-composition.
+  if (composing.value && ['Enter', 'Escape', 'Tab'].includes(event.key)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     if (editing.value) cancelEdit()
