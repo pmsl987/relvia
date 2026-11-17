@@ -315,9 +315,10 @@ const focusedCell = ref<{ row: number; column: number } | null>(null)
 // --- cell selection: a rectangular region spanned by an anchor and
 // the walking focus (Excel semantics) — visual for now, batch
 // operations build on it. Shift+arrows extend it, Shift+click and a
-// mouse drag span it; any bare focus move clears it. Editing stays
-// out of its way: the selection survives entering edit mode, but no
-// editing-state stroke touches it. ---
+// mouse drag span it. Focus outranks it: any focus act — bare click,
+// entering edit (dblclick / F2 / Enter / typing), navigation, Tab
+// step, a column pick — clears it, and a data refresh clears it with
+// the focus. ---
 const selectionAnchor = ref<{ row: number; column: number } | null>(null)
 // True between a cell press and its release — only a press that
 // started on a plain cell (not the focused input) arms the drag.
@@ -390,6 +391,9 @@ function beginEdit(): void {
   if (!props.editable) return
   const cell = focusedCell.value
   if (cell && props.deletedRows?.has(cell.row)) return
+  // Entering edit is a focus act — focus outranks the selection, so
+  // the selection is spent (its tint would fight the editor ring).
+  selectionAnchor.value = null
   const input = editingInput()
   const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
   // A NULL cell edits from empty: appending to the 'NULL' placeholder
