@@ -56,6 +56,7 @@ export default {
     selectConnection: 'Select connection',
     loading: 'loading…',
     empty: 'Create a connection first under "Database Connections"',
+    reveal: 'Reveal the active table in the tree',
   },
   cellMenu: {
     related: 'Related',

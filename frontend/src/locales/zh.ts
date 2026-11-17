@@ -55,6 +55,7 @@ export default {
     selectConnection: '选择连接',
     loading: '加载中…',
     empty: '先在「数据库连接」里创建连接',
+    reveal: '在树中定位当前表',
   },
   cellMenu: {
     related: '关联表',

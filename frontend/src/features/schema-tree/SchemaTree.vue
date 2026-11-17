@@ -5,7 +5,7 @@
  * their gestures: the chevron expands columns, a single click selects
  * (anchor for future row actions), a double-click opens the data view.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import {
@@ -15,6 +15,7 @@ import {
   GitBranch,
   KeyRound,
   Loader2,
+  LocateFixed,
   Network,
   Pencil,
   Plug,
@@ -110,6 +111,8 @@ const activeTableKey = computed(() => {
   const tab = workspace.activeTab
   return tab?.kind === 'table' ? tableKey(tab.connectionId, tab.schema, tab.table) : ''
 })
+
+const treeScroll = ref<HTMLElement | null>(null)
 
 function tableRowClass(key: string): string {
   if (key === activeTableKey.value) return 'bg-accent font-medium text-foreground'
@@ -413,6 +416,26 @@ async function toggleTable(
   await ensureColumns(connectionId, schemaName, tableName)
 }
 
+/** Reveal the active tab's table in the tree: expand the two lazy
+ *  levels on the way (the loaders fetch only what is missing) and
+ *  scroll the row into view. Reveal implies seeing it — an active
+ *  type-to-search filter clears first, or the row may be filtered
+ *  out of the render. */
+async function revealActiveTable(): Promise<void> {
+  const tab = workspace.activeTab
+  if (tab?.kind !== 'table') return
+  query.value = ''
+  searchActive.value = false
+  expandedConnections.value.add(tab.connectionId)
+  if (!(await ensureSchemas(tab.connectionId))) return
+  expandedSchemas.value.add(schemaKey(tab.connectionId, tab.schema))
+  if (!(await ensureTables(tab.connectionId, tab.schema))) return
+  await nextTick()
+  treeScroll.value
+    ?.querySelector(`[data-table-key="${tableKey(tab.connectionId, tab.schema, tab.table)}"]`)
+    ?.scrollIntoView({ block: 'center' })
+}
+
 defineExpose({ reloadConnections: loadConnections })
 onMounted(loadConnections)
 
@@ -584,6 +607,14 @@ function openDdlFromMenu(): void {
       </span>
       <div class="flex items-center gap-0.5">
         <button
+          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          :disabled="!activeTableKey"
+          :title="t('schemaTree.reveal')"
+          @click="revealActiveTable"
+        >
+          <LocateFixed class="size-3.5" />
+        </button>
+        <button
           class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('relations.title')"
           @click="emit('open-relations')"
@@ -608,6 +639,7 @@ function openDdlFromMenu(): void {
     </div>
 
     <div
+      ref="treeScroll"
       class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
       tabindex="0"
       @keydown="onTreeKeydown"
@@ -709,6 +741,7 @@ function openDdlFromMenu(): void {
                   <button
                     class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
+                    :data-table-key="tableKey(connection.id, schema.name, table.name)"
                     :draggable="isRelationsScope()"
                     @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
                     @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
