@@ -518,6 +518,12 @@ function onColumnTypeKeydown(event: KeyboardEvent): void {
   })
 }
 
+/** Modifier combos (word jumps, selection extend) keep native caret
+ *  behavior — only bare arrows hand over to the grid. */
+function hasModifier(event: KeyboardEvent): boolean {
+  return event.shiftKey || event.ctrlKey || event.metaKey || event.altKey
+}
+
 function onFocusedKeydown(event: KeyboardEvent): void {
   if (!focusedCell.value) return
   if (event.key === 'Escape') {
@@ -544,10 +550,31 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     return
   }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    // In edit mode the arrows belong to the caret (no preventDefault).
-    if (!editing.value) {
+    // Vertical arrows never move a single-line input's caret, so they
+    // walk the grid in both modes — except mid-IME, where they drive
+    // the candidate list. Leaving edit commits first (Tab/Enter rule).
+    if (editing.value && (composing.value || hasModifier(event))) return
+    event.preventDefault()
+    if (editing.value) commitEdit()
+    moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
+    return
+  }
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    // Horizontal arrows stay with the caret (mid-value placement,
+    // Ctrl word jumps, Shift selection). Only a collapsed caret
+    // already at the edge hands the stroke to the grid.
+    if (!editing.value || composing.value || hasModifier(event)) return
+    const input = editingInput()
+    if (!input) return
+    const collapsed = input.selectionStart === input.selectionEnd
+    const atEdge =
+      event.key === 'ArrowLeft'
+        ? input.selectionStart === 0
+        : input.selectionEnd === input.value.length
+    if (collapsed && atEdge) {
       event.preventDefault()
-      moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
+      commitEdit()
+      moveFocus(0, event.key === 'ArrowLeft' ? -1 : 1)
     }
     return
   }
