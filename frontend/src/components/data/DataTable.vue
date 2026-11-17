@@ -323,11 +323,14 @@ const focusedCell = ref<{ row: number; column: number } | null>(null)
 const selectionAnchor = ref<{ row: number; column: number } | null>(null)
 // True between a cell press and its release — only a press that
 // started on a plain cell (not the focused input) arms the drag.
-// The drag itself starts only past the dead zone: a click twitches a
-// few pixels and would otherwise read as a selection spanning the
-// neighboring cell.
+// The drag starts only past the dead zone AND past the delay window
+// (or on a wide swipe): a quick click twitches 5–15px well within
+// 120ms, and with 28px rows that crosses into a neighboring cell —
+// reading it as a drag left selections the user never made.
 const DRAG_DEAD_ZONE_PX = 4
-const dragStart = { x: 0, y: 0 }
+const DRAG_SWIPE_PX = 16
+const DRAG_DELAY_MS = 120
+const dragStart = { x: 0, y: 0, t: 0 }
 const dragArmed = ref(false)
 const dragStarted = ref(false)
 
@@ -599,6 +602,7 @@ function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
   dragStarted.value = false
   dragStart.x = event.clientX
   dragStart.y = event.clientY
+  dragStart.t = event.timeStamp
 }
 
 function onCellMouseOver(event: MouseEvent, row: number, column: number): void {
@@ -606,7 +610,16 @@ function onCellMouseOver(event: MouseEvent, row: number, column: number): void {
   if (!dragStarted.value) {
     const dx = event.clientX - dragStart.x
     const dy = event.clientY - dragStart.y
-    if (dx * dx + dy * dy < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
+    const distSq = dx * dx + dy * dy
+    if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
+    // Small moves inside the delay window are click twitch; a wide
+    // swipe starts immediately no matter how fast.
+    if (
+      distSq < DRAG_SWIPE_PX * DRAG_SWIPE_PX &&
+      event.timeStamp - dragStart.t < DRAG_DELAY_MS
+    ) {
+      return
+    }
     dragStarted.value = true
   }
   focusCell(row, column)
