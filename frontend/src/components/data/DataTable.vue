@@ -480,13 +480,15 @@ defineExpose({
               :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
               :class="[
-                // Navicat's three-state read: selected = deep fill,
-                // selection = light fill, editing = border + opened
-                // background (green once diverged).
+                // Navicat's three-state read: selected = deep fill, no
+                // caret (it hides behind caret-transparent — the input
+                // still keeps caret placement, selection and scrolling
+                // for the edit entry); selection = light fill; editing
+                // = border + opened background (green once diverged).
                 editing
                   ? 'bg-background ring-2 ring-inset ' +
                     (editDiverged ? 'ring-success' : 'ring-primary')
-                  : 'bg-primary/25',
+                  : 'bg-primary/25 caret-transparent',
                 !editing && isNullish(rows[virtualRow.index][view.index])
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')

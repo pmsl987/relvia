@@ -143,7 +143,7 @@ describe('pointer selection', () => {
     expect(grid.selectedRange.value).toEqual({ r1: 0, r2: 1, c1: 0, c2: 1 })
   })
 
-  it('a click on the drag origin collapses the finished selection', () => {
+  it('a click on the drag origin collapses the selection and edits', () => {
     const { grid } = harness()
     grid.pressCell(mouse(100, 100, 1000), 1, 1)
     grid.hoverCell(mouse(120, 100, 1005), 1, 2)
@@ -151,6 +151,7 @@ describe('pointer selection', () => {
     grid.clickCell(mouse(100, 100, 1100), 1, 1)
     expect(grid.selectionAnchor.value).toBeNull()
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(grid.editing.value).toBe(true)
   })
 
   it('shift+press spans from the anchor kept by the focus', () => {
@@ -159,6 +160,16 @@ describe('pointer selection', () => {
     expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
     expect(grid.selectionExtent.value).toEqual({ row: 0, column: 2 })
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+  })
+
+  it('shift+click extends the selection, never entering edit', () => {
+    const { grid } = focused()
+    // the browser pairs the click with a shift press first — that is
+    // what spans the selection; the click must keep it and not edit
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.clickCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    expect(grid.selectedRange.value).toEqual({ r1: 0, r2: 1, c1: 1, c2: 2 })
+    expect(grid.editing.value).toBe(false)
   })
 
   it('a press inside the focused input never arms the drag', () => {
@@ -284,11 +295,55 @@ describe('edit session', () => {
   })
 })
 
+describe('click to edit', () => {
+  it('a plain click enters edit directly (the cell you point at)', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050), 1, 1)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('b')
+  })
+
+  it('a click straight onto a fresh cell edits it without a stop', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050), 0, 2)
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+    expect(grid.editing.value).toBe(true)
+    // the NULL cell edits from empty
+    expect(grid.editDraft.value).toBe('')
+  })
+
+  it('re-clicking the edited cell keeps the session and the draft', () => {
+    const { grid } = focused()
+    grid.clickCell(mouse(100, 100, 1100), 1, 1)
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.clickCell(mouse(100, 100, 1150), 1, 1)
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('bb')
+  })
+
+  it('clicking another cell commits the old edit and edits the new one', () => {
+    const { grid, events } = focused()
+    grid.clickCell(mouse(100, 100, 1100), 1, 1)
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.clickCell(mouse(100, 100, 1150), 0, 1)
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('a')
+  })
+})
+
 describe('keyboard navigation', () => {
   it('vertical arrows walk the grid and clamp at the edges', () => {
     const { grid } = focused()
     grid.cellKeydown(key('ArrowUp'))
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
+    // keyboard navigation keeps the bare selected state — no edit
+    expect(grid.editing.value).toBe(false)
     grid.cellKeydown(key('ArrowDown'))
     grid.cellKeydown(key('ArrowDown'))
     grid.cellKeydown(key('ArrowDown'))
@@ -304,12 +359,16 @@ describe('keyboard navigation', () => {
     expect(grid.selectionAnchor.value).toBeNull()
   })
 
-  it('shift+horizontal arrows span too, but word modifiers stay native', () => {
+  it('horizontal arrows: bare walks, shift spans, word modifiers stay native', () => {
     const { grid } = focused()
     grid.cellKeydown(key('ArrowLeft', { shiftKey: true }))
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
-    grid.cellKeydown(key('ArrowRight', { shiftKey: true, ctrlKey: true }))
-    expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+    expect(grid.selectionExtent.value).toEqual({ row: 1, column: 0 })
+    grid.cellKeydown(key('ArrowRight'))
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(grid.selectionAnchor.value).toBeNull()
+    grid.cellKeydown(key('ArrowRight', { ctrlKey: true }))
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
   })
 
   it('editing horizontal arrows hand over only at a collapsed edge caret', () => {

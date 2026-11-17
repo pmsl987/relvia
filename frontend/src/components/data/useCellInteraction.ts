@@ -181,10 +181,11 @@ export function useCellInteraction(host: CellInteractionHost) {
       if (input.value !== initial) input.value = initial
       input.readOnly = false
     }
-    // The caret keeps the position its entry left: a click parked it at
-    // the insertion spot, navigation at the tail (append), a dblclick
-    // selects the whole value. Forcing the tail here overrode the caret
-    // a mid-value click had placed.
+    // The caret keeps the position its entry left: navigation and a
+    // click on a fresh cell land at the tail (the input mounts after
+    // the click, so the native caret placement never happens); a click
+    // on the already-selected cell parks it at the insertion spot; a
+    // dblclick selects the whole value.
   }
 
   function commitEdit(): void {
@@ -315,7 +316,18 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   function clickCell(event: MouseEvent, row: number, column: number): void {
     if (!event.shiftKey) clearSelection()
+    // Re-clicking the cell being edited keeps the session (setFocus
+    // early-returns; re-entering would reset the draft to baseline).
+    const sameCell =
+      focusedCell.value?.row === row && focusedCell.value?.column === column
     setFocus(row, column)
+    // Single click goes straight to edit (Navicat/DataGrip model): a
+    // cell you point at is a cell you can type into. Drag-select never
+    // lands here (no click on a moved press), Shift+click extends the
+    // selection instead (entering edit would spend it), and keyboard
+    // navigation keeps the bare selected state — typing there still
+    // enters edit.
+    if (!event.shiftKey && (!editing.value || !sameCell)) beginEdit()
   }
 
   /** Double-click enters edit with the whole value selected — the
@@ -376,8 +388,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     return event.shiftKey || event.ctrlKey || event.metaKey || event.altKey
   }
 
-  /** Ctrl/Cmd/Alt combos (word jumps and their kin) keep native caret
-   *  behavior in the unedited cell; Shift alone spans the selection. */
+  /** Ctrl/Cmd/Alt combos have no cell meaning in the selected state
+   *  (they stay native); in edit they keep the native word-jump
+   *  behavior. Shift alone spans the selection. */
   function hasWordModifier(event: KeyboardEvent): boolean {
     return event.ctrlKey || event.metaKey || event.altKey
   }
@@ -437,15 +450,21 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       const columnDelta = event.key === 'ArrowLeft' ? -1 : 1
       if (!editing.value) {
-        // Bare arrows stay with the caret (mid-value placement); Shift
-        // spans the selection instead, unless a word-jump modifier
-        // claims the stroke.
-        if (event.shiftKey && !hasWordModifier(event)) {
-          event.preventDefault()
+        // Selected state: arrows walk the grid, same as the vertical
+        // ones (the caret belongs to the edit state now — moving it
+        // invisibly here read as a dead key); Shift spans the
+        // selection instead. Word-jump modifiers have no cell meaning
+        // in this state and stay native.
+        if (hasWordModifier(event)) return
+        event.preventDefault()
+        if (event.shiftKey) {
           ensureSelectionAnchor()
           moveFocus(0, columnDelta)
           const moved = focusedCell.value
           if (moved) extendSelection(moved)
+        } else {
+          clearSelection()
+          moveFocus(0, columnDelta)
         }
         return
       }
@@ -476,10 +495,9 @@ export function useCellInteraction(host: CellInteractionHost) {
       host.events.rowDelete({ row: focusedCell.value.row })
       return
     }
-    // Printable keys and Backspace start an edit at the caret: after
-    // navigation it sits at the tail (append/trim); after a click, at
-    // the spot the user picked. Clearing a whole value is Ctrl+A +
-    // Delete territory, not one stroke.
+    // Printable keys and Backspace start an edit at the caret, which
+    // navigation left at the tail (append/trim). Clearing a whole
+    // value is Ctrl+A + Delete territory, not one stroke.
     if (
       !editing.value &&
       ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
