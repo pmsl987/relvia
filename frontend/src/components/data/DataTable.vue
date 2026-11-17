@@ -470,6 +470,10 @@ function focusCell(row: number, column: number): void {
   // Re-clicking the focused cell keeps the user's caret/selection — the
   // swap-in would otherwise re-select and wipe it.
   if (current && current.row === row && current.column === column) return
+  // Leaving an edit by mouse: commit before the focus moves. The blur
+  // path cannot cover this — the input is removed from the DOM on the
+  // focus change, and a removed element never fires blur.
+  if (editing.value) commitEdit()
   focusedCell.value = { row, column }
 }
 
