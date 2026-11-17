@@ -1,0 +1,461 @@
+import { describe, expect, it, vi } from 'vitest'
+import { nextTick, reactive, ref } from 'vue'
+import type { ResultColumn } from '@/api/query'
+import { useCellInteraction } from './useCellInteraction'
+
+// The machine is tested headless: the viewport stays null (every DOM
+// query no-ops) except where a case explicitly fakes the editing
+// input. State, not DOM, is the contract here.
+
+const columns: ResultColumn[] = [
+  { name: 'id', type: 'INT', nullable: false },
+  { name: 'name', type: 'VARCHAR', nullable: true },
+  { name: 'note', type: 'TEXT', nullable: true },
+]
+
+const defaultRows = (): unknown[][] => [
+  [1, 'a', null],
+  [2, 'b', 'x'],
+  [3, 'c', 'y'],
+]
+
+function mouse(
+  x: number,
+  y: number,
+  t: number,
+  overrides: Record<string, unknown> = {},
+): MouseEvent {
+  return {
+    clientX: x,
+    clientY: y,
+    timeStamp: t,
+    button: 0,
+    buttons: 1,
+    shiftKey: false,
+    target: { closest: () => null },
+    preventDefault: vi.fn(),
+    ...overrides,
+  } as unknown as MouseEvent
+}
+
+function key(name: string, overrides: Record<string, unknown> = {}): KeyboardEvent {
+  return {
+    key: name,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    preventDefault: vi.fn(),
+    ...overrides,
+  } as unknown as KeyboardEvent
+}
+
+function harness(rows: unknown[][] = defaultRows()) {
+  const props = reactive({
+    editable: true,
+    rows,
+    columns,
+    primaryKey: 'id',
+    deletedRows: undefined as Set<number> | undefined,
+    hiddenColumns: undefined as string[] | undefined,
+    dataEpoch: 0,
+  })
+  const events = {
+    cellEdit: vi.fn(),
+    cellFocus: vi.fn(),
+    cellMenu: vi.fn(),
+    rowDelete: vi.fn(),
+    columnFill: vi.fn(),
+  }
+  const viewport = ref<HTMLElement | null>(null)
+  const header = ref<HTMLElement | null>(null)
+  const grid = useCellInteraction({
+    props,
+    events,
+    viewport,
+    header,
+    focusDisplay: (value) => (value === null || value === undefined ? '' : String(value)),
+  })
+  return { props, events, viewport, grid }
+}
+
+/** A focused cell at (row, column) with no selection left over. */
+function focused(h = harness(), row = 1, column = 1) {
+  h.grid.pressCell(mouse(100, 100, 1000), row, column)
+  h.grid.endDrag()
+  return h
+}
+
+describe('pointer selection', () => {
+  it('a press focuses the cell and anchors a one-cell selection', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
+    expect(grid.selectionExtent.value).toEqual({ row: 1, column: 1 })
+    expect(grid.dragArmed.value).toBe(true)
+  })
+
+  it('a release without a drag reclaims the anchor, the focus stays', () => {
+    const { grid } = focused()
+    expect(grid.selectionAnchor.value).toBeNull()
+    expect(grid.selectionExtent.value).toBeNull()
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(grid.dragArmed.value).toBe(false)
+  })
+
+  it('hover inside the dead zone never starts the drag', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(102, 102, 1010), 0, 0)
+    expect(grid.dragStarted.value).toBe(false)
+    expect(grid.selectionExtent.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('a small move inside the delay window is click twitch', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(106, 100, 1050), 0, 0)
+    expect(grid.dragStarted.value).toBe(false)
+  })
+
+  it('the same move past the delay window starts the drag', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(106, 100, 1200), 0, 0)
+    expect(grid.dragStarted.value).toBe(true)
+    expect(grid.selectionExtent.value).toEqual({ row: 0, column: 0 })
+  })
+
+  it('a wide swipe starts immediately, no delay window', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(120, 100, 1005), 0, 0)
+    expect(grid.dragStarted.value).toBe(true)
+  })
+
+  it('a started drag moves the extent alone, the focus stays put', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(120, 100, 1005), 0, 0)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    grid.endDrag()
+    expect(grid.selectedRange.value).toEqual({ r1: 0, r2: 1, c1: 0, c2: 1 })
+  })
+
+  it('a click on the drag origin collapses the finished selection', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(120, 100, 1005), 1, 2)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1100), 1, 1)
+    expect(grid.selectionAnchor.value).toBeNull()
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('shift+press spans from the anchor kept by the focus', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
+    expect(grid.selectionExtent.value).toEqual({ row: 0, column: 2 })
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+  })
+
+  it('a press inside the focused input never arms the drag', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { target: { closest: () => ({}) } }), 1, 1)
+    expect(grid.dragArmed.value).toBe(false)
+    // A bare input press still spends the selection
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+
+  it('a right-click focuses the cell and spends the selection', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.contextMenuCell(mouse(90, 90, 1200), 'note', 2, 'x', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith({
+      x: 90,
+      y: 90,
+      row: 0,
+      column: 'note',
+      value: 'x',
+    })
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+})
+
+describe('edit session', () => {
+  it('a printable stroke enters edit; the draft follows the input events', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('a'))
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('b')
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    expect(grid.editDraft.value).toBe('bb')
+    expect(grid.editDiverged.value).toBe(true)
+  })
+
+  it('commit emits only a diverged draft', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.cellKeydown(key('Enter'))
+    // F2 + Enter alone alters nothing
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(false)
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'edit' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    // The first Enter already stepped down: the commit lands there
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 2, column: 'name', text: 'edit' })
+  })
+
+  it('Enter commits and steps down; Tab commits and steps across', () => {
+    const first = focused(harness(), 0, 1)
+    first.grid.cellKeydown(key('F2'))
+    first.grid.editInput({ target: { value: 'z' } } as unknown as Event)
+    first.grid.cellKeydown(key('Enter'))
+    expect(first.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+
+    const second = focused(harness(), 1, 1)
+    second.grid.cellKeydown(key('F2'))
+    second.grid.cellKeydown(key('Tab', { shiftKey: true }))
+    expect(second.grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+  })
+
+  it('a NULL cell edits from empty and commits nothing untouched', () => {
+    const { grid, events } = focused(harness(), 0, 2)
+    grid.cellKeydown(key('F2'))
+    expect(grid.editDraft.value).toBe('')
+    grid.cellKeydown(key('Enter'))
+    expect(events.cellEdit).not.toHaveBeenCalled()
+  })
+
+  it('Escape cancels the edit and keeps the focus', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'zz' } } as unknown as Event)
+    grid.cellKeydown(key('Escape'))
+    expect(grid.editing.value).toBe(false)
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('Escape on a bare focus drops it', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('Escape'))
+    expect(grid.focusedCell.value).toBeNull()
+  })
+
+  it('editing is blocked on a row staged for delete', () => {
+    const h = harness()
+    h.props.deletedRows = new Set([1])
+    const { grid } = focused(h, 1, 1)
+    grid.cellKeydown(key('F2'))
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('pressing another cell commits the dangling edit to the old cell', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.pressCell(mouse(100, 100, 1100), 0, 0)
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 0 })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('mid-IME pressing another cell aborts instead of committing', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'pin' } } as unknown as Event)
+    grid.compositionStart()
+    grid.pressCell(mouse(100, 100, 1100), 0, 0)
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('blur commits the session (the spec default)', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.editBlur()
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
+  })
+})
+
+describe('keyboard navigation', () => {
+  it('vertical arrows walk the grid and clamp at the edges', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp'))
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
+    grid.cellKeydown(key('ArrowDown'))
+    grid.cellKeydown(key('ArrowDown'))
+    grid.cellKeydown(key('ArrowDown'))
+    expect(grid.focusedCell.value).toEqual({ row: 2, column: 1 })
+  })
+
+  it('shift+arrows extend the selection, bare arrows clear it', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
+    expect(grid.selectionExtent.value).toEqual({ row: 0, column: 1 })
+    grid.cellKeydown(key('ArrowDown'))
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+
+  it('shift+horizontal arrows span too, but word modifiers stay native', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowLeft', { shiftKey: true }))
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+    grid.cellKeydown(key('ArrowRight', { shiftKey: true, ctrlKey: true }))
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+  })
+
+  it('editing horizontal arrows hand over only at a collapsed edge caret', () => {
+    const h = harness()
+    const { grid, events } = focused(h, 1, 1)
+    const input = { selectionStart: 0, selectionEnd: 0, value: 'abc', focus: vi.fn(), setSelectionRange: vi.fn(), select: vi.fn(), scrollIntoView: vi.fn() }
+    h.viewport.value = { querySelector: () => input } as unknown as HTMLElement
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'abc' } } as unknown as Event)
+    // caret mid-value: the stroke stays with the input
+    input.selectionStart = 1
+    grid.cellKeydown(key('ArrowLeft'))
+    expect(grid.editing.value).toBe(true)
+    // collapsed at the left edge: commit and step left
+    input.selectionStart = 0
+    input.selectionEnd = 0
+    grid.cellKeydown(key('ArrowLeft'))
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'abc' })
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('editing vertical arrows commit and walk (the caret never moves them)', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.cellKeydown(key('ArrowUp'))
+    expect(grid.editing.value).toBe(false)
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
+  })
+
+  it('Delete on a focused cell stages the row delete', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('Delete'))
+    expect(events.rowDelete).toHaveBeenCalledWith({ row: 1 })
+  })
+
+  it('Delete while editing stays with the caret', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.cellKeydown(key('Delete'))
+    expect(events.rowDelete).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(true)
+  })
+})
+
+describe('column pick', () => {
+  it('selecting a column clears the focus and the selection', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.selectColumn(1)
+    expect(grid.selectedColumn.value).toBe(1)
+    expect(grid.focusedCell.value).toBeNull()
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+
+  it('a cell focus drops the column pick', () => {
+    const { grid } = harness()
+    grid.selectColumn(1)
+    grid.pressCell(mouse(100, 100, 1000), 0, 0)
+    grid.endDrag()
+    expect(grid.selectedColumn.value).toBeNull()
+  })
+
+  it('an edit dangling on a column pick is committed, not lost', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.selectColumn(1)
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('hiding the picked column drops it', async () => {
+    const h = harness()
+    h.grid.selectColumn(0)
+    h.props.hiddenColumns = ['id']
+    await nextTick()
+    expect(h.grid.selectedColumn.value).toBeNull()
+  })
+})
+
+describe('environment rules', () => {
+  it('a data refresh aborts the edit and drops everything', async () => {
+    const h = harness()
+    const { grid, events } = focused(h)
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'b' } } as unknown as Event)
+    h.props.dataEpoch++
+    await nextTick()
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(false)
+    expect(grid.focusedCell.value).toBeNull()
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+
+  it('resetDrag disarms a press whose release will never come', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.resetDrag()
+    expect(grid.dragArmed.value).toBe(false)
+    expect(grid.dragStarted.value).toBe(false)
+  })
+
+  it('the focus projection follows the draft keystroke by keystroke', async () => {
+    const h = harness()
+    const { grid, events } = focused(h)
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'ab' } } as unknown as Event)
+    await nextTick()
+    const projection = events.cellFocus.mock.calls.at(-1)?.[0]
+    expect(projection).toMatchObject({ row: 1, column: 'name', editable: true, value: 'ab' })
+  })
+})
+
+describe('column typing', () => {
+  it('a keystroke with a column picked opens the fill entry', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.columnTyping(key('x'))
+    expect(events.columnFill).toHaveBeenCalledWith({ key: 'x', column: 'name', x: 0, y: 6 })
+  })
+
+  it('Backspace opens the fill entry empty', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.columnTyping(key('Backspace'))
+    expect(events.columnFill).toHaveBeenCalledWith({ key: '', column: 'name', x: 0, y: 6 })
+  })
+
+  it('modifier combos and non-printables stay native', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.columnTyping(key('x', { ctrlKey: true }))
+    grid.columnTyping(key('Enter'))
+    expect(events.columnFill).not.toHaveBeenCalled()
+  })
+
+  it('the primary key column and the uneditable grid never fill', () => {
+    const h = harness()
+    h.grid.selectColumn(0)
+    h.grid.columnTyping(key('x'))
+    expect(h.events.columnFill).not.toHaveBeenCalled()
+    const bare = harness()
+    bare.grid.selectColumn(1)
+    bare.props.editable = false
+    bare.grid.columnTyping(key('x'))
+    expect(bare.events.columnFill).not.toHaveBeenCalled()
+  })
+})

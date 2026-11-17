@@ -5,8 +5,12 @@
  * italic gray) — the frozen design language for data surfaces. Column
  * widths default to a type heuristic; dragging a header cell's right
  * edge overrides it (double-click the edge to reset).
+ *
+ * Cell interaction (focus / selection / drag / edit session) is a
+ * state machine owned by useCellInteraction; this component binds its
+ * actions to the DOM and renders its state.
  */
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
@@ -19,6 +23,7 @@ import {
   ROW_HEIGHT,
   visibleColumnRange,
 } from './columnSizing'
+import { useCellInteraction } from './useCellInteraction'
 
 const { t } = useI18n()
 
@@ -82,25 +87,66 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 // apart from an empty string).
 const settings = useSettingsStore()
 
-/** Every cell raises the same menu (staging, jumps, copy); the host
- *  decides what shows for the column. */
-function onCellContext(
-  event: MouseEvent,
-  column: string,
-  columnIndex: number,
-  value: unknown,
-  rowIndex: number,
-): void {
-  // The right-clicked cell is also the anchor: once the menu closes,
-  // keyboard nav and the preview panel continue from it. Its actions
-  // are single-cell, so any cell selection is spent.
-  clearSelection()
-  focusCell(rowIndex, columnIndex)
-  emit('cellMenu', { x: event.clientX, y: event.clientY, row: rowIndex, column, value })
+function isNullish(value: unknown): boolean {
+  return value === null || value === undefined
+}
+
+function display(value: unknown): string {
+  if (isNullish(value)) return settings.nullStyle === 'empty' ? '' : 'NULL'
+  if (value === '') return ''
+  return String(value)
+}
+
+/** Focus-mode cell text: NULL drops to empty — the caret must not sit
+ *  inside a literal 'NULL' (typing would stage it); the NULL marker
+ *  moves to the placeholder instead. */
+function focusDisplay(value: unknown): string {
+  return isNullish(value) ? '' : display(value)
 }
 
 const viewport = ref<HTMLElement | null>(null)
 const header = ref<HTMLElement | null>(null)
+
+const {
+  focusedCell,
+  editing,
+  composing,
+  editDraft,
+  editBaseline,
+  editDiverged,
+  selectionAnchor,
+  selectionExtent,
+  selectedRange,
+  selectedColumn,
+  dragArmed,
+  dragStarted,
+  pressCell,
+  hoverCell,
+  clickCell,
+  doubleClickCell,
+  contextMenuCell,
+  endDrag,
+  resetDrag,
+  selectColumn,
+  cellKeydown,
+  editInput,
+  editBlur,
+  compositionStart,
+  compositionEnd,
+  columnTyping,
+} = useCellInteraction({
+  props,
+  events: {
+    cellEdit: (payload) => emit('cellEdit', payload),
+    cellFocus: (cell) => emit('cellFocus', cell),
+    cellMenu: (payload) => emit('cellMenu', payload),
+    rowDelete: (payload) => emit('rowDelete', payload),
+    columnFill: (payload) => emit('columnFill', payload),
+  },
+  viewport,
+  header,
+  focusDisplay,
+})
 
 // Computed options: the row count changes with every page load, and the
 // adapter only re-syncs when the options are reactive. Overscan covers
@@ -128,22 +174,21 @@ onMounted(() => {
   })
   if (viewport.value) widthObserver.observe(viewport.value)
   requestAnimationFrame(() => virtualizer.value?._willUpdate())
-  document.addEventListener('keydown', onColumnTypeKeydown)
-  document.addEventListener('mouseup', onDragEnd)
+  document.addEventListener('keydown', columnTyping)
+  document.addEventListener('mouseup', endDrag)
 })
 // Deactivated instances stay alive (KeepAlive unmounts nothing), so
 // document-level listening is armed only while activated; the repeated
 // add is idempotent for the mount path.
 onActivated(() => {
   virtualizer.value?._willUpdate()
-  document.addEventListener('keydown', onColumnTypeKeydown)
-  document.addEventListener('mouseup', onDragEnd)
+  document.addEventListener('keydown', columnTyping)
+  document.addEventListener('mouseup', endDrag)
 })
 onDeactivated(() => {
-  document.removeEventListener('keydown', onColumnTypeKeydown)
-  document.removeEventListener('mouseup', onDragEnd)
-  dragArmed.value = false
-  dragStarted.value = false
+  document.removeEventListener('keydown', columnTyping)
+  document.removeEventListener('mouseup', endDrag)
+  resetDrag()
 })
 
 /** Manual width overrides per column name, set by header-edge drags. */
@@ -196,8 +241,8 @@ let widthObserver: ResizeObserver | undefined
 
 onBeforeUnmount(() => {
   widthObserver?.disconnect()
-  document.removeEventListener('keydown', onColumnTypeKeydown)
-  document.removeEventListener('mouseup', onDragEnd)
+  document.removeEventListener('keydown', columnTyping)
+  document.removeEventListener('mouseup', endDrag)
 })
 
 // Column resize drag. The body cursor is locked for the drag — see the
@@ -253,109 +298,12 @@ function onScroll(): void {
   }
 }
 
-function isNullish(value: unknown): boolean {
-  return value === null || value === undefined
-}
-
-function display(value: unknown): string {
-  if (isNullish(value)) return settings.nullStyle === 'empty' ? '' : 'NULL'
-  if (value === '') return ''
-  return String(value)
-}
-
-/** Focus-mode cell text: NULL drops to empty — the caret must not sit
- *  inside a literal 'NULL' (typing would stage it); the NULL marker
- *  moves to the placeholder instead. */
-function focusDisplay(value: unknown): string {
-  return isNullish(value) ? '' : display(value)
-}
-
-// --- column selection: clicking a header selects the whole column —
-// the editing vocabulary (select, then act) that batch column edits
-// will build on. Sorting lives in the header context menu (a three-
-// state segment: asc / desc / none), not on the plain click. ---
-const selectedColumn = ref<number | null>(null)
-
-// Column and cell selection are mutually exclusive (Excel parity): the
-// last pick wins. Clearing the cell focus on column select is what
-// routes typing to the column (the fill entry) instead of the cell
-// editor.
-function selectColumn(columnIndex: number): void {
-  selectedColumn.value = columnIndex
-  clearSelection()
-  focusedCell.value = null
-}
-
+/** Right-click on a header: select the column and hand the menu to
+ *  the host (sorting lives there, a three-state segment). */
 function onHeaderContext(event: MouseEvent, column: string, columnIndex: number): void {
   selectColumn(columnIndex)
   emit('headerMenu', { x: event.clientX, y: event.clientY, column, columnIndex })
 }
-
-// A cell focus supersedes the column selection: the finer-grained pick
-// wins, same as Excel. Hiding the selected column clears it too — the
-// highlight would otherwise point at nothing.
-watch(
-  () => props.hiddenColumns,
-  (hidden) => {
-    if (selectedColumn.value === null) return
-    if (hidden && hidden.includes(props.columns[selectedColumn.value]?.name)) {
-      selectedColumn.value = null
-    }
-  },
-)
-
-// --- cell focus: the single focused cell renders as an input covering
-// the whole cell — caret sits at the end, text is selectable (Ctrl+A/C
-// copies the full value, immune to the cell's truncate), long values
-// scroll inside. Editing is blocked at beforeinput until the editing
-// feature lands (readonly would hide the caret, which is the point of
-// this state). Up/Down and Tab walk the grid; left/right stay with the
-// caret. The edit entries (dblclick / F2 / Enter) stay reserved. ---
-const focusedCell = ref<{ row: number; column: number } | null>(null)
-
-// --- cell selection: a rectangular region spanned by an anchor and a
-// moving extent (Excel semantics) — visual for now, batch operations
-// build on it. A mouse drag spans it with the extent alone: the focus
-// stays put on the press origin (the preview dock with it), only a
-// click or a double-click moves the focus. Shift+arrows extend it
-// with the keyboard, the extent riding the walked focus. Focus
-// outranks it: any focus act — bare click, entering edit (dblclick /
-// F2 / Enter / typing), navigation, Tab step, a column pick — clears
-// it, and a data refresh clears it with the focus. ---
-const selectionAnchor = ref<{ row: number; column: number } | null>(null)
-const selectionExtent = ref<{ row: number; column: number } | null>(null)
-
-/** Drop the selection (anchor and extent together). */
-function clearSelection(): void {
-  selectionAnchor.value = null
-  selectionExtent.value = null
-}
-
-// True between a cell press and its release — only a press that
-// started on a plain cell (not the focused input) arms the drag.
-// The drag starts only past the dead zone AND past the delay window
-// (or on a wide swipe): a quick click twitches 5–15px well within
-// 120ms, and with 28px rows that crosses into a neighboring cell —
-// reading it as a drag left selections the user never made.
-const DRAG_DEAD_ZONE_PX = 4
-const DRAG_SWIPE_PX = 16
-const DRAG_DELAY_MS = 120
-const dragStart = { x: 0, y: 0, t: 0 }
-const dragArmed = ref(false)
-const dragStarted = ref(false)
-
-const selectedRange = computed(() => {
-  const anchor = selectionAnchor.value
-  const extent = selectionExtent.value
-  if (!anchor || !extent) return null
-  if (anchor.row === extent.row && anchor.column === extent.column) return null
-  return {
-    r1: Math.min(anchor.row, extent.row),
-    r2: Math.max(anchor.row, extent.row),
-    c1: Math.min(anchor.column, extent.column),
-    c2: Math.max(anchor.column, extent.column),
-  }
-})
 
 /** Selection tint yields to the data states (staged change, staged
  *  delete) — they carry information the tint would bury. */
@@ -366,105 +314,6 @@ function selectionTint(row: number, column: number): string {
   if (props.changedCells?.has(`${row},${column}`)) return ''
   if (props.deletedRows?.has(row)) return ''
   return 'bg-primary/10'
-}
-
-/** Keyboard extension, two steps around the focus move: the anchor is
- *  ensured from the pre-move focus, the extent lands on the
- *  post-move focus. */
-function ensureSelectionAnchor(): void {
-  if (!selectionAnchor.value && focusedCell.value) {
-    selectionAnchor.value = { ...focusedCell.value }
-  }
-}
-
-function extendSelectionToFocus(): void {
-  if (focusedCell.value) selectionExtent.value = { ...focusedCell.value }
-}
-
-// --- editing: the focused cell can flip into edit mode (dblclick
-//  selects all / F2 / Enter / typing inserts at the caret). The grid
-//  stays the navigator: Enter commits and steps down, Tab commits and
-//  steps right, Esc reverts the cell and drops back to focus mode. ---
-const editing = ref(false)
-const composing = ref(false)
-
-// The edit session's local state. The draft is the single source the
-// input is bound to while editing — binding the cell's stored value
-// instead would re-apply it on every mid-typing re-render and wipe
-// the keystroke that caused the render (the "first char vanishes"
-// trap of controlled inputs). Divergence is measured against the
-// baseline: the changed-state ring tracks "actually edited", not
-// "edit mode entered" (F2 alone alters nothing).
-const editDraft = ref('')
-const editBaseline = ref('')
-const editDiverged = ref(false)
-
-function editingInput(): HTMLInputElement | null {
-  const cell = focusedCell.value
-  if (!cell) return null
-  return (
-    viewport.value?.querySelector<HTMLInputElement>(`[data-cell="${cell.row},${cell.column}"] input`) ??
-    null
-  )
-}
-
-function beginEdit(): void {
-  if (!props.editable) return
-  const cell = focusedCell.value
-  if (cell && props.deletedRows?.has(cell.row)) return
-  // Entering edit is a focus act — focus outranks the selection, so
-  // the selection is spent (its tint would fight the editor ring).
-  clearSelection()
-  const input = editingInput()
-  const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
-  // A NULL cell edits from empty: appending to the 'NULL' placeholder
-  // would stage its literal text.
-  const initial = isNullish(raw) ? '' : display(raw)
-  editing.value = true
-  editDraft.value = initial
-  editBaseline.value = initial
-  editDiverged.value = false
-  // Sync the DOM before returning: the typing entry's first keystroke
-  // lands before Vue re-renders, so both the stale value and the
-  // selected-state readonly must go now, or that keystroke is lost.
-  if (input) {
-    if (input.value !== initial) input.value = initial
-    input.readOnly = false
-  }
-  // The caret keeps the position its entry left: a click parked it at
-  // the insertion spot, navigation at the tail (append), a dblclick
-  // selects the whole value. Forcing the tail here overrode the caret
-  // a mid-value click had placed.
-}
-
-/** Double-click enters edit with the whole value selected — the
- *  replace entry, where plain typing appends. */
-function onCellDblClick(): void {
-  beginEdit()
-  if (editing.value) editingInput()?.select()
-}
-
-function onEditInput(event: Event): void {
-  editDraft.value = (event.target as HTMLInputElement).value
-  editDiverged.value = editDraft.value !== editBaseline.value
-}
-
-function commitEdit(): void {
-  const cell = focusedCell.value
-  if (!editing.value || !cell) return
-  const column = props.columns[cell.column]
-  editing.value = false
-  editDiverged.value = false
-  // Entering edit without a keystroke changes nothing (a NULL cell's
-  // empty draft would otherwise stage '' on a plain F2 + Enter).
-  if (column && editDraft.value !== editBaseline.value) {
-    emit('cellEdit', { row: cell.row, column: column.name, text: editDraft.value })
-  }
-}
-
-function cancelEdit(): void {
-  editing.value = false
-  editDiverged.value = false
 }
 
 /** Numeric types right-align (magnitude comparison convention).
@@ -492,75 +341,6 @@ function cellClasses(column: string, value: unknown): string[] {
   ]
 }
 
-function focusCell(row: number, column: number): void {
-  selectedColumn.value = null
-  const current = focusedCell.value
-  // Re-clicking the focused cell keeps the user's caret/selection — the
-  // swap-in would otherwise re-select and wipe it.
-  if (current && current.row === row && current.column === column) return
-  // Leaving an edit by mouse: commit before the focus moves. The blur
-  // path cannot cover this — the input is removed from the DOM on the
-  // focus change, and a removed element never fires blur. Mid-IME the
-  // draft holds pinyin, so the move aborts like the blur path does.
-  if (editing.value) {
-    if (composing.value) cancelEdit()
-    else commitEdit()
-  }
-  focusedCell.value = { row, column }
-}
-
-// Live projection of the focused cell — the draft while editing, the
-// merged value otherwise — so the preview dock follows keystroke by
-// keystroke, not only on focus arrival.
-const focusedProjection = computed(() => {
-  const cell = focusedCell.value
-  if (!cell) return null
-  const column = props.columns[cell.column]
-  return {
-    row: cell.row,
-    column: column?.name ?? '',
-    type: column?.type ?? '',
-    editable: props.editable && !props.deletedRows?.has(cell.row),
-    value: editing.value ? editDraft.value : (props.rows[cell.row]?.[cell.column] ?? null),
-  }
-})
-
-watch(focusedProjection, (projection) => {
-  emit('cellFocus', projection)
-})
-
-// On every focus change: swap in the input with the caret at the end
-// (container query, not a per-item ref — virtual rows remount and
-// would null it; same lesson as the FilterBar popup).
-watch(focusedCell, (cell) => {
-  if (!cell) return
-  void nextTick(() => {
-    const input = viewport.value?.querySelector<HTMLInputElement>(
-      `[data-cell="${cell.row},${cell.column}"] input`,
-    )
-    if (!input) return
-    input.focus()
-    const end = input.value.length
-    input.setSelectionRange(end, end)
-  })
-})
-
-// Rows replaced (new page / refresh): the stored coordinates no longer
-// point at what the user clicked. The scroll itself resets only on a
-// requery (scrollResetEpoch) — a refetch of the same query keeps the
-// viewport and swaps the values in place. Appends keep both — the
-// prefix is untouched, which is why the signal is an explicit epoch,
-// not the rows reference.
-watch(
-  () => props.dataEpoch,
-  () => {
-    focusedCell.value = null
-    selectedColumn.value = null
-    clearSelection()
-    editing.value = false
-  },
-)
-
 // A requery (new filter/sort): the result set is different, so the
 // viewport goes back to the top-left.
 watch(
@@ -571,249 +351,6 @@ watch(
     if (header.value) header.value.style.transform = ''
   },
 )
-
-function moveFocus(rowDelta: number, columnDelta: number): void {
-  const cell = focusedCell.value
-  if (!cell) return
-  const row = Math.min(props.rows.length - 1, Math.max(0, cell.row + rowDelta))
-  const column = Math.min(
-    props.columns.length - 1,
-    Math.max(0, cell.column + columnDelta),
-  )
-  focusedCell.value = { row, column }
-  void nextTick(() => {
-    viewport.value
-      ?.querySelector(`[data-cell="${row},${column}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  })
-}
-
-// --- selection entries: a press anchors a potential drag (the click
-// that follows a no-drag press drops it again) and takes the focus
-// (Excel's active cell); Shift+press spans from the current anchor.
-// A started drag moves the extent alone — the focus stays put on the
-// press origin, so the drag never disturbs the caret or the preview
-// dock. ---
-function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
-  if (event.button !== 0) return
-  // A press inside the focused input is native caret/text-selection
-  // territory — dragging from there never starts a cell selection.
-  if ((event.target as HTMLElement).closest('input')) {
-    // A bare press is still a focus act: the selection spends on the
-    // press, not on the click that follows (Shift keeps extending).
-    if (!event.shiftKey) clearSelection()
-    return
-  }
-  // The press default is ours to skip: the focused input mounts only
-  // after this handler runs, so Chromium resolves the click's focus
-  // from the bare cell div — a blank-spot press resolves to the body
-  // and lands AFTER our own focus(), stealing the caret (no caret,
-  // no typing). Prevented, focus is ours alone to give.
-  event.preventDefault()
-  if (event.shiftKey) {
-    ensureSelectionAnchor()
-    selectionExtent.value = { row, column }
-    focusCell(row, column)
-    return
-  }
-  selectionAnchor.value = { row, column }
-  selectionExtent.value = { row, column }
-  focusCell(row, column)
-  dragArmed.value = true
-  dragStarted.value = false
-  dragStart.x = event.clientX
-  dragStart.y = event.clientY
-  dragStart.t = event.timeStamp
-}
-
-function onCellMouseOver(event: MouseEvent, row: number, column: number): void {
-  if (!dragArmed.value || !(event.buttons & 1)) return
-  if (!dragStarted.value) {
-    const dx = event.clientX - dragStart.x
-    const dy = event.clientY - dragStart.y
-    const distSq = dx * dx + dy * dy
-    if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
-    // Small moves inside the delay window are click twitch; a wide
-    // swipe starts immediately no matter how fast.
-    if (
-      distSq < DRAG_SWIPE_PX * DRAG_SWIPE_PX &&
-      event.timeStamp - dragStart.t < DRAG_DELAY_MS
-    ) {
-      return
-    }
-    dragStarted.value = true
-  }
-  selectionExtent.value = { row, column }
-}
-
-function onCellClick(event: MouseEvent, row: number, column: number): void {
-  if (!event.shiftKey) clearSelection()
-  focusCell(row, column)
-}
-
-/** Any release ends the drag — including one outside the grid, which
- *  is why this rides the document, not a cell. A press that never
- *  crossed the dead zone was a click: its anchor goes back (the
- *  release-side click may not fire — the twitch moved the up-target
- *  to a neighboring cell). */
-function onDragEnd(): void {
-  if (dragArmed.value && !dragStarted.value) clearSelection()
-  dragArmed.value = false
-  dragStarted.value = false
-}
-
-// Navicat-style fill entry: a keystroke with a column selected routes
-// to the column, not a cell (the selection cleared the cell focus, so
-// nothing else owns the keyboard). Strokes aimed at some control's own
-// input — filter bar, menus, dialogs — are that control's; the host
-// opens its fill flow anchored under the column header, with the
-// stroke as the first character.
-function onColumnTypeKeydown(event: KeyboardEvent): void {
-  if (selectedColumn.value === null || editing.value) return
-  const target = event.target as HTMLElement | null
-  if (
-    target &&
-    (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-  ) {
-    return
-  }
-  if (event.ctrlKey || event.metaKey || event.altKey) return
-  if (event.key.length !== 1 && event.key !== 'Backspace') return
-  if (!props.editable) return
-  const index = selectedColumn.value
-  const column = props.columns[index]
-  if (!column || column.name === props.primaryKey) return
-  event.preventDefault()
-  const rect = header.value?.querySelector(`[data-col="${index}"]`)?.getBoundingClientRect()
-  emit('columnFill', {
-    key: event.key === 'Backspace' ? '' : event.key,
-    column: column.name,
-    x: rect?.left ?? 0,
-    y: (rect?.bottom ?? 0) + 6,
-  })
-}
-
-/** Modifier combos (word jumps, selection extend) keep native caret
- *  behavior — only bare arrows hand over to the grid. */
-function hasModifier(event: KeyboardEvent): boolean {
-  return event.shiftKey || event.ctrlKey || event.metaKey || event.altKey
-}
-
-/** Ctrl/Cmd/Alt combos (word jumps and their kin) keep native caret
- *  behavior in the unedited cell; Shift alone spans the selection. */
-function hasWordModifier(event: KeyboardEvent): boolean {
-  return event.ctrlKey || event.metaKey || event.altKey
-}
-
-function onFocusedKeydown(event: KeyboardEvent): void {
-  if (!focusedCell.value) return
-  // While composing, Enter/Esc/Tab belong to the IME (confirm or
-  // cancel the composition), not to the grid — treating them as
-  // commit/cancel/reply would rip the edit out mid-composition.
-  if (composing.value && ['Enter', 'Escape', 'Tab'].includes(event.key)) return
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    if (editing.value) cancelEdit()
-    else {
-      focusedCell.value = null
-      clearSelection()
-    }
-    return
-  }
-  if (event.key === 'F2' || (event.key === 'Enter' && !editing.value)) {
-    event.preventDefault()
-    beginEdit()
-    return
-  }
-  if (event.key === 'Enter' && editing.value) {
-    event.preventDefault()
-    commitEdit()
-    clearSelection()
-    moveFocus(1, 0)
-    return
-  }
-  if (event.key === 'Tab') {
-    event.preventDefault() // grid navigation, not focus-chain walking
-    if (editing.value) commitEdit()
-    clearSelection()
-    moveFocus(0, event.shiftKey ? -1 : 1)
-    return
-  }
-  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    // Vertical arrows never move a single-line input's caret, so they
-    // walk the grid in both modes — except mid-IME, where they drive
-    // the candidate list. Leaving edit commits first (Tab/Enter rule).
-    if (editing.value && (composing.value || hasModifier(event))) return
-    event.preventDefault()
-    if (editing.value) commitEdit()
-    if (event.shiftKey) {
-      ensureSelectionAnchor()
-    } else {
-      clearSelection()
-    }
-    moveFocus(event.key === 'ArrowDown' ? 1 : -1, 0)
-    if (event.shiftKey) extendSelectionToFocus()
-    return
-  }
-  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-    const columnDelta = event.key === 'ArrowLeft' ? -1 : 1
-    if (!editing.value) {
-      // Bare arrows stay with the caret (mid-value placement); Shift
-      // spans the selection instead, unless a word-jump modifier
-      // claims the stroke.
-      if (event.shiftKey && !hasWordModifier(event)) {
-        event.preventDefault()
-        ensureSelectionAnchor()
-        moveFocus(0, columnDelta)
-        extendSelectionToFocus()
-      }
-      return
-    }
-    // Horizontal arrows stay with the caret (mid-value placement,
-    // Ctrl word jumps, Shift selection). Only a collapsed caret
-    // already at the edge hands the stroke to the grid.
-    if (composing.value || hasModifier(event)) return
-    const input = editingInput()
-    if (!input) return
-    const collapsed = input.selectionStart === input.selectionEnd
-    const atEdge =
-      event.key === 'ArrowLeft'
-        ? input.selectionStart === 0
-        : input.selectionEnd === input.value.length
-    if (collapsed && atEdge) {
-      event.preventDefault()
-      commitEdit()
-      clearSelection()
-      moveFocus(0, columnDelta)
-    }
-    return
-  }
-  // Delete on a focused cell (not editing — the caret owns it there)
-  // toggles the row's staged delete; the host owns the state machine.
-  if (event.key === 'Delete' && !editing.value) {
-    if (!props.editable || event.ctrlKey || event.metaKey || event.altKey) return
-    event.preventDefault()
-    emit('rowDelete', { row: focusedCell.value.row })
-    return
-  }
-  // Printable keys and Backspace start an edit at the caret: after
-  // navigation it sits at the tail (append/trim); after a click, at
-  // the spot the user picked. Clearing a whole value is Ctrl+A +
-  // Delete territory, not one stroke.
-  if (
-    !editing.value &&
-    ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-      event.key === 'Backspace')
-  ) {
-    beginEdit()
-  }
-}
-
-function onEditBlur(): void {
-  // The edit spec's default: leaving the cell commits it. Esc already
-  // dropped out of edit mode; IME composition aborts half-typed input.
-  if (editing.value && !composing.value) commitEdit()
-}
 
 // The dev grid probe (#/dev/grid) mounts this component against mock
 // data and mirrors these live; product code never touches them.
@@ -919,11 +456,11 @@ defineExpose({
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
             :data-cell="`${virtualRow.index},${view.index}`"
-            @mousedown="onCellMouseDown($event, virtualRow.index, view.index)"
-            @mouseover="onCellMouseOver($event, virtualRow.index, view.index)"
-            @click="onCellClick($event, virtualRow.index, view.index)"
+            @mousedown="pressCell($event, virtualRow.index, view.index)"
+            @mouseover="hoverCell($event, virtualRow.index, view.index)"
+            @click="clickCell($event, virtualRow.index, view.index)"
             @contextmenu.prevent.stop="
-              onCellContext(
+              contextMenuCell(
                 $event,
                 view.column.name,
                 view.index,
@@ -957,12 +494,12 @@ defineExpose({
               ]"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
-              @input="onEditInput"
-              @keydown="onFocusedKeydown"
-              @blur="onEditBlur"
-              @dblclick="onCellDblClick"
-              @compositionstart="composing = true"
-              @compositionend="composing = false"
+              @input="editInput"
+              @keydown="cellKeydown"
+              @blur="editBlur"
+              @dblclick="doubleClickCell"
+              @compositionstart="compositionStart"
+              @compositionend="compositionEnd"
             />
             <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
           </div>
