@@ -180,7 +180,11 @@ onMounted(() => void relationsStore.loadEdges())
            lower edge (between the nav tree and the right dock) -->
       <div class="relative flex min-w-0 flex-1 flex-col">
         <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <WorkspaceView />
+          <WorkspaceView
+            @reveal-table="
+              (payload) => schemaTree?.revealTable(payload.connectionId, payload.schema, payload.table)
+            "
+          />
         </main>
         <UiDock
           edge="bottom"

@@ -16,6 +16,7 @@ export default {
       closeOthers: '关闭其他标签',
       closeRight: '关闭右侧标签',
       copyName: '复制名称',
+      revealInTree: '在树中定位',
     },
     dockHint: '打开一个表标签，DDL 会跟随显示',
     rows: '{count} 行',
@@ -55,7 +56,6 @@ export default {
     selectConnection: '选择连接',
     loading: '加载中…',
     empty: '先在「数据库连接」里创建连接',
-    reveal: '在树中定位当前表',
   },
   cellMenu: {
     related: '关联表',

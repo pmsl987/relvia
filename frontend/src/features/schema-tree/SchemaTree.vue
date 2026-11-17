@@ -15,7 +15,6 @@ import {
   GitBranch,
   KeyRound,
   Loader2,
-  LocateFixed,
   Network,
   Pencil,
   Plug,
@@ -416,27 +415,24 @@ async function toggleTable(
   await ensureColumns(connectionId, schemaName, tableName)
 }
 
-/** Reveal the active tab's table in the tree: expand the two lazy
- *  levels on the way (the loaders fetch only what is missing) and
- *  scroll the row into view. Reveal implies seeing it — an active
- *  type-to-search filter clears first, or the row may be filtered
- *  out of the render. */
-async function revealActiveTable(): Promise<void> {
-  const tab = workspace.activeTab
-  if (tab?.kind !== 'table') return
+/** Reveal a table in the tree: expand the two lazy levels on the way
+ *  (the loaders fetch only what is missing) and scroll the row into
+ *  view. Reveal implies seeing it — an active type-to-search filter
+ *  clears first, or the row may be filtered out of the render. */
+async function revealTable(connectionId: string, schemaName: string, tableName: string): Promise<void> {
   query.value = ''
   searchActive.value = false
-  expandedConnections.value.add(tab.connectionId)
-  if (!(await ensureSchemas(tab.connectionId))) return
-  expandedSchemas.value.add(schemaKey(tab.connectionId, tab.schema))
-  if (!(await ensureTables(tab.connectionId, tab.schema))) return
+  expandedConnections.value.add(connectionId)
+  if (!(await ensureSchemas(connectionId))) return
+  expandedSchemas.value.add(schemaKey(connectionId, schemaName))
+  if (!(await ensureTables(connectionId, schemaName))) return
   await nextTick()
   treeScroll.value
-    ?.querySelector(`[data-table-key="${tableKey(tab.connectionId, tab.schema, tab.table)}"]`)
+    ?.querySelector(`[data-table-key="${tableKey(connectionId, schemaName, tableName)}"]`)
     ?.scrollIntoView({ block: 'center' })
 }
 
-defineExpose({ reloadConnections: loadConnections })
+defineExpose({ reloadConnections: loadConnections, revealTable })
 onMounted(loadConnections)
 
 // --- context menus ---
@@ -606,14 +602,6 @@ function openDdlFromMenu(): void {
         {{ t('schemaTree.sectionTitle') }}
       </span>
       <div class="flex items-center gap-0.5">
-        <button
-          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-          :disabled="!activeTableKey"
-          :title="t('schemaTree.reveal')"
-          @click="revealActiveTable"
-        >
-          <LocateFixed class="size-3.5" />
-        </button>
         <button
           class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('relations.title')"

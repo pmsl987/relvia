@@ -16,6 +16,7 @@ export default {
       closeOthers: 'Close other tabs',
       closeRight: 'Close tabs to the right',
       copyName: 'Copy name',
+      revealInTree: 'Reveal in tree',
     },
     dockHint: 'Open a table tab — the DDL follows it',
     rows: '{count} rows',
@@ -56,7 +57,6 @@ export default {
     selectConnection: 'Select connection',
     loading: 'loading…',
     empty: 'Create a connection first under "Database Connections"',
-    reveal: 'Reveal the active table in the tree',
   },
   cellMenu: {
     related: 'Related',

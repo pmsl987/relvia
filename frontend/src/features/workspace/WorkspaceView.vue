@@ -5,7 +5,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Network, SquareCode, X } from 'lucide-vue-next'
+import { LocateFixed, Network, SquareCode, X } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -21,6 +21,12 @@ import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
+
+const emit = defineEmits<{
+  /** Reveal a table in the navigation tree — the tab menu's entry,
+   *  host-wired to the tree component (per-tab, not active-only). */
+  'reveal-table': [payload: { connectionId: string; schema: string; table: string }]
+}>()
 
 function tabTitle(tab: WorkspaceTab): string {
   if (tab.kind === 'table') return `${tab.schema}.${tab.table}`
@@ -255,6 +261,20 @@ function copyTabName(): void {
           @click="closeRight(menuTab.id); tabMenu = null"
         >
           {{ t('workspace.tabMenu.closeRight') }}
+        </UiPopoverItem>
+        <UiPopoverItem
+          v-if="menuTab?.kind === 'table'"
+          @click="
+            emit('reveal-table', {
+              connectionId: menuTab.connectionId,
+              schema: menuTab.schema,
+              table: menuTab.table,
+            });
+            tabMenu = null
+          "
+        >
+          <LocateFixed class="size-3 shrink-0" />
+          {{ t('workspace.tabMenu.revealInTree') }}
         </UiPopoverItem>
         <UiPopoverItem @click="copyTabName(); tabMenu = null">
           {{ t('workspace.tabMenu.copyName') }}
