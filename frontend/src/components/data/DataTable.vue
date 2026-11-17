@@ -316,6 +316,15 @@ function selectionTint(row: number, column: number): string {
   return 'bg-primary/10'
 }
 
+/** The picked column reads at the focused cell's depth and yields to
+ *  the data states like the drag tint does. */
+function columnTint(row: number, column: number): string {
+  if (selectedColumn.value !== column) return ''
+  if (props.changedCells?.has(`${row},${column}`)) return ''
+  if (props.deletedRows?.has(row)) return ''
+  return 'bg-primary/25'
+}
+
 /** Numeric types right-align (magnitude comparison convention).
  *  Keyword matching stays immune to modifier order ("UNSIGNED BIGINT"
  *  vs "BIGINT UNSIGNED" — the driver reports the former). */
@@ -449,7 +458,7 @@ defineExpose({
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
-              view.index === selectedColumn ? 'bg-primary/5' : '',
+              columnTint(virtualRow.index, view.index),
               changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
               selectionTint(virtualRow.index, view.index),
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
