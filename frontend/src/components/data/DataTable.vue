@@ -142,8 +142,8 @@ onActivated(() => {
 onDeactivated(() => {
   document.removeEventListener('keydown', onColumnTypeKeydown)
   document.removeEventListener('mouseup', onDragEnd)
-  dragArmed = false
-  dragStarted = false
+  dragArmed.value = false
+  dragStarted.value = false
 })
 
 /** Manual width overrides per column name, set by header-edge drags. */
@@ -328,8 +328,8 @@ const selectionAnchor = ref<{ row: number; column: number } | null>(null)
 // neighboring cell.
 const DRAG_DEAD_ZONE_PX = 4
 const dragStart = { x: 0, y: 0 }
-let dragArmed = false
-let dragStarted = false
+const dragArmed = ref(false)
+const dragStarted = ref(false)
 
 const selectedRange = computed(() => {
   const anchor = selectionAnchor.value
@@ -595,19 +595,19 @@ function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
   }
   selectionAnchor.value = { row, column }
   focusCell(row, column)
-  dragArmed = true
-  dragStarted = false
+  dragArmed.value = true
+  dragStarted.value = false
   dragStart.x = event.clientX
   dragStart.y = event.clientY
 }
 
 function onCellMouseOver(event: MouseEvent, row: number, column: number): void {
-  if (!dragArmed || !(event.buttons & 1)) return
-  if (!dragStarted) {
+  if (!dragArmed.value || !(event.buttons & 1)) return
+  if (!dragStarted.value) {
     const dx = event.clientX - dragStart.x
     const dy = event.clientY - dragStart.y
     if (dx * dx + dy * dy < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
-    dragStarted = true
+    dragStarted.value = true
   }
   focusCell(row, column)
 }
@@ -623,9 +623,9 @@ function onCellClick(event: MouseEvent, row: number, column: number): void {
  *  release-side click may not fire — the twitch moved the up-target
  *  to a neighboring cell). */
 function onDragEnd(): void {
-  if (dragArmed && !dragStarted) selectionAnchor.value = null
-  dragArmed = false
-  dragStarted = false
+  if (dragArmed.value && !dragStarted.value) selectionAnchor.value = null
+  dragArmed.value = false
+  dragStarted.value = false
 }
 
 // Navicat-style fill entry: a keystroke with a column selected routes
@@ -774,6 +774,21 @@ function onEditBlur(): void {
   // dropped out of edit mode; IME composition aborts half-typed input.
   if (editing.value && !composing.value) commitEdit()
 }
+
+// The dev grid probe (#/dev/grid) mounts this component against mock
+// data and mirrors these live; product code never touches them.
+defineExpose({
+  focusedCell,
+  editing,
+  composing,
+  editDraft,
+  editBaseline,
+  selectionAnchor,
+  selectedRange,
+  selectedColumn,
+  dragArmed,
+  dragStarted,
+})
 </script>
 
 <template>

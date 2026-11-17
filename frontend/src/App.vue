@@ -122,6 +122,11 @@ function closeConnections(): void {
 const DesignStudio = import.meta.env.DEV
   ? defineAsyncComponent(() => import('@/features/design/DesignStudio.vue'))
   : null
+// Dev-only route: #/dev/grid renders the cell-interaction probe (a
+// real DataTable over mock data with its state mirrored).
+const GridProbe = import.meta.env.DEV
+  ? defineAsyncComponent(() => import('@/features/dev/GridProbe.vue'))
+  : null
 const devRoute = ref(import.meta.env.DEV ? location.hash : '')
 const onHashChange = () => (devRoute.value = location.hash)
 onMounted(() => window.addEventListener('hashchange', onHashChange))
@@ -147,6 +152,7 @@ onMounted(() => void relationsStore.loadEdges())
 
   <!-- dev routes: bypass the shell on purpose -->
   <DesignStudio v-if="devRoute === '#/dev/design' && DesignStudio" class="h-screen bg-background text-foreground" />
+  <GridProbe v-else-if="devRoute === '#/dev/grid' && GridProbe" class="h-screen bg-background text-foreground" />
 
   <div v-else class="flex h-screen flex-col bg-background text-foreground">
     <!-- top menu bar: global actions (placement grammar level 1) -->
