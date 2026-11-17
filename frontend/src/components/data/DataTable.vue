@@ -295,10 +295,10 @@ watch(
 // caret. The edit entries (dblclick / F2 / Enter) stay reserved. ---
 const focusedCell = ref<{ row: number; column: number } | null>(null)
 
-// --- editing: the focused cell can flip into edit mode (dblclick /
-//  F2 / Enter / typing replaces). The grid stays the navigator: Enter
-//  commits and steps down, Tab commits and steps right, Esc reverts
-//  the cell and drops back to focus mode. ---
+// --- editing: the focused cell can flip into edit mode (dblclick
+//  selects all / F2 / Enter / typing inserts at the caret). The grid
+//  stays the navigator: Enter commits and steps down, Tab commits and
+//  steps right, Esc reverts the cell and drops back to focus mode. ---
 const editing = ref(false)
 const composing = ref(false)
 
@@ -339,12 +339,17 @@ function beginEdit(): void {
   // keystroke lands before Vue re-renders and must not hit the stale
   // placeholder.
   if (input && input.value !== initial) input.value = initial
-  // The caret lands at the tail on every entry path: a dblclick brings
-  // the browser's word selection (a space-free value = the whole
-  // value) and the typing entry must append too, not overwrite.
-  // Clearing a value is Ctrl+A + Delete territory.
-  const end = initial.length
-  input?.setSelectionRange(end, end)
+  // The caret keeps the position its entry left: a click parked it at
+  // the insertion spot, navigation at the tail (append), a dblclick
+  // selects the whole value. Forcing the tail here overrode the caret
+  // a mid-value click had placed.
+}
+
+/** Double-click enters edit with the whole value selected — the
+ *  replace entry, where plain typing appends. */
+function onCellDblClick(): void {
+  beginEdit()
+  if (editing.value) editingInput()?.select()
 }
 
 function onEditInput(event: Event): void {
@@ -554,9 +559,10 @@ function onFocusedKeydown(event: KeyboardEvent): void {
     emit('rowDelete', { row: focusedCell.value.row })
     return
   }
-  // Printable keys and Backspace start a tail edit: the nav caret sits
-  // at the value's end, so typing appends and Backspace trims. Clearing
-  // a whole value is Ctrl+A + Delete territory, not one stroke.
+  // Printable keys and Backspace start an edit at the caret: after
+  // navigation it sits at the tail (append/trim); after a click, at
+  // the spot the user picked. Clearing a whole value is Ctrl+A +
+  // Delete territory, not one stroke.
   if (
     !editing.value &&
     ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
