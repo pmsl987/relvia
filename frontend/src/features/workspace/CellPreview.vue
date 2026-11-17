@@ -83,6 +83,15 @@ function onTextareaInput(event: Event): void {
   if (text === display(cell.value)) return
   emit('edit', text)
 }
+
+// The IME-confirming input event fires while still composing (the
+// guard above drops it), so the committed text never reaches the
+// grid — sync once more after the composition ends. A duplicate sync
+// when the browser orders the events the other way is idempotent.
+function onCompositionEnd(event: CompositionEvent): void {
+  composing.value = false
+  onTextareaInput(event)
+}
 </script>
 
 <template>
@@ -106,7 +115,7 @@ function onTextareaInput(event: Event): void {
         spellcheck="false"
         @input="onTextareaInput"
         @compositionstart="composing = true"
-        @compositionend="composing = false"
+        @compositionend="onCompositionEnd"
       />
       <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.previewHint') }}</p>
     </div>
