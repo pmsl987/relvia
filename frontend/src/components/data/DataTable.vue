@@ -588,8 +588,13 @@ function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
     if (!event.shiftKey) selectionAnchor.value = null
     return
   }
+  // The press default is ours to skip: the focused input mounts only
+  // after this handler runs, so Chromium resolves the click's focus
+  // from the bare cell div — a blank-spot press resolves to the body
+  // and lands AFTER our own focus(), stealing the caret (no caret,
+  // no typing). Prevented, focus is ours alone to give.
+  event.preventDefault()
   if (event.shiftKey) {
-    event.preventDefault() // keep the input's native selection-extend out
     if (!selectionAnchor.value && focusedCell.value) {
       selectionAnchor.value = { ...focusedCell.value }
     }
