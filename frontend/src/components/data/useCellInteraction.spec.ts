@@ -478,37 +478,44 @@ describe('environment rules', () => {
 })
 
 describe('column typing', () => {
+  it('Escape drops the pick — its only keyboard exit', () => {
+    const { grid } = harness()
+    grid.selectColumn(1)
+    grid.columnKeydown(key('Escape'))
+    expect(grid.selectedColumn.value).toBeNull()
+  })
+
   it('a keystroke with a column picked opens the fill entry', () => {
     const { grid, events } = harness()
     grid.selectColumn(1)
-    grid.columnTyping(key('x'))
+    grid.columnKeydown(key('x'))
     expect(events.columnFill).toHaveBeenCalledWith({ key: 'x', column: 'name', x: 0, y: 6 })
   })
 
   it('Backspace opens the fill entry empty', () => {
     const { grid, events } = harness()
     grid.selectColumn(1)
-    grid.columnTyping(key('Backspace'))
+    grid.columnKeydown(key('Backspace'))
     expect(events.columnFill).toHaveBeenCalledWith({ key: '', column: 'name', x: 0, y: 6 })
   })
 
   it('modifier combos and non-printables stay native', () => {
     const { grid, events } = harness()
     grid.selectColumn(1)
-    grid.columnTyping(key('x', { ctrlKey: true }))
-    grid.columnTyping(key('Enter'))
+    grid.columnKeydown(key('x', { ctrlKey: true }))
+    grid.columnKeydown(key('Enter'))
     expect(events.columnFill).not.toHaveBeenCalled()
   })
 
   it('the primary key column and the uneditable grid never fill', () => {
     const h = harness()
     h.grid.selectColumn(0)
-    h.grid.columnTyping(key('x'))
+    h.grid.columnKeydown(key('x'))
     expect(h.events.columnFill).not.toHaveBeenCalled()
     const bare = harness()
     bare.grid.selectColumn(1)
     bare.props.editable = false
-    bare.grid.columnTyping(key('x'))
+    bare.grid.columnKeydown(key('x'))
     expect(bare.events.columnFill).not.toHaveBeenCalled()
   })
 })

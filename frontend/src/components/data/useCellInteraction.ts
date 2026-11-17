@@ -510,20 +510,25 @@ export function useCellInteraction(host: CellInteractionHost) {
     composing.value = false
   }
 
-  /** Navicat-style fill entry: a keystroke with a column selected
-   *  routes to the column, not a cell (the selection cleared the cell
-   *  focus, so nothing else owns the keyboard). Strokes aimed at some
-   *  control's own input — filter bar, menus, dialogs — are that
-   *  control's; the component mounts this on the document, and the
-   *  host opens its fill flow anchored under the column header, with
-   *  the stroke as the first character. */
-  function columnTyping(event: KeyboardEvent): void {
+  /** Document-level keys while a column is picked — the pick cleared
+   *  the cell focus, so nothing else owns the keyboard: Escape drops
+   *  the pick (its only keyboard exit); a printable stroke or
+   *  Backspace opens the Navicat-style fill entry anchored under the
+   *  column header, with the stroke as the first character. Strokes
+   *  aimed at some control's own input — filter bar, menus, dialogs —
+   *  are that control's. */
+  function columnKeydown(event: KeyboardEvent): void {
     if (selectedColumn.value === null || editing.value) return
     const target = event.target as HTMLElement | null
     if (
       target &&
       (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     ) {
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      selectedColumn.value = null
       return
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -634,11 +639,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     resetDrag,
     selectColumn,
     cellKeydown,
+    columnKeydown,
     editInput,
     editBlur,
     compositionStart,
     compositionEnd,
-    // document-level listeners (the component owns mounting)
-    columnTyping,
   }
 }

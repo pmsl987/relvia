@@ -133,7 +133,7 @@ const {
   editBlur,
   compositionStart,
   compositionEnd,
-  columnTyping,
+  columnKeydown,
 } = useCellInteraction({
   props,
   events: {
@@ -174,7 +174,7 @@ onMounted(() => {
   })
   if (viewport.value) widthObserver.observe(viewport.value)
   requestAnimationFrame(() => virtualizer.value?._willUpdate())
-  document.addEventListener('keydown', columnTyping)
+  document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrag)
 })
 // Deactivated instances stay alive (KeepAlive unmounts nothing), so
@@ -182,11 +182,11 @@ onMounted(() => {
 // add is idempotent for the mount path.
 onActivated(() => {
   virtualizer.value?._willUpdate()
-  document.addEventListener('keydown', columnTyping)
+  document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrag)
 })
 onDeactivated(() => {
-  document.removeEventListener('keydown', columnTyping)
+  document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrag)
   resetDrag()
 })
@@ -241,7 +241,7 @@ let widthObserver: ResizeObserver | undefined
 
 onBeforeUnmount(() => {
   widthObserver?.disconnect()
-  document.removeEventListener('keydown', columnTyping)
+  document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrag)
 })
 
