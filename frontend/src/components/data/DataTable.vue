@@ -572,7 +572,12 @@ function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
   if (event.button !== 0) return
   // A press inside the focused input is native caret/text-selection
   // territory — dragging from there never starts a cell selection.
-  if ((event.target as HTMLElement).closest('input')) return
+  if ((event.target as HTMLElement).closest('input')) {
+    // A bare press is still a focus act: the selection spends on the
+    // press, not on the click that follows (Shift keeps extending).
+    if (!event.shiftKey) selectionAnchor.value = null
+    return
+  }
   if (event.shiftKey) {
     event.preventDefault() // keep the input's native selection-extend out
     if (!selectionAnchor.value && focusedCell.value) {
