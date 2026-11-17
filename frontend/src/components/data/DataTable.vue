@@ -937,8 +937,9 @@ defineExpose({
               "
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
-              class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs text-foreground not-italic outline-none"
+              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
               :class="[
+                editing ? 'bg-background' : 'bg-transparent',
                 editing && editDiverged ? 'ring-2 ring-success ring-inset' : 'ring-2 ring-primary ring-inset',
                 !editing && isNullish(rows[virtualRow.index][view.index])
                   ? 'placeholder:text-muted-foreground/60' +
