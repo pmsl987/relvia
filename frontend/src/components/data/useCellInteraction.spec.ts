@@ -180,7 +180,7 @@ describe('pointer selection', () => {
     expect(grid.selectionAnchor.value).toBeNull()
   })
 
-  it('a right-click focuses the cell and spends the selection', () => {
+  it('a right-click inside the range keeps it and carries its TSV', () => {
     const { grid, events } = focused()
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.contextMenuCell(mouse(90, 90, 1200), 'note', 2, 'x', 0)
@@ -190,8 +190,22 @@ describe('pointer selection', () => {
       row: 0,
       column: 'note',
       value: 'x',
+      selectionText: 'a\t\nb\tx',
     })
+    // the focus (moved by the shift press) and the selection both
+    // survive the inspection click
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+    expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('a right-click outside the range re-anchors on the clicked cell', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.contextMenuCell(mouse(90, 90, 1200), 'id', 0, 3, 2)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ row: 2, selectionText: null }),
+    )
+    expect(grid.focusedCell.value).toEqual({ row: 2, column: 0 })
     expect(grid.selectionAnchor.value).toBeNull()
   })
 })

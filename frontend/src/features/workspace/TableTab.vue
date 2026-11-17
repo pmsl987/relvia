@@ -47,6 +47,7 @@ import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import { copyText } from '@/lib/clipboard'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
@@ -412,9 +413,14 @@ function showAllColumns(): void {
 
 // --- cell context menu: real staging actions plus shells that
 // surface the planned notice until they land. ---
-const cellMenu = ref<{ x: number; y: number; row: number; column: string; value: unknown } | null>(
-  null,
-)
+const cellMenu = ref<{
+  x: number
+  y: number
+  row: number
+  column: string
+  value: unknown
+  selectionText: string | null
+} | null>(null)
 
 /** Explicit NULL entry (Navicat-style): typing can only clear to ''
  *  or NULL by the column-type rule; NULL-as-data goes through here. */
@@ -463,9 +469,24 @@ const cellMenuGroups = [
 ]
 
 function onPlainCellMenu(
-  payload: { x: number; y: number; row: number; column: string; value: unknown },
+  payload: {
+    x: number
+    y: number
+    row: number
+    column: string
+    value: unknown
+    selectionText: string | null
+  },
 ): void {
   cellMenu.value = payload
+}
+
+/** Copy the spanning selection as TSV — the menu's discoverable path
+ *  for the range copy; Ctrl+C on the grid is the fast one. */
+function copySelection(): void {
+  const target = cellMenu.value
+  if (target?.selectionText) copyText(target.selectionText)
+  cellMenu.value = null
 }
 
 // Relation jumps lead the menu: one target goes straight in, 2+ fold
@@ -858,13 +879,23 @@ onMounted(async () => {
     </UiOverlay>
 
     <!-- cell context menu: relation jumps lead, staging actions follow,
-         the planned copy/filter groups fold into submenus -->
+         the planned copy/filter groups fold into submenus. A spanning
+         selection (kept by the in-range right-click) adds its copy
+         entry at the top. -->
     <UiPopoverMenu
       :open="!!cellMenu"
       :x="cellMenu?.x ?? 0"
       :y="cellMenu?.y ?? 0"
       @close="cellMenu = null"
     >
+      <UiPopoverItem v-if="cellMenu?.selectionText" @click="copySelection">
+        <Copy class="size-3 shrink-0" />
+        {{ t('cellMenu.copySelection') }}
+      </UiPopoverItem>
+      <div
+        v-if="cellMenu?.selectionText && (cellJumpTargets.length || editable)"
+        class="mx-1.5 my-0.5 border-t border-border"
+      />
       <UiSubmenuItem v-if="cellJumpTargets.length">
         <Table2 class="size-3 shrink-0" />
         {{ t('cellMenu.related') }}

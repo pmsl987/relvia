@@ -50,7 +50,14 @@ export interface CellInteractionProps {
 export interface CellInteractionEvents {
   cellEdit: (payload: { row: number; column: string; text: string }) => void
   cellFocus: (cell: FocusedProjection | null) => void
-  cellMenu: (payload: { x: number; y: number; row: number; column: string; value: unknown }) => void
+  cellMenu: (payload: {
+    x: number
+    y: number
+    row: number
+    column: string
+    value: unknown
+    selectionText: string | null
+  }) => void
   rowDelete: (payload: { row: number }) => void
   columnFill: (payload: { key: string; column: string; x: number; y: number }) => void
 }
@@ -366,9 +373,38 @@ export function useCellInteraction(host: CellInteractionHost) {
     value: unknown,
     rowIndex: number,
   ): void {
+    // Windows rule: a right-click inside the spanning selection keeps
+    // it — the menu then acts on the selection, and its TSV rides the
+    // payload. An inspection click must not tax finished work; outside
+    // a range the click re-anchors as before.
+    const range = selectedRange.value
+    if (
+      range &&
+      rowIndex >= range.r1 &&
+      rowIndex <= range.r2 &&
+      columnIndex >= range.c1 &&
+      columnIndex <= range.c2
+    ) {
+      host.events.cellMenu({
+        x: event.clientX,
+        y: event.clientY,
+        row: rowIndex,
+        column,
+        value,
+        selectionText: selectionText(),
+      })
+      return
+    }
     clearSelection()
     setFocus(rowIndex, columnIndex)
-    host.events.cellMenu({ x: event.clientX, y: event.clientY, row: rowIndex, column, value })
+    host.events.cellMenu({
+      x: event.clientX,
+      y: event.clientY,
+      row: rowIndex,
+      column,
+      value,
+      selectionText: null,
+    })
   }
 
   /** Clicking a header selects the whole column — the editing

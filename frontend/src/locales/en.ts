@@ -61,6 +61,7 @@ export default {
   cellMenu: {
     related: 'Related',
     copy: 'Copy',
+    copySelection: 'Copy selection',
     filter: 'Filter',
     setNull: 'Set NULL',
     undo: 'Undo change',

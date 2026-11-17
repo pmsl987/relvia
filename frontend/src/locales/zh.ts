@@ -60,6 +60,7 @@ export default {
   cellMenu: {
     related: '关联表',
     copy: '复制',
+    copySelection: '复制选区',
     filter: '筛选',
     setNull: '设为 NULL',
     undo: '撤销改动',

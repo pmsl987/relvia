@@ -57,8 +57,19 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   /** Right-click on a cell — the host renders the cell menu (relation
-   *  jumps included). `row` addresses the buffer for staging actions. */
-  cellMenu: [payload: { x: number; y: number; row: number; column: string; value: unknown }]
+   *  jumps included). `row` addresses the buffer for staging actions;
+   *  `selectionText` carries the TSV when the click kept a spanning
+   *  selection (the menu's copy entry), null otherwise. */
+  cellMenu: [
+    payload: {
+      x: number
+      y: number
+      row: number
+      column: string
+      value: unknown
+      selectionText: string | null
+    },
+  ]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
   /** Projection of the focused cell for the preview panel (null =
