@@ -22,6 +22,7 @@
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import type { ResultColumn } from '@/api/query'
+import { copyText } from '@/lib/clipboard'
 
 /** Live projection of the focused cell for the preview dock: emitted
  *  on focus change and on every value move while editing. */
@@ -395,6 +396,29 @@ export function useCellInteraction(host: CellInteractionHost) {
     return event.ctrlKey || event.metaKey || event.altKey
   }
 
+  /** The selection object as TSV: the range when one spans, else the
+   *  focused cell. NULL reads as empty — the clipboard carries
+   *  paste-friendly semantics, not the grid's display convention.
+   *  Embedded tabs/newlines would break the row/column frame and
+   *  collapse to spaces. */
+  function selectionText(): string | null {
+    const focus = focusedCell.value
+    const bounds =
+      selectedRange.value ??
+      (focus ? { r1: focus.row, r2: focus.row, c1: focus.column, c2: focus.column } : null)
+    if (!bounds) return null
+    const lines: string[] = []
+    for (let row = bounds.r1; row <= bounds.r2; row++) {
+      const cells: string[] = []
+      for (let column = bounds.c1; column <= bounds.c2; column++) {
+        const value = props.rows[row]?.[column]
+        cells.push(value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' '))
+      }
+      lines.push(cells.join('\t'))
+    }
+    return lines.join('\n')
+  }
+
   /** Keydown on the focused cell's input. */
   function cellKeydown(event: KeyboardEvent): void {
     if (!focusedCell.value) return
@@ -428,6 +452,24 @@ export function useCellInteraction(host: CellInteractionHost) {
       if (editing.value) commitEdit()
       clearSelection()
       moveFocus(0, event.shiftKey ? -1 : 1)
+      return
+    }
+    // Ctrl/Cmd+C copies the selection object (range, or the focused
+    // cell) as TSV. While editing the caret owns the stroke — native
+    // text copy inside the input. Shift/Alt variants stay native.
+    if (
+      !editing.value &&
+      !composing.value &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (event.key === 'c' || event.key === 'C')
+    ) {
+      const text = selectionText()
+      if (text !== null) {
+        event.preventDefault()
+        copyText(text)
+      }
       return
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -640,6 +682,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectColumn,
     cellKeydown,
     columnKeydown,
+    selectionText,
     editInput,
     editBlur,
     compositionStart,

@@ -519,3 +519,42 @@ describe('column typing', () => {
     expect(bare.events.columnFill).not.toHaveBeenCalled()
   })
 })
+
+describe('copy (ctrl+c)', () => {
+  /** A spanned 2×2 range rows 0..1 × columns 1..2 (row 0 holds a NULL). */
+  function dragged(h = harness()) {
+    h.grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    h.grid.hoverCell(mouse(140, 100, 1200), 0, 1)
+    h.grid.endDrag()
+    return h
+  }
+
+  it('renders the range as TSV, NULL as empty', () => {
+    const { grid } = dragged()
+    expect(grid.selectionText()).toBe('a\t\nb\tx')
+  })
+
+  it('falls back to the focused cell when no range spans', () => {
+    const { grid } = focused()
+    expect(grid.selectionText()).toBe('b')
+  })
+
+  it('returns null with nothing selected to copy', () => {
+    const { grid } = harness()
+    expect(grid.selectionText()).toBeNull()
+  })
+
+  it('ctrl+c with a selection is consumed, in edit mode it stays native', () => {
+    const plain = dragged()
+    const event = key('c', { ctrlKey: true })
+    plain.grid.cellKeydown(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+
+    const editing = focused()
+    editing.grid.cellKeydown(key('x')) // typing entry
+    expect(editing.grid.editing.value).toBe(true)
+    const native = key('c', { ctrlKey: true })
+    editing.grid.cellKeydown(native)
+    expect(native.preventDefault).not.toHaveBeenCalled()
+  })
+})

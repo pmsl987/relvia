@@ -4,10 +4,15 @@
  * everywhere; both paths are fire-and-forget, no result is awaited.
  */
 export function copyText(text: string): void {
-  if (navigator.clipboard?.writeText) {
-    void navigator.clipboard.writeText(text)
+  // navigator itself may be absent in non-browser runtimes (headless
+  // tests) — read it through globalThis and narrow.
+  const clipboard = (globalThis.navigator as Navigator | undefined)?.clipboard
+  if (clipboard?.writeText) {
+    void clipboard.writeText(text)
     return
   }
+  // No DOM either (headless environments): nothing to write through.
+  if (!globalThis.document) return
   const area = document.createElement('textarea')
   area.value = text
   area.style.position = 'fixed'
