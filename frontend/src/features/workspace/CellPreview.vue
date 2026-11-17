@@ -46,6 +46,12 @@ function display(value: unknown): string {
   return String(value)
 }
 
+/** Edit-side text: NULL starts from empty — typing into a literal
+ *  'NULL' would stage it (the grid learned this lesson first). */
+function editDisplay(value: unknown): string {
+  return value === null || value === undefined ? '' : display(value)
+}
+
 // Local draft: the textarea is bound here, not to the projection —
 // otherwise an incoming grid update would clobber an in-progress edit
 // here (the controlled-input trap). Sync on change unless the user is
@@ -56,7 +62,9 @@ const textareaEl = ref<HTMLTextAreaElement | null>(null)
 watch(
   () => props.cell,
   (cell) => {
-    if (document.activeElement !== textareaEl.value) draft.value = cell ? display(cell.value) : ''
+    if (document.activeElement !== textareaEl.value) {
+      draft.value = cell ? editDisplay(cell.value) : ''
+    }
   },
   { immediate: true, deep: true },
 )
@@ -89,9 +97,10 @@ function onTextareaInput(event: Event): void {
         ref="textareaEl"
         v-model="draft"
         :readonly="!cell.editable || editLocked"
+        :placeholder="isNull ? 'NULL' : ''"
         class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-2xs leading-5 text-foreground outline-none"
         :class="[
-          isNull && !draft ? 'text-muted-foreground/60 italic' : '',
+          isNull ? 'placeholder:italic placeholder:text-muted-foreground/60' : '',
           cell.editable && !editLocked ? 'cursor-text' : '',
         ]"
         spellcheck="false"

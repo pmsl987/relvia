@@ -253,6 +253,13 @@ function display(value: unknown): string {
   return String(value)
 }
 
+/** Focus-mode cell text: NULL drops to empty — the caret must not sit
+ *  inside a literal 'NULL' (typing would stage it); the NULL marker
+ *  moves to the placeholder instead. */
+function focusDisplay(value: unknown): string {
+  return isNullish(value) ? '' : display(value)
+}
+
 // --- column selection: clicking a header selects the whole column —
 // the editing vocabulary (select, then act) that batch column edits
 // will build on. Sorting lives in the header context menu (a three-
@@ -709,15 +716,22 @@ function onEditBlur(): void {
                 focusedCell.row === virtualRow.index &&
                 focusedCell.column === view.index
               "
-              :value="editing ? editDraft : display(rows[virtualRow.index][view.index])"
+              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
+              :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               class="absolute inset-0 h-full w-full cursor-text bg-transparent px-2 font-mono text-2xs outline-none"
-              :class="editing && editDiverged ? 'ring-1 ring-success ring-inset' : 'ring-1 ring-primary ring-inset'"
+              :class="[
+                editing && editDiverged ? 'ring-1 ring-success ring-inset' : 'ring-1 ring-primary ring-inset',
+                !editing && isNullish(rows[virtualRow.index][view.index])
+                  ? 'placeholder:text-muted-foreground/60' +
+                    (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
+                  : '',
+              ]"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
               @input="onEditInput"
               @keydown="onFocusedKeydown"
               @blur="onEditBlur"
-              @dblclick="beginEdit()"
+              @dblclick="onCellDblClick"
               @compositionstart="composing = true"
               @compositionend="composing = false"
             />
