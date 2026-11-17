@@ -8,12 +8,35 @@
  * stamp at the top answers "is this page running the code I just
  * wrote" before anything else.
  */
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import DataTable from '@/components/data/DataTable.vue'
 import type { ResultColumn } from '@/api/query'
 
 const loadedAt = new Date().toLocaleTimeString()
 const grid = useTemplateRef<InstanceType<typeof DataTable>>('grid')
+
+// Raw DOM event stream: which mouse/drag events actually reach the
+// document and in what order — a swallowed mouseup (native text drag)
+// or a surprise selectstart shows itself here, one reproduction away.
+const RAW_EVENTS = ['mousedown', 'mouseup', 'click', 'dblclick', 'dragstart', 'dragend', 'selectstart'] as const
+
+function describeTarget(target: EventTarget | null): string {
+  const el = target instanceof Element ? target : null
+  const cell = el?.closest('[data-cell]')
+  if (cell) return `cell ${cell.getAttribute('data-cell')}${el === cell ? '' : ` ${el?.tagName.toLowerCase()}`}`
+  return el ? el.tagName.toLowerCase() : '?'
+}
+
+function onRawEvent(event: Event): void {
+  log(`${event.type} · ${describeTarget(event.target)}`)
+}
+
+onMounted(() => {
+  for (const name of RAW_EVENTS) document.addEventListener(name, onRawEvent, true)
+})
+onBeforeUnmount(() => {
+  for (const name of RAW_EVENTS) document.removeEventListener(name, onRawEvent, true)
+})
 
 const columns: ResultColumn[] = [
   { name: 'id', type: 'INT', nullable: false },
