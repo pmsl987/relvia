@@ -20,6 +20,7 @@ import {
   columnOffsets,
   columnWidth,
   MIN_COLUMN_WIDTH,
+  rangeBounds,
   ROW_HEIGHT,
   visibleColumnRange,
 } from './columnSizing'
@@ -305,25 +306,111 @@ function onHeaderContext(event: MouseEvent, column: string, columnIndex: number)
   emit('headerMenu', { x: event.clientX, y: event.clientY, column, columnIndex })
 }
 
-/** Selection tint yields to the data states (staged change, staged
- *  delete) — they carry information the tint would bury. */
-function selectionTint(row: number, column: number): string {
-  const range = selectedRange.value
-  if (!range) return ''
-  if (row < range.r1 || row > range.r2 || column < range.c1 || column > range.c2) return ''
-  if (props.changedCells?.has(`${row},${column}`)) return ''
-  if (props.deletedRows?.has(row)) return ''
-  return 'bg-primary/10'
-}
-
 /** The picked column reads at the focused cell's depth and yields to
- *  the data states like the drag tint does. */
+ *  the data states — they carry information the tint would bury. */
 function columnTint(row: number, column: number): string {
   if (selectedColumn.value !== column) return ''
   if (props.changedCells?.has(`${row},${column}`)) return ''
   if (props.deletedRows?.has(row)) return ''
   return 'bg-primary/25'
 }
+
+/** The selection rectangle in grid pixels (see rangeBounds). */
+const selectionBox = computed(() => {
+  const range = selectedRange.value
+  if (!range) return null
+  return rangeBounds(
+    range,
+    shownColumns.value.map(({ index }) => index),
+    offsets.value,
+    columnWidths.value,
+  )
+})
+
+/** The box chases its target every frame instead of via a CSS
+ *  transition. A transition retarget mid-flight restarts its curve —
+ *  sprint out of the old target, settle into the new one — so chained
+ *  cell crossings pulse, which reads as dropped frames. Per-frame
+ *  exponential decay keeps velocity continuous and lag bounded.
+ *
+ *  Snappy vs animated share one millisecond budget on a single time
+ *  constant — a tight τ kills the visible glide, a loose τ trails the
+ *  pointer. But the two percepts never coexist: tracking matters only
+ *  while the target hops, animation only once it goes quiet. So two
+ *  regimes switched by target quiet-time: fast drags never pause long
+ *  enough to release and hug the pointer; slow drags release between
+ *  crossings and every hop becomes a short glide; the drag stop and
+ *  programmatic extents (shift+click, shift+arrows) close their
+ *  remaining gap visibly. */
+const BOX_TRACK_TAU = 50 // ms — target hopping: hug it
+const BOX_SETTLE_TAU = 160 // ms — target quiet: glide the gap shut
+const BOX_QUIET_MS = 100 // hop silence that switches the regime
+const boxEl = ref<HTMLElement | null>(null)
+const boxAnim = { left: 0, top: 0, width: 0, height: 0 }
+let boxRaf = 0
+let boxLast = 0
+let boxTargetAt = 0
+
+function writeBox(): void {
+  const el = boxEl.value
+  if (!el) return
+  el.style.left = `${boxAnim.left}px`
+  el.style.top = `${boxAnim.top}px`
+  el.style.width = `${boxAnim.width}px`
+  el.style.height = `${boxAnim.height}px`
+}
+
+function boxStep(now: number): void {
+  const target = selectionBox.value
+  if (!target) {
+    boxRaf = 0
+    boxLast = 0
+    return
+  }
+  const dt = boxLast ? Math.min(now - boxLast, 100) : 16
+  boxLast = now
+  const tau = now - boxTargetAt > BOX_QUIET_MS ? BOX_SETTLE_TAU : BOX_TRACK_TAU
+  const k = 1 - Math.exp(-dt / tau)
+  let moving = false
+  for (const key of ['left', 'top', 'width', 'height'] as const) {
+    const delta = target[key] - boxAnim[key]
+    if (Math.abs(delta) > 0.5) moving = true
+    boxAnim[key] += delta * k
+  }
+  if (!moving) {
+    // τ never lands exactly — snap the last half-pixel
+    Object.assign(boxAnim, target)
+    boxLast = 0
+  }
+  writeBox()
+  boxRaf = moving ? requestAnimationFrame(boxStep) : 0
+}
+
+watch(
+  selectionBox,
+  (target, prev) => {
+    if (!target) return
+    boxTargetAt = performance.now()
+    // A fresh box starts ON its target (no fly-in from a stale spot);
+    // later hops always glide from wherever the box stands — even
+    // after the chase had fully settled in between.
+    if (!prev) {
+      Object.assign(boxAnim, target)
+      writeBox()
+    }
+    if (!boxRaf) {
+      boxLast = 0
+      boxRaf = requestAnimationFrame(boxStep)
+    }
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => cancelAnimationFrame(boxRaf))
+onDeactivated(() => cancelAnimationFrame(boxRaf))
+onActivated(() => {
+  if (selectionBox.value && !boxRaf) boxRaf = requestAnimationFrame(boxStep)
+})
 
 /** Numeric types right-align (magnitude comparison convention).
  *  Keyword matching stays immune to modifier order ("UNSIGNED BIGINT"
@@ -460,7 +547,6 @@ defineExpose({
               isNumericColumn(view.column.type) ? 'text-right' : '',
               columnTint(virtualRow.index, view.index),
               changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
-              selectionTint(virtualRow.index, view.index),
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"
@@ -527,6 +613,18 @@ defineExpose({
             <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
           </div>
         </div>
+        <!-- Selection = ONE object: the fill and border ride the same
+             div, so they cannot desync (a per-cell fill snaps per
+             crossing while the border glides — two speeds for one
+             selection reads as lag). Positioning comes from the rAF
+             chase above, not a CSS transition. The 10% wash paints
+             over changed/deleted cells; their stronger state colors
+             read straight through it. -->
+        <div
+          v-if="selectionBox"
+          ref="boxEl"
+          class="pointer-events-none absolute border border-primary bg-primary/10"
+        ></div>
       </div>
     </div>
   </div>

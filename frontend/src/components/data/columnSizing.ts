@@ -50,3 +50,33 @@ export function visibleColumnRange(
   const end = Math.min(count, firstPast(scrollLeft + viewportWidth) + 1 + overscan)
   return { start, end }
 }
+
+/** Cell range → pixel rectangle. Rows are fixed-height; column edges
+ *  come from the full prefix-sum (not just the rendered window), so
+ *  the box is exact even past the virtualized edges. `shownIndexes`
+ *  maps layout slots to data-column indexes; hidden columns inside
+ *  the range are spanned, not skipped, and a fully hidden range
+ *  returns null. The range must already be normalized (r1≤r2, c1≤c2). */
+export function rangeBounds(
+  range: { r1: number; r2: number; c1: number; c2: number },
+  shownIndexes: number[],
+  offsets: number[],
+  widths: number[],
+): { left: number; top: number; width: number; height: number } | null {
+  let left = Infinity
+  let right = -Infinity
+  for (let slot = 0; slot < shownIndexes.length; slot++) {
+    const index = shownIndexes[slot]
+    if (index >= range.c1 && index <= range.c2) {
+      left = Math.min(left, offsets[slot])
+      right = Math.max(right, offsets[slot] + widths[slot])
+    }
+  }
+  if (right < 0) return null
+  return {
+    left,
+    top: range.r1 * ROW_HEIGHT,
+    width: right - left,
+    height: (range.r2 - range.r1 + 1) * ROW_HEIGHT,
+  }
+}

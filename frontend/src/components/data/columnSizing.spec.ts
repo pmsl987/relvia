@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { columnOffsets, visibleColumnRange } from './columnSizing'
+import { columnOffsets, rangeBounds, visibleColumnRange } from './columnSizing'
 
 // The window math behind column virtualization: render cost must stay
 // bound to the viewport slice regardless of total column count.
@@ -26,5 +26,30 @@ describe('visibleColumnRange', () => {
 
   it('returns an empty window for no columns', () => {
     expect(visibleColumnRange([0], 0, 300, 2)).toEqual({ start: 0, end: 0 })
+  })
+})
+
+// The selection rectangle must stay exact across virtualization and
+// hidden columns — both are invisible to the rendered window.
+describe('rangeBounds', () => {
+  it('spans the range with fixed-height rows', () => {
+    // three shown columns of 100; rows 2..4 → top 56, height 84
+    expect(rangeBounds({ r1: 2, r2: 4, c1: 0, c2: 2 }, [0, 1, 2], columnOffsets([100, 100, 100]), [100, 100, 100]))
+      .toEqual({ left: 0, top: 56, width: 300, height: 84 })
+  })
+
+  it('spans hidden columns inside the range, not around them', () => {
+    // data column 1 is hidden: layout slots hold indexes 0 and 2
+    expect(rangeBounds({ r1: 0, r2: 0, c1: 0, c2: 2 }, [0, 2], columnOffsets([100, 100]), [100, 100]))
+      .toEqual({ left: 0, top: 0, width: 200, height: 28 })
+  })
+
+  it('picks the sub-rectangle when the range covers part of the columns', () => {
+    expect(rangeBounds({ r1: 0, r2: 1, c1: 1, c2: 1 }, [0, 1, 2], columnOffsets([100, 100, 100]), [100, 100, 100]))
+      .toEqual({ left: 100, top: 0, width: 100, height: 56 })
+  })
+
+  it('returns null when every column of the range is hidden', () => {
+    expect(rangeBounds({ r1: 0, r2: 0, c1: 1, c2: 1 }, [0, 2], columnOffsets([100, 100]), [100, 100])).toBeNull()
   })
 })
