@@ -4,7 +4,9 @@
  * a header bar and a close button. The backdrop only dims and never
  * dismisses — a window closes via the corner X or Escape. Focus is
  * trapped inside. The window geometry comes from the caller's class;
- * #header overrides the default title bar.
+ * #header overrides the default title bar. Dragging the header moves
+ * the window (clamped so it can never escape the viewport); a fresh
+ * mount opens centered.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -15,6 +17,49 @@ defineProps<{ title: string }>()
 const emit = defineEmits<{ close: [] }>()
 
 const layer = ref<HTMLElement | null>(null)
+
+// Explicit window position once dragged; null = the centered default.
+const position = ref<{ x: number; y: number } | null>(null)
+const drag = ref<{ startX: number; startY: number; originX: number; originY: number } | null>(
+  null,
+)
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max)
+}
+
+function onPointerDown(event: PointerEvent): void {
+  if (event.button !== 0) return
+  const target = event.target as HTMLElement
+  // Only the header drags, and interactive children keep their clicks.
+  if (!target.closest('.window-header')) return
+  if (target.closest('button, input, select, a, [contenteditable]')) return
+  const rect = layer.value?.getBoundingClientRect()
+  if (!rect) return
+  drag.value = { startX: event.clientX, startY: event.clientY, originX: rect.left, originY: rect.top }
+  layer.value?.setPointerCapture(event.pointerId)
+}
+
+function onPointerMove(event: PointerEvent): void {
+  if (!drag.value) return
+  const width = layer.value?.offsetWidth ?? 0
+  position.value = {
+    x: clamp(
+      drag.value.originX + event.clientX - drag.value.startX,
+      -width + 80,
+      window.innerWidth - 80,
+    ),
+    y: clamp(
+      drag.value.originY + event.clientY - drag.value.startY,
+      0,
+      window.innerHeight - 40,
+    ),
+  }
+}
+
+function onPointerUp(): void {
+  drag.value = null
+}
 
 const FOCUSABLE = 'button, input, select, [tabindex]:not([tabindex="-1"])'
 
@@ -49,23 +94,47 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       <div
         ref="layer"
         v-bind="$attrs"
-        class="absolute top-1/2 left-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-3"
+        class="absolute flex flex-col overflow-hidden rounded-lg border border-border bg-card shadow-3"
+        :class="[
+          position ? '' : 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2',
+          drag ? 'cursor-grabbing' : '',
+        ]"
+        :style="position ? { left: position.x + 'px', top: position.y + 'px' } : undefined"
+        @pointerdown="onPointerDown"
+        @pointermove="onPointerMove"
+        @pointerup="onPointerUp"
+        @pointercancel="onPointerUp"
       >
-        <slot name="header">
-          <div class="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
-            <span class="text-xs font-semibold">{{ title }}</span>
-            <button
-              type="button"
-              class="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-              :aria-label="title"
-              @click="emit('close')"
+        <!-- display:contents keeps the slot's layout free while still
+             marking the drag region -->
+        <div class="window-header contents">
+          <slot name="header">
+            <div
+              class="flex h-9 shrink-0 items-center justify-between border-b border-border px-3"
             >
-              <X class="size-3" />
-            </button>
-          </div>
-        </slot>
+              <span class="text-xs font-semibold">{{ title }}</span>
+              <button
+                type="button"
+                class="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+                :aria-label="title"
+                @click="emit('close')"
+              >
+                <X class="size-3" />
+              </button>
+            </div>
+          </slot>
+        </div>
         <slot />
       </div>
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+.window-header {
+  cursor: grab;
+}
+.window-header :deep(button, input, select, a, [contenteditable]) {
+  cursor: pointer;
+}
+</style>
