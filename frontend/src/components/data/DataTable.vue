@@ -143,6 +143,7 @@ onDeactivated(() => {
   document.removeEventListener('keydown', onColumnTypeKeydown)
   document.removeEventListener('mouseup', onDragEnd)
   dragArmed = false
+  dragStarted = false
 })
 
 /** Manual width overrides per column name, set by header-edge drags. */
@@ -322,7 +323,13 @@ const focusedCell = ref<{ row: number; column: number } | null>(null)
 const selectionAnchor = ref<{ row: number; column: number } | null>(null)
 // True between a cell press and its release — only a press that
 // started on a plain cell (not the focused input) arms the drag.
+// The drag itself starts only past the dead zone: a click twitches a
+// few pixels and would otherwise read as a selection spanning the
+// neighboring cell.
+const DRAG_DEAD_ZONE_PX = 4
+const dragStart = { x: 0, y: 0 }
 let dragArmed = false
+let dragStarted = false
 
 const selectedRange = computed(() => {
   const anchor = selectionAnchor.value
@@ -589,10 +596,19 @@ function onCellMouseDown(event: MouseEvent, row: number, column: number): void {
   selectionAnchor.value = { row, column }
   focusCell(row, column)
   dragArmed = true
+  dragStarted = false
+  dragStart.x = event.clientX
+  dragStart.y = event.clientY
 }
 
 function onCellMouseOver(event: MouseEvent, row: number, column: number): void {
   if (!dragArmed || !(event.buttons & 1)) return
+  if (!dragStarted) {
+    const dx = event.clientX - dragStart.x
+    const dy = event.clientY - dragStart.y
+    if (dx * dx + dy * dy < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
+    dragStarted = true
+  }
   focusCell(row, column)
 }
 
@@ -602,9 +618,14 @@ function onCellClick(event: MouseEvent, row: number, column: number): void {
 }
 
 /** Any release ends the drag — including one outside the grid, which
- *  is why this rides the document, not a cell. */
+ *  is why this rides the document, not a cell. A press that never
+ *  crossed the dead zone was a click: its anchor goes back (the
+ *  release-side click may not fire — the twitch moved the up-target
+ *  to a neighboring cell). */
 function onDragEnd(): void {
+  if (dragArmed && !dragStarted) selectionAnchor.value = null
   dragArmed = false
+  dragStarted = false
 }
 
 // Navicat-style fill entry: a keystroke with a column selected routes
