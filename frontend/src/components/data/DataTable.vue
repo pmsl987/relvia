@@ -939,8 +939,13 @@ defineExpose({
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
               :class="[
-                editing ? 'bg-background' : 'bg-transparent',
-                editing && editDiverged ? 'ring-2 ring-success ring-inset' : 'ring-2 ring-primary ring-inset',
+                // Navicat's three-state read: selected = deep fill,
+                // selection = light fill, editing = border + opened
+                // background (green once diverged).
+                editing
+                  ? 'bg-background ring-2 ring-inset ' +
+                    (editDiverged ? 'ring-success' : 'ring-primary')
+                  : 'bg-primary/25',
                 !editing && isNullish(rows[virtualRow.index][view.index])
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
