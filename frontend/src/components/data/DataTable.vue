@@ -590,7 +590,7 @@ defineExpose({
                 // for the edit entry); selection = light fill; editing
                 // = border + opened background (green once diverged).
                 editing
-                  ? 'bg-background ring-2 ring-inset ' +
+                  ? 'bg-background ring-1 ring-inset ' +
                     (editDiverged ? 'ring-success' : 'ring-primary')
                   : 'bg-primary/25 caret-transparent',
                 !editing && isNullish(rows[virtualRow.index][view.index])
