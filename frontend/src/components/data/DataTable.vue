@@ -445,10 +445,10 @@ defineExpose({
           <div
             v-for="view in visibleColumns"
             :key="view.column.name"
-            class="absolute top-0 flex h-full items-center truncate px-2"
+            class="absolute top-0 h-full truncate px-2 pt-px leading-7"
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
-              isNumericColumn(view.column.type) ? 'justify-end text-right' : '',
+              isNumericColumn(view.column.type) ? 'text-right' : '',
               view.index === selectedColumn ? 'bg-primary/5' : '',
               changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
               selectionTint(virtualRow.index, view.index),
@@ -469,6 +469,15 @@ defineExpose({
               )
             "
           >
+            <!-- leading-7 on both elements plus pt-px on the plain cell
+                 pin the glyphs still across the states: with the row
+                 height as the line height both share one baseline
+                 rule, and the padding nudges the plain text down to
+                 the input's native line placement (Chromium draws an
+                 input's text ~1px below the equivalent text flow).
+                 The input itself stays unshifted so its editing ring
+                 rides the cell border exactly. Measured, not
+                 derived. -->
             <input
               v-if="
                 focusedCell &&
@@ -478,7 +487,7 @@ defineExpose({
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               :readonly="!editing"
-              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
+              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs leading-7 text-foreground not-italic outline-none"
               :class="[
                 // Navicat's three-state read: selected = deep fill, no
                 // caret (it hides behind caret-transparent — the input
@@ -493,6 +502,9 @@ defineExpose({
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
                   : '',
+                // the focused cell must not shift the glyphs: numeric
+                // columns keep the plain cell's right alignment
+                isNumericColumn(view.column.type) ? 'text-right' : '',
               ]"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
