@@ -29,6 +29,7 @@ const sampleText = ref('sample')
 const sampleChecked = ref(true)
 const sampleScale = ref(100)
 const toastOpen = ref(false)
+const successToastOpen = ref(false)
 </script>
 
 <template>
@@ -155,6 +156,7 @@ const toastOpen = ref(false)
             <UiPopoverItem>row as CSV</UiPopoverItem>
           </template>
         </UiSubmenuItem>
+        <UiPopoverItem disabled>disabled row</UiPopoverItem>
       </UiPopoverMenu>
     </section>
 
@@ -191,11 +193,22 @@ const toastOpen = ref(false)
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Toast
       </h2>
-      <UiButton variant="default" size="sm" @click="toastOpen = true">fire toast</UiButton>
+      <div class="flex gap-2">
+        <UiButton variant="default" size="sm" @click="toastOpen = true">fire toast</UiButton>
+        <UiButton variant="default" size="sm" @click="successToastOpen = true">
+          fire success toast
+        </UiButton>
+      </div>
       <UiToast
         v-if="toastOpen"
         message="Apply failed (delete id=5): the row is referenced by another table (foreign key)"
         @close="toastOpen = false"
+      />
+      <UiToast
+        v-if="successToastOpen"
+        tone="success"
+        message="Exported 2500 rows → C:\\data\\users_20261118_221013.csv"
+        @close="successToastOpen = false"
       />
     </section>
 

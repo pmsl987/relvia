@@ -83,10 +83,11 @@ export default {
   },
   exportMenu: {
     title: '导出',
-    csvLoaded: 'CSV — 已加载行',
-    csvAll: 'CSV — 全部匹配行',
-    jsonLoaded: 'JSON — 已加载行',
-    jsonAll: 'JSON — 全部匹配行',
+    csvLoaded: 'CSV — 已加载 {count} 行',
+    csvAll: 'CSV — 全部 {count} 行',
+    jsonLoaded: 'JSON — 已加载 {count} 行',
+    jsonAll: 'JSON — 全部 {count} 行',
+    done: '已导出 {count} 行 → {path}',
   },
   toolbar: {
     columns: '显示 / 隐藏列',

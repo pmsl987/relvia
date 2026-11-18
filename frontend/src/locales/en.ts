@@ -84,10 +84,11 @@ export default {
   },
   exportMenu: {
     title: 'Export',
-    csvLoaded: 'CSV — loaded rows',
-    csvAll: 'CSV — all matching rows',
-    jsonLoaded: 'JSON — loaded rows',
-    jsonAll: 'JSON — all matching rows',
+    csvLoaded: 'CSV — loaded {count} rows',
+    csvAll: 'CSV — all {count} rows',
+    jsonLoaded: 'JSON — loaded {count} rows',
+    jsonAll: 'JSON — all {count} rows',
+    done: 'Exported {count} rows → {path}',
   },
   toolbar: {
     columns: 'Show / hide columns',

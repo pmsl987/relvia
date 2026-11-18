@@ -279,6 +279,7 @@ export function useTableQuery(params: () => TableQueryParams) {
     hasMore,
     pageEpoch,
     scrollEpoch,
+    effectiveOrder,
     load,
     loadMore,
     cancelLoad,

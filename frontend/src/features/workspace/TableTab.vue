@@ -50,6 +50,17 @@ import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { copyText } from '@/lib/clipboard'
+import {
+  downloadTextFile,
+  exportFileName,
+  toCsv,
+  toJsonRecords,
+  type ExportFormat,
+} from '@/lib/exportData'
+import { RpcError, isDesktop } from '@/api/rpc'
+import { exportRows } from '@/api/query'
+import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
@@ -75,6 +86,7 @@ const {
   elapsedMs,
   pageEpoch,
   scrollEpoch,
+  effectiveOrder,
   load,
   loadMore,
   cancelLoad,
@@ -378,10 +390,82 @@ function onExportClick(event: MouseEvent): void {
   exportMenu.value = exportMenu.value ? null : anchorBelow(event, 160)
 }
 
-/** Export entries are planned shells: notice first, then close. */
-function plannedExport(): void {
-  showPlannedNotice()
+/** Export. Loaded formats the in-memory page client-side (immediate,
+ *  what-you-see); All streams the full match set through the server
+ *  writer into a save-dialog path. */
+const exportNotice = ref<{ message: string; tone: 'attention' | 'success' } | null>(null)
+const exporting = ref(false)
+
+// All needs a save dialog (desktop shell) and a settled total — the
+// count sidecar is still running right after a load otherwise.
+const exportAllDisabled = computed(() => !isDesktop() || result.value?.total === undefined)
+
+// Menu labels carry their scope's row count: loaded = in memory, all =
+// the count sidecar's total (… until it lands).
+const exportCounts = computed<Record<string, string | number>>(() => ({
+  csvLoaded: result.value?.rows.length ?? 0,
+  jsonLoaded: result.value?.rows.length ?? 0,
+  csvAll: result.value?.total ?? '…',
+  jsonAll: result.value?.total ?? '…',
+}))
+
+function exportLoaded(format: ExportFormat): void {
+  const page = result.value
+  if (!page) return
+  const names = page.columns.map((column) => column.name)
+  const content = format === 'csv' ? toCsv(names, page.rows) : toJsonRecords(names, page.rows)
+  downloadTextFile(
+    exportFileName(props.tab.schema, props.tab.table, format),
+    content,
+    format === 'csv' ? 'text/csv' : 'application/json',
+  )
   exportMenu.value = null
+}
+
+async function exportAll(format: ExportFormat): Promise<void> {
+  exportMenu.value = null
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const { Dialogs } = await import('@wailsio/runtime')
+    const path = await Dialogs.SaveFile({
+      Filename: exportFileName(props.tab.schema, props.tab.table, format),
+      Filters: [{ DisplayName: format.toUpperCase(), Pattern: `*.${format}` }],
+    })
+    if (!path) return // dialog cancelled — quiet
+    const done = await exportRows(
+      {
+        conn_id: props.tab.connectionId,
+        schema: props.tab.schema,
+        table: props.tab.table,
+        where: whereText.value || undefined,
+        order: effectiveOrder(),
+        format,
+        path,
+        query_id: uuid(),
+      },
+      // The stream can outlive a normal call; a timeout still bounds it.
+      { timeoutMs: 600_000 },
+    )
+    exportNotice.value = {
+      message: t('exportMenu.done', { count: done.rows_written, path }),
+      tone: 'success',
+    }
+  } catch (error) {
+    exportNotice.value = {
+      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      tone: 'attention',
+    }
+  } finally {
+    exporting.value = false
+  }
+}
+
+function onExportEntry(key: string): void {
+  if (key === 'csvLoaded') exportLoaded('csv')
+  else if (key === 'jsonLoaded') exportLoaded('json')
+  else if (key === 'csvAll') void exportAll('csv')
+  else void exportAll('json')
 }
 
 function onColumnsClick(event: MouseEvent): void {
@@ -807,9 +891,10 @@ onMounted(async () => {
           <UiPopoverItem
             v-for="key in ['csvLoaded', 'csvAll', 'jsonLoaded', 'jsonAll']"
             :key="key"
-            @click="plannedExport"
+            :disabled="key.endsWith('All') && exportAllDisabled"
+            @click="onExportEntry(key)"
           >
-            {{ t(`exportMenu.${key}`) }}
+            {{ t(`exportMenu.${key}`, { count: exportCounts[key] }) }}
           </UiPopoverItem>
         </UiPopoverMenu>
       </div>
@@ -1211,5 +1296,13 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
+    <!-- export completion / failure: the file's landing spot is its own
+         durable record; this only announces the row count -->
+    <UiToast
+      v-if="exportNotice"
+      :message="exportNotice.message"
+      :tone="exportNotice.tone"
+      @close="exportNotice = null"
+    />
   </div>
 </template>

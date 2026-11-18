@@ -2,14 +2,19 @@
 /**
  * The transient notice: slides in from the bottom-left, self-dismisses.
  * A toast announces — the durable record stays where it belongs (the
- * footer readout), so nothing that must survive goes in here.
+ * footer readout), so nothing that must survive goes in here. Attention
+ * pulses twice; success appears once and leaves.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { TriangleAlert, X } from 'lucide-vue-next'
+import { Check, TriangleAlert, X } from 'lucide-vue-next'
 
-const props = withDefaults(defineProps<{ message: string; duration?: number }>(), {
-  duration: 5000,
-})
+const props = withDefaults(
+  defineProps<{ message: string; duration?: number; tone?: 'attention' | 'success' }>(),
+  {
+    duration: 5000,
+    tone: 'attention',
+  },
+)
 const emit = defineEmits<{ close: [] }>()
 
 const visible = ref(false)
@@ -31,9 +36,15 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   >
     <div
       v-if="visible"
-      class="toast-attention fixed bottom-3 left-3 z-50 flex max-w-md items-start gap-1.5 rounded border border-error/40 bg-card px-3 py-2 text-xs text-error shadow-2"
+      class="fixed bottom-3 left-3 z-50 flex max-w-md items-start gap-1.5 rounded border bg-card px-3 py-2 text-xs shadow-2"
+      :class="[
+        tone === 'success'
+          ? 'border-success/40 text-success'
+          : 'toast-attention border-error/40 text-error',
+      ]"
     >
-      <TriangleAlert class="mt-px size-3 shrink-0" />
+      <Check v-if="tone === 'success'" class="mt-px size-3 shrink-0" />
+      <TriangleAlert v-else class="mt-px size-3 shrink-0" />
       <span class="min-w-0 flex-1">{{ message }}</span>
       <button
         class="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"

@@ -168,3 +168,27 @@ export function execSql(params: {
 export function cancelQuery(queryId: string): Promise<unknown> {
   return rpc('query.cancel', { query_id: queryId })
 }
+
+// ---- File export (spec-api: query.export streams the full match set) ----
+
+export interface ExportParams {
+  conn_id: string
+  schema: string
+  table: string
+  where?: string
+  order?: { column: string; dir: 'asc' | 'desc' }[]
+  format: 'csv' | 'json'
+  /** Target path from the desktop save dialog. */
+  path: string
+  query_id?: string
+}
+
+export interface ExportResult {
+  rows_written: number
+}
+
+/** Stream every matching row into a file server-side; the partial file
+ *  is removed when the run fails or is cancelled. */
+export function exportRows(params: ExportParams, options?: RpcOptions): Promise<ExportResult> {
+  return rpc<ExportResult>('query.export', params, options)
+}

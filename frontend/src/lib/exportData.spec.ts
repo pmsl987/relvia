@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+
+import { toCsv, toJsonRecords } from './exportData'
+
+// The export encoding rules are a shared contract with the Go-side
+// export writer (spec-api "Export encoding"): these tests pin the
+// frontend side.
+
+describe('toCsv', () => {
+  const columns = ['id', 'name']
+
+  it('starts with a UTF-8 BOM, a header line, and CRLF endings', () => {
+    const csv = toCsv(columns, [[1, 'alpha']])
+    expect(csv.startsWith('\ufeffid,name\r\n')).toBe(true)
+    expect(csv.endsWith('\r\n')).toBe(true)
+  })
+
+  it('escapes separators, quotes, and line breaks (RFC 4180)', () => {
+    const csv = toCsv(columns, [[1, 'a,b'], [2, 'he said "hi"'], [3, 'line1\nline2']])
+    expect(csv).toContain('1,"a,b"')
+    expect(csv).toContain('2,"he said ""hi"""')
+    expect(csv).toContain('3,"line1\nline2"')
+  })
+
+  it('keeps NULL and the empty string distinguishable', () => {
+    const csv = toCsv(columns, [[1, null], [2, '']])
+    expect(csv).toContain('1,\\N\r\n')
+    expect(csv).toContain('2,\r\n')
+  })
+
+  it('neutralizes spreadsheet formula prefixes', () => {
+    const csv = toCsv(columns, [[1, '=SUM(A1)'], [2, '-5'], [3, '@ref']])
+    expect(csv).toContain("1,'=SUM(A1)")
+    expect(csv).toContain("2,'-5")
+    expect(csv).toContain("3,'@ref")
+  })
+
+  it('renders numbers and strings without extra decoration', () => {
+    const csv = toCsv(columns, [[42, 'plain']])
+    expect(csv).toContain('42,plain')
+  })
+})
+
+describe('toJsonRecords', () => {
+  it('keeps null and the empty string distinct', () => {
+    const json = toJsonRecords(['a', 'b'], [[null, '']])
+    expect(json).toBe('[\n  {"a":null,"b":""}\n]\n')
+  })
+
+  it('preserves the column order and value types', () => {
+    const json = toJsonRecords(['id', 'amount', 'qty'], [['9223372036854775807', '19.99', 5]])
+    expect(json).toBe('[\n  {"id":"9223372036854775807","amount":"19.99","qty":5}\n]\n')
+  })
+
+  it('renders an empty set as an empty array', () => {
+    expect(toJsonRecords(['a'], [])).toBe('[]\n')
+  })
+
+  it('separates records one per line', () => {
+    const json = toJsonRecords(['a'], [[1], [2]])
+    expect(json).toBe('[\n  {"a":1},\n  {"a":2}\n]\n')
+  })
+})
