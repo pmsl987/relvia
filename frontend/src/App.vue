@@ -178,8 +178,10 @@ onMounted(() => void relationsStore.loadEdges())
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
       <!-- content column: the main area; the bottom dock overlays its
-           lower edge (between the nav tree and the right dock) -->
-      <div class="relative flex min-w-0 flex-1 flex-col">
+           lower edge (between the nav tree and the right dock). The
+           sheet shadow casts on the sidebar — content floats above
+           chrome -->
+      <div class="relative flex min-w-0 flex-1 flex-col shadow-sheet">
         <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <WorkspaceView
             @reveal-table="

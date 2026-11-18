@@ -76,7 +76,7 @@ onBeforeUnmount(() => {
       :class="
         edge === 'right'
           ? 'shrink-0 border-l border-border'
-          : 'absolute inset-x-0 bottom-0 z-30 border-t border-border shadow-2'
+          : 'absolute inset-x-0 bottom-0 z-30 border-t border-border shadow-overlay'
       "
       :style="edge === 'right' ? { width: size + 'px' } : { height: size + 'px' }"
     >
