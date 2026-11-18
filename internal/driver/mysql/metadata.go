@@ -108,6 +108,97 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 	return columns, rows.Err()
 }
 
+// TableInfo returns the storage statistics and indexes of one table or
+// view. Views report zero stats and no indexes.
+func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	var info domain.TableInfo
+	var kind string
+	var engine, rowFormat, collation, comment, createdAt, updatedAt sql.NullString
+	var rowsEst, dataLength, indexLength, autoIncrement *int64 // views report NULL
+	err := conn.db.QueryRowContext(ctx, `
+		SELECT table_type, engine, row_format, table_rows, data_length, index_length,
+		       auto_increment, table_collation, table_comment,
+		       DATE_FORMAT(create_time, '%Y-%m-%d %H:%i:%s'),
+		       DATE_FORMAT(update_time, '%Y-%m-%d %H:%i:%s')
+		FROM information_schema.tables
+		WHERE table_schema = ? AND table_name = ?`, schema, table).
+		Scan(&kind, &engine, &rowFormat, &rowsEst, &dataLength, &indexLength,
+			&autoIncrement, &collation, &comment, &createdAt, &updatedAt)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			err = fmt.Errorf("table not found: %s.%s", schema, table)
+		}
+		return info, conn.wrapQueryError(err)
+	}
+
+	info = domain.TableInfo{
+		Schema: schema, Name: table,
+		Kind: domain.TableKindTable,
+		Engine:    engine.String,
+		RowFormat: rowFormat.String,
+		Collation: collation.String,
+		Comment:   comment.String,
+		CreatedAt: createdAt.String,
+		UpdatedAt: updatedAt.String,
+		Indexes:   make([]domain.IndexMeta, 0),
+	}
+	if kind != "BASE TABLE" {
+		info.Kind = domain.TableKindView
+	}
+	if rowsEst != nil {
+		info.RowsEst = *rowsEst
+	}
+	if dataLength != nil {
+		info.DataLength = *dataLength
+	}
+	if indexLength != nil {
+		info.IndexLength = *indexLength
+	}
+	if autoIncrement != nil {
+		info.AutoIncrement = *autoIncrement
+	}
+
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT index_name, non_unique, index_type, column_name, cardinality
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY index_name, seq_in_index`, schema, table)
+	if err != nil {
+		return domain.TableInfo{}, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, indexType, column string
+		var nonUnique int
+		var cardinality sql.NullInt64
+		if err := rows.Scan(&name, &nonUnique, &indexType, &column, &cardinality); err != nil {
+			return domain.TableInfo{}, fmt.Errorf("mysql: scan index column: %w", err)
+		}
+		// One row per indexed column; the leading column's cardinality
+		// (the first row, seq 1) is the index-level estimate shown by
+		// SHOW INDEX — keep it only once, on the group's first row.
+		if len(info.Indexes) == 0 || info.Indexes[len(info.Indexes)-1].Name != name {
+			var leading *int64
+			if cardinality.Valid {
+				value := cardinality.Int64
+				leading = &value
+			}
+			info.Indexes = append(info.Indexes, domain.IndexMeta{
+				Name: name, Columns: []string{column}, Unique: nonUnique == 0,
+				Kind: indexType, Cardinality: leading,
+			})
+			continue
+		}
+		index := &info.Indexes[len(info.Indexes)-1]
+		index.Columns = append(index.Columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		return domain.TableInfo{}, conn.wrapQueryError(err)
+	}
+	return info, nil
+}
+
 // AllForeignKeys lists every foreign key of the instance (user schemas
 // only, single round trip). Composite foreign keys yield one row per
 // column.

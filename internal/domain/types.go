@@ -114,6 +114,37 @@ type ColumnMeta struct {
 	Comment   string `json:"comment"`
 }
 
+// IndexMeta describes one index of a table: its columns in key order.
+type IndexMeta struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+	Kind    string   `json:"kind"`
+	// Cardinality is the distinct-value estimate of the leading column;
+	// nil when the server reports none (e.g. views, unfresh stats).
+	Cardinality *int64 `json:"cardinality,omitempty"`
+}
+
+// TableInfo describes one table or view in full: storage statistics
+// plus its indexes. Numeric stats are zero and timestamps empty when
+// the server reports NULL (always so for views).
+type TableInfo struct {
+	Schema         string      `json:"schema"`
+	Name           string      `json:"name"`
+	Kind           TableKind   `json:"kind"`
+	Engine         string      `json:"engine"`
+	RowFormat      string      `json:"row_format"`
+	RowsEst        int64       `json:"rows_est"`
+	DataLength     int64       `json:"data_length"`
+	IndexLength    int64       `json:"index_length"`
+	AutoIncrement  int64       `json:"auto_increment"`
+	Collation      string      `json:"collation"`
+	Comment        string      `json:"comment"`
+	CreatedAt      string      `json:"created_at"`
+	UpdatedAt      string      `json:"updated_at"`
+	Indexes        []IndexMeta `json:"indexes"`
+}
+
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.
 type FK struct {
 	Name      string `json:"name"`
@@ -141,7 +172,8 @@ type TableRequest struct {
 	Schema       string `json:"schema"`
 }
 
-// ColumnRequest asks for columns or foreign keys of one table.
+// ColumnRequest asks for columns, foreign keys, or the full table info
+// of one table.
 type ColumnRequest struct {
 	ConnectionID string `json:"connection_id"`
 	Schema       string `json:"schema"`

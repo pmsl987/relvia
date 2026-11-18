@@ -97,7 +97,7 @@
 |---|---|---|
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
-| metadata | schemas / tables / columns / foreign_keys | 库表列与外键元数据 |
+| metadata | schemas / tables / columns / foreign_keys / table_info | 库表列与外键元数据；table_info 返回单表存储统计与索引清单 |
 | query | exec / exec_sql / apply_changes / cancel | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | history | list / clear | 查询历史 |

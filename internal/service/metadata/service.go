@@ -46,6 +46,15 @@ func (service *Service) Columns(ctx context.Context, request domain.ColumnReques
 	return conn.Columns(ctx, request.Schema, request.Table)
 }
 
+// TableInfo reports the statistics and indexes of one table.
+func (service *Service) TableInfo(ctx context.Context, request domain.ColumnRequest) (domain.TableInfo, error) {
+	conn, err := service.resolver.Connect(ctx, request.ConnectionID)
+	if err != nil {
+		return domain.TableInfo{}, err
+	}
+	return conn.TableInfo(ctx, request.Schema, request.Table)
+}
+
 // ForeignKeys lists the foreign key edges of one table.
 func (service *Service) ForeignKeys(ctx context.Context, request domain.ColumnRequest) ([]domain.FK, error) {
 	conn, err := service.resolver.Connect(ctx, request.ConnectionID)

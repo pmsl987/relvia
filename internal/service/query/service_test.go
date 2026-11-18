@@ -33,6 +33,9 @@ func (conn *blockingConn) Tables(ctx context.Context, schema string) ([]domain.T
 func (conn *blockingConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	return nil, nil
 }
+func (conn *blockingConn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	return domain.TableInfo{}, nil
+}
 func (conn *blockingConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
 	return nil, nil
 }

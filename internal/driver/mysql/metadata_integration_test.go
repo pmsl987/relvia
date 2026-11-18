@@ -9,6 +9,8 @@ import (
 	"time"
 
 	_ "github.com/go-sql-driver/mysql"
+
+	"github.com/ykan821/kingfisher/internal/domain"
 )
 
 // TestMetadataIntegration verifies the information_schema queries against
@@ -42,7 +44,8 @@ func TestMetadataIntegration(t *testing.T) {
 	exec("CREATE DATABASE `" + schema + "`")
 	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
 	exec("CREATE TABLE `" + schema + "`.users (id INT PRIMARY KEY, " +
-		"name VARCHAR(50) NOT NULL COMMENT 'display name', created_at DATETIME NULL)")
+		"name VARCHAR(50) NOT NULL COMMENT 'display name', created_at DATETIME NULL, " +
+		"UNIQUE KEY uq_users_name (name, created_at))")
 	exec("CREATE TABLE `" + schema + "`.orders (id INT PRIMARY KEY, user_id INT NOT NULL, " +
 		"CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES `" + schema + "`.users(id))")
 	exec("CREATE VIEW `" + schema + "`.v_users AS SELECT id, name FROM `" + schema + "`.users")
@@ -100,6 +103,60 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 		if createdAt.Name != "created_at" || !createdAt.Nullable || createdAt.Type != "datetime" {
 			t.Fatalf("created_at column wrong: %+v", createdAt)
+		}
+	})
+
+	t.Run("table_info", func(t *testing.T) {
+		users, err := conn.TableInfo(ctx, schema, "users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if users.Kind != domain.TableKindTable || users.Engine != "InnoDB" ||
+			users.RowFormat == "" || users.Collation == "" || users.CreatedAt == "" {
+			t.Fatalf("users stats wrong: %+v", users)
+		}
+		indexOf := func(indexes []domain.IndexMeta, name string) *domain.IndexMeta {
+			for i := range indexes {
+				if indexes[i].Name == name {
+					return &indexes[i]
+				}
+			}
+			return nil
+		}
+		if len(users.Indexes) != 2 {
+			t.Fatalf("want 2 indexes on users, got %d: %+v", len(users.Indexes), users.Indexes)
+		}
+		primary := indexOf(users.Indexes, "PRIMARY")
+		if primary == nil || !primary.Unique || primary.Kind != "BTREE" ||
+			len(primary.Columns) != 1 || primary.Columns[0] != "id" {
+			t.Fatalf("PRIMARY wrong: %+v", primary)
+		}
+		unique := indexOf(users.Indexes, "uq_users_name")
+		if unique == nil || !unique.Unique || len(unique.Columns) != 2 ||
+			unique.Columns[0] != "name" || unique.Columns[1] != "created_at" {
+			t.Fatalf("composite unique wrong: %+v", unique)
+		}
+
+		orders, err := conn.TableInfo(ctx, schema, "orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fkIndex := indexOf(orders.Indexes, "fk_orders_user")
+		if fkIndex == nil || fkIndex.Unique || len(fkIndex.Columns) != 1 ||
+			fkIndex.Columns[0] != "user_id" {
+			t.Fatalf("fk index wrong: %+v", fkIndex)
+		}
+
+		view, err := conn.TableInfo(ctx, schema, "v_users")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.Kind != domain.TableKindView || view.Engine != "" || len(view.Indexes) != 0 {
+			t.Fatalf("view wrong: %+v", view)
+		}
+
+		if _, err := conn.TableInfo(ctx, schema, "missing"); err == nil {
+			t.Fatal("missing table must error")
 		}
 	})
 

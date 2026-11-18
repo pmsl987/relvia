@@ -41,6 +41,9 @@ func (conn *countingConn) Tables(ctx context.Context, schema string) ([]domain.T
 func (conn *countingConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	return nil, nil
 }
+func (conn *countingConn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	return domain.TableInfo{}, nil
+}
 func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
@@ -235,6 +238,9 @@ func (conn *blockingCloseConn) Tables(ctx context.Context, schema string) ([]dom
 }
 func (conn *blockingCloseConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	return nil, nil
+}
+func (conn *blockingCloseConn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	return domain.TableInfo{}, nil
 }
 func (conn *blockingCloseConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
 	return nil, nil

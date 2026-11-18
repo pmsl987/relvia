@@ -22,6 +22,7 @@ type Conn interface {
 	Schemas(ctx context.Context) ([]domain.Schema, error)
 	Tables(ctx context.Context, schema string) ([]domain.TableMeta, error)
 	Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error)
+	TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error)
 	ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error)
 	// AllForeignKeys lists the foreign keys of the whole instance (every
 	// user schema, one round trip) — the unified edge source.
