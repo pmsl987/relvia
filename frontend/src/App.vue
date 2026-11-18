@@ -28,7 +28,8 @@ import { useRelationsStore } from '@/stores/relations'
 import type { ConnConfig } from '@/api/connection'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
-const { effectiveSidebarWidth, effectiveDockWidth, onResizeStart } = useSidebarResize()
+const { effectiveSidebarWidth, effectiveDockWidth, effectiveBottomHeight, onResizeStart } =
+  useSidebarResize()
 useCloseGuard()
 
 const { t } = useI18n()
@@ -198,7 +199,7 @@ onMounted(() => void relationsStore.loadEdges())
         <UiDock
           edge="bottom"
           :open="workspace.bottomOpen"
-          :size="workspace.bottomHeight"
+          :size="effectiveBottomHeight"
           :title="`${t('workspace.valueTab')}${workspace.previewCell ? ' · ' + workspace.previewCell.column : ''}`"
           :close-title="t('workspace.close')"
           @close="workspace.toggleBottomDock()"

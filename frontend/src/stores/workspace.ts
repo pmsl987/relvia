@@ -322,14 +322,16 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     /** Clamp the sidebar width without persisting — the drag loop calls
-     *  this every frame; persistence happens once on drag end. */
+     *  this every frame; persistence happens once on drag end. Only a
+     *  floor here: the physical max (leave the main area its band) is a
+     *  render-time clamp in useSidebarResize. */
     setSidebarWidth(width: number): void {
-      this.sidebarWidth = Math.min(400, Math.max(180, width))
+      this.sidebarWidth = Math.max(180, width)
     },
 
     /** Same protocol for the right dock's drag loop. */
     setDockWidth(width: number): void {
-      this.dockWidth = Math.min(480, Math.max(200, width))
+      this.dockWidth = Math.max(200, width)
     },
 
     /** Switch the inspector's sub-view (DDL / table info). */
@@ -373,10 +375,10 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.openDock()
     },
 
-    /** Bottom dock mirrors the right dock's contract, clamped to the
-     *  preview panel's readable band. */
+    /** Bottom dock mirrors the right dock's contract: a floor here, the
+     *  physical max at render (the overlay must not eat the main area). */
     setBottomHeight(height: number): void {
-      this.bottomHeight = Math.min(400, Math.max(72, height))
+      this.bottomHeight = Math.max(72, height)
     },
 
     toggleBottomDock(): void {

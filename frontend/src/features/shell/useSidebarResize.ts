@@ -8,6 +8,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 const MIN_MAIN_WIDTH = 480
+/** The main area keeps this much height above the bottom dock (the
+ *  tab strip plus a screenful of data rows). */
+const MIN_MAIN_HEIGHT = 360
+/** TopMenuBar + status footer, both h-7. */
+const CHROME_HEIGHT = 56
 
 export function useSidebarResize() {
   const workspace = useWorkspaceStore()
@@ -40,9 +45,19 @@ export function useSidebarResize() {
       Math.max(200, viewportWidth.value - effectiveSidebarWidth.value - 32 - MIN_MAIN_WIDTH),
     ),
   )
+  // And for the bottom dock: at most the content column's height minus
+  // the main area's readable band.
+  const viewportHeight = ref(window.innerHeight)
+  const effectiveBottomHeight = computed(() =>
+    Math.min(
+      workspace.bottomHeight,
+      Math.max(72, viewportHeight.value - CHROME_HEIGHT - MIN_MAIN_HEIGHT),
+    ),
+  )
 
   function onWindowResize(): void {
     viewportWidth.value = window.innerWidth
+    viewportHeight.value = window.innerHeight
   }
 
   onMounted(() => {
@@ -56,5 +71,5 @@ export function useSidebarResize() {
     window.removeEventListener('mouseup', onResizeEnd)
   })
 
-  return { effectiveSidebarWidth, effectiveDockWidth, onResizeStart }
+  return { effectiveSidebarWidth, effectiveDockWidth, effectiveBottomHeight, onResizeStart }
 }
