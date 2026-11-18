@@ -851,9 +851,8 @@ onMounted(async () => {
               mono
               @click="toggleColumn(column.name)"
             >
-              <span class="w-3 shrink-0 text-foreground">{{
-                hiddenColumns.has(column.name) ? '' : '✓'
-              }}</span>
+              <Check v-if="!hiddenColumns.has(column.name)" class="size-3 shrink-0" />
+              <span v-else class="inline-block size-3 shrink-0" />
               {{ column.name }}
             </UiPopoverItem>
             <div

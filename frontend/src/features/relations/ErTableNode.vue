@@ -12,6 +12,8 @@ import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, KeyRound, Pin, PinOff } from 'lucide-vue-next'
 import { useRelationsStore } from '@/stores/relations'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import {
   erExpandedTables,
   setHoveredRelations,
@@ -223,26 +225,18 @@ function togglePin(): void {
     </button>
 
     <Teleport to="body">
-      <div
-        v-if="rowMenuFor"
-        class="fixed inset-0 z-40"
-        @click="rowMenuFor = null"
-        @contextmenu.prevent="rowMenuFor = null"
-      />
-      <div
-        v-if="rowMenuFor"
-        class="fixed z-50 rounded-md border border-border bg-card p-0.5 text-foreground text-2xs shadow-2"
-        :style="{ left: `${rowMenuAt.x}px`, top: `${rowMenuAt.y}px` }"
+      <UiPopoverMenu
+        :open="!!rowMenuFor"
+        :x="rowMenuAt.x"
+        :y="rowMenuAt.y"
+        @close="rowMenuFor = null"
       >
-        <button
-          class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 hover:bg-foreground/5"
-          @click="togglePin"
-        >
-          <PinOff v-if="menuColumnPinned" class="size-3" />
-          <Pin v-else class="size-3" />
+        <UiPopoverItem @click="togglePin">
+          <PinOff v-if="menuColumnPinned" class="size-3 shrink-0" />
+          <Pin v-else class="size-3 shrink-0" />
           {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
-        </button>
-      </div>
+        </UiPopoverItem>
+      </UiPopoverMenu>
 
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />
       <div

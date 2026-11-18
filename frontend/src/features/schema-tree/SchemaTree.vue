@@ -828,7 +828,7 @@ function inspectTableFromMenu(): void {
       @close="schemaMenu = null"
     >
       <UiPopoverItem @click="newQueryFromSchemaMenu">
-        <SquareCode class="size-3 text-muted-foreground" />
+        <SquareCode class="size-3 shrink-0" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
     </UiPopoverMenu>
@@ -841,37 +841,37 @@ function inspectTableFromMenu(): void {
       @close="connectionMenu = null"
     >
       <UiPopoverItem @click="createConnectionFromMenu">
-        <Plus class="size-3 text-muted-foreground" />
+        <Plus class="size-3 shrink-0" />
         {{ t('connections.new') }}
       </UiPopoverItem>
       <UiPopoverItem @click="newQueryFromConnectionMenu">
-        <SquareCode class="size-3 text-muted-foreground" />
+        <SquareCode class="size-3 shrink-0" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="editConnectionFromMenu">
-        <Pencil class="size-3 text-muted-foreground" />
+        <Pencil class="size-3 shrink-0" />
         {{ t('connections.edit') }}
       </UiPopoverItem>
       <UiPopoverItem @click="testConnectionFromMenu">
-        <Plug class="size-3 text-muted-foreground" />
+        <Plug class="size-3 shrink-0" />
         {{ t('connections.test') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="refreshConnectionFromMenu">
-        <RefreshCw class="size-3 text-muted-foreground" />
+        <RefreshCw class="size-3 shrink-0" />
         {{ t('connections.refresh') }}
       </UiPopoverItem>
       <UiPopoverItem
         v-if="connectionMenu && expandedConnections.has(connectionMenu.connection.id)"
         @click="collapseConnectionFromMenu"
       >
-        <ChevronsDownUp class="size-3 text-muted-foreground" />
+        <ChevronsDownUp class="size-3 shrink-0" />
         {{ t('connections.collapse') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem danger @click="askDeleteConnection">
-        <Trash2 class="size-3 text-error" />
+        <Trash2 class="size-3 shrink-0" />
         {{ t('connections.remove') }}
       </UiPopoverItem>
     </UiPopoverMenu>
@@ -901,11 +901,11 @@ function inspectTableFromMenu(): void {
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="openTableFromMenu">
-        <TableIcon class="size-3 text-muted-foreground" />
+        <TableIcon class="size-3 shrink-0" />
         {{ t('tableMenu.openData') }}
       </UiPopoverItem>
       <UiPopoverItem @click="inspectTableFromMenu">
-        <FileText class="size-3 text-muted-foreground" />
+        <FileText class="size-3 shrink-0" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
       <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">
