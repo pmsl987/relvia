@@ -21,7 +21,6 @@ import {
 import { MySQL, sql } from '@codemirror/lang-sql'
 import {
   bracketMatching,
-  HighlightStyle,
   indentOnInput,
   syntaxHighlighting,
 } from '@codemirror/language'
@@ -35,8 +34,8 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view'
-import { tags as highlightTags } from '@lezer/highlight'
 import { statementAt } from './statementSplitter'
+import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
 
 const props = defineProps<{
   modelValue: string
@@ -62,17 +61,6 @@ const languageCompartment = new Compartment()
 const languageExtension = computed(() =>
   sql({ dialect: MySQL, schema: props.schemaSupply ?? {}, upperCaseKeywords: true }),
 )
-
-// Theme-anchored syntax palette: variables resolve per light/dark, so
-// no editor color is hardcoded against a single background.
-const syntaxPalette = HighlightStyle.define([
-  { tag: [highlightTags.keyword, highlightTags.null, highlightTags.bool], color: 'var(--syntax-keyword)' },
-  { tag: highlightTags.string, color: 'var(--syntax-string)' },
-  { tag: [highlightTags.number, highlightTags.integer], color: 'var(--syntax-number)' },
-  { tag: highlightTags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
-  { tag: [highlightTags.variableName, highlightTags.className], color: 'var(--syntax-name)' },
-  { tag: highlightTags.operator, color: 'var(--syntax-operator)' },
-])
 
 function statementToRun(): string | null {
   if (!view) return null
@@ -156,7 +144,7 @@ onMounted(() => {
         highlightSelectionMatches(),
         search({ top: true }),
         languageCompartment.of(languageExtension.value),
-        syntaxHighlighting(syntaxPalette),
+        syntaxHighlighting(sqlSyntaxPalette),
         autocompletion({ icons: false }),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) emit('update:modelValue', update.state.doc.toString())
@@ -173,20 +161,9 @@ onMounted(() => {
             return true
           },
         }),
+        sqlChromeTheme,
+        // Editor-only overlays; the shared chrome lives in sqlTheme.ts.
         EditorView.theme({
-          '&': { fontSize: '12px', backgroundColor: 'transparent', height: '100%' },
-          '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
-          '.cm-content': { padding: '8px 0' },
-          '.cm-focused': { outline: 'none' },
-          // The selection layer carries the tint as a solid color at
-          // element opacity — color-mix values render unreliably in
-          // the ::selection pseudo-element, and the native selection
-          // stays transparent (CodeMirror default) so it cannot cover
-          // the layer.
-          '.cm-selectionBackground': {
-            backgroundColor: 'var(--primary)',
-            opacity: '0.25',
-          },
           '.cm-gutters': {
             backgroundColor: 'transparent',
             borderColor: 'var(--border)',
