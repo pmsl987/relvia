@@ -39,6 +39,31 @@ describe('toCsv', () => {
     const csv = toCsv(columns, [[42, 'plain']])
     expect(csv).toContain('42,plain')
   })
+
+  it('honors wizard options: delimiter, NULL word, no header, no BOM', () => {
+    const csv = toCsv(columns, [[1, 'a,b'], [2, null]], {
+      delimiter: ';',
+      nullLiteral: 'NULL',
+      header: false,
+      bom: false,
+    })
+    // comma is ordinary under a semicolon delimiter
+    expect(csv).toBe('1;a,b\r\n2;NULL\r\n')
+  })
+
+  it('EMPTY null literal writes an empty field', () => {
+    const csv = toCsv(columns, [[1, null]], { nullLiteral: 'EMPTY', header: false, bom: false })
+    expect(csv).toBe('1,\r\n')
+  })
+
+  it('formula guard off keeps raw text', () => {
+    const csv = toCsv(columns, [[1, '=SUM(A1)']], { formulaGuard: false, header: false, bom: false })
+    expect(csv).toBe('1,=SUM(A1)\r\n')
+  })
+
+  it('empty set without header or BOM writes nothing', () => {
+    expect(toCsv(columns, [], { header: false, bom: false })).toBe('')
+  })
 })
 
 describe('toJsonRecords', () => {
@@ -59,5 +84,10 @@ describe('toJsonRecords', () => {
   it('separates records one per line', () => {
     const json = toJsonRecords(['a'], [[1], [2]])
     expect(json).toBe('[\n  {"a":1},\n  {"a":2}\n]\n')
+  })
+
+  it('indented layout spreads one field per line', () => {
+    const json = toJsonRecords(['id', 'note'], [[1, null]], { indent: true })
+    expect(json).toBe('[\n  {\n    "id": 1,\n    "note": null\n  }\n]\n')
   })
 })

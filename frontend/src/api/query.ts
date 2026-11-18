@@ -171,6 +171,17 @@ export function cancelQuery(queryId: string): Promise<unknown> {
 
 // ---- File export (spec-api: query.export streams the full match set) ----
 
+/** Encoding options of one export (spec-api §10); omitted fields mean
+ *  the quick-path defaults. */
+export interface ExportWireOptions {
+  delimiter?: ',' | ';' | '\t'
+  null_literal?: '\\N' | 'NULL' | 'EMPTY'
+  formula_guard?: boolean
+  bom?: boolean
+  header?: boolean
+  indent?: boolean
+}
+
 export interface ExportParams {
   conn_id: string
   schema: string
@@ -180,6 +191,7 @@ export interface ExportParams {
   format: 'csv' | 'json'
   /** Target path from the desktop save dialog. */
   path: string
+  options?: ExportWireOptions
   query_id?: string
 }
 

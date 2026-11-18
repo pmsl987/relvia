@@ -3,6 +3,7 @@
  * export contract shared with the Go-side export writer (spec-api
  * "Export encoding"): NULL and the empty string stay distinguishable in
  * both formats, and CSV cells neutralize spreadsheet formula prefixes.
+ * Options tune the wizard path; defaults are the quick path's rules.
  */
 
 export type ExportFormat = 'csv' | 'json'
@@ -10,36 +11,72 @@ export type ExportFormat = 'csv' | 'json'
 /** A spreadsheet would execute these leading characters as a formula. */
 const FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
 
-function csvField(value: unknown): string {
-  if (value === null || value === undefined) return '\\N'
+/** NULL literal vocabulary of the export contract (EMPTY = empty field,
+ *  indistinguishable from an empty string — the writer's choice). */
+export type NullLiteral = '\\N' | 'NULL' | 'EMPTY'
+
+export interface CsvOptions {
+  delimiter?: string
+  nullLiteral?: NullLiteral
+  formulaGuard?: boolean
+  bom?: boolean
+  header?: boolean
+}
+
+export interface JsonOptions {
+  indent?: boolean
+}
+
+function escapeForCharClass(text: string): string {
+  return text.replace(/[\\\]^-]/g, '\\$&')
+}
+
+function csvField(value: unknown, delimiter: string, nullLiteral: string, formulaGuard: boolean): string {
+  if (value === null || value === undefined) return nullLiteral
   let text = String(value)
-  if (text !== '' && FORMULA_PREFIXES.has(text[0])) text = `'${text}`
-  if (/[",\r\n]/.test(text)) text = `"${text.replaceAll('"', '""')}"`
+  if (formulaGuard && text !== '' && FORMULA_PREFIXES.has(text[0])) text = `'${text}`
+  if (new RegExp(`[${escapeForCharClass(delimiter)}"\r\n]`).test(text)) {
+    text = `"${text.replaceAll('"', '""')}"`
+  }
   return text
 }
 
-/** RFC 4180 with a UTF-8 BOM and CRLF line endings — Windows Excel
- *  opens the file directly. NULL → \N, empty string → empty field. */
-export function toCsv(columns: string[], rows: unknown[][]): string {
-  const lines = [columns.map(csvField).join(',')]
-  for (const row of rows) lines.push(row.map(csvField).join(','))
-  return '\ufeff' + lines.join('\r\n') + '\r\n'
+/** RFC 4180 with CRLF line endings and, by default, a UTF-8 BOM and a
+ *  header line — Windows Excel opens the file directly. NULL → \N,
+ *  empty string → empty field. */
+export function toCsv(columns: string[], rows: unknown[][], options: CsvOptions = {}): string {
+  const delimiter = options.delimiter ?? ','
+  const nullText = options.nullLiteral === 'NULL' ? 'NULL' : options.nullLiteral === 'EMPTY' ? '' : '\\N'
+  const formulaGuard = options.formulaGuard ?? true
+  const field = (value: unknown): string =>
+    csvField(value, delimiter, nullText, formulaGuard)
+  const lines: string[] = []
+  if (options.header ?? true) lines.push(columns.map(field).join(delimiter))
+  for (const row of rows) lines.push(row.map(field).join(delimiter))
+  if (lines.length === 0) return (options.bom ?? true) ? '\ufeff' : ''
+  return ((options.bom ?? true) ? '\ufeff' : '') + lines.join('\r\n') + '\r\n'
 }
 
-function jsonRecord(columns: string[], row: unknown[]): string {
+function jsonRecord(columns: string[], row: unknown[], indent: boolean): string {
   // Manual assembly: Object keys would re-order numeric-looking column
   // names; the record must keep the result column order.
+  if (indent) {
+    const fields = columns.map(
+      (name, index) => `    ${JSON.stringify(name)}: ${JSON.stringify(row[index] ?? null)}`,
+    )
+    return `{\n${fields.join(',\n')}\n  }`
+  }
   const body = columns
     .map((name, index) => `${JSON.stringify(name)}:${JSON.stringify(row[index] ?? null)}`)
     .join(',')
   return `{${body}}`
 }
 
-/** A record array, one record per line; null keeps its JSON type and
- *  the empty string stays a string. */
-export function toJsonRecords(columns: string[], rows: unknown[][]): string {
+/** A record array, one compact record per line by default; null keeps
+ *  its JSON type and the empty string stays a string. */
+export function toJsonRecords(columns: string[], rows: unknown[][], options: JsonOptions = {}): string {
   if (rows.length === 0) return '[]\n'
-  const records = rows.map((row) => `  ${jsonRecord(columns, row)}`)
+  const records = rows.map((row) => `  ${jsonRecord(columns, row, options.indent ?? false)}`)
   return `[\n${records.join(',\n')}\n]\n`
 }
 
@@ -53,7 +90,7 @@ export function exportFileName(schema: string, table: string, format: ExportForm
   return `${schema}_${table}_${stamp}.${format}`
 }
 
-/** Save in-memory text as a download (the Loaded export path). */
+/** Save in-memory text as a download (the loaded-scope export path). */
 export function downloadTextFile(filename: string, content: string, mime: string): void {
   const url = URL.createObjectURL(new Blob([content], { type: mime }))
   const anchor = document.createElement('a')
