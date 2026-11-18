@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * DDL view of the right dock: SHOW CREATE TABLE for the active table
- * tab, plain mono text with a copy action. Follows the focused tab —
- * no state of its own beyond the generation guard.
+ * DDL view of the right dock: SHOW CREATE TABLE for the inspected
+ * table, highlighted read-only text (SqlTextView) with a copy action.
+ * Follows the captured context — no state of its own beyond the
+ * generation guard.
  */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -10,6 +11,7 @@ import { Copy } from 'lucide-vue-next'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { execSql } from '@/api/query'
+import SqlTextView from './SqlTextView.vue'
 
 const props = defineProps<{
   connectionId: string
@@ -63,13 +65,10 @@ function copy(): void {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex-1 overflow-auto p-2">
+    <div class="flex min-h-0 flex-1 flex-col p-2">
       <p v-if="loading" class="text-2xs text-muted-foreground">{{ t('workspace.loading') }}</p>
       <UiStatePanel v-else-if="error" :message="error" tone="error" mono />
-      <pre
-        v-else
-        class="selectable font-mono text-2xs leading-5 whitespace-pre-wrap text-foreground"
-      >{{ ddl }}</pre>
+      <SqlTextView v-else :text="ddl" />
     </div>
     <div class="flex h-7 shrink-0 items-center justify-end border-t border-border px-1">
       <UiIconButton :icon="Copy" :title="t('tableMenu.copyName')" :disabled="!ddl" @click="copy" />
