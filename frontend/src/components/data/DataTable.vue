@@ -330,18 +330,31 @@ function onHeaderContext(event: MouseEvent, column: string, columnIndex: number)
   emit('headerMenu', { x: event.clientX, y: event.clientY, column, columnIndex })
 }
 
-/** The picked column reads at the focused cell's depth and yields to
- *  the data states — they carry information the tint would bury. */
-function columnTint(row: number, column: number): string {
-  if (selectedColumn.value !== column) return ''
-  if (props.changedCells?.has(`${row},${column}`)) return ''
-  if (props.deletedRows?.has(row)) return ''
-  return 'bg-primary/25'
+/** The row band: the focused cell's row at the selection wash's
+ *  strength — it marks the current row but, borderless and full
+ *  width, never reads as a selection extent; a staged delete outranks
+ *  the band. */
+function rowTint(row: number): string {
+  if (props.deletedRows?.has(row)) return 'bg-error/15'
+  if (focusedCell.value?.row === row) return 'bg-primary/10'
+  return ''
 }
 
-/** The selection rectangle in grid pixels (see rangeBounds). */
+/** The selection rectangle in grid pixels (see rangeBounds). A picked
+ *  column speaks the same vocabulary — its box spans every loaded row,
+ *  riding the same border, wash and chase as a range (one selection,
+ *  one rendering path). */
 const selectionBox = computed(() => {
-  const range = selectedRange.value
+  const range =
+    selectedRange.value ??
+    (selectedColumn.value !== null && props.rows.length > 0
+      ? {
+          r1: 0,
+          r2: props.rows.length - 1,
+          c1: selectedColumn.value,
+          c2: selectedColumn.value,
+        }
+      : null)
   if (!range) return null
   return rangeBounds(
     range,
@@ -580,7 +593,7 @@ defineExpose({
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
           class="absolute left-0 top-0 w-full font-mono text-2xs"
-          :class="deletedRows?.has(virtualRow.index) ? 'bg-error/15' : ''"
+          :class="rowTint(virtualRow.index)"
           :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
         >
           <div
@@ -590,7 +603,6 @@ defineExpose({
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
-              columnTint(virtualRow.index, view.index),
               changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
