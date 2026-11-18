@@ -180,7 +180,7 @@ describe('pointer selection', () => {
     expect(grid.selectionAnchor.value).toBeNull()
   })
 
-  it('a right-click inside the range keeps it and carries its TSV', () => {
+  it('a right-click inside the range keeps it and carries its TSV and bounds', () => {
     const { grid, events } = focused()
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.contextMenuCell(mouse(90, 90, 1200), 'note', 2, 'x', 0)
@@ -191,6 +191,7 @@ describe('pointer selection', () => {
       column: 'note',
       value: 'x',
       selectionText: 'a\t\nb\tx',
+      selection: { r1: 0, r2: 1, c1: 1, c2: 2 },
     })
     // the focus (moved by the shift press) and the selection both
     // survive the inspection click
@@ -203,7 +204,7 @@ describe('pointer selection', () => {
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.contextMenuCell(mouse(90, 90, 1200), 'id', 0, 3, 2)
     expect(events.cellMenu).toHaveBeenCalledWith(
-      expect.objectContaining({ row: 2, selectionText: null }),
+      expect.objectContaining({ row: 2, selectionText: null, selection: null }),
     )
     expect(grid.focusedCell.value).toEqual({ row: 2, column: 0 })
     expect(grid.selectionAnchor.value).toBeNull()
@@ -410,7 +411,17 @@ describe('keyboard navigation', () => {
   it('Delete on a focused cell stages the row delete', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('Delete'))
-    expect(events.rowDelete).toHaveBeenCalledWith({ row: 1 })
+    expect(events.rowDelete).toHaveBeenCalledWith({ row: 1, selection: null })
+  })
+
+  it('Delete under a spanning selection carries its bounds', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.cellKeydown(key('Delete'))
+    expect(events.rowDelete).toHaveBeenCalledWith({
+      row: 0,
+      selection: { r1: 0, r2: 1, c1: 1, c2: 2 },
+    })
   })
 
   it('Delete while editing stays with the caret', () => {

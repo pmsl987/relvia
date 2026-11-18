@@ -24,7 +24,7 @@ import {
   ROW_HEIGHT,
   visibleColumnRange,
 } from './columnSizing'
-import { useCellInteraction } from './useCellInteraction'
+import { useCellInteraction, type SelectionRange } from './useCellInteraction'
 
 const { t } = useI18n()
 
@@ -62,7 +62,8 @@ const emit = defineEmits<{
   /** Right-click on a cell — the host renders the cell menu (relation
    *  jumps included). `row` addresses the buffer for staging actions;
    *  `selectionText` carries the TSV when the click kept a spanning
-   *  selection (the menu's copy entry), null otherwise. */
+   *  selection (the menu's copy entry) and `selection` its bounds (the
+   *  batch staging actions), null otherwise. */
   cellMenu: [
     payload: {
       x: number
@@ -71,6 +72,7 @@ const emit = defineEmits<{
       column: string
       value: unknown
       selectionText: string | null
+      selection: SelectionRange | null
     },
   ]
   /** Right-click on a column header — the host renders the header menu. */
@@ -89,8 +91,8 @@ const emit = defineEmits<{
    *  host opens its fill flow anchored under the column header. */
   columnFill: [payload: { key: string; column: string; x: number; y: number }]
   /** Delete pressed with a cell focused and not editing; the host
-   *  toggles the row's staged delete. */
-  rowDelete: [payload: { row: number }]
+   *  stages the row delete — batch over `selection` when one spans. */
+  rowDelete: [payload: { row: number; selection: SelectionRange | null }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()

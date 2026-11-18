@@ -40,6 +40,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
+import type { SelectionRange } from '@/components/data/useCellInteraction'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import { useSettingsStore } from '@/stores/settings'
@@ -444,6 +445,7 @@ const cellMenu = ref<{
   column: string
   value: unknown
   selectionText: string | null
+  selection: SelectionRange | null
 } | null>(null)
 
 /** Explicit NULL entry (Navicat-style): typing can only clear to ''
@@ -500,6 +502,7 @@ function onPlainCellMenu(
     column: string
     value: unknown
     selectionText: string | null
+    selection: SelectionRange | null
   },
 ): void {
   cellMenu.value = payload

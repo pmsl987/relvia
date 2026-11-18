@@ -46,6 +46,15 @@ export interface CellInteractionProps {
   dataEpoch?: number
 }
 
+/** The rectangular region spanned by anchor and extent; column indices
+ *  address the full column array, same basis as the row arrays. */
+export interface SelectionRange {
+  r1: number
+  r2: number
+  c1: number
+  c2: number
+}
+
 /** Outbound events; the component wraps its emit. */
 export interface CellInteractionEvents {
   cellEdit: (payload: { row: number; column: string; text: string }) => void
@@ -57,8 +66,9 @@ export interface CellInteractionEvents {
     column: string
     value: unknown
     selectionText: string | null
+    selection: SelectionRange | null
   }) => void
-  rowDelete: (payload: { row: number }) => void
+  rowDelete: (payload: { row: number; selection: SelectionRange | null }) => void
   columnFill: (payload: { key: string; column: string; x: number; y: number }) => void
 }
 
@@ -115,7 +125,7 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   /** The rectangular region spanned by anchor and extent; a single
    *  cell is no selection. */
-  const selectedRange = computed(() => {
+  const selectedRange = computed<SelectionRange | null>(() => {
     const anchor = selectionAnchor.value
     const extent = selectionExtent.value
     if (!anchor || !extent) return null
@@ -364,8 +374,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The right-clicked cell is also the anchor: once the menu closes,
-   *  keyboard nav and the preview panel continue from it. Its actions
-   *  are single-cell, so any cell selection is spent. */
+   *  keyboard nav and the preview panel continue from it. */
   function contextMenuCell(
     event: MouseEvent,
     column: string,
@@ -374,9 +383,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     rowIndex: number,
   ): void {
     // Windows rule: a right-click inside the spanning selection keeps
-    // it — the menu then acts on the selection, and its TSV rides the
-    // payload. An inspection click must not tax finished work; outside
-    // a range the click re-anchors as before.
+    // it — the menu then acts on the selection, whose bounds and TSV
+    // ride the payload. An inspection click must not tax finished
+    // work; outside a range the click re-anchors as before.
     const range = selectedRange.value
     if (
       range &&
@@ -392,6 +401,7 @@ export function useCellInteraction(host: CellInteractionHost) {
         column,
         value,
         selectionText: selectionText(),
+        selection: range,
       })
       return
     }
@@ -404,6 +414,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       column,
       value,
       selectionText: null,
+      selection: null,
     })
   }
 
@@ -549,11 +560,12 @@ export function useCellInteraction(host: CellInteractionHost) {
       }
     }
     // Delete on a focused cell (not editing — the caret owns it there)
-    // toggles the row's staged delete; the host owns the state machine.
+    // stages the row's delete; a spanning selection rides along so the
+    // host can stage the batch. The host owns the state machine.
     if (event.key === 'Delete' && !editing.value) {
       if (!props.editable || event.ctrlKey || event.metaKey || event.altKey) return
       event.preventDefault()
-      host.events.rowDelete({ row: focusedCell.value.row })
+      host.events.rowDelete({ row: focusedCell.value.row, selection: selectedRange.value })
       return
     }
     // Printable keys and Backspace start an edit at the caret, which
