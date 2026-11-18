@@ -43,9 +43,6 @@ export default {
     previewCollapse: '收起预览',
     previewExpand: '展开预览',
     infoTab: '表信息',
-    info: {
-      indexes: '索引',
-    },
     closeConfirmTitle: '关闭标签页？',
     closeConfirmBodyEdits:
       '将关闭 {tabs} 个标签页，其中 {dirty} 个有未应用的修改（共 {rows} 行），关闭后将被丢弃。',

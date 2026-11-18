@@ -2,12 +2,12 @@
 /**
  * Table-info view of the right dock: ordered property pairs from
  * metadata.table_info (server vocabulary, raw values, empties already
- * dropped at the source) plus grouped indexes. A dumb renderer by
- * design — adding a stat means adding a query column, not UI code.
+ * dropped at the source). A dumb renderer by design — adding a stat
+ * means adding a query column, not UI code. Indexes live in the DDL
+ * view, not here.
  */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import UiBadge from '@/components/ui/UiBadge.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { fetchTableInfo, type TableInfo } from '@/api/metadata'
 
@@ -52,35 +52,12 @@ watch(() => [props.connectionId, props.schema, props.table], () => void load(), 
       <p v-if="loading" class="text-2xs text-muted-foreground">{{ t('workspace.loading') }}</p>
       <UiStatePanel v-else-if="error" :message="error" tone="error" mono />
       <template v-else-if="info">
-        <div class="mb-3 flex flex-col gap-0.5 text-2xs">
+        <div class="flex flex-col gap-0.5 text-2xs">
           <div v-for="property in info.properties" :key="property.name" class="flex gap-2">
             <span class="w-24 shrink-0 text-muted-foreground select-text">{{ property.name }}</span>
             <span class="min-w-0 flex-1 break-all select-text">{{ property.value }}</span>
           </div>
         </div>
-        <template v-if="info.kind === 'table' && info.indexes.length">
-          <p class="mb-1 text-3xs uppercase tracking-wide text-muted-foreground">
-            {{ t('workspace.info.indexes') }}
-          </p>
-          <div class="flex flex-col gap-1.5">
-            <div v-for="index in info.indexes" :key="index.name">
-              <div class="flex items-center gap-1.5 text-2xs">
-                <span class="font-mono select-text">{{ index.name }}</span>
-                <UiBadge v-if="index.unique">UNIQUE</UiBadge>
-                <span class="text-3xs text-muted-foreground">{{ index.kind }}</span>
-                <span
-                  v-if="index.cardinality != null"
-                  class="ml-auto font-mono text-3xs text-muted-foreground select-text"
-                >
-                  {{ index.cardinality }}
-                </span>
-              </div>
-              <p class="font-mono text-3xs text-muted-foreground select-text">
-                {{ index.columns.join(', ') }}
-              </p>
-            </div>
-          </div>
-        </template>
       </template>
     </div>
   </div>

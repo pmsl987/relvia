@@ -43,9 +43,6 @@ export default {
     previewCollapse: 'Collapse preview',
     previewExpand: 'Expand preview',
     infoTab: 'Info',
-    info: {
-      indexes: 'Indexes',
-    },
     closeConfirmTitle: 'Close tab(s)?',
     closeConfirmBodyEdits:
       '{tabs} tab(s) will close; {dirty} hold unapplied edits ({rows} modified row(s)). Closing discards them.',
