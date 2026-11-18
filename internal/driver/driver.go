@@ -38,8 +38,9 @@ type Conn interface {
 	// the whole set back.
 	ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error)
 	// Export streams every row matching the spec into a local file as
-	// "csv" or "json"; a failed run removes the partial file.
-	Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error)
+	// "csv" or "json" under the given encoding options; a failed run
+	// removes the partial file.
+	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

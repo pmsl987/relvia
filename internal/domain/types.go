@@ -69,6 +69,21 @@ type ExportResult struct {
 	RowsWritten int64 `json:"rows_written"`
 }
 
+// ExportOptions tunes the encoding of one export (spec-api §10); zero
+// values select the defaults of the quick path. NullLiteral is an enum
+// ("\N", "NULL", "EMPTY") because the wire cannot carry an empty
+// string as a choice.
+type ExportOptions struct {
+	Delimiter    string `json:"delimiter,omitempty"`
+	NullLiteral  string `json:"null_literal,omitempty"`
+	FormulaGuard *bool  `json:"formula_guard,omitempty"`
+	Bom          *bool  `json:"bom,omitempty"`
+	Header       *bool  `json:"header,omitempty"`
+	// Indent switches json from one compact record per line to an
+	// indented layout.
+	Indent bool `json:"indent,omitempty"`
+}
+
 // TableKind distinguishes base tables from views.
 type TableKind string
 

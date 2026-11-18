@@ -44,7 +44,7 @@ func (conn *blockingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, erro
 	return nil, nil
 }
 
-func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error) {
+func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
 	close(conn.entered)
 	<-ctx.Done()
 	return domain.ExportResult{}, ctx.Err()

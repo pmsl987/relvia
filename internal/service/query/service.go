@@ -117,12 +117,14 @@ func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRe
 }
 
 // ExportRequest is the wire form of one file export: the query spec
-// (the tab's filter and order) plus the target format and path. The
-// path comes from the client's save dialog; the server does no UI.
+// (the tab's filter and order) plus the target format, path, and
+// encoding options. The path comes from the client's save dialog; the
+// server does no UI.
 type ExportRequest struct {
 	domain.QuerySpec
-	Format string `json:"format"`
-	Path   string `json:"path"`
+	Format  string               `json:"format"`
+	Path    string               `json:"path"`
+	Options domain.ExportOptions `json:"options,omitempty"`
 }
 
 // UnmarshalJSON overrides the embedded QuerySpec's decoder, which
@@ -132,14 +134,16 @@ func (request *ExportRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var tail struct {
-		Format string `json:"format"`
-		Path   string `json:"path"`
+		Format  string               `json:"format"`
+		Path    string               `json:"path"`
+		Options domain.ExportOptions `json:"options"`
 	}
 	if err := json.Unmarshal(data, &tail); err != nil {
 		return err
 	}
 	request.Format = tail.Format
 	request.Path = tail.Path
+	request.Options = tail.Options
 	return nil
 }
 
@@ -156,7 +160,7 @@ func (service *Service) Export(ctx context.Context, request ExportRequest) (doma
 	var result domain.ExportResult
 	err = service.cancellable(ctx, spec.QueryID, func(execCtx context.Context) error {
 		var exportErr error
-		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path)
+		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options)
 		return exportErr
 	})
 	return result, err

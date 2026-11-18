@@ -95,7 +95,7 @@ func TestExportIntegration(t *testing.T) {
 	}
 
 	csvPath := filepath.Join(dir, "t.csv")
-	csvResult, err := conn.Export(ctx, ordered, "csv", csvPath)
+	csvResult, err := conn.Export(ctx, ordered, "csv", csvPath, domain.ExportOptions{})
 	if err != nil {
 		t.Fatalf("csv export: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestExportIntegration(t *testing.T) {
 	}
 
 	jsonPath := filepath.Join(dir, "t.json")
-	jsonResult, err := conn.Export(ctx, ordered, "json", jsonPath)
+	jsonResult, err := conn.Export(ctx, ordered, "json", jsonPath, domain.ExportOptions{})
 	if err != nil {
 		t.Fatalf("json export: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestExportIntegration(t *testing.T) {
 		Schema: schema, Table: "n",
 		Order: []domain.OrderTerm{{Column: "k", Dir: domain.SortAsc}, {Column: "id", Dir: domain.SortAsc}},
 	}
-	nullableResult, err := conn.Export(ctx, nullableOrder, "csv", filepath.Join(dir, "n.csv"))
+	nullableResult, err := conn.Export(ctx, nullableOrder, "csv", filepath.Join(dir, "n.csv"), domain.ExportOptions{})
 	if err != nil {
 		t.Fatalf("nullable-order export: %v", err)
 	}
@@ -166,7 +166,7 @@ func TestExportIntegration(t *testing.T) {
 	// An empty match set yields a header-only CSV and an empty json array.
 	none := ordered
 	none.Where = "1 = 0"
-	emptyCsv, err := conn.Export(ctx, none, "csv", filepath.Join(dir, "empty.csv"))
+	emptyCsv, err := conn.Export(ctx, none, "csv", filepath.Join(dir, "empty.csv"), domain.ExportOptions{})
 	if err != nil || emptyCsv.RowsWritten != 0 {
 		t.Fatalf("empty csv export: %+v %v", emptyCsv, err)
 	}
@@ -174,7 +174,7 @@ func TestExportIntegration(t *testing.T) {
 	if string(emptyCsvBody) != "\ufeffid,name\r\n" {
 		t.Fatalf("empty csv must be the header line only, got %q", string(emptyCsvBody))
 	}
-	emptyJson, err := conn.Export(ctx, none, "json", filepath.Join(dir, "empty.json"))
+	emptyJson, err := conn.Export(ctx, none, "json", filepath.Join(dir, "empty.json"), domain.ExportOptions{})
 	if err != nil || emptyJson.RowsWritten != 0 {
 		t.Fatalf("empty json export: %+v %v", emptyJson, err)
 	}
@@ -183,11 +183,31 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatalf("empty json must be an empty array, got %q", string(emptyJsonBody))
 	}
 
+	// Wizard options thread through the whole writer: semicolon
+	// delimiter, no header, word NULL.
+	semicolons, err := conn.Export(ctx, ordered, "csv", filepath.Join(dir, "semi.csv"), domain.ExportOptions{
+		Delimiter: ";", NullLiteral: "NULL", Header: func() *bool { value := false; return &value }(),
+	})
+	if err != nil || semicolons.RowsWritten != 2500 {
+		t.Fatalf("semicolon export: %+v %v", semicolons, err)
+	}
+	semiBody, _ := os.ReadFile(filepath.Join(dir, "semi.csv"))
+	semiText := string(semiBody)
+	if strings.Contains(semiText, "id,name") {
+		t.Fatalf("header must be omitted: %q", firstN(semiText, 30))
+	}
+	if !strings.Contains(semiText, "1;'=SUM(A1),\"x\"\r\n") {
+		t.Fatalf("semicolon fields: %q", firstN(semiText, 40))
+	}
+	if !strings.Contains(semiText, "3;NULL\r\n") {
+		t.Fatalf("NULL literal: %q", firstN(semiText, 60))
+	}
+
 	// A cancelled context must fail the export and leave no file.
 	cancelCtx, cancel := context.WithCancel(context.Background())
 	cancel()
 	failPath := filepath.Join(dir, "partial.csv")
-	if _, err := conn.Export(cancelCtx, ordered, "csv", failPath); err == nil {
+	if _, err := conn.Export(cancelCtx, ordered, "csv", failPath, domain.ExportOptions{}); err == nil {
 		t.Fatal("export on a cancelled context must fail")
 	}
 	if _, statErr := os.Stat(failPath); !os.IsNotExist(statErr) {

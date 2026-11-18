@@ -114,9 +114,20 @@
 
 ## 10. 文件导出
 
-`query.export`（`{ conn_id, schema, table, where?, order?, format, path, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written }`。
+`query.export`（`{ conn_id, schema, table, where?, order?, format, path, options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written }`。
 
 - `format` 取 `csv` 或 `json`；`path` 为前端保存对话框取得的绝对路径，服务端不做 UI。
+- `options` 调节编码（全部可选，缺省 = 快捷路径的固定规则）：
+
+| 字段 | 取值 | 缺省 | 适用 |
+|---|---|---|---|
+| `delimiter` | `,` `;` `\t` | `,` | CSV |
+| `null_literal` | `\N` `NULL` `EMPTY`（空字段） | `\N` | CSV |
+| `formula_guard` | 布尔 | `true` | CSV |
+| `bom` | 布尔 | `true` | CSV |
+| `header` | 布尔 | `true` | CSV |
+| `indent` | 布尔（缩进展开，否则每行一条紧凑记录） | `false` | JSON |
+
 - 分页与查询通道一致：有稳定排序走游标 keyset 逐页拉取，排序键含 NULL 或无排序时回退 offset 窗口；内存占用恒为一页（1000 行）。
 - 取消语义同 `query.exec`：`query.cancel` 中止循环并删除半成品文件；任何失败同样清理后返回错误。
 - BLOB 列按 NULL 导出（预览编码未定义，见 §3）。

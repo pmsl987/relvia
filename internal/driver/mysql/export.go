@@ -17,12 +17,59 @@ import (
 // the matching set size.
 const exportPageLimit = 1000
 
+// exportRules are the resolved encoding choices of one export run.
+type exportRules struct {
+	delimiter    string
+	nullLiteral  string
+	formulaGuard bool
+	bom          bool
+	header       bool
+	indent       bool
+}
+
+// resolveExportRules layers the request options over the quick-path
+// defaults and rejects values outside the contract (spec-api §10).
+func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
+	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true}
+	if options.Delimiter != "" {
+		switch options.Delimiter {
+		case ",", ";", "\t":
+			rules.delimiter = options.Delimiter
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "delimiter must be one of , ; or tab"}, "")
+		}
+	}
+	if options.NullLiteral != "" {
+		switch options.NullLiteral {
+		case `\N`, "NULL":
+			rules.nullLiteral = options.NullLiteral
+		case "EMPTY":
+			rules.nullLiteral = ""
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "null_literal must be one of \\N, NULL, EMPTY"}, "")
+		}
+	}
+	if options.FormulaGuard != nil {
+		rules.formulaGuard = *options.FormulaGuard
+	}
+	if options.Bom != nil {
+		rules.bom = *options.Bom
+	}
+	if options.Header != nil {
+		rules.header = *options.Header
+	}
+	rules.indent = options.Indent
+	return rules, nil
+}
+
 // Export streams every row matching the spec into path as csv or json.
 // Paging mirrors the query channel: keyset cursor pages while the order
 // columns carry no NULL, offset windows otherwise. Any failure removes
 // the partial file. The encoding rules are the export contract shared
-// with the frontend encoders (spec-api "Export encoding").
-func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error) {
+// with the frontend encoders (spec-api §10).
+func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
 	if format != "csv" && format != "json" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "format must be csv or json"}, "")
@@ -34,6 +81,10 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 	if spec.Schema == "" || spec.Table == "" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "schema and table are required"}, "")
+	}
+	rules, err := resolveExportRules(options)
+	if err != nil {
+		return domain.ExportResult{}, err
 	}
 
 	var where string
@@ -55,7 +106,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 	}
 	writer := bufio.NewWriterSize(file, 64*1024)
 
-	written, exportErr := exportRows(ctx, conn.db, spec, format, where, whereArgs, writer)
+	written, exportErr := exportRows(ctx, conn.db, spec, format, where, whereArgs, writer, rules)
 	if exportErr == nil {
 		exportErr = writer.Flush()
 	}
@@ -73,7 +124,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 // file body. Keyset pages follow the order columns; a NULL in the key
 // columns (or an order column missing from the result) falls back to
 // offset windows positioned by the rows already written.
-func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer) (int64, error) {
+func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
 	offset := 0
 	written := int64(0)
 	var columns, columnTypes []string
@@ -105,18 +156,25 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 			columns, columnTypes = names, types
 			keyIndexes = orderKeyIndexes(spec.Order, columns)
 			if format == "csv" {
-				// The BOM makes Windows Excel decode UTF-8 directly.
-				if _, err := writer.WriteString("\ufeff"); err != nil {
+				if rules.bom {
+					// The BOM makes Windows Excel decode UTF-8 directly.
+					if _, err := writer.WriteString("\ufeff"); err != nil {
+						rows.Close()
+						return 0, err
+					}
+				}
+				if rules.header {
+					if err := writeCsvLine(writer, csvLineValues(columns, nil, rules), rules.delimiter); err != nil {
+						rows.Close()
+						return 0, err
+					}
+				}
+			} else {
+				_, err = writer.WriteString("[")
+				if err != nil {
 					rows.Close()
 					return 0, err
 				}
-				err = writeCsvLine(writer, csvLineValues(columns, nil))
-			} else {
-				_, err = writer.WriteString("[")
-			}
-			if err != nil {
-				rows.Close()
-				return 0, err
 			}
 		}
 
@@ -138,7 +196,7 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 				}
 			}
 			if format == "csv" {
-				if err := writeCsvLine(writer, csvLineValues(columns, rawValues)); err != nil {
+				if err := writeCsvLine(writer, csvLineValues(columns, rawValues, rules), rules.delimiter); err != nil {
 					rows.Close()
 					return 0, err
 				}
@@ -147,7 +205,7 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 				if !firstRecord {
 					separator = ","
 				}
-				line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(columns, columnTypes, rawValues))
+				line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(columns, columnTypes, rawValues, rules.indent))
 				if _, err := writer.WriteString(line); err != nil {
 					rows.Close()
 					return 0, err
@@ -260,43 +318,44 @@ func keysetValues(keyIndexes []int, rawValues []sql.RawBytes) ([]any, bool) {
 	return values, true
 }
 
-// csvLineValues renders one line's cells: NULL cells (rawValues nil)
-// become \N, header cells (rawValues nil slice) pass through as text.
-func csvLineValues(columns []string, rawValues []sql.RawBytes) []string {
+// csvLineValues renders one line's cells: NULL cells (rawValues nil
+// entries) become the configured NULL literal, header cells (rawValues
+// nil slice) pass through as text.
+func csvLineValues(columns []string, rawValues []sql.RawBytes, rules exportRules) []string {
 	cells := make([]string, len(columns))
 	for index := range columns {
 		if rawValues != nil {
-			cells[index] = csvCell(rawValues[index])
+			cells[index] = csvCell(rawValues[index], rules)
 		} else {
-			cells[index] = csvEscape(columns[index])
+			cells[index] = csvEscape(columns[index], rules)
 		}
 	}
 	return cells
 }
 
-func writeCsvLine(writer *bufio.Writer, cells []string) error {
-	_, err := fmt.Fprintf(writer, "%s\r\n", strings.Join(cells, ","))
+func writeCsvLine(writer *bufio.Writer, cells []string, delimiter string) error {
+	_, err := fmt.Fprintf(writer, "%s\r\n", strings.Join(cells, delimiter))
 	return err
 }
 
 // csvCell applies the CSV cell rule to one database cell: SQL NULL is
-// the literal \N, everything else is the raw display text.
-func csvCell(raw sql.RawBytes) string {
+// the configured NULL literal, everything else is the raw display text.
+func csvCell(raw sql.RawBytes, rules exportRules) string {
 	if raw == nil {
-		return `\N`
+		return rules.nullLiteral
 	}
-	return csvEscape(string(raw))
+	return csvEscape(string(raw), rules)
 }
 
-// csvEscape applies the shared CSV rules: a leading = + - @ gains a '
-// prefix (spreadsheet formula injection), and text containing the
-// separator, a quote, or a line break is quoted with doubled quotes
-// (RFC 4180).
-func csvEscape(text string) string {
-	if text != "" && strings.ContainsRune("=+-@", rune(text[0])) {
+// csvEscape applies the shared CSV rules: with formula guarding on, a
+// leading = + - @ gains a ' prefix (spreadsheet formula injection);
+// text containing the delimiter, a quote, or a line break is quoted
+// with doubled quotes (RFC 4180).
+func csvEscape(text string, rules exportRules) string {
+	if rules.formulaGuard && text != "" && strings.ContainsRune("=+-@", rune(text[0])) {
 		text = "'" + text
 	}
-	if strings.ContainsAny(text, ",\"\r\n") {
+	if strings.ContainsAny(text, rules.delimiter+"\"\r\n") {
 		text = `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 	}
 	return text
@@ -304,20 +363,40 @@ func csvEscape(text string) string {
 
 // jsonRecord assembles one record with the column order preserved and
 // values typed by the wire cell-encoding rules (spec-api §3); manual
-// assembly because map marshalling sorts keys alphabetically.
-func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes) string {
+// assembly because map marshalling sorts keys alphabetically. Compact
+// records sit on one line; indented records spread one field per line.
+func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, indent bool) string {
 	var builder strings.Builder
-	builder.WriteByte('{')
+	if indent {
+		builder.WriteString("{\n")
+	} else {
+		builder.WriteByte('{')
+	}
 	for index, column := range columns {
 		if index > 0 {
-			builder.WriteByte(',')
+			if indent {
+				builder.WriteString(",\n")
+			} else {
+				builder.WriteByte(',')
+			}
 		}
 		name, _ := json.Marshal(column)
+		if indent {
+			builder.WriteString("    ")
+		}
 		builder.Write(name)
-		builder.WriteByte(':')
+		if indent {
+			builder.WriteString(": ")
+		} else {
+			builder.WriteByte(':')
+		}
 		value, _ := json.Marshal(encodeCell(rawValues[index], columnTypes[index]))
 		builder.Write(value)
 	}
-	builder.WriteByte('}')
+	if indent {
+		builder.WriteString("\n  }")
+	} else {
+		builder.WriteByte('}')
+	}
 	return builder.String()
 }
