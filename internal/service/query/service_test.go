@@ -157,14 +157,17 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 
 // TestExportRequestDecode pins the wire shape of query.export: the
 // request embeds QuerySpec, whose own decoder would swallow the whole
-// payload — the override must keep Format and Path.
+// payload — the override must keep Format, Path, and Options.
 func TestExportRequestDecode(t *testing.T) {
-	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}]}`)
+	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}],"options":{"delimiter":";","null_literal":"NULL"}}`)
 	var request ExportRequest
 	if err := json.Unmarshal(payload, &request); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
 	if request.Format != "csv" || request.Path != "C:/x.csv" || request.ConnID != "c1" {
 		t.Fatalf("fields lost: format=%q path=%q conn=%q", request.Format, request.Path, request.ConnID)
+	}
+	if request.Options.Delimiter != ";" || request.Options.NullLiteral != "NULL" {
+		t.Fatalf("options lost: %+v", request.Options)
 	}
 }

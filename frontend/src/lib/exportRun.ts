@@ -18,7 +18,7 @@ import {
 
 /** Open the desktop save dialog preloaded with the file name; null
  *  when the user cancelled or no desktop shell is present. */
-export async function pickExportPath(filename: string, format: ExportFormat): Promise<string | null> {
+async function pickExportPath(filename: string, format: ExportFormat): Promise<string | null> {
   if (!isDesktop()) return null
   const { Dialogs } = await import('@wailsio/runtime')
   const path = await Dialogs.SaveFile({
@@ -30,7 +30,7 @@ export async function pickExportPath(filename: string, format: ExportFormat): Pr
 
 /** Run the server-side stream; resolves with the row count. The stream
  *  can outlive a normal call, so the timeout is raised accordingly. */
-export async function runServerExport(params: Parameters<typeof exportRows>[0]): Promise<number> {
+async function runServerExport(params: Parameters<typeof exportRows>[0]): Promise<number> {
   const done = await exportRows(params, { timeoutMs: 600_000 })
   return done.rows_written
 }
