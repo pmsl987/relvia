@@ -37,6 +37,9 @@ type Conn interface {
 	// (including a zero affected-row count — the row vanished) rolls
 	// the whole set back.
 	ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error)
+	// Export streams every row matching the spec into a local file as
+	// "csv" or "json"; a failed run removes the partial file.
+	Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

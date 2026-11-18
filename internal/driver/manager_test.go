@@ -52,6 +52,10 @@ func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string)
 	return nil, nil
 }
 
+func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error) {
+	return domain.ExportResult{}, nil
+}
+
 func testConfig() domain.ConnConfig {
 	return domain.ConnConfig{
 		ID: "conn-1", Driver: "fake-pool", Host: "h", Port: 1, User: "u", Database: "d", Password: "p",
@@ -253,6 +257,9 @@ func (conn *blockingCloseConn) Query(ctx context.Context, spec domain.QuerySpec)
 }
 func (conn *blockingCloseConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
 	return domain.ApplyResult{}, nil
+}
+func (conn *blockingCloseConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error) {
+	return domain.ExportResult{}, nil
 }
 
 type blockingDriver struct{ conn *blockingCloseConn }

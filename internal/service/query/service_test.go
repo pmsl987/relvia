@@ -2,6 +2,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -41,6 +42,12 @@ func (conn *blockingConn) ForeignKeys(ctx context.Context, schema, table string)
 }
 func (conn *blockingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
+}
+
+func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string) (domain.ExportResult, error) {
+	close(conn.entered)
+	<-ctx.Done()
+	return domain.ExportResult{}, ctx.Err()
 }
 func (conn *blockingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	close(conn.entered)
@@ -145,5 +152,19 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled apply must surface context.Canceled, got %v", err)
+	}
+}
+
+// TestExportRequestDecode pins the wire shape of query.export: the
+// request embeds QuerySpec, whose own decoder would swallow the whole
+// payload — the override must keep Format and Path.
+func TestExportRequestDecode(t *testing.T) {
+	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}]}`)
+	var request ExportRequest
+	if err := json.Unmarshal(payload, &request); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if request.Format != "csv" || request.Path != "C:/x.csv" || request.ConnID != "c1" {
+		t.Fatalf("fields lost: format=%q path=%q conn=%q", request.Format, request.Path, request.ConnID)
 	}
 }

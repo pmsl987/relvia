@@ -64,6 +64,11 @@ type ApplyResult struct {
 	InsertedRows int `json:"inserted_rows"`
 }
 
+// ExportResult reports one completed file export.
+type ExportResult struct {
+	RowsWritten int64 `json:"rows_written"`
+}
+
 // TableKind distinguishes base tables from views.
 type TableKind string
 

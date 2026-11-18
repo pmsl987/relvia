@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -111,6 +112,52 @@ func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRe
 		var applyErr error
 		result, applyErr = conn.ApplyChanges(execCtx, request.ChangeSet)
 		return applyErr
+	})
+	return result, err
+}
+
+// ExportRequest is the wire form of one file export: the query spec
+// (the tab's filter and order) plus the target format and path. The
+// path comes from the client's save dialog; the server does no UI.
+type ExportRequest struct {
+	domain.QuerySpec
+	Format string `json:"format"`
+	Path   string `json:"path"`
+}
+
+// UnmarshalJSON overrides the embedded QuerySpec's decoder, which
+// would otherwise swallow the request itself and drop Format/Path.
+func (request *ExportRequest) UnmarshalJSON(data []byte) error {
+	if err := request.QuerySpec.UnmarshalJSON(data); err != nil {
+		return err
+	}
+	var tail struct {
+		Format string `json:"format"`
+		Path   string `json:"path"`
+	}
+	if err := json.Unmarshal(data, &tail); err != nil {
+		return err
+	}
+	request.Format = tail.Format
+	request.Path = tail.Path
+	return nil
+}
+
+// Export streams every row matching the spec into a local file.
+// Cancellation matches Exec: a request carrying a query_id can be
+// aborted with query.cancel — the loop stops and the partial file is
+// removed.
+func (service *Service) Export(ctx context.Context, request ExportRequest) (domain.ExportResult, error) {
+	spec := request.QuerySpec
+	conn, err := service.resolver.Connect(ctx, spec.ConnID)
+	if err != nil {
+		return domain.ExportResult{}, err
+	}
+	var result domain.ExportResult
+	err = service.cancellable(ctx, spec.QueryID, func(execCtx context.Context) error {
+		var exportErr error
+		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path)
+		return exportErr
 	})
 	return result, err
 }

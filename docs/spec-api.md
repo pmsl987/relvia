@@ -98,7 +98,7 @@
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys / table_info | 库表列与外键元数据；table_info 返回单表存储统计与索引清单 |
-| query | exec / exec_sql / apply_changes / cancel | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交 |
+| query | exec / exec_sql / apply_changes / cancel / export | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交、全量结果流式导出到文件 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | history | list / clear | 查询历史 |
 | preference | get / set | 偏好 |
@@ -111,3 +111,21 @@
 
 - 静态资源以内容哈希命名，长缓存；`index.html` 不缓存。
 - 客户端以 `system.ping` 返回的版本号检测前后端偏斜（浏览器缓存旧页面访问新服务的窗口），提示刷新。
+
+## 10. 文件导出
+
+`query.export`（`{ conn_id, schema, table, where?, order?, format, path, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written }`。
+
+- `format` 取 `csv` 或 `json`；`path` 为前端保存对话框取得的绝对路径，服务端不做 UI。
+- 分页与查询通道一致：有稳定排序走游标 keyset 逐页拉取，排序键含 NULL 或无排序时回退 offset 窗口；内存占用恒为一页（1000 行）。
+- 取消语义同 `query.exec`：`query.cancel` 中止循环并删除半成品文件；任何失败同样清理后返回错误。
+- BLOB 列按 NULL 导出（预览编码未定义，见 §3）。
+
+### 导出编码
+
+CSV 与 JSON 由两份实现（Go 写入器 / 前端编码器）共同遵守以下规则，双方各以护栏测试钉住：
+
+- CSV 遵循 RFC 4180：含逗号 / 引号 / 换行的字段加引号、内部引号翻倍；分隔符 `,`；行尾 CRLF；文件以 UTF-8 BOM 开头（Windows Excel 直开不乱码）；首行为列名。
+- NULL 与空串可辨：CSV 中 NULL → 字面 `\N`、空串 → 空字段（MySQL `SELECT INTO OUTFILE` 惯例）；JSON 中 NULL → `null`、空串 → `""`。
+- 公式注入防护（仅 CSV）：值以 `= + - @` 开头时前置 `'`，电子表格打开时不作为公式执行。
+- JSON 为记录数组 `[{列名: 值}]`，每条记录一行、保持列序；值类型遵循 §3 单元格编码规则。
