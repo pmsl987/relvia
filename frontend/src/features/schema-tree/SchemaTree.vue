@@ -661,21 +661,21 @@ async function exportTable(format: ExportFormat): Promise<void> {
           :title="t('relations.title')"
           @click="emit('open-relations')"
         >
-          <Network class="size-3.5" />
+          <Network class="size-3" />
         </button>
         <button
           class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('connections.title')"
           @click="emit('open-connections')"
         >
-          <Settings2 class="size-3.5" />
+          <Settings2 class="size-3" />
         </button>
         <button
           class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('connections.new')"
           @click="emit('create-connection')"
         >
-          <Plus class="size-3.5" />
+          <Plus class="size-3" />
         </button>
       </div>
     </div>
@@ -718,7 +718,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
             />
             <Loader2
               v-if="connectionStates[connection.id]?.status === 'loading'"
-              class="size-3.5 shrink-0 animate-spin text-muted-foreground"
+              class="size-3 shrink-0 animate-spin text-muted-foreground"
             />
             <DriverIcon
               v-else

@@ -277,7 +277,7 @@ onMounted(() => void relationsStore.loadEdges())
           :title="t('menuItems.view.inspector')"
           @click="workspace.toggleDock()"
         >
-          <TableProperties class="size-3.5" />
+          <TableProperties class="size-3" />
         </button>
         <span class="flex-1" />
         <button
@@ -290,7 +290,7 @@ onMounted(() => void relationsStore.loadEdges())
           :title="t('workspace.valueTab')"
           @click="workspace.toggleBottomDock()"
         >
-          <ScanEye class="size-3.5" />
+          <ScanEye class="size-3" />
         </button>
       </div>
     </div>
