@@ -104,11 +104,12 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 // apart from an empty string).
 const settings = useSettingsStore()
 
-// The header's extra lines (type, comment) are view preferences, toggled
-// apart; both off collapses the header back to its single-line height.
+// The header's height rides the same rem units as its line utilities
+// (h-5 / h-4) so the chrome zooms with the UI scale — unlike the data
+// rows, which are px-locked (ROW_HEIGHT and the data font are px).
 const headerHeight = computed(() => {
-  if (!settings.headerTypes && !settings.headerComments) return 28
-  return 20 + (settings.headerTypes ? 16 : 0) + (settings.headerComments ? 16 : 0)
+  if (!settings.headerTypes && !settings.headerComments) return '1.75rem'
+  return `${1.25 + (settings.headerTypes ? 1 : 0) + (settings.headerComments ? 1 : 0)}rem`
 })
 const headerLines = computed(() => settings.headerTypes || settings.headerComments)
 
@@ -509,7 +510,7 @@ defineExpose({
       <div
         ref="header"
         class="relative font-mono text-xs text-foreground"
-        :style="{ width: totalWidth + 'px', height: headerHeight + 'px' }"
+        :style="{ width: totalWidth + 'px', height: headerHeight }"
       >
         <div
           v-for="view in visibleColumns"
@@ -519,7 +520,7 @@ defineExpose({
           :style="{
             left: view.left + 'px',
             width: view.width + 'px',
-            height: headerHeight + 'px',
+            height: headerHeight,
           }"
           :data-col="view.index"
           @click="selectColumn(view.index)"
@@ -594,12 +595,16 @@ defineExpose({
           :key="virtualRow.index"
           class="absolute left-0 top-0 w-full font-mono text-2xs"
           :class="rowTint(virtualRow.index)"
-          :style="{ transform: `translateY(${virtualRow.start}px)`, height: ROW_HEIGHT + 'px' }"
+          :style="{
+            transform: `translateY(${virtualRow.start}px)`,
+            height: ROW_HEIGHT + 'px',
+            lineHeight: ROW_HEIGHT + 'px',
+          }"
         >
           <div
             v-for="view in visibleColumns"
             :key="view.column.name"
-            class="absolute top-0 h-full truncate px-2 pt-px leading-7"
+            class="absolute top-0 h-full truncate px-2"
             :class="[
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
@@ -621,14 +626,16 @@ defineExpose({
               )
             "
           >
-            <!-- leading-7 on both elements plus pt-px on the plain cell
-                 pin the glyphs still across the states: with the row
-                 height as the line height both share one baseline
-                 rule, and the padding nudges the plain text down to
-                 the input's native line placement (Chromium draws an
-                 input's text ~1px below the equivalent text flow).
-                 The input itself stays unshifted so its editing ring
-                 rides the cell border exactly. Measured, not
+            <!-- The row's inline line-height (= ROW_HEIGHT, px) is the
+                 single source both text states inherit — one baseline
+                 rule, and neither side scales with the UI zoom (a rem
+                 leading would grow the line box while the row and the
+                 data font stay px). At the 12px step the input's text
+                 sits level with the block flow (at the old 11px step
+                 it rode ~1px lower, which pt-px on the plain cell
+                 compensated — the step bump turned that into an
+                 overshoot). The input stays unshifted so its editing
+                 ring rides the cell border exactly. Measured, not
                  derived. -->
             <input
               v-if="
@@ -639,7 +646,7 @@ defineExpose({
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               :readonly="!editing"
-              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs leading-7 text-foreground not-italic outline-none"
+              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
               :class="[
                 // Navicat's three-state read: selected = deep fill, no
                 // caret (it hides behind caret-transparent — the input
