@@ -448,34 +448,92 @@ const cellMenu = ref<{
   selection: SelectionRange | null
 } | null>(null)
 
+/** The staging actions' target set: the spanning selection kept by an
+ *  in-range right-click, else the clicked cell alone. An empty set
+ *  hides its action; copy, relation jumps and filters stay
+ *  clicked-cell — they read one value. */
+const menuScope = computed(() => {
+  const menu = cellMenu.value
+  if (!menu) {
+    return { nullCells: [], stagedCells: [], deletableRows: [], stagedRows: [] }
+  }
+  const buffer = edit.buffer.value
+  const deleted = edit.deletedRows.value
+  const range = menu.selection
+  if (!range) {
+    return {
+      nullCells:
+        menu.column !== primaryKey.value && !deleted.has(menu.row)
+          ? [{ row: menu.row, column: menu.column }]
+          : [],
+      stagedCells: buffer.get(menu.row)?.has(menu.column)
+        ? [{ row: menu.row, column: menu.column }]
+        : [],
+      deletableRows: deleted.has(menu.row) ? [] : [menu.row],
+      stagedRows: deleted.has(menu.row) ? [menu.row] : [],
+    }
+  }
+  const columns = result.value?.columns ?? []
+  const nullCells: Array<{ row: number; column: string }> = []
+  const stagedCells: Array<{ row: number; column: string }> = []
+  for (let row = range.r1; row <= range.r2; row++) {
+    for (let index = range.c1; index <= range.c2; index++) {
+      const column = columns[index]?.name
+      // PK cells are uneditable by contract; deleted rows carry no
+      // staged cells, so their buffer probe misses on its own
+      if (!column || column === primaryKey.value) continue
+      if (!deleted.has(row)) nullCells.push({ row, column })
+      if (buffer.get(row)?.has(column)) stagedCells.push({ row, column })
+    }
+  }
+  const deletableRows: number[] = []
+  const stagedRows: number[] = []
+  for (let row = range.r1; row <= range.r2; row++) {
+    if (deleted.has(row)) stagedRows.push(row)
+    else deletableRows.push(row)
+  }
+  return { nullCells, stagedCells, deletableRows, stagedRows }
+})
+
+/** Plural label once the scope holds more than one target. */
+function scopeLabel(count: number, one: string, many: string): string {
+  return count > 1 ? t(many, { count }) : t(one)
+}
+
 /** Explicit NULL entry (Navicat-style): typing can only clear to ''
  *  or NULL by the column-type rule; NULL-as-data goes through here. */
 function setCellNull(): void {
-  const target = cellMenu.value
-  if (!target) return
-  edit.stageCell(target.row, target.column, null)
+  if (menuScope.value) edit.stageNulls(menuScope.value.nullCells)
   cellMenu.value = null
 }
 
-/** Drop this cell's staged edit; only offered on a changed cell. */
+/** Drop the scope cells' staged edits; only offered where one exists. */
 function undoCellEdit(): void {
-  const target = cellMenu.value
-  if (!target) return
-  edit.unstageCell(target.row, target.column)
+  if (menuScope.value) edit.unstageCells(menuScope.value.stagedCells)
   cellMenu.value = null
 }
 
-/** The Delete key and the menu entry share this toggle: one key, one
- *  meaning. */
-function onRowDelete(row: number): void {
+/** The Delete key and the menu entries share the staging primitives.
+ *  The key batch-stages a spanning selection (idempotent — the menu's
+ *  undo-delete is the way back), toggles a single row. */
+function onRowDelete({ row, selection }: { row: number; selection: SelectionRange | null }): void {
+  if (selection && selection.r2 > selection.r1) {
+    const rows: number[] = []
+    for (let index = selection.r1; index <= selection.r2; index++) rows.push(index)
+    edit.stageDeletes(rows)
+    return
+  }
   if (edit.deletedRows.value.has(row)) edit.unstageDelete(row)
   else edit.stageDelete(row)
 }
 
-function toggleMenuRowDelete(): void {
-  const target = cellMenu.value
-  if (!target) return
-  onRowDelete(target.row)
+function deleteMenuRows(): void {
+  if (menuScope.value) edit.stageDeletes(menuScope.value.deletableRows)
+  cellMenu.value = null
+}
+
+function undeleteMenuRows(): void {
+  if (menuScope.value) edit.unstageDeletes(menuScope.value.stagedRows)
   cellMenu.value = null
 }
 
@@ -838,7 +896,7 @@ onMounted(async () => {
         @cell-focus="onCellFocus"
         @cell-edit="onCellEdit"
         @column-fill="onColumnFill"
-        @row-delete="({ row }) => onRowDelete(row)"
+        @row-delete="onRowDelete"
         @load-more="onLoadMore"
       />
       <!-- user aborted: quiet state, not the red error panel -->
@@ -909,7 +967,7 @@ onMounted(async () => {
     <!-- cell context menu: relation jumps lead, staging actions follow,
          the planned copy/filter groups fold into submenus. A spanning
          selection (kept by the in-range right-click) adds its copy
-         entry at the top. -->
+         entry at the top and widens every staging action to it. -->
     <UiPopoverMenu
       :open="!!cellMenu"
       :x="cellMenu?.x ?? 0"
@@ -943,38 +1001,26 @@ onMounted(async () => {
         </template>
       </UiSubmenuItem>
       <div v-if="cellJumpTargets.length" class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem
-        v-if="editable && cellMenu && edit.buffer.value.get(cellMenu.row)?.has(cellMenu.column)"
-        @click="undoCellEdit"
-      >
+      <!-- each staging action lists only where it applies; a mixed
+           selection can offer delete and undo-delete side by side -->
+      <UiPopoverItem v-if="editable && menuScope.stagedCells.length" @click="undoCellEdit">
         <Undo2 class="size-3 shrink-0" />
-        {{ t('cellMenu.undo') }}
+        {{ scopeLabel(menuScope.stagedCells.length, 'cellMenu.undo', 'cellMenu.undoChanges') }}
       </UiPopoverItem>
-      <!-- set-NULL hides on the PK column (NOT NULL is guaranteed there)
-           and on staged-deleted rows (the delete owns the row);
+      <!-- set-NULL hides where no eligible cell exists (PK columns are
+           uneditable, staged-deleted rows are owned by their delete);
            offering a doomed action is worse than omitting it -->
-      <UiPopoverItem
-        v-if="
-          cellMenu &&
-          editable &&
-          cellMenu.column !== primaryKey &&
-          !edit.deletedRows.value.has(cellMenu.row)
-        "
-        @click="setCellNull"
-      >
+      <UiPopoverItem v-if="editable && menuScope.nullCells.length" @click="setCellNull">
         <CircleOff class="size-3 shrink-0" />
-        {{ t('cellMenu.setNull') }}
+        {{ scopeLabel(menuScope.nullCells.length, 'cellMenu.setNull', 'cellMenu.setNulls') }}
       </UiPopoverItem>
-      <UiPopoverItem
-        v-if="editable && cellMenu && edit.deletedRows.value.has(cellMenu.row)"
-        @click="toggleMenuRowDelete"
-      >
+      <UiPopoverItem v-if="editable && menuScope.stagedRows.length" @click="undeleteMenuRows">
         <Undo2 class="size-3 shrink-0" />
-        {{ t('cellMenu.undeleteRow') }}
+        {{ scopeLabel(menuScope.stagedRows.length, 'cellMenu.undeleteRow', 'cellMenu.undeleteRows') }}
       </UiPopoverItem>
-      <UiPopoverItem v-else-if="editable && cellMenu" @click="toggleMenuRowDelete">
+      <UiPopoverItem v-if="editable && menuScope.deletableRows.length" @click="deleteMenuRows">
         <Trash2 class="size-3 shrink-0" />
-        {{ t('cellMenu.deleteRow') }}
+        {{ scopeLabel(menuScope.deletableRows.length, 'cellMenu.deleteRow', 'cellMenu.deleteRows') }}
       </UiPopoverItem>
       <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
       <UiSubmenuItem v-for="group in cellMenuGroups" :key="group.key">

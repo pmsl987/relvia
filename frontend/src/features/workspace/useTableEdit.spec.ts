@@ -171,6 +171,79 @@ describe('useTableEdit stageColumn', () => {
   })
 })
 
+describe('useTableEdit selection batches', () => {
+  it('stageNulls stages null across the cell list', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageNulls([
+      { row: 0, column: 'name' },
+      { row: 1, column: 'name' },
+    ])
+    expect(edit.changeSet.value).toEqual({
+      updates: [
+        { key_values: [1], sets: [{ column: 'name', value: null }] },
+        { key_values: [2], sets: [{ column: 'name', value: null }] },
+      ],
+    })
+  })
+
+  it('stageNulls drops cells already null and skips deleted rows', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, null],
+      [3, 'c'],
+    ])
+    edit.stageDelete(2)
+    edit.stageNulls([
+      { row: 0, column: 'name' },
+      { row: 1, column: 'name' },
+      { row: 2, column: 'name' },
+    ])
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [1], sets: [{ column: 'name', value: null }] }],
+      deletes: [{ key_values: [3] }],
+    })
+  })
+
+  it('unstageCells unstages a listed edit and leaves others alone', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageCell(0, 'name', 'x')
+    edit.stageCell(1, 'name', 'y')
+    edit.unstageCells([{ row: 0, column: 'name' }])
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [2], sets: [{ column: 'name', value: 'y' }] }],
+    })
+  })
+
+  it('stageDeletes stages the batch and discards their staged cells', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+      [3, 'c'],
+    ])
+    edit.stageCell(0, 'name', 'edited')
+    edit.stageDeletes([0, 2])
+    // already-deleted rows and repeats stay consistent
+    edit.stageDeletes([1, 2])
+    expect(edit.pending.value).toEqual({ rows: 3, cells: 0, deleted: 3 })
+  })
+
+  it('unstageDeletes returns the listed rows only', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageDeletes([0, 1])
+    edit.unstageDeletes([1])
+    expect(edit.changeSet.value).toEqual({ deletes: [{ key_values: [1] }] })
+  })
+})
+
 describe('useTableEdit row delete', () => {
   it('stages a delete keyed by the original PK', () => {
     const edit = harness([

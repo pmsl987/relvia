@@ -61,21 +61,36 @@ export function useTableEdit(context: () => {
     }
   })
 
+  /** The one staging engine: per cell, staging the original unstages
+   *  (equality drop), staged-deleted rows are untouchable, and the
+   *  whole batch lands in a single buffer swap. Every staging entry —
+   *  single cell, selection batch, column fill — routes here, so the
+   *  cell semantics live in exactly one place. */
+  function stageCells(edits: Array<{ row: number; column: string; value: unknown }>): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
+    const next = new Map(buffer.value)
+    for (const change of edits) {
+      if (deletedRows.value.has(change.row)) continue // a staged delete owns the row
+      const original = context().original(change.row, change.column)
+      const rowCells = next.get(change.row)
+      if (valuesEqual(change.value, original)) {
+        if (!rowCells?.has(change.column)) continue
+        const pruned = new Map(rowCells)
+        pruned.delete(change.column)
+        if (pruned.size === 0) next.delete(change.row)
+        else next.set(change.row, pruned)
+      } else {
+        const staged = new Map(rowCells ?? [])
+        staged.set(change.column, change.value)
+        next.set(change.row, staged)
+      }
+    }
+    buffer.value = next
+  }
+
   /** Stage one cell. Reverting to the original value unstages it. */
   function stageCell(row: number, column: string, value: unknown): void {
-    if (applying.value) return // the transaction owns the buffer while in flight
-    if (deletedRows.value.has(row)) return // a staged delete owns the row
-    const original = context().original(row, column)
-    const rowCells = buffer.value.get(row) ?? new Map<string, unknown>()
-    if (valuesEqual(value, original)) {
-      rowCells.delete(column)
-    } else {
-      rowCells.set(column, value)
-    }
-    if (rowCells.size === 0) buffer.value.delete(row)
-    else buffer.value.set(row, rowCells)
-    // Reassign for reactivity: the Map is mutated in place.
-    buffer.value = new Map(buffer.value)
+    stageCells([{ row, column, value }])
   }
 
   /** Drop one cell's staged edit (staging the original unstages). */
@@ -83,48 +98,57 @@ export function useTableEdit(context: () => {
     stageCell(row, column, context().original(row, column))
   }
 
-  /** Stage a row delete: the row leaves by its original key, so its
-   *  staged cells are meaningless — and un-deleting does not restore
-   *  them (the user re-edits). */
-  function stageDelete(row: number): void {
-    if (applying.value || deletedRows.value.has(row)) return
-    deletedRows.value = new Set(deletedRows.value).add(row)
-    if (buffer.value.has(row)) {
-      const next = new Map(buffer.value)
-      next.delete(row)
-      buffer.value = next
-    }
+  /** Selection set-NULL: null across a cell list, one swap. */
+  function stageNulls(cells: Array<{ row: number; column: string }>): void {
+    stageCells(cells.map((cell) => ({ ...cell, value: null })))
   }
 
-  function unstageDelete(row: number): void {
-    if (applying.value || !deletedRows.value.has(row)) return
+  /** Drop a cell list's staged edits, one swap. Cells holding no
+   *  staged edit are no-ops (the engine's equality drop). */
+  function unstageCells(cells: Array<{ row: number; column: string }>): void {
+    stageCells(
+      cells.map((cell) => ({ ...cell, value: context().original(cell.row, cell.column) })),
+    )
+  }
+
+  /** Batch row deletes (the selection's): each deleted row leaves by
+   *  its original key, so its staged cells are meaningless — and
+   *  un-deleting does not restore them (the user re-edits). */
+  function stageDeletes(rows: number[]): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
+    const nextDeleted = new Set(deletedRows.value)
+    const nextBuffer = new Map(buffer.value)
+    for (const row of rows) {
+      if (nextDeleted.has(row)) continue
+      nextDeleted.add(row)
+      nextBuffer.delete(row)
+    }
+    deletedRows.value = nextDeleted
+    buffer.value = nextBuffer
+  }
+
+  /** Batch un-deletes (the selection's staged rows). */
+  function unstageDeletes(rows: number[]): void {
+    if (applying.value) return // the transaction owns the buffer while in flight
     const next = new Set(deletedRows.value)
-    next.delete(row)
+    for (const row of rows) next.delete(row)
     deletedRows.value = next
   }
 
-  /** Column fill: stage one value across a row range in one batch.
-   *  Same cell semantics as stageCell (equal-to-original drops out,
-   *  overwriting prior stages), one Map swap for the whole range. */
+  function stageDelete(row: number): void {
+    stageDeletes([row])
+  }
+
+  function unstageDelete(row: number): void {
+    unstageDeletes([row])
+  }
+
+  /** Column fill: one value staged into every loaded row of a column
+   *  (the header menu's edit entry). */
   function stageColumn(column: string, value: unknown, rows: number): void {
-    if (applying.value) return // the transaction owns the buffer while in flight
-    const next = new Map(buffer.value)
-    for (let row = 0; row < rows; row++) {
-      if (deletedRows.value.has(row)) continue
-      const rowCells = next.get(row)
-      if (valuesEqual(value, context().original(row, column))) {
-        if (!rowCells?.has(column)) continue
-        const pruned = new Map(rowCells)
-        pruned.delete(column)
-        if (pruned.size === 0) next.delete(row)
-        else next.set(row, pruned)
-      } else {
-        const cells = new Map(rowCells ?? [])
-        cells.set(column, value)
-        next.set(row, cells)
-      }
-    }
-    buffer.value = next
+    const edits: Array<{ row: number; column: string; value: unknown }> = []
+    for (let row = 0; row < rows; row++) edits.push({ row, column, value })
+    stageCells(edits)
   }
 
   /** Staged cell count for one column — the hide guard's signal. */
@@ -232,10 +256,15 @@ export function useTableEdit(context: () => {
     applying,
     applyError,
     applyCancelled,
+    stageCells,
     stageCell,
     unstageCell,
+    stageNulls,
+    unstageCells,
     stageDelete,
     unstageDelete,
+    stageDeletes,
+    unstageDeletes,
     stageColumn,
     columnPending,
     unstageColumn,
