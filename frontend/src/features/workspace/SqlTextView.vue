@@ -9,7 +9,7 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MySQL, sql } from '@codemirror/lang-sql'
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
-import { EditorView } from '@codemirror/view'
+import { drawSelection, EditorView } from '@codemirror/view'
 import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
 
 const props = defineProps<{ text: string }>()
@@ -25,10 +25,12 @@ onMounted(() => {
         sql({ dialect: MySQL, upperCaseKeywords: true }),
         syntaxHighlighting(sqlSyntaxPalette),
         sqlChromeTheme,
-        // editable=false keeps the DOM out of input mode (no caret);
-        // readOnly alone would still render one.
+        // CodeMirror owns mouse selection itself and renders it through
+        // drawSelection — without it a drag selects in state only, and
+        // nothing visible or copyable comes out. readOnly alone (not
+        // editable:false) keeps the native clipboard path alive.
+        drawSelection(),
         EditorState.readOnly.of(true),
-        EditorView.editable.of(false),
       ],
     }),
     parent: host.value ?? undefined,

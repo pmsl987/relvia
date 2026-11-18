@@ -267,11 +267,14 @@ body {
 
 /* Desktop convention: no text selection except in data areas.
    Opt back in with the select-text utility on data-bearing components
-   (code, values, error messages, technical readouts). */
-*,
-*::before,
-*::after {
-  user-select: none;
+   (code, values, error messages, technical readouts). Layered under
+   utilities so the opt-in can win — same pattern as the focus rule. */
+@layer base {
+  *,
+  *::before,
+  *::after {
+    user-select: none;
+  }
 }
 
 /* ER canvas edges: X6 renders SVG attributes, which cannot hold CSS
@@ -305,9 +308,11 @@ body {
   fill: var(--primary);
 }
 
-input,
-textarea {
-  user-select: text;
+@layer base {
+  input,
+  textarea {
+    user-select: text;
+  }
 }
 
 /* The error toast settles with two ripple pulses — the bottom-left is

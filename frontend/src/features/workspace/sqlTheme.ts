@@ -24,7 +24,9 @@ export const sqlChromeTheme = EditorView.theme({
   // consumer sizes itself (editor 12px, dense panels 11px).
   '&': { backgroundColor: 'transparent', height: '100%' },
   '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)' },
-  '.cm-content': { padding: '8px 0' },
+  // The viewer is not contenteditable (no caret), so the app's global
+  // user-select:none would stick — theme styles are unlayered and win.
+  '.cm-content': { padding: '8px 0', userSelect: 'text' },
   '.cm-focused': { outline: 'none' },
   // The selection layer carries the tint as a solid color at element
   // opacity — color-mix values render unreliably in the ::selection
