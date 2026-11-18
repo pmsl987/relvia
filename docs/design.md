@@ -45,8 +45,9 @@ Rules:
 - Primary color is rationed to three uses: selection indication,
   relation semantics, primary actions. A budget cap is enforced by the
   audit script.
-- Surfaces separate by tone, not borders; shadows appear only on
-  floating layers.
+- Surfaces separate by tone, not borders; shadows mark honest layering
+  only — floating layers, overlay docks, and the content sheet above
+  the chrome.
 - Syntax-highlighting and JSON-value colors live in `--syntax-*` /
   `--json-*` variables per theme; hardcoding a color anywhere fails
   the audit.
@@ -88,7 +89,9 @@ never chosen independently:
 |---|---|---|---|---|---|
 | L1 light float | menus, dropdowns, completion, tooltips | `rounded-lg` | `bg-popover/90` + `backdrop-blur-md` (translucency) | `shadow-2` | full-width rows at `rounded` (4px); the card's `p-1` provides the inset |
 | L2 dialog | modal dialogs | `rounded-lg` | solid `bg-card` | `shadow-3` | free |
-| Flat | everything else | controls `rounded-md` | solid | none | — |
+| Overlay dock | edge-attached overlay panels (value preview) | square | solid `bg-card` | `shadow-overlay` toward the content | — |
+| Content sheet | the main content column above the chrome | square | solid | `shadow-sheet` toward the sidebar | — |
+| Flat | everything else | controls `rounded-md` | solid | none — sibling panels never shadow each other | — |
 
 Laws: a nested block's radius is always one step smaller than its
 host (16 → 4); hover has exactly two shapes (full-width row for list
@@ -101,7 +104,9 @@ belongs to L1 only — dialogs are content surfaces and stay solid.
   `rounded-md` 8 (flat controls) / `rounded-lg` 16 (floating cards and
   dialogs).
 - Shadows: `shadow-1` raised cards, `shadow-2` L1 floats, `shadow-3`
-  dialogs; flat surfaces have none.
+  dialogs, plus two directional tiers — `shadow-overlay` (overlay docks
+  over content) and `shadow-sheet` (the content column over chrome, the
+  only flat-plane shadow). Sibling flat panels have none.
 - Icons: Lucide; `size-3` inline, `size-2.5` inside badges, `size-5`
   in state panels.
 - Hover is always an inset block, never a full-width bar.
