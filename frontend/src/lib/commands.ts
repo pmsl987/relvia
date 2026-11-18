@@ -32,7 +32,7 @@ export const menus: Menu[] = [
       { key: 'themeDark' },
       { key: 'themeSystem' },
       { key: 'relations' },
-      { key: 'ddl' },
+      { key: 'inspector' },
     ],
   },
   {

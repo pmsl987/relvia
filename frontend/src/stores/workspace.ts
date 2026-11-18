@@ -33,6 +33,17 @@ export interface CanvasTab {
 
 export type WorkspaceTab = TableTab | QueryTab | CanvasTab
 
+/** The inspected object of the right dock: captured at summon, followed
+ *  between table tabs, never persisted (a restart starts contextless). */
+export interface DockContext {
+  connectionId: string
+  schema: string
+  table: string
+}
+
+/** The right dock's internal views (the object inspector's sub-tabs). */
+export type DockView = 'ddl' | 'info'
+
 /** Focused-cell projection shown in the bottom dock; the owning tab
  *  writes it, the dock reads it — lifted out of the tab component when
  *  the preview became a shell-level panel. row/tabId/editable enable
@@ -71,6 +82,9 @@ interface PersistedState {
    *  width persists so a summoned layout stays as the user shaped it. */
   dockOpen: boolean
   dockWidth: number
+  /** Which inspector sub-view the dock shows; a shape preference like
+   *  width, so it persists too. */
+  dockView: DockView
   /** Bottom dock (output views), same lifecycle contract as the right. */
   bottomOpen: boolean
   bottomHeight: number
@@ -96,6 +110,7 @@ function loadPersisted(): PersistedState {
       sidebarWidth: parsed.sidebarWidth ?? 240,
       dockOpen: false,
       dockWidth: parsed.dockWidth ?? 280,
+      dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
       bottomOpen: false,
       bottomHeight: parsed.bottomHeight ?? 120,
       querySequence: parsed.querySequence ?? 0,
@@ -107,6 +122,7 @@ function loadPersisted(): PersistedState {
       sidebarWidth: 240,
       dockOpen: false,
       dockWidth: 280,
+      dockView: 'ddl',
       bottomOpen: false,
       bottomHeight: 120,
       querySequence: 0,
@@ -121,6 +137,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: number
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
+    dockContext: DockContext | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
     closeWindowRequested: boolean
   } => ({
@@ -130,6 +147,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: 0, // bumps on every close; kept for store spec assertions
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
+    dockContext: null, // inspected object, captured at summon (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
   }),
@@ -168,6 +186,7 @@ export const useWorkspaceStore = defineStore('workspace', {
           sidebarWidth: this.sidebarWidth,
           dockOpen: this.dockOpen,
           dockWidth: this.dockWidth,
+          dockView: this.dockView,
           bottomOpen: this.bottomOpen,
           bottomHeight: this.bottomHeight,
           querySequence: this.querySequence,
@@ -181,6 +200,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (this.activeTabId) this.navigationStack.push(this.activeTabId)
       this.activeTabId = tabId
       this.previewCell = null // the bottom-dock mirror belongs to a tab's focus
+      this.followDockContext()
       this.persist() // without this, a reload restores a stale active tab
     },
 
@@ -266,6 +286,7 @@ export const useWorkspaceStore = defineStore('workspace', {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
         this.previewCell = null // closes bypass activateTab; same reset applies
+        this.followDockContext()
       }
       this.closeCount++
       this.persist()
@@ -284,6 +305,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (doomed.has(this.activeTabId)) {
         this.activeTabId = this.tabs[0]?.id ?? ''
         this.previewCell = null // closes bypass activateTab; same reset applies
+        this.followDockContext()
       }
       this.closeCount++
       this.persist()
@@ -310,11 +332,45 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.dockWidth = Math.min(480, Math.max(200, width))
     },
 
-    /** Summon/dismiss the dock; a summon persists the shape the user
-     *  left it in, a dismiss only the width. */
-    toggleDock(): void {
-      this.dockOpen = !this.dockOpen
+    /** Switch the inspector's sub-view (DDL / table info). */
+    setDockView(view: DockView): void {
+      this.dockView = view
       this.persist()
+    },
+
+    /** Summon the dock for a context. Every entry point (menu, tool
+     *  strip, tree) lands here: an explicit context wins, else the
+     *  active table tab, else the previously inspected object stays. */
+    openDock(context?: DockContext): void {
+      const active = this.activeTab
+      this.dockContext = context
+        ?? (active?.kind === 'table'
+          ? { connectionId: active.connectionId, schema: active.schema, table: active.table }
+          : this.dockContext)
+      this.dockOpen = true
+      this.persist()
+    },
+
+    /** While open, the inspector follows table-tab switches; other tab
+     *  kinds leave the inspected object alone. */
+    followDockContext(): void {
+      if (!this.dockOpen) return
+      const tab = this.activeTab
+      if (tab?.kind !== 'table') return
+      this.dockContext = { connectionId: tab.connectionId, schema: tab.schema, table: tab.table }
+    },
+
+    /** Summon/dismiss the dock; a summon persists the shape the user
+     *  left it in, a dismiss only the width. Closing keeps the context
+     *  for the session — reopening shows the last object without a
+     *  flash of the hint. */
+    toggleDock(): void {
+      if (this.dockOpen) {
+        this.dockOpen = false
+        this.persist()
+        return
+      }
+      this.openDock()
     },
 
     /** Bottom dock mirrors the right dock's contract, clamped to the

@@ -37,12 +37,50 @@ export interface FK {
   ref_column: string
 }
 
+export interface IndexMeta {
+  name: string
+  columns: string[]
+  unique: boolean
+  kind: string
+  cardinality?: number
+}
+
+export interface TableInfo {
+  schema: string
+  name: string
+  kind: 'table' | 'view'
+  engine: string
+  row_format: string
+  rows_est: number
+  data_length: number
+  index_length: number
+  auto_increment: number
+  collation: string
+  comment: string
+  created_at: string
+  updated_at: string
+  indexes: IndexMeta[]
+}
+
 export function fetchSchemas(connectionId: string): Promise<Schema[]> {
   return rpc<Schema[]>('metadata.schemas', { connection_id: connectionId })
 }
 
 export function fetchTables(connectionId: string, schema: string): Promise<TableMeta[]> {
   return rpc<TableMeta[]>('metadata.tables', { connection_id: connectionId, schema })
+}
+
+/** Not memoized: storage stats drift, so every summon refetches. */
+export function fetchTableInfo(
+  connectionId: string,
+  schema: string,
+  table: string,
+): Promise<TableInfo> {
+  return rpc<TableInfo>('metadata.table_info', {
+    connection_id: connectionId,
+    schema,
+    table,
+  })
 }
 
 const columnsCache = new Map<string, Promise<ColumnMeta[]>>()

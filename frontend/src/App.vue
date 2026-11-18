@@ -14,6 +14,7 @@ import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import CellPreview from '@/features/workspace/CellPreview.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
+import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
 import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
 import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
 import { useSidebarResize } from '@/features/shell/useSidebarResize'
@@ -100,7 +101,7 @@ function runMenuAction(action: MenuAction): void {
     connectionsOpen.value = true
     return
   }
-  if (action.key === 'ddl') {
+  if (action.key === 'inspector') {
     workspace.toggleDock()
     return
   }
@@ -139,12 +140,10 @@ const onHashChange = () => (devRoute.value = location.hash)
 onMounted(() => window.addEventListener('hashchange', onHashChange))
 onUnmounted(() => window.removeEventListener('hashchange', onHashChange))
 
-// The right dock's first view is contextual: it follows the active
-// table tab.
-const dockTable = computed(() => {
-  const tab = workspace.activeTab
-  return tab?.kind === 'table' ? tab : undefined
-})
+// The right dock inspects one captured object: table-tab switches move
+// it (the store's follow hook), other summon paths pin their own.
+const dockContext = computed(() => workspace.dockContext)
+const dockViews = ['ddl', 'info'] as const
 
 // Relations + declared FKs feed cross-table highlighting in the
 // workspace — load once at startup (cheap; no table metadata).
@@ -212,25 +211,54 @@ onMounted(() => void relationsStore.loadEdges())
           />
         </UiDock>
       </div>
-      <!-- right dock: exists only while summoned; the first view (DDL)
-           follows the active table tab -->
+      <!-- right dock: the object inspector — DDL / table-info sub-views
+           over one captured context -->
       <UiDock
         edge="right"
         :open="workspace.dockOpen"
         :size="effectiveDockWidth"
-        :title="`DDL${dockTable ? ' · ' + dockTable.table : ''}`"
+        :title="dockContext ? `${dockContext.schema}.${dockContext.table}` : t('menuItems.view.inspector')"
         :close-title="t('workspace.close')"
         @close="workspace.toggleDock()"
         @resize="workspace.setDockWidth"
         @resized="workspace.persist()"
       >
-        <DdlPanel
-          v-if="dockTable"
-          :key="dockTable.id"
-          :connection-id="dockTable.connectionId"
-          :schema="dockTable.schema"
-          :table="dockTable.table"
-        />
+        <div
+          v-if="dockContext"
+          :key="`${dockContext.connectionId}:${dockContext.schema}.${dockContext.table}`"
+          class="flex min-h-0 flex-1 flex-col"
+        >
+          <div class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-1">
+            <button
+              v-for="view in dockViews"
+              :key="view"
+              class="flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
+              :class="
+                workspace.dockView === view
+                  ? 'bg-accent text-foreground'
+                  : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+              "
+              @click="workspace.setDockView(view)"
+            >
+              {{ view === 'ddl' ? 'DDL' : t('workspace.infoTab') }}
+            </button>
+          </div>
+          <!-- v-show, not v-if: switching sub-views keeps both panels'
+               loaded state; the key above already refetches on context
+               change -->
+          <DdlPanel
+            v-show="workspace.dockView === 'ddl'"
+            :connection-id="dockContext.connectionId"
+            :schema="dockContext.schema"
+            :table="dockContext.table"
+          />
+          <TableInfoPanel
+            v-show="workspace.dockView === 'info'"
+            :connection-id="dockContext.connectionId"
+            :schema="dockContext.schema"
+            :table="dockContext.table"
+          />
+        </div>
         <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.dockHint') }}</p>
       </UiDock>
       <!-- tool strip: the docks' summon rail, split like the JetBrains
@@ -244,7 +272,7 @@ onMounted(() => void relationsStore.loadEdges())
               ? 'bg-accent text-foreground'
               : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           "
-          :title="t('menuItems.view.ddl')"
+          :title="t('menuItems.view.inspector')"
           @click="workspace.toggleDock()"
         >
           <TableProperties class="size-3.5" />

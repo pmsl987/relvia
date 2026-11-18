@@ -105,3 +105,108 @@ describe('closeTabs', () => {
     expect(workspace.closeCount).toBe(0)
   })
 })
+
+// The right dock inspects one captured object. Contract: an explicit
+// context wins (tree inspection), else the active table tab; while open,
+// the context follows table-tab switches (including the close-fallback
+// paths that bypass activateTab) and ignores other tab kinds; closing
+// keeps the context for the session.
+describe('dock context', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  function tableTabs(...names: string[]): void {
+    const workspace = useWorkspaceStore()
+    workspace.tabs = names.map((name) => ({
+      kind: 'table',
+      id: `c1:s.${name}`,
+      connectionId: 'c1',
+      schema: 's',
+      table: name,
+    }))
+  }
+
+  it('openDock captures the active table tab when called without a context', () => {
+    tableTabs('a', 'b')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock()
+    expect(workspace.dockOpen).toBe(true)
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'a' })
+  })
+
+  it('an explicit context wins over the active tab', () => {
+    tableTabs('a')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock({ connectionId: 'c2', schema: 's', table: 'remote' })
+    expect(workspace.dockContext).toEqual({ connectionId: 'c2', schema: 's', table: 'remote' })
+  })
+
+  it('opens contextless when no table tab exists', () => {
+    const workspace = useWorkspaceStore()
+    workspace.openDock()
+    expect(workspace.dockOpen).toBe(true)
+    expect(workspace.dockContext).toBeNull()
+  })
+
+  it('follows table-tab switches while open, but not query tabs', () => {
+    tableTabs('a', 'b')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock()
+    workspace.activateTab('c1:s.b')
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'b' })
+    workspace.tabs.push({ kind: 'query', id: 'q', sequence: 1, connectionId: 'c1', schema: 's' })
+    workspace.activateTab('q')
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'b' })
+  })
+
+  it('follows the close fallback path that bypasses activateTab', () => {
+    tableTabs('a', 'b')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock()
+    workspace.closeTab('c1:s.a')
+    expect(workspace.activeTabId).toBe('c1:s.b')
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'b' })
+  })
+
+  it('keeps the context through close and reopen within the session', () => {
+    tableTabs('a')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock()
+    workspace.tabs.push({ kind: 'query', id: 'q', sequence: 1, connectionId: 'c1', schema: 's' })
+    workspace.activateTab('q')
+    workspace.toggleDock() // close
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'a' })
+    workspace.toggleDock() // reopen: no table tab active, prior context stays
+    expect(workspace.dockOpen).toBe(true)
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'a' })
+  })
+})
+
+// dockView is a shape preference like width: it persists and survives a
+// reload; junk from an older/corrupt payload falls back to 'ddl'.
+describe('dockView persistence', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('round-trips through storage', () => {
+    useWorkspaceStore().setDockView('info')
+    setActivePinia(createPinia())
+    expect(useWorkspaceStore().dockView).toBe('info')
+    expect(useWorkspaceStore().dockOpen).toBe(false) // open never restores
+  })
+
+  it('falls back to ddl for unknown values', () => {
+    memory.set('kingfisher.workspace', JSON.stringify({ dockView: 'bogus' }))
+    setActivePinia(createPinia())
+    expect(useWorkspaceStore().dockView).toBe('ddl')
+  })
+})
