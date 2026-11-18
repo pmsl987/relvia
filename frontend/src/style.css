@@ -266,7 +266,8 @@ body {
 }
 
 /* Desktop convention: no text selection except in data areas.
-   Opt back in with class="selectable" on data-bearing components. */
+   Opt back in with the select-text utility on data-bearing components
+   (code, values, error messages, technical readouts). */
 *,
 *::before,
 *::after {
@@ -305,8 +306,7 @@ body {
 }
 
 input,
-textarea,
-.selectable {
+textarea {
   user-select: text;
 }
 

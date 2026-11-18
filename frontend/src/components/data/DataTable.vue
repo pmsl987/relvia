@@ -561,7 +561,7 @@ defineExpose({
     </div>
 
     <!-- body -->
-    <div ref="viewport" class="selectable flex-1 overflow-auto" @scroll.passive="onScroll">
+    <div ref="viewport" class="flex-1 overflow-auto select-text" @scroll.passive="onScroll">
       <!-- explicit empty state: loaded-and-empty must read differently
            from still-loading (spinner) and from real NULL cells -->
       <div
