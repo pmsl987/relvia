@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"strconv"
 
@@ -153,13 +154,31 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		}
 		return strconv.FormatInt(*value, 10)
 	}
+	// Byte stats keep the raw count first and gain a readable size.
+	byteText := func(value *int64) string {
+		if value == nil {
+			return ""
+		}
+		units := []string{"B", "KB", "MB", "GB", "TB"}
+		size := float64(*value)
+		unit := 0
+		for size >= 1024 && unit < len(units)-1 {
+			size /= 1024
+			unit++
+		}
+		text := strconv.FormatFloat(size, 'f', 1, 64)
+		if size == math.Trunc(size) {
+			text = strconv.FormatInt(int64(size), 10)
+		}
+		return fmt.Sprintf("%d (%s %s)", *value, text, units[unit])
+	}
 	for _, property := range []domain.Property{
 		{Name: "Kind", Value: string(info.Kind)},
 		{Name: "Engine", Value: engine.String},
 		{Name: "Row format", Value: rowFormat.String},
 		{Name: "Rows", Value: int64Text(rowsEst)},
-		{Name: "Data length", Value: int64Text(dataLength)},
-		{Name: "Index length", Value: int64Text(indexLength)},
+		{Name: "Data length", Value: byteText(dataLength)},
+		{Name: "Index length", Value: byteText(indexLength)},
 		{Name: "Auto increment", Value: int64Text(autoIncrement)},
 		{Name: "Collation", Value: collation.String},
 		{Name: "Create time", Value: createdAt.String},
