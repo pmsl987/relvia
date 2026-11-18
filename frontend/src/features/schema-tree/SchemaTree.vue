@@ -12,6 +12,7 @@ import {
   ChevronsDownUp,
   ChevronRight,
   Database,
+  Download,
   GitBranch,
   KeyRound,
   Loader2,
@@ -35,10 +36,15 @@ import {
 } from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import { exportFileName, type ExportFormat } from '@/lib/exportData'
+import { pickExportPath, runServerExport } from '@/lib/exportRun'
+import { uuid } from '@/lib/id'
+import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -591,6 +597,52 @@ function inspectTableFromMenu(): void {
   })
   tableMenu.value = null
 }
+
+// --- table export (object level: the whole table, no filter). Quick
+// items stream straight to a save-dialog path; the advanced entry
+// opens the wizard. PK order keeps the stream on the keyset channel. ---
+const tableExportWizard = ref<{ connectionId: string; schema: string; table: string } | null>(null)
+const exportNotice = ref<{ message: string; tone: 'attention' | 'success' } | null>(null)
+
+async function primaryKeyOrder(
+  connectionId: string,
+  schema: string,
+  table: string,
+): Promise<{ column: string; dir: 'asc' | 'desc' }[] | undefined> {
+  try {
+    const columns = await fetchColumns(connectionId, schema, table)
+    const pk = columns.find((column) => column.is_primary)?.name
+    return pk ? [{ column: pk, dir: 'asc' }] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function exportTable(format: ExportFormat): Promise<void> {
+  const menu = tableMenu.value
+  if (!menu) return
+  tableMenu.value = null
+  try {
+    const order = await primaryKeyOrder(menu.connectionId, menu.schema, menu.table)
+    const path = await pickExportPath(exportFileName(menu.schema, menu.table, format), format)
+    if (!path) return // dialog cancelled — quiet
+    const count = await runServerExport({
+      conn_id: menu.connectionId,
+      schema: menu.schema,
+      table: menu.table,
+      order,
+      format,
+      path,
+      query_id: uuid(),
+    })
+    exportNotice.value = { message: t('exportMenu.done', { count, path }), tone: 'success' }
+  } catch (error) {
+    exportNotice.value = {
+      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      tone: 'attention',
+    }
+  }
+}
 </script>
 
 <template>
@@ -910,6 +962,26 @@ function inspectTableFromMenu(): void {
         <FileText class="size-3 shrink-0" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
+      <UiSubmenuItem>
+        <Download class="size-3 shrink-0" />
+        {{ t('tableMenu.export') }}
+        <template #submenu>
+          <UiPopoverItem @click="exportTable('csv')">{{ t('exportMenu.csv') }}</UiPopoverItem>
+          <UiPopoverItem @click="exportTable('json')">{{ t('exportMenu.json') }}</UiPopoverItem>
+          <UiPopoverItem @click="showPlannedNotice()">
+            {{ t('exportMenu.xlsx') }}
+            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+              {{ t('editorMenu.planned') }}
+            </span>
+          </UiPopoverItem>
+          <div class="mx-2 my-1 h-px bg-border" />
+          <UiPopoverItem
+            @click="tableExportWizard = tableMenu ? { connectionId: tableMenu.connectionId, schema: tableMenu.schema, table: tableMenu.table } : null; tableMenu = null"
+          >
+            {{ t('exportMenu.advanced') }}
+          </UiPopoverItem>
+        </template>
+      </UiSubmenuItem>
       <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">
         {{ t('tableMenu.copyName') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
@@ -919,5 +991,21 @@ function inspectTableFromMenu(): void {
     </UiPopoverMenu>
 
     <UiToast v-if="loadToast" :message="loadToast" @close="loadToast = ''" />
+    <UiToast
+      v-if="exportNotice"
+      :message="exportNotice.message"
+      :tone="exportNotice.tone"
+      @close="exportNotice = null"
+    />
+
+    <!-- advanced export (object level: the whole table) -->
+    <ExportDialog
+      v-if="tableExportWizard"
+      :connection-id="tableExportWizard.connectionId"
+      :schema="tableExportWizard.schema"
+      :table="tableExportWizard.table"
+      @notice="exportNotice = $event"
+      @close="tableExportWizard = null"
+    />
   </div>
 </template>
