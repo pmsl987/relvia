@@ -78,16 +78,6 @@
   --color-error-foreground: var(--error-foreground);
   --color-info: var(--info);
 
-  --font-sans: system-ui, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
-
-  /* Density steps below the built-in text-xs (12px): data rows, status
-     readouts, badges. Semantic tokens so a future font-size setting can
-     scale them in one place. */
-  --text-2xs: 0.75rem; /* 12px — dense data surfaces */
-  --text-3xs: 0.625rem; /* 10px — status bars and stats */
-  --text-4xs: 0.5625rem; /* 9px — badges */
-
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 16px;
@@ -100,6 +90,33 @@
   --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
   --shadow-2: 0 8px 24px -8px rgba(15, 23, 42, 0.18);
   --shadow-3: 0 24px 60px -20px rgba(15, 23, 42, 0.3);
+}
+
+/* Fonts and text steps stay plain theme tokens (NOT inline): the
+   utilities reference the variables, so the font settings can retune
+   them at runtime by writing the variables on :root. */
+@theme {
+  /* Latin rides the platform UI font (its hinting is tuned for small
+     sizes — the CJK fonts' latin glyphs are not); CJK falls back to
+     the platform stack. */
+  --font-sans: system-ui, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+
+  /* Density steps below the built-in text-xs (12px): data rows, status
+     readouts, badges. */
+  --text-2xs: 0.75rem; /* 12px — dense data surfaces */
+  --text-3xs: 0.625rem; /* 10px — status bars and stats */
+  --text-4xs: 0.5625rem; /* 9px — badges */
+}
+
+/* Dragging the scale or font-size sliders steps the value; the step
+   lands as an instant jump unless the affected font sizes transition.
+   Both settings are the only writers of these font sizes. */
+html,
+.text-2xs,
+.text-3xs,
+.text-4xs {
+  transition: font-size 100ms ease-out;
 }
 
 /* JSON tree syntax colors (used by value renderers). */

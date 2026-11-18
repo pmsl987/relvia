@@ -21,6 +21,7 @@ import OverlayDoc from './refs/OverlayDoc.vue'
 import PopoverDoc from './refs/PopoverDoc.vue'
 import ResizeHandleDoc from './refs/ResizeHandleDoc.vue'
 import SelectDoc from './refs/SelectDoc.vue'
+import SliderDoc from './refs/SliderDoc.vue'
 import WindowDoc from './refs/WindowDoc.vue'
 import StatePanelDoc from './refs/StatePanelDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
@@ -52,6 +53,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'popover', label: 'Popover', component: PopoverDoc },
       { key: 'resize', label: 'Resize Handle', component: ResizeHandleDoc },
       { key: 'select', label: 'Select', component: SelectDoc },
+      { key: 'slider', label: 'Slider', component: SliderDoc },
       { key: 'window', label: 'Window', component: WindowDoc },
       { key: 'state', label: 'State Panel', component: StatePanelDoc },
       { key: 'tab', label: 'Tab', component: TabDoc },

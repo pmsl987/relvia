@@ -20,7 +20,7 @@ import { useCommandPalette } from '@/features/shell/useCommandPalette'
 import { useCloseGuard } from '@/features/shell/useCloseGuard'
 import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
-import { useTheme, useUiScale } from '@/lib/theme'
+import { useFontPrefs, useTheme, useUiScale } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import type { ConnConfig } from '@/api/connection'
@@ -32,6 +32,7 @@ useCloseGuard()
 const { t } = useI18n()
 const { setMode } = useTheme()
 useUiScale() // applies the saved root font-size at startup
+useFontPrefs() // applies the saved font faces and data step at startup
 const workspace = useWorkspaceStore()
 
 const isDev = import.meta.env.DEV // template expressions cannot host import.meta

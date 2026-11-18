@@ -1,17 +1,63 @@
 <script setup lang="ts">
 /**
- * Appearance settings: theme (visual swatch cards), UI scale, and
- * language. Writes through the appearance composposables; reads no
+ * Appearance settings: theme (visual swatch cards), UI scale, fonts
+ * and language. Writes through the appearance composposables; reads no
  * props — the settings shell owns layout, this owns the form.
  */
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
 import { setLocale } from '@/lib/i18n'
-import { useTheme, useUiScale, type ThemeMode, type UiScale } from '@/lib/theme'
+import {
+  fontAvailable,
+  useTheme,
+  useUiScale,
+  useFontPrefs,
+  type ThemeMode,
+  type UiScale,
+} from '@/lib/theme'
 
 const { t, locale } = useI18n()
 const { mode, setMode } = useTheme()
-const { scale, setScale } = useUiScale()
+const { scale, scaleRange, setScale } = useUiScale()
+const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
+
+const scalePick = computed({
+  get: () => Number(scale.value),
+  set: (value: number) => setScale(String(value) as UiScale),
+})
+const fontPick = computed({
+  get: () => fontPrefs.value.dataFontSize,
+  set: (value: number) => setFontPrefs({ dataFontSize: value }),
+})
+
+// Offered faces are filtered by what the machine really has; a picked
+// face that later disappears degrades to the fallback in the stack.
+// The first entry is the default (value '' — no override), named by
+// the face the stack actually resolves to on this machine.
+const monoDefault = ['SF Mono', 'Fira Code', 'JetBrains Mono', 'Consolas'].find(fontAvailable) ?? ''
+const sansDefault = fontAvailable('Segoe UI') ? 'Segoe UI' : ''
+const monoFaces = ['Consolas', 'Cascadia Mono', 'JetBrains Mono', 'Courier New'].filter(fontAvailable)
+const sansFaces = ['Segoe UI', 'Microsoft YaHei', 'Noto Sans SC'].filter(fontAvailable)
+
+const monoOption = computed(() => [
+  { value: '', label: `${monoDefault}${t('settings.fontDefaultSuffix')}` },
+  ...monoFaces.filter((face) => face !== monoDefault).map((face) => ({ value: face, label: face })),
+])
+const sansOption = computed(() => [
+  { value: '', label: `${sansDefault}${t('settings.fontDefaultSuffix')}` },
+  ...sansFaces.filter((face) => face !== sansDefault).map((face) => ({ value: face, label: face })),
+])
+const monoPick = computed({
+  get: () => fontPrefs.value.mono,
+  set: (value: string) => setFontPrefs({ mono: value }),
+})
+const sansPick = computed({
+  get: () => fontPrefs.value.sans,
+  set: (value: string) => setFontPrefs({ sans: value }),
+})
 
 /** Theme picks are visual — each option previews as a mini window
  *  instead of a text button. Palette classes are fixed on purpose:
@@ -49,10 +95,6 @@ const themeCards: ThemeCard[] = [
     block: 'bg-zinc-700',
   },
 ]
-
-const scaleSteps: { value: UiScale; label: string }[] = (
-  ['90', '100', '110', '125'] as const
-).map((step) => ({ value: step, label: `${step}%` }))
 </script>
 
 <template>
@@ -91,16 +133,37 @@ const scaleSteps: { value: UiScale; label: string }[] = (
     </div>
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.scale') }}</p>
-      <div class="flex gap-1">
-        <UiButton
-          v-for="step in scaleSteps"
-          :key="step.value"
-          size="sm"
-          :variant="scale === step.value ? 'primary' : 'default'"
-          @click="setScale(step.value)"
-        >
-          {{ step.label }}
-        </UiButton>
+      <div class="flex items-center gap-3">
+        <UiSlider
+          v-model="scalePick"
+          :min="scaleRange.min"
+          :max="scaleRange.max"
+          :step="scaleRange.step"
+          class="w-40"
+        />
+        <span class="w-10 font-mono text-2xs text-muted-foreground">{{ scale }}%</span>
+      </div>
+    </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.fontMono') }}</p>
+      <UiSelect v-model="monoPick" :options="monoOption" compact class="w-44" />
+    </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.fontSans') }}</p>
+      <UiSelect v-model="sansPick" :options="sansOption" compact class="w-44" />
+    </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.dataFontSize') }}</p>
+      <div class="flex items-center gap-3">
+        <UiSlider
+          v-model="fontPick"
+          :min="fontSteps[0]"
+          :max="fontSteps[fontSteps.length - 1]"
+          class="w-40"
+        />
+        <span class="w-10 font-mono text-2xs text-muted-foreground">
+          {{ fontPrefs.dataFontSize }}px
+        </span>
       </div>
     </div>
     <div>

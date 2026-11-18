@@ -16,6 +16,7 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
@@ -26,6 +27,7 @@ const overlayOpen = ref(false)
 const menuOpen = ref(false)
 const sampleText = ref('sample')
 const sampleChecked = ref(true)
+const sampleScale = ref(100)
 const toastOpen = ref(false)
 </script>
 
@@ -92,6 +94,19 @@ const toastOpen = ref(false)
         <UiBadge variant="primary"><KeyRound class="size-2.5" /> PK</UiBadge>
         <UiBadge variant="info"><GitBranch class="size-2.5" /> FK</UiBadge>
         <UiBadge variant="muted">muted</UiBadge>
+      </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Slider
+      </h2>
+      <div class="flex flex-wrap items-center gap-4">
+        <div class="flex items-center gap-3">
+          <UiSlider v-model="sampleScale" :min="80" :max="150" :step="5" class="w-40" />
+          <span class="font-mono text-2xs text-muted-foreground">{{ sampleScale }}%</span>
+        </div>
+        <UiSlider :model-value="3" :min="0" :max="10" disabled class="w-32" />
       </div>
     </section>
 
