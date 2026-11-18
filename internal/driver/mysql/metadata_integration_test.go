@@ -41,7 +41,8 @@ func TestMetadataIntegration(t *testing.T) {
 	}
 	exec("CREATE DATABASE `" + schema + "`")
 	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
-	exec("CREATE TABLE `" + schema + "`.users (id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, created_at DATETIME NULL)")
+	exec("CREATE TABLE `" + schema + "`.users (id INT PRIMARY KEY, " +
+		"name VARCHAR(50) NOT NULL COMMENT 'display name', created_at DATETIME NULL)")
 	exec("CREATE TABLE `" + schema + "`.orders (id INT PRIMARY KEY, user_id INT NOT NULL, " +
 		"CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES `" + schema + "`.users(id))")
 	exec("CREATE VIEW `" + schema + "`.v_users AS SELECT id, name FROM `" + schema + "`.users")
@@ -91,10 +92,10 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("want 3 columns, got %d", len(columns))
 		}
 		id, name, createdAt := columns[0], columns[1], columns[2]
-		if id.Name != "id" || !id.IsPrimary || id.Nullable {
+		if id.Name != "id" || !id.IsPrimary || id.Nullable || id.Comment != "" {
 			t.Fatalf("id column wrong: %+v", id)
 		}
-		if name.Name != "name" || name.Nullable {
+		if name.Name != "name" || name.Nullable || name.Comment != "display name" {
 			t.Fatalf("name column wrong: %+v", name)
 		}
 		if createdAt.Name != "created_at" || !createdAt.Nullable || createdAt.Type != "datetime" {

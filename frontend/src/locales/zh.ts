@@ -119,6 +119,8 @@ export default {
     sortNone: '无',
     copyName: '复制列名',
     hide: '隐藏此列',
+    showTypes: '显示类型',
+    showComments: '显示注释',
     filter: '筛选此列',
     editColumn: '批量修改列值',
     fillLoaded: '已加载 {count} 行',

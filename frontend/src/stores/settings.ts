@@ -15,10 +15,13 @@ interface PersistedState {
   /** Rows per load; the server clamps at MaxPageLimit (1000). */
   pageSize: number
   nullStyle: NullStyle
+  /** Grid header extra lines: the type and the comment, toggled apart. */
+  headerTypes: boolean
+  headerComments: boolean
 }
 
 function defaults(): PersistedState {
-  return { pageSize: 1000, nullStyle: 'italic-gray' }
+  return { pageSize: 1000, nullStyle: 'italic-gray', headerTypes: true, headerComments: true }
 }
 
 function loadPersisted(): PersistedState {
@@ -32,6 +35,8 @@ function loadPersisted(): PersistedState {
         parsed.nullStyle === 'plain' || parsed.nullStyle === 'empty'
           ? parsed.nullStyle
           : 'italic-gray',
+      headerTypes: typeof parsed.headerTypes === 'boolean' ? parsed.headerTypes : true,
+      headerComments: typeof parsed.headerComments === 'boolean' ? parsed.headerComments : true,
     }
   } catch {
     return defaults()
@@ -54,6 +59,16 @@ export const useSettingsStore = defineStore('settings', {
 
     setNullStyle(style: NullStyle): void {
       this.nullStyle = style
+      this.persist()
+    },
+
+    setHeaderTypes(show: boolean): void {
+      this.headerTypes = show
+      this.persist()
+    },
+
+    setHeaderComments(show: boolean): void {
+      this.headerComments = show
       this.persist()
     },
   },

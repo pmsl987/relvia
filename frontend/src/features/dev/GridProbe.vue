@@ -63,6 +63,12 @@ const rows = ref(
 
 const changedCells = ref(new Set<string>())
 
+// Exercises the header's second line (type · comment) like a metadata grid.
+const columnComments: Record<string, string> = {
+  id: 'primary identifier',
+  note: 'free-form text that runs long enough to hit the truncation',
+}
+
 function onCellEdit(payload: { row: number; column: string; text: string }): void {
   const index = columns.findIndex((column) => column.name === payload.column)
   if (index >= 0) {
@@ -127,6 +133,7 @@ const state = computed(() => [
         primary-key="id"
         :editable="true"
         :changed-cells="changedCells"
+        :column-comments="columnComments"
         @cell-edit="onCellEdit"
         @cell-focus="(cell) => log(`cellFocus ${cell ? cell.row + ',' + cell.column : 'null'}`)"
         @row-delete="({ row }) => log(`rowDelete ${row}`)"

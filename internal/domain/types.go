@@ -111,6 +111,7 @@ type ColumnMeta struct {
 	Type      string `json:"type"`
 	Nullable  bool   `json:"nullable"`
 	IsPrimary bool   `json:"is_primary"`
+	Comment   string `json:"comment"`
 }
 
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.

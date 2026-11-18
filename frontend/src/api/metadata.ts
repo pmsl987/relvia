@@ -24,6 +24,7 @@ export interface ColumnMeta {
   type: string
   nullable: boolean
   is_primary: boolean
+  comment: string
 }
 
 export interface FK {

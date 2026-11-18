@@ -53,6 +53,9 @@ const props = defineProps<{
   deletedRows?: Set<number>
   /** Columns with a pending batch fill — header badge + frozen range. */
   filledColumns?: string[]
+  /** Column comments (name → text) for the header's comment line — the
+   *  metadata side channel; query-result grids have none. */
+  columnComments?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -98,6 +101,14 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 // contract (an "empty" NULL must not keep the italic gray telling it
 // apart from an empty string).
 const settings = useSettingsStore()
+
+// The header's extra lines (type, comment) are view preferences, toggled
+// apart; both off collapses the header back to its single-line height.
+const headerHeight = computed(() => {
+  if (!settings.headerTypes && !settings.headerComments) return 28
+  return 20 + (settings.headerTypes ? 16 : 0) + (settings.headerComments ? 16 : 0)
+})
+const headerLines = computed(() => settings.headerTypes || settings.headerComments)
 
 function isNullish(value: unknown): boolean {
   return value === null || value === undefined
@@ -482,41 +493,62 @@ defineExpose({
     <div class="overflow-hidden border-b border-border bg-muted/50">
       <div
         ref="header"
-        class="relative h-7 font-mono text-xs font-bold leading-7 text-foreground"
-        :style="{ width: totalWidth + 'px' }"
+        class="relative font-mono text-xs text-foreground"
+        :style="{ width: totalWidth + 'px', height: headerHeight + 'px' }"
       >
         <div
           v-for="view in visibleColumns"
           :key="view.column.name"
-          class="absolute top-0 h-7 cursor-pointer truncate px-2 font-semibold"
+          class="absolute top-0 flex cursor-pointer flex-col px-2 font-semibold"
           :class="view.index === selectedColumn ? 'text-primary' : ''"
-          :style="{ left: view.left + 'px', width: view.width + 'px' }"
+          :style="{
+            left: view.left + 'px',
+            width: view.width + 'px',
+            height: headerHeight + 'px',
+          }"
           :data-col="view.index"
           @click="selectColumn(view.index)"
           @contextmenu.prevent.stop="onHeaderContext($event, view.column.name, view.index)"
         >
-          {{ view.column.name }}
-          <span
-            v-if="view.column.name === primaryKey"
-            class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
+          <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
+            {{ view.column.name }}
+            <span
+              v-if="view.column.name === primaryKey"
+              class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
+            >
+              PK
+            </span>
+            <!-- fill marker: the whole loaded range of this column is
+                 staged with one value -->
+            <span
+              v-if="filledColumns?.includes(view.column.name)"
+              class="ml-0.5 inline-block size-1 rounded-full bg-success"
+            />
+            <!-- active sort indicator (the menu segment shows the full state) -->
+            <ArrowUp
+              v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"
+              class="ml-0.5 inline size-2.5 text-muted-foreground"
+            />
+            <ArrowDown
+              v-else-if="sort && sort.column === view.column.name && sort.dir === 'desc'"
+              class="ml-0.5 inline size-2.5 text-muted-foreground"
+            />
+          </div>
+          <!-- extra lines in quiet small text: the type (data
+               vocabulary, mono) and the comment (human language, sans —
+               the mono stack has no CJK glyphs to fall back on) -->
+          <div
+            v-if="settings.headerTypes"
+            class="h-4 truncate font-normal text-3xs leading-4 text-muted-foreground"
           >
-            PK
-          </span>
-          <!-- fill marker: the whole loaded range of this column is
-               staged with one value -->
-          <span
-            v-if="filledColumns?.includes(view.column.name)"
-            class="ml-0.5 inline-block size-1 rounded-full bg-success"
-          />
-          <!-- active sort indicator (the menu segment shows the full state) -->
-          <ArrowUp
-            v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"
-            class="ml-0.5 inline size-2.5 text-muted-foreground"
-          />
-          <ArrowDown
-            v-else-if="sort && sort.column === view.column.name && sort.dir === 'desc'"
-            class="ml-0.5 inline size-2.5 text-muted-foreground"
-          />
+            {{ view.column.type }}
+          </div>
+          <div
+            v-if="settings.headerComments"
+            class="h-4 truncate font-sans text-3xs font-normal leading-4 text-muted-foreground"
+          >
+            {{ columnComments?.[view.column.name] ?? '' }}
+          </div>
           <!-- resize handle: drag to resize, double-click to reset -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"

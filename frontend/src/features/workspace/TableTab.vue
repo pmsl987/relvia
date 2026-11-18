@@ -42,6 +42,7 @@ import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
+import { useSettingsStore } from '@/stores/settings'
 import FilterBar from './FilterBar.vue'
 import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
@@ -57,6 +58,7 @@ const props = defineProps<{ tab: TableTabInfo }>()
 
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
+const settings = useSettingsStore()
 
 const columnsMeta = ref<ColumnMeta[]>([])
 const primaryKey = ref<string | undefined>(undefined)
@@ -104,6 +106,16 @@ const columnIndexOf = (name: string): number =>
 const editable = computed(
   () => !!primaryKey.value && columnsMeta.value.filter((column) => column.is_primary).length === 1,
 )
+
+// Header second line: only commented columns enter the map — the grid
+// treats a miss as "type only".
+const columnComments = computed(() => {
+  const comments: Record<string, string> = {}
+  for (const column of columnsMeta.value) {
+    if (column.comment) comments[column.name] = column.comment
+  }
+  return comments
+})
 
 const edit = useTableEdit(() => ({
   connectionId: props.tab.connectionId,
@@ -332,6 +344,18 @@ function onHeaderMenu(payload: { x: number; y: number; column: string }): void {
 function hideColumn(name: string): void {
   headerMenu.value = null
   requestHide(name)
+}
+
+// The header's type and comment lines are grid-wide view preferences,
+// toggled apart from the header menu (their only entry point).
+function toggleHeaderTypes(): void {
+  settings.setHeaderTypes(!settings.headerTypes)
+  headerMenu.value = null
+}
+
+function toggleHeaderComments(): void {
+  settings.setHeaderComments(!settings.headerComments)
+  headerMenu.value = null
 }
 
 async function copyColumnName(name: string): Promise<void> {
@@ -805,6 +829,7 @@ onMounted(async () => {
         :changed-cells="changedCells"
         :deleted-rows="edit.deletedRows.value"
         :filled-columns="[...filledColumns]"
+        :column-comments="columnComments"
         @cell-menu="onPlainCellMenu"
         @header-menu="onHeaderMenu"
         @cell-focus="onCellFocus"
@@ -998,6 +1023,17 @@ onMounted(async () => {
       <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
         <EyeOff class="size-3 shrink-0" />
         {{ t('headerMenu.hide') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem @click="toggleHeaderTypes">
+        <Check v-if="settings.headerTypes" class="size-3 shrink-0" />
+        <span v-else class="inline-block size-3 shrink-0" />
+        {{ t('headerMenu.showTypes') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="toggleHeaderComments">
+        <Check v-if="settings.headerComments" class="size-3 shrink-0" />
+        <span v-else class="inline-block size-3 shrink-0" />
+        {{ t('headerMenu.showComments') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem class="cursor-default text-muted-foreground/60" @click="showPlannedNotice()">

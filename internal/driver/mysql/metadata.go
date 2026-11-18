@@ -81,7 +81,7 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 // Columns lists columns of one table in definition order.
 func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	rows, err := conn.db.QueryContext(ctx, `
-		SELECT column_name, column_type, is_nullable, column_key
+		SELECT column_name, column_type, is_nullable, column_key, column_comment
 		FROM information_schema.columns
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ordinal_position`, schema, table)
@@ -93,7 +93,8 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 	columns := make([]domain.ColumnMeta, 0)
 	for rows.Next() {
 		var name, columnType, nullable, key string
-		if err := rows.Scan(&name, &columnType, &nullable, &key); err != nil {
+		var comment sql.NullString
+		if err := rows.Scan(&name, &columnType, &nullable, &key, &comment); err != nil {
 			return nil, fmt.Errorf("mysql: scan column: %w", err)
 		}
 		columns = append(columns, domain.ColumnMeta{
@@ -101,6 +102,7 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 			Type:      columnType,
 			Nullable:  nullable == "YES",
 			IsPrimary: key == "PRI",
+			Comment:   comment.String,
 		})
 	}
 	return columns, rows.Err()

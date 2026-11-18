@@ -121,6 +121,8 @@ export default {
     sortNone: 'none',
     copyName: 'Copy column name',
     hide: 'Hide column',
+    showTypes: 'Show types',
+    showComments: 'Show comments',
     filter: 'Filter column',
     editColumn: 'Edit column values',
     fillLoaded: '{count} loaded',
