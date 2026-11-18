@@ -68,6 +68,27 @@ Arbitrary sizes (`text-[Npx]`) fail the audit. Two font stacks: sans
 (UI) and mono (code and data values only — overlays and menus stay
 sans). Data rows are 28px tall (`ROW_HEIGHT`).
 
+English copy: Title Case for buttons, menu items, and dialog/window
+titles; sentence case for full sentences (hints, toasts, confirm
+bodies, placeholders); format identifiers stay lowercase (`csv`,
+`json`, `xlsx`).
+
+## Sizing and vertical rhythm
+
+- One row heartbeat: **28px** — tab bars, menu bar, dock and section
+  headers, filter bars, footers (`h-7`), popover menu rows, and data
+  rows all share it.
+- Controls inside a row may drop one notch to 24px (`h-6`) — one
+  control family shares one tier. Window headers sit one step up at
+  36px (`h-9`); nothing else between the steps.
+- Icons match the text they accompany, never chosen independently:
+  `size-3` with `text-xs` (the toolbar and menu tier), `size-2.5`
+  inside dense rows and badges, `size-4` / `size-5` for state panels
+  and headline marks.
+- Density zones: the data grid is px-locked (row height and data font
+  do not follow the UI zoom) while chrome is rem-based — do not mix
+  units within a zone.
+
 ## Spacing
 
 Semantic spacing (padding/margin/gap) uses only these steps:
@@ -107,8 +128,7 @@ belongs to L1 only — dialogs are content surfaces and stay solid.
   dialogs, plus two directional tiers — `shadow-overlay` (overlay docks
   over content) and `shadow-sheet` (the content column over chrome, the
   only flat-plane shadow). Sibling flat panels have none.
-- Icons: Lucide; `size-3` inline, `size-2.5` inside badges, `size-5`
-  in state panels.
+- Icons: Lucide; tiers under "Sizing and vertical rhythm".
 - Hover is always an inset block, never a full-width bar.
 
 ## Machine-checked invariants
