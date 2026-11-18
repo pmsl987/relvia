@@ -179,6 +179,7 @@ onMounted(() => void relationsStore.loadEdges())
           @edit-connection="openConnectionForm"
           @open-connections="connectionsOpen = true"
           @open-relations="workspace.openCanvas()"
+          @inspect-table="workspace.openDock"
         />
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />

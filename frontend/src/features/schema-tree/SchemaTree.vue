@@ -38,7 +38,6 @@ import { showPlannedNotice } from '@/lib/plannedNotice'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -63,6 +62,7 @@ const emit = defineEmits<{
   'edit-connection': [config: ConnConfig]
   'open-connections': []
   'open-relations': []
+  'inspect-table': [target: { connectionId: string; schema: string; table: string }]
 }>()
 
 // Relations mode adapts row affordances: table rows become draggable
@@ -555,8 +555,8 @@ async function confirmDeleteConnection(): Promise<void> {
   }
 }
 
-// --- table context menu: open data (existing) plus the DDL shell and
-// copy-name (planned actions surface the notice). ---
+// --- table context menu: open data / inspect (the dock) / copy name
+// (planned actions surface the notice). ---
 const tableMenu = ref<{
   x: number
   y: number
@@ -564,8 +564,6 @@ const tableMenu = ref<{
   schema: string
   table: string
 } | null>(null)
-
-const ddlTarget = ref<{ connectionId: string; schema: string; table: string } | null>(null)
 
 function onTableContext(
   event: MouseEvent,
@@ -583,15 +581,16 @@ function openTableFromMenu(): void {
   tableMenu.value = null
 }
 
-function openDdlFromMenu(): void {
+function inspectTableFromMenu(): void {
   const menu = tableMenu.value
   if (!menu) return
-  ddlTarget.value = { connectionId: menu.connectionId, schema: menu.schema, table: menu.table }
+  emit('inspect-table', {
+    connectionId: menu.connectionId,
+    schema: menu.schema,
+    table: menu.table,
+  })
   tableMenu.value = null
 }
-
-// TODO(phase-4): copy table name; the DDL dialog fetches and renders
-// SHOW CREATE TABLE via the free-SQL channel.
 </script>
 
 <template>
@@ -905,7 +904,7 @@ function openDdlFromMenu(): void {
         <TableIcon class="size-3 text-muted-foreground" />
         {{ t('tableMenu.openData') }}
       </UiPopoverItem>
-      <UiPopoverItem @click="openDdlFromMenu">
+      <UiPopoverItem @click="inspectTableFromMenu">
         <FileText class="size-3 text-muted-foreground" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
@@ -916,11 +915,6 @@ function openDdlFromMenu(): void {
         </span>
       </UiPopoverItem>
     </UiPopoverMenu>
-
-    <!-- DDL viewer shell: the statement and rendering arrive in phase 4 -->
-    <UiDialog v-if="ddlTarget" :title="`${ddlTarget.schema}.${ddlTarget.table}`" @close="ddlTarget = null">
-      <UiStatePanel :message="t('tableMenu.ddlPlanned')" />
-    </UiDialog>
 
     <UiToast v-if="loadToast" :message="loadToast" @close="loadToast = ''" />
   </div>

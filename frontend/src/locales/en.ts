@@ -93,7 +93,6 @@ export default {
     openData: 'Open data',
     viewDdl: 'Inspect',
     copyName: 'Copy table name',
-    ddlPlanned: 'The DDL view is planned — SHOW CREATE TABLE rendering arrives with the implementation phase',
   },
   exportMenu: {
     title: 'Export',

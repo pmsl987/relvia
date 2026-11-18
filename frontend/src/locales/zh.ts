@@ -92,7 +92,6 @@ export default {
     openData: '打开数据',
     viewDdl: '检视',
     copyName: '复制表名',
-    ddlPlanned: 'DDL 视图为规划中——SHOW CREATE TABLE 渲染将在实现阶段提供',
   },
   exportMenu: {
     title: '导出',
