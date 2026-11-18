@@ -765,20 +765,22 @@ function inspectTableFromMenu(): void {
                     </span>
                   </button>
 
-                  <!-- columns -->
-                  <div
-                    v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
-                    class="ml-4"
-                  >
+                  <!-- columns: no extra block indent — the rows mirror
+                       the table row's chevron+icon advance so column
+                       names sit under the table name (text staircase,
+                       not container staircase) -->
+                  <div v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))">
                     <div
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
                       :key="column.name"
-                      class="flex items-center gap-1 px-1.5 py-0.5 font-mono text-3xs"
+                      class="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1 rounded px-1.5 py-0.5 font-mono text-3xs hover:bg-foreground/5"
                       :draggable="isRelationsScope()"
                       @dragstart="
                         onColumnDragStart(connection.id, schema.name, table.name, column.name, $event)
                       "
                     >
+                      <span class="-ml-0.5 size-4 shrink-0"></span>
+                      <span class="size-3 shrink-0"></span>
                       <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
                       <!-- working-set marker: pinned or connected -->
                       <span
