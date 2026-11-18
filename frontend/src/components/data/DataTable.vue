@@ -76,7 +76,7 @@ const emit = defineEmits<{
     },
   ]
   /** Right-click on a column header — the host renders the header menu. */
-  headerMenu: [payload: { x: number; y: number; column: string; columnIndex: number }]
+  headerMenu: [payload: { x: number; y: number; column: string }]
   /** Projection of the focused cell for the preview panel (null =
    *  none). Emitted on focus change AND while the value moves — the
    *  dock mirrors the cell live. `editable`/`row` let the host route
@@ -326,9 +326,10 @@ function onScroll(): void {
 
 /** Right-click on a header: select the column and hand the menu to
  *  the host (sorting lives there, a three-state segment). */
-function onHeaderContext(event: MouseEvent, column: string, columnIndex: number): void {
-  selectColumn(columnIndex)
-  emit('headerMenu', { x: event.clientX, y: event.clientY, column, columnIndex })
+/** A header right-click only opens the column menu — it must not pick
+ *  the column (a right-click never taxes the standing selection). */
+function onHeaderContext(event: MouseEvent, column: string): void {
+  emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
 
 /** The row band: the focused cell's row at the selection wash's
@@ -524,7 +525,7 @@ defineExpose({
           }"
           :data-col="view.index"
           @click="selectColumn(view.index)"
-          @contextmenu.prevent.stop="onHeaderContext($event, view.column.name, view.index)"
+          @contextmenu.prevent.stop="onHeaderContext($event, view.column.name)"
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
             {{ view.column.name }}
