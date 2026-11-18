@@ -111,10 +111,36 @@ func TestMetadataIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if users.Kind != domain.TableKindTable || users.Engine != "InnoDB" ||
-			users.RowFormat == "" || users.Collation == "" || users.CreatedAt == "" {
-			t.Fatalf("users stats wrong: %+v", users)
+		propertyOf := func(properties []domain.Property, name string) *domain.Property {
+			for i := range properties {
+				if properties[i].Name == name {
+					return &properties[i]
+				}
+			}
+			return nil
 		}
+		if users.Kind != domain.TableKindTable {
+			t.Fatalf("users kind wrong: %+v", users)
+		}
+		for _, property := range users.Properties {
+			if property.Value == "" {
+				t.Fatalf("empty property survived the filter: %+v", property)
+			}
+		}
+		engine := propertyOf(users.Properties, "Engine")
+		if engine == nil || engine.Value != "InnoDB" {
+			t.Fatalf("Engine property wrong: %+v", users.Properties)
+		}
+		if propertyOf(users.Properties, "Kind") == nil ||
+			propertyOf(users.Properties, "Row format") == nil ||
+			propertyOf(users.Properties, "Collation") == nil ||
+			propertyOf(users.Properties, "Create time") == nil {
+			t.Fatalf("expected stats missing: %+v", users.Properties)
+		}
+		if propertyOf(users.Properties, "Auto increment") != nil {
+			t.Fatalf("empty Auto increment must drop: %+v", users.Properties)
+		}
+
 		indexOf := func(indexes []domain.IndexMeta, name string) *domain.IndexMeta {
 			for i := range indexes {
 				if indexes[i].Name == name {
@@ -151,7 +177,8 @@ func TestMetadataIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if view.Kind != domain.TableKindView || view.Engine != "" || len(view.Indexes) != 0 {
+		if view.Kind != domain.TableKindView || propertyOf(view.Properties, "Engine") != nil ||
+			len(view.Indexes) != 0 {
 			t.Fatalf("view wrong: %+v", view)
 		}
 

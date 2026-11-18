@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strconv"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
@@ -108,8 +109,10 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 	return columns, rows.Err()
 }
 
-// TableInfo returns the storage statistics and indexes of one table or
-// view. Views report zero stats and no indexes.
+// TableInfo returns the statistics and indexes of one table or view.
+// The property pairs mirror what the server reports — display names in
+// server vocabulary, raw values, empties dropped — so the client is a
+// dumb renderer and new stats need only a query column here.
 func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
 	var info domain.TableInfo
 	var kind string
@@ -132,30 +135,40 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	}
 
 	info = domain.TableInfo{
-		Schema: schema, Name: table,
-		Kind: domain.TableKindTable,
-		Engine:    engine.String,
-		RowFormat: rowFormat.String,
-		Collation: collation.String,
-		Comment:   comment.String,
-		CreatedAt: createdAt.String,
-		UpdatedAt: updatedAt.String,
-		Indexes:   make([]domain.IndexMeta, 0),
+		Schema:     schema,
+		Name:       table,
+		Kind:       domain.TableKindTable,
+		Properties: make([]domain.Property, 0, 11),
+		Indexes:    make([]domain.IndexMeta, 0),
 	}
 	if kind != "BASE TABLE" {
 		info.Kind = domain.TableKindView
 	}
-	if rowsEst != nil {
-		info.RowsEst = *rowsEst
+
+	// Order is presentation: identity first, then storage, then
+	// bookkeeping. The filter is uniform — any empty value drops.
+	int64Text := func(value *int64) string {
+		if value == nil {
+			return ""
+		}
+		return strconv.FormatInt(*value, 10)
 	}
-	if dataLength != nil {
-		info.DataLength = *dataLength
-	}
-	if indexLength != nil {
-		info.IndexLength = *indexLength
-	}
-	if autoIncrement != nil {
-		info.AutoIncrement = *autoIncrement
+	for _, property := range []domain.Property{
+		{Name: "Kind", Value: string(info.Kind)},
+		{Name: "Engine", Value: engine.String},
+		{Name: "Row format", Value: rowFormat.String},
+		{Name: "Rows", Value: int64Text(rowsEst)},
+		{Name: "Data length", Value: int64Text(dataLength)},
+		{Name: "Index length", Value: int64Text(indexLength)},
+		{Name: "Auto increment", Value: int64Text(autoIncrement)},
+		{Name: "Collation", Value: collation.String},
+		{Name: "Create time", Value: createdAt.String},
+		{Name: "Update time", Value: updatedAt.String},
+		{Name: "Comment", Value: comment.String},
+	} {
+		if property.Value != "" {
+			info.Properties = append(info.Properties, property)
+		}
 	}
 
 	rows, err := conn.db.QueryContext(ctx, `

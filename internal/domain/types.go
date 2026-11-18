@@ -125,24 +125,22 @@ type IndexMeta struct {
 	Cardinality *int64 `json:"cardinality,omitempty"`
 }
 
-// TableInfo describes one table or view in full: storage statistics
-// plus its indexes. Numeric stats are zero and timestamps empty when
-// the server reports NULL (always so for views).
+// Property is one named table statistic as the server reports it:
+// display name (server vocabulary, untranslated) and raw value. Empty
+// values are dropped at the source, not hidden per-field downstream.
+type Property struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// TableInfo describes one table or view as ordered property pairs plus
+// grouped indexes. Views report sparse properties and no indexes.
 type TableInfo struct {
-	Schema         string      `json:"schema"`
-	Name           string      `json:"name"`
-	Kind           TableKind   `json:"kind"`
-	Engine         string      `json:"engine"`
-	RowFormat      string      `json:"row_format"`
-	RowsEst        int64       `json:"rows_est"`
-	DataLength     int64       `json:"data_length"`
-	IndexLength    int64       `json:"index_length"`
-	AutoIncrement  int64       `json:"auto_increment"`
-	Collation      string      `json:"collation"`
-	Comment        string      `json:"comment"`
-	CreatedAt      string      `json:"created_at"`
-	UpdatedAt      string      `json:"updated_at"`
-	Indexes        []IndexMeta `json:"indexes"`
+	Schema     string      `json:"schema"`
+	Name       string      `json:"name"`
+	Kind       TableKind   `json:"kind"`
+	Properties []Property  `json:"properties"`
+	Indexes    []IndexMeta `json:"indexes"`
 }
 
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.

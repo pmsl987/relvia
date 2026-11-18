@@ -45,20 +45,18 @@ export interface IndexMeta {
   cardinality?: number
 }
 
+/** One named statistic as the server reports it (display name and raw
+ *  value); empties are dropped server-side. */
+export interface PropertyInfo {
+  name: string
+  value: string
+}
+
 export interface TableInfo {
   schema: string
   name: string
   kind: 'table' | 'view'
-  engine: string
-  row_format: string
-  rows_est: number
-  data_length: number
-  index_length: number
-  auto_increment: number
-  collation: string
-  comment: string
-  created_at: string
-  updated_at: string
+  properties: PropertyInfo[]
   indexes: IndexMeta[]
 }
 
