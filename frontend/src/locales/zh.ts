@@ -84,9 +84,9 @@ export default {
   },
   exportMenu: {
     title: '导出',
-    csv: 'CSV',
-    json: 'JSON',
-    xlsx: 'XLSX',
+    csv: 'csv',
+    json: 'json',
+    xlsx: 'xlsx',
     advanced: '高级导出…',
     done: '已导出 {count} 行 → {path}',
   },

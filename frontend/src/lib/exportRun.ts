@@ -1,14 +1,23 @@
 /**
  * Shared export plumbing for every host (table tab quick menu, schema
- * tree, the advanced-export dialog): the desktop save-dialog path pick
- * and the long-bounded server export call.
+ * tree, the advanced-export dialog). The full-set export picks its
+ * channel by shell: the desktop streams server-side into a save-dialog
+ * path; the browser pages the query channel client-side and downloads.
  */
 import { isDesktop } from '@/api/rpc'
-import { exportRows, type ExportParams } from '@/api/query'
-import type { ExportFormat } from '@/lib/exportData'
+import { uuid } from '@/lib/id'
+import { executeQuery, exportRows, type Cursor, type ExportWireOptions, type ResultColumn } from '@/api/query'
+import {
+  downloadTextFile,
+  toCsv,
+  toJsonRecords,
+  type CsvOptions,
+  type ExportFormat,
+  type JsonOptions,
+} from '@/lib/exportData'
 
-/** Open the save dialog preloaded with the file name; null when the
- *  user cancelled or no desktop shell is present. */
+/** Open the desktop save dialog preloaded with the file name; null
+ *  when the user cancelled or no desktop shell is present. */
 export async function pickExportPath(filename: string, format: ExportFormat): Promise<string | null> {
   if (!isDesktop()) return null
   const { Dialogs } = await import('@wailsio/runtime')
@@ -21,7 +30,113 @@ export async function pickExportPath(filename: string, format: ExportFormat): Pr
 
 /** Run the server-side stream; resolves with the row count. The stream
  *  can outlive a normal call, so the timeout is raised accordingly. */
-export async function runServerExport(params: ExportParams): Promise<number> {
+export async function runServerExport(params: Parameters<typeof exportRows>[0]): Promise<number> {
   const done = await exportRows(params, { timeoutMs: 600_000 })
   return done.rows_written
+}
+
+/** The full match set of one target, paged through the query channel
+ *  (keyset while the order allows, offset windows otherwise). */
+export interface ExportTarget {
+  conn_id: string
+  schema: string
+  table: string
+  where?: string
+  order?: { column: string; dir: 'asc' | 'desc' }[]
+  filename: string
+}
+
+const FETCH_PAGE = 1000
+
+async function fetchAllMatching(target: ExportTarget): Promise<{ columns: ResultColumn[]; rows: unknown[][] }> {
+  const rows: unknown[][] = []
+  let columns: ResultColumn[] = []
+  let cursor: Cursor | undefined
+  let offset = 0
+  for (;;) {
+    const page = await executeQuery({
+      conn_id: target.conn_id,
+      schema: target.schema,
+      table: target.table,
+      where: target.where,
+      order: target.order,
+      cursor,
+      page: { offset, limit: FETCH_PAGE },
+    })
+    if (columns.length === 0) columns = page.columns
+    rows.push(...page.rows)
+    if (page.rows.length < FETCH_PAGE) break
+    cursor = cursorAfter(page.columns, page.rows, target.order ?? [])
+    offset = cursor ? 0 : rows.length
+  }
+  return { columns, rows }
+}
+
+/** Keyset position after the last row; null when an order column is
+ *  missing from the result or holds NULL (the row constructor would
+ *  drop rows) — the caller falls back to offset windows. */
+function cursorAfter(
+  columns: ResultColumn[],
+  rows: unknown[][],
+  order: { column: string; dir: 'asc' | 'desc' }[],
+): Cursor | undefined {
+  const last = rows[rows.length - 1]
+  if (!last || order.length === 0) return undefined
+  const values: unknown[] = order.map((term) => {
+    const index = columns.findIndex((column) => column.name === term.column)
+    return index === -1 ? undefined : last[index]
+  })
+  if (values.some((value) => value === null || value === undefined)) return undefined
+  return { columns: order.map((term) => term.column), values }
+}
+
+function toWireOptions(format: ExportFormat, options: { csv?: CsvOptions; json?: JsonOptions }): ExportWireOptions {
+  if (format === 'json') return { indent: options.json?.indent }
+  const csv = options.csv ?? {}
+  const wire: ExportWireOptions = {}
+  if (csv.delimiter) wire.delimiter = csv.delimiter as ',' | ';' | '\t'
+  if (csv.nullLiteral) wire.null_literal = csv.nullLiteral
+  if (csv.formulaGuard !== undefined) wire.formula_guard = csv.formulaGuard
+  if (csv.bom !== undefined) wire.bom = csv.bom
+  if (csv.header !== undefined) wire.header = csv.header
+  return wire
+}
+
+export type ExportOutcome =
+  | { kind: 'saved'; count: number; path: string }
+  | { kind: 'downloaded'; count: number }
+  | { kind: 'cancelled' }
+
+/** Export the full match set under the shell's channel: desktop saves
+ *  server-side into a save-dialog path; browser pages client-side and
+ *  downloads (the download UI is its own completion feedback). */
+export async function exportFullSet(
+  target: ExportTarget,
+  format: ExportFormat,
+  options: { csv?: CsvOptions; json?: JsonOptions } = {},
+): Promise<ExportOutcome> {
+  if (isDesktop()) {
+    const path = await pickExportPath(target.filename, format)
+    if (!path) return { kind: 'cancelled' }
+    const count = await runServerExport({
+      conn_id: target.conn_id,
+      schema: target.schema,
+      table: target.table,
+      where: target.where,
+      order: target.order,
+      format,
+      path,
+      options: toWireOptions(format, options),
+      query_id: uuid(),
+    })
+    return { kind: 'saved', count, path }
+  }
+  const page = await fetchAllMatching(target)
+  const names = page.columns.map((column) => column.name)
+  const content =
+    format === 'csv'
+      ? toCsv(names, page.rows, options.csv)
+      : toJsonRecords(names, page.rows, options.json)
+  downloadTextFile(target.filename, content, format === 'csv' ? 'text/csv' : 'application/json')
+  return { kind: 'downloaded', count: page.rows.length }
 }

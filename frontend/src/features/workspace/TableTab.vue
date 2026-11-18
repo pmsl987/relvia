@@ -14,7 +14,7 @@ import {
   CircleOff,
   CircleStop,
   Copy,
-  Download,
+  FileOutput,
   EyeOff,
   FileSpreadsheet,
   Filter,
@@ -51,10 +51,9 @@ import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { copyText } from '@/lib/clipboard'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
-import { pickExportPath, runServerExport } from '@/lib/exportRun'
-import { RpcError, isDesktop } from '@/api/rpc'
+import { exportFullSet } from '@/lib/exportRun'
+import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
-import { uuid } from '@/lib/id'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -381,20 +380,29 @@ function anchorBelow(event: MouseEvent, width: number): { x: number; y: number }
   return { x: event.clientX - width, y: event.clientY + 10 }
 }
 
+/** Anchor the export menu under the button, right edges aligned — the
+ *  button lives at the row's right corner, so the menu drops straight
+ *  down instead of flying left. */
+const EXPORT_MENU_WIDTH = 130
+
 function onExportClick(event: MouseEvent): void {
-  exportMenu.value = exportMenu.value ? null : anchorBelow(event, 160)
+  if (exportMenu.value) {
+    exportMenu.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  exportMenu.value = { x: Math.max(rect.right - EXPORT_MENU_WIDTH, 8), y: rect.bottom + 6 }
 }
 
-/** Export. Quick items stream the full match set (current WHERE +
- *  order) through the server writer into a save-dialog path; the
- *  advanced entry opens the wizard dialog (scope/format/options). */
+/** Export. Quick items export the full match set (current WHERE +
+ *  order); the advanced entry opens the wizard window. */
 const exportNotice = ref<{ message: string; tone: 'attention' | 'success' } | null>(null)
 const exporting = ref(false)
 const exportWizard = ref(false)
 
-// Quick items need a save dialog (desktop shell) and a settled total —
-// the count sidecar is still running right after a load otherwise.
-const exportAllDisabled = computed(() => !isDesktop() || result.value?.total === undefined)
+// Quick items wait for the count sidecar — the total is the promised
+// scope of the export; it lands shortly after the first page.
+const exportAllDisabled = computed(() => result.value?.total === undefined)
 
 /** The loaded page as the wizard's loaded-scope source. */
 const loadedExportContext = computed(() => {
@@ -408,21 +416,24 @@ async function exportAll(format: ExportFormat): Promise<void> {
   if (exporting.value) return
   exporting.value = true
   try {
-    const path = await pickExportPath(exportFileName(props.tab.schema, props.tab.table, format), format)
-    if (!path) return // dialog cancelled — quiet
-    const count = await runServerExport({
-      conn_id: props.tab.connectionId,
-      schema: props.tab.schema,
-      table: props.tab.table,
-      where: whereText.value || undefined,
-      order: effectiveOrder(),
+    const outcome = await exportFullSet(
+      {
+        conn_id: props.tab.connectionId,
+        schema: props.tab.schema,
+        table: props.tab.table,
+        where: whereText.value || undefined,
+        order: effectiveOrder(),
+        filename: exportFileName(props.tab.schema, props.tab.table, format),
+      },
       format,
-      path,
-      query_id: uuid(),
-    })
-    exportNotice.value = {
-      message: t('exportMenu.done', { count, path }),
-      tone: 'success',
+    )
+    // Desktop saves land in a chosen folder — the toast carries the
+    // count and path; browser downloads show their own completion UI.
+    if (outcome.kind === 'saved') {
+      exportNotice.value = {
+        message: t('exportMenu.done', { count: outcome.count, path: outcome.path }),
+        tone: 'success',
+      }
     }
   } catch (error) {
     exportNotice.value = {
@@ -771,8 +782,9 @@ onMounted(async () => {
     </div>
 
     <!-- action row: three fixed groups — query (acts on the filter
-         above), edit (acts on the staged buffer; future row ops join
-         here), view (acts on the result set). New buttons join a
+         above), edit (acts on the staged buffer), view (acts on the
+         result set) — plus the export entry alone at the right corner
+         (data leaving the app, not a view toggle). New buttons join a
          group; selection-scoped verbs stay in context menus. A narrow
          window scrolls the row — every item holds its size -->
     <div
@@ -801,8 +813,7 @@ onMounted(async () => {
       <div class="flex-1" />
 
       <!-- edit group: always present, disabled while clean — appearing
-           on demand would shift the row -->
-      <UiButton
+           on demand would shift the row -->      <UiButton
         variant="ghost"
         size="sm"
         class="h-6"
@@ -837,43 +848,6 @@ onMounted(async () => {
       >
         <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
       </UiButton>
-      <div class="shrink-0">
-        <UiButton
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          :title="t('exportMenu.title')"
-          @mousedown.stop
-          @click="onExportClick"
-        >
-          <Download class="size-3" />
-        </UiButton>
-        <UiPopoverMenu
-          :open="!!exportMenu"
-          :x="exportMenu?.x ?? 0"
-          :y="exportMenu?.y ?? 0"
-          @close="exportMenu = null"
-        >
-          <UiPopoverItem
-            v-for="key in ['csv', 'json']"
-            :key="key"
-            :disabled="exportAllDisabled"
-            @click="exportAll(key === 'json' ? 'json' : 'csv')"
-          >
-            {{ t(`exportMenu.${key}`) }}
-          </UiPopoverItem>
-          <UiPopoverItem @click="showPlannedNotice()">
-            {{ t('exportMenu.xlsx') }}
-            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ t('editorMenu.planned') }}
-            </span>
-          </UiPopoverItem>
-          <div class="mx-2 my-1 h-px bg-border" />
-          <UiPopoverItem @click="exportWizard = true; exportMenu = null">
-            {{ t('exportMenu.advanced') }}
-          </UiPopoverItem>
-        </UiPopoverMenu>
-      </div>
       <div v-if="result" class="shrink-0">
         <UiButton
           variant="ghost"
@@ -932,6 +906,49 @@ onMounted(async () => {
           :y="columnsEditMenu?.y ?? 0"
           @close="columnsEditMenu = null"
         />
+      </div>
+
+      <!-- export sits alone at the row's right corner: data leaving
+           the app, not a view toggle on the result set -->
+      <div class="ml-1 shrink-0">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :title="t('exportMenu.title')"
+          @mousedown.stop
+          @click="onExportClick"
+        >
+          <FileOutput class="size-3" />
+        </UiButton>
+        <UiPopoverMenu
+          :open="!!exportMenu"
+          :x="exportMenu?.x ?? 0"
+          :y="exportMenu?.y ?? 0"
+          @close="exportMenu = null"
+        >
+          <UiPopoverItem
+            v-for="entry in [
+              { key: 'csv', format: 'csv' },
+              { key: 'json', format: 'json' },
+            ]"
+            :key="entry.key"
+            :disabled="exportAllDisabled"
+            @click="exportAll(entry.format as ExportFormat)"
+          >
+            {{ t(`exportMenu.${entry.key}`) }}
+          </UiPopoverItem>
+          <UiPopoverItem @click="showPlannedNotice()">
+            {{ t('exportMenu.xlsx') }}
+            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+              {{ t('editorMenu.planned') }}
+            </span>
+          </UiPopoverItem>
+          <div class="mx-2 my-1 h-px bg-border" />
+          <UiPopoverItem @click="exportWizard = true; exportMenu = null">
+            {{ t('exportMenu.advanced') }}
+          </UiPopoverItem>
+        </UiPopoverMenu>
       </div>
     </div>
 

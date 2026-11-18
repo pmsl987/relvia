@@ -85,9 +85,9 @@ export default {
   },
   exportMenu: {
     title: 'Export',
-    csv: 'CSV',
-    json: 'JSON',
-    xlsx: 'XLSX',
+    csv: 'csv',
+    json: 'json',
+    xlsx: 'xlsx',
     advanced: 'Advanced export…',
     done: 'Exported {count} rows → {path}',
   },

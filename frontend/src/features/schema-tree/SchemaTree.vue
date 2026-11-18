@@ -12,7 +12,7 @@ import {
   ChevronsDownUp,
   ChevronRight,
   Database,
-  Download,
+  FileOutput,
   GitBranch,
   KeyRound,
   Loader2,
@@ -37,8 +37,7 @@ import {
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
-import { pickExportPath, runServerExport } from '@/lib/exportRun'
-import { uuid } from '@/lib/id'
+import { exportFullSet } from '@/lib/exportRun'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -624,18 +623,22 @@ async function exportTable(format: ExportFormat): Promise<void> {
   tableMenu.value = null
   try {
     const order = await primaryKeyOrder(menu.connectionId, menu.schema, menu.table)
-    const path = await pickExportPath(exportFileName(menu.schema, menu.table, format), format)
-    if (!path) return // dialog cancelled — quiet
-    const count = await runServerExport({
-      conn_id: menu.connectionId,
-      schema: menu.schema,
-      table: menu.table,
-      order,
+    const outcome = await exportFullSet(
+      {
+        conn_id: menu.connectionId,
+        schema: menu.schema,
+        table: menu.table,
+        order,
+        filename: exportFileName(menu.schema, menu.table, format),
+      },
       format,
-      path,
-      query_id: uuid(),
-    })
-    exportNotice.value = { message: t('exportMenu.done', { count, path }), tone: 'success' }
+    )
+    if (outcome.kind === 'saved') {
+      exportNotice.value = {
+        message: t('exportMenu.done', { count: outcome.count, path: outcome.path }),
+        tone: 'success',
+      }
+    }
   } catch (error) {
     exportNotice.value = {
       message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
@@ -963,11 +966,19 @@ async function exportTable(format: ExportFormat): Promise<void> {
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
       <UiSubmenuItem>
-        <Download class="size-3 shrink-0" />
+        <FileOutput class="size-3 shrink-0" />
         {{ t('tableMenu.export') }}
         <template #submenu>
-          <UiPopoverItem @click="exportTable('csv')">{{ t('exportMenu.csv') }}</UiPopoverItem>
-          <UiPopoverItem @click="exportTable('json')">{{ t('exportMenu.json') }}</UiPopoverItem>
+          <UiPopoverItem
+            v-for="entry in [
+              { key: 'csv', format: 'csv' },
+              { key: 'json', format: 'json' },
+            ]"
+            :key="entry.key"
+            @click="exportTable(entry.format as ExportFormat)"
+          >
+            {{ t(`exportMenu.${entry.key}`) }}
+          </UiPopoverItem>
           <UiPopoverItem @click="showPlannedNotice()">
             {{ t('exportMenu.xlsx') }}
             <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">

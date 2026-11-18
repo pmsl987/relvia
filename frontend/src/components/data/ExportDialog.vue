@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * The advanced-export dialog (wizard form, one screen): scope, format,
- * and per-format encoding options over the same encoders and server
- * writer the quick path uses. Data-level hosts (table tab) pass the
+ * The advanced-export window (wizard form, one screen): scope, format,
+ * and per-format encoding options over the same encoders and export
+ * channel the quick path uses. Data-level hosts (table tab) pass the
  * live filter/order and the loaded page; object-level hosts (tree)
  * omit them and export the whole table.
  */
@@ -11,13 +11,11 @@ import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
-import UiDialog from '@/components/ui/UiDialog.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import type { SelectOption } from '@/components/ui/UiSelect.vue'
+import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError } from '@/api/rpc'
-import type { ExportWireOptions } from '@/api/query'
 import { rpcErrorMessage } from '@/lib/errors'
-import { uuid } from '@/lib/id'
 import {
   downloadTextFile,
   exportFileName,
@@ -26,7 +24,7 @@ import {
   type ExportFormat,
   type NullLiteral,
 } from '@/lib/exportData'
-import { pickExportPath, runServerExport } from '@/lib/exportRun'
+import { exportFullSet } from '@/lib/exportRun'
 
 const props = defineProps<{
   connectionId: string
@@ -56,22 +54,20 @@ const header = ref(true)
 const indent = ref(false)
 const exporting = ref(false)
 
-const hasLoadedScope = computed(() => !!props.loaded)
-
 const scopeOptions = computed<SelectOption[]>(() => {
-  if (hasLoadedScope.value) {
+  if (props.loaded) {
     return [
       { value: 'all', label: t('exportDialog.scopeAllFiltered', { count: props.total ?? '…' }) },
-      { value: 'loaded', label: t('exportDialog.scopeLoaded', { count: props.loaded?.rows.length ?? 0 }) },
+      { value: 'loaded', label: t('exportDialog.scopeLoaded', { count: props.loaded.rows.length }) },
     ]
   }
   return [{ value: 'all', label: t('exportDialog.scopeAllPlain') }]
 })
 
-const formatOptions: SelectOption[] = [
-  { value: 'csv', label: 'CSV' },
-  { value: 'json', label: 'JSON' },
-]
+const formatOptions = computed<SelectOption[]>(() => [
+  { value: 'csv', label: t('exportMenu.csv') },
+  { value: 'json', label: t('exportMenu.json') },
+])
 
 const delimiterOptions = computed<SelectOption[]>(() => [
   { value: ',', label: t('exportDialog.delimComma') },
@@ -85,17 +81,13 @@ const nullOptions = computed<SelectOption[]>(() => [
   { value: 'EMPTY', label: t('exportDialog.nullEmpty') },
 ])
 
-const wireOptions = computed<ExportWireOptions>(() =>
-  format.value === 'csv'
-    ? {
-        delimiter: delimiter.value,
-        null_literal: nullLiteral.value,
-        formula_guard: formulaGuard.value,
-        bom: bom.value,
-        header: header.value,
-      }
-    : { indent: indent.value },
-)
+const csvOptions = () => ({
+  delimiter: delimiter.value,
+  nullLiteral: nullLiteral.value,
+  formulaGuard: formulaGuard.value,
+  bom: bom.value,
+  header: header.value,
+})
 
 async function run(): Promise<void> {
   if (exporting.value) return
@@ -104,13 +96,7 @@ async function run(): Promise<void> {
     if (scope.value === 'loaded' && props.loaded) {
       const content =
         format.value === 'csv'
-          ? toCsv(props.loaded.columns, props.loaded.rows, {
-              delimiter: delimiter.value,
-              nullLiteral: nullLiteral.value,
-              formulaGuard: formulaGuard.value,
-              bom: bom.value,
-              header: header.value,
-            })
+          ? toCsv(props.loaded.columns, props.loaded.rows, csvOptions())
           : toJsonRecords(props.loaded.columns, props.loaded.rows, { indent: indent.value })
       downloadTextFile(
         exportFileName(props.schema, props.table, format.value),
@@ -120,21 +106,22 @@ async function run(): Promise<void> {
       emit('close')
       return
     }
-    const path = await pickExportPath(exportFileName(props.schema, props.table, format.value), format.value)
-    if (!path) return
-    const count = await runServerExport({
-      conn_id: props.connectionId,
-      schema: props.schema,
-      table: props.table,
-      where: props.where || undefined,
-      order: props.order,
-      format: format.value,
-      path,
-      options: wireOptions.value,
-      query_id: uuid(),
-    })
-    emit('notice', { message: t('exportMenu.done', { count, path }), tone: 'success' })
-    emit('close')
+    const outcome = await exportFullSet(
+      {
+        conn_id: props.connectionId,
+        schema: props.schema,
+        table: props.table,
+        where: props.where || undefined,
+        order: props.order,
+        filename: exportFileName(props.schema, props.table, format.value),
+      },
+      format.value,
+      format.value === 'csv' ? { csv: csvOptions() } : { json: { indent: indent.value } },
+    )
+    if (outcome.kind === 'saved') {
+      emit('notice', { message: t('exportMenu.done', { count: outcome.count, path: outcome.path }), tone: 'success' })
+    }
+    if (outcome.kind !== 'cancelled') emit('close')
   } catch (error) {
     emit('notice', {
       message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
@@ -147,16 +134,18 @@ async function run(): Promise<void> {
 </script>
 
 <template>
-  <UiDialog :title="t('exportDialog.title')" @close="emit('close')">
-    <div class="flex flex-col gap-3">
-      <label class="block">
-        <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.scope') }}</span>
-        <UiSelect v-model="scope" :options="scopeOptions" size="md" />
-      </label>
-      <label class="block">
-        <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.format') }}</span>
-        <UiSelect v-model="format" :options="formatOptions" size="md" />
-      </label>
+  <UiWindow :title="t('exportDialog.title')" class="w-[36rem]">
+    <div class="flex flex-col gap-3 p-4">
+      <div class="grid grid-cols-2 gap-3">
+        <label class="block">
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.scope') }}</span>
+          <UiSelect v-model="scope" :options="scopeOptions" size="md" />
+        </label>
+        <label class="block">
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.format') }}</span>
+          <UiSelect v-model="format" :options="formatOptions" size="md" />
+        </label>
+      </div>
 
       <div v-if="format === 'csv'" class="grid grid-cols-2 gap-3">
         <label class="block">
@@ -187,5 +176,5 @@ async function run(): Promise<void> {
         </UiButton>
       </div>
     </div>
-  </UiDialog>
+  </UiWindow>
 </template>
