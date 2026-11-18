@@ -78,13 +78,13 @@
   --color-error-foreground: var(--error-foreground);
   --color-info: var(--info);
 
-  --font-sans: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-sans: system-ui, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
 
   /* Density steps below the built-in text-xs (12px): data rows, status
      readouts, badges. Semantic tokens so a future font-size setting can
      scale them in one place. */
-  --text-2xs: 0.6875rem; /* 11px — dense data surfaces */
+  --text-2xs: 0.75rem; /* 12px — dense data surfaces */
   --text-3xs: 0.625rem; /* 10px — status bars and stats */
   --text-4xs: 0.5625rem; /* 9px — badges */
 
