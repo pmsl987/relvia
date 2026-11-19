@@ -343,16 +343,61 @@ function revealColumn(name: string): void {
   if (slot === -1 || !element) return
   const left = offsets.value[slot]
   const right = left + columnWidths.value[slot]
-  if (left < element.scrollLeft) element.scrollLeft = left
-  else if (right > element.scrollLeft + element.clientWidth) {
-    element.scrollLeft = right - element.clientWidth
-  }
+  let target = element.scrollLeft
+  if (left < element.scrollLeft) target = left
+  else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
+  // The flash starts when the travel ends — starting it with the
+  // chase would spend it mid-flight, before the eye arrives.
+  if (target !== element.scrollLeft) chaseScroll(element, target, () => flashColumn(name))
+  else flashColumn(name)
+}
+
+function flashColumn(name: string): void {
   revealedColumn.value = name
   clearTimeout(revealTimer)
   revealTimer = window.setTimeout(() => (revealedColumn.value = ''), 800)
 }
 
-onBeforeUnmount(() => clearTimeout(revealTimer))
+let revealRaf = 0
+
+/** The reveal jump becomes a short exponential chase (the selection
+ *  box's own language): the eye keeps the travel's direction and
+ *  distance instead of teleporting. User input cancels — their scroll
+ *  wins, and a cancelled chase flashes nothing. */
+let revealAbort: AbortController | null = null
+
+function chaseScroll(element: HTMLElement, target: number, onArrive: () => void): void {
+  cancelAnimationFrame(revealRaf)
+  revealAbort?.abort()
+  const abort = new AbortController()
+  revealAbort = abort
+  let last = performance.now()
+  const step = (now: number): void => {
+    const k = 1 - Math.exp(-(now - last) / 100)
+    last = now
+    const before = element.scrollLeft
+    element.scrollLeft = before + (target - before) * k
+    // scrollLeft snaps to device pixels: a sub-pixel tail makes no
+    // progress and would chase forever — snap the last stretch; it is
+    // invisible.
+    const stalled = Math.abs(element.scrollLeft - before) < 0.5
+    if (stalled || Math.abs(target - element.scrollLeft) < 1) {
+      element.scrollLeft = target
+      onArrive()
+      return
+    }
+    revealRaf = requestAnimationFrame(step)
+  }
+  const cancel = (): void => cancelAnimationFrame(revealRaf)
+  element.addEventListener('pointerdown', cancel, { once: true, signal: abort.signal })
+  element.addEventListener('wheel', cancel, { once: true, passive: true, signal: abort.signal })
+  revealRaf = requestAnimationFrame(step)
+}
+
+onBeforeUnmount(() => {
+  clearTimeout(revealTimer)
+  cancelAnimationFrame(revealRaf)
+})
 
 /** The row band: the focused cell's row at the selection wash's
  *  strength — it marks the current row but, borderless and full
@@ -542,7 +587,7 @@ defineExpose({
           class="absolute top-0 flex cursor-pointer flex-col px-2 font-semibold transition-colors"
           :class="[
             view.index === selectedColumn ? 'text-primary' : '',
-            view.column.name === revealedColumn ? 'bg-primary/20' : '',
+            view.column.name === revealedColumn ? 'column-flash' : '',
           ]"
           :style="{
             left: view.left + 'px',
@@ -636,6 +681,7 @@ defineExpose({
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
               changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
+              view.column.name === revealedColumn ? 'column-flash' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
             :style="{ left: view.left + 'px', width: view.width + 'px' }"

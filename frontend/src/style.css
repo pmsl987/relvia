@@ -332,3 +332,22 @@ body {
 .toast-attention {
   animation: toast-pulse 700ms ease-out 250ms 2;
 }
+
+/* The located column's header breathes once: a tint that rises and
+   falls marks the arrival far better than a flat block — the eye
+   follows change, not state. */
+@keyframes column-flash {
+  0% {
+    background-color: transparent;
+  }
+  25% {
+    background-color: color-mix(in oklab, var(--primary) 24%, transparent);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.column-flash {
+  animation: column-flash 900ms ease-out;
+}
