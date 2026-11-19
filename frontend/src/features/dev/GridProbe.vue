@@ -63,6 +63,12 @@ const rows = ref(
 
 const changedCells = ref(new Set<string>())
 
+// Frozen-pane control: the pane's geometry (sticky pinning, occluded
+// window, selection twin) is testable without a database. The slider
+// pins the leading columns by name — enough to exercise the pane.
+const pinCount = ref(1)
+const pinned = computed(() => columns.slice(0, pinCount.value).map((column) => column.name))
+
 // Exercises the header's second line (type · comment) like a metadata grid.
 const columnComments: Record<string, string> = {
   id: 'primary identifier',
@@ -93,14 +99,16 @@ function log(text: string): void {
   if (events.value.length > 40) events.value.pop()
 }
 
-function fmt(cell: { row: number; column: number } | null): string {
-  return cell ? `${cell.row},${cell.column}` : '—'
+function fmt(cell: { row: number; column?: number; slot?: number } | null): string {
+  if (!cell) return '—'
+  const column = cell.column ?? cell.slot
+  return `${cell.row},${column ?? '—'}`
 }
 
 const range = computed(() => {
-  const range = grid.value?.selectedRange ?? null
-  if (!range) return '—'
-  return `rows ${range.r1}–${range.r2} · cols ${range.c1}–${range.c2}`
+  const size = grid.value?.selectedCells?.size ?? 0
+  if (size === 0) return '—'
+  return `${size} cells`
 })
 
 const state = computed(() => [
@@ -124,6 +132,17 @@ const state = computed(() => [
         <span class="text-muted-foreground">
           loaded at {{ loadedAt }} — older than your last edit means a stale page
         </span>
+        <label class="ml-auto flex items-center gap-1.5">
+          pinned columns
+          <input
+            type="range"
+            min="0"
+            :max="columns.length"
+            v-model.number="pinCount"
+            class="w-24 accent-[var(--primary)]"
+          />
+          <span class="w-3 font-mono">{{ pinCount }}</span>
+        </label>
       </div>
       <DataTable
         ref="grid"
@@ -134,6 +153,7 @@ const state = computed(() => [
         :editable="true"
         :changed-cells="changedCells"
         :column-comments="columnComments"
+        :pinned-columns="pinned"
         @cell-edit="onCellEdit"
         @cell-focus="(cell) => log(`cellFocus ${cell ? cell.row + ',' + cell.column : 'null'}`)"
         @row-delete="({ row }) => log(`rowDelete ${row}`)"

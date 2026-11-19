@@ -23,6 +23,8 @@ import {
   KeyRound,
   Link2,
   MessageSquare,
+  Pin,
+  PinOff,
   Search,
 } from 'lucide-vue-next'
 import type { ColumnMeta } from '@/api/metadata'
@@ -35,6 +37,9 @@ const props = defineProps<{
   columns: ColumnMeta[]
   /** Hidden column names (visibility state stays with the tab). */
   hiddenColumns: string[]
+  /** Pinned column names — the frozen pane's membership, mirrored here
+   *  as the pin buttons' state. */
+  pinnedColumns?: string[]
   /** Relation-endpoint column names of this table (link badge). */
   relationColumns: string[]
   /** The standing sort (single column), shared with the header. */
@@ -46,6 +51,9 @@ const emit = defineEmits<{
   /** Toggle one column's visibility in place (hiding rides the tab's
    *  staged-edit guard on the host side). */
   toggle: [name: string]
+  /** Pin one column into the frozen pane, or pull it back out — the
+   *  grid's most discoverable freeze entry, one click. */
+  pin: [name: string]
   /** Flip the whole set: hide everything while anything is visible,
    *  show everything once all is hidden (staged-edit columns stay
    *  visible, host side). */
@@ -65,6 +73,7 @@ const matches = computed(() => {
   return props.columns.filter((column) => column.name.toLowerCase().includes(needle))
 })
 const hiddenSet = computed(() => new Set(props.hiddenColumns))
+const pinnedSet = computed(() => new Set(props.pinnedColumns ?? []))
 const relationSet = computed(() => new Set(props.relationColumns))
 const allHidden = computed(
   () => props.columns.length > 0 && props.hiddenColumns.length >= props.columns.length,
@@ -160,6 +169,21 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
           <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground" />
           <EyeOff v-else class="size-3 text-muted-foreground/40" />
         </button>
+        <!-- the pin freezes the column into the pane — the fast, always
+             visible entry (the menu's freeze item is the same verb);
+             hidden columns carry no pane slot to read, so it waits
+             until the column is back -->
+        <button
+          v-if="!hiddenSet.has(column.name)"
+          type="button"
+          class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+          :title="pinnedSet.has(column.name) ? t('headerMenu.unfreeze') : t('headerMenu.freeze')"
+          @click.stop="emit('pin', column.name)"
+        >
+          <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-muted-foreground" />
+          <PinOff v-else class="size-3 text-muted-foreground/40" />
+        </button>
+        <span v-else class="inline-block size-4 shrink-0" />
         <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
         <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
         <span

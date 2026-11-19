@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { columnOffsets, rangeBounds, visibleColumnRange } from './columnSizing'
+import {
+  columnOffsets,
+  pinnedFirst,
+  scrolledColumnRange,
+  visibleColumnRange,
+} from './columnSizing'
 
 // The window math behind column virtualization: render cost must stay
 // bound to the viewport slice regardless of total column count.
@@ -29,27 +34,55 @@ describe('visibleColumnRange', () => {
   })
 })
 
-// The selection rectangle must stay exact across virtualization and
-// hidden columns — both are invisible to the rendered window.
-describe('rangeBounds', () => {
-  it('spans the range with fixed-height rows', () => {
-    // three shown columns of 100; rows 2..4 → top 56, height 84
-    expect(rangeBounds({ r1: 2, r2: 4, c1: 0, c2: 2 }, [0, 1, 2], columnOffsets([100, 100, 100]), [100, 100, 100]))
-      .toEqual({ left: 0, top: 56, width: 300, height: 84 })
+// Pin semantics: a pin pulls its column into the pane without
+// disturbing the others' order.
+describe('pinnedFirst', () => {
+  const cols = ['a', 'b', 'c', 'd'].map((name) => ({ name }))
+  const set = (names: string[]) => new Set(names)
+
+  it('pulls pinned columns to the front, keeping table order inside the pane', () => {
+    const names = pinnedFirst(cols, set([]), set(['c', 'a'])).map((c) => c.name)
+    expect(names).toEqual(['a', 'c', 'b', 'd'])
   })
 
-  it('spans hidden columns inside the range, not around them', () => {
-    // data column 1 is hidden: layout slots hold indexes 0 and 2
-    expect(rangeBounds({ r1: 0, r2: 0, c1: 0, c2: 2 }, [0, 2], columnOffsets([100, 100]), [100, 100]))
-      .toEqual({ left: 0, top: 0, width: 200, height: 28 })
+  it('hides win over pins — a hidden pinned column leaves entirely', () => {
+    const names = pinnedFirst(cols, set(['a']), set(['a', 'b'])).map((c) => c.name)
+    expect(names).toEqual(['b', 'c', 'd'])
   })
 
-  it('picks the sub-rectangle when the range covers part of the columns', () => {
-    expect(rangeBounds({ r1: 0, r2: 1, c1: 1, c2: 1 }, [0, 1, 2], columnOffsets([100, 100, 100]), [100, 100, 100]))
-      .toEqual({ left: 100, top: 0, width: 100, height: 56 })
+  it('ignores pin names the table no longer carries', () => {
+    const names = pinnedFirst(cols, set([]), set(['gone', 'd'])).map((c) => c.name)
+    expect(names).toEqual(['d', 'a', 'b', 'c'])
+  })
+})
+
+// The scrolled window under a frozen prefix: the pane is opaque, so
+// content behind it stays out of the render set.
+describe('scrolledColumnRange', () => {
+  const offsets = columnOffsets([100, 100, 200, 100, 100, 100]) // edges 0,100,200,400,500,600,700
+
+  it('matches the plain window when nothing is frozen', () => {
+    expect(scrolledColumnRange(offsets, 250, 300, 0, 0)).toEqual(
+      visibleColumnRange(offsets, 250, 300, 0),
+    )
   })
 
-  it('returns null when every column of the range is hidden', () => {
-    expect(rangeBounds({ r1: 0, r2: 0, c1: 1, c2: 1 }, [0, 2], columnOffsets([100, 100]), [100, 100])).toBeNull()
+  it('skips the slots the pane occludes', () => {
+    // pane = 100; unscrolled the band is [100, 400) → columns 1,2
+    expect(scrolledColumnRange(offsets, 0, 300, 1, 0)).toEqual({ start: 1, end: 3 })
+  })
+
+  it('keeps a column straddling the pane edge — the pane clips it, the window must not drop it', () => {
+    // band [250, 450): column 2 (200–400) pokes past the pane edge at
+    // 250; column 1 (100–200) is fully occluded and dropped
+    expect(scrolledColumnRange(offsets, 150, 300, 1, 0)).toEqual({ start: 2, end: 4 })
+  })
+
+  it('never returns frozen slots, whatever the overscan reaches', () => {
+    expect(scrolledColumnRange(offsets, 0, 300, 1, 3).start).toBe(1)
+  })
+
+  it('returns an empty window when the pane swallows the viewport', () => {
+    expect(scrolledColumnRange(offsets, 0, 150, 2, 0)).toEqual({ start: 2, end: 2 })
   })
 })

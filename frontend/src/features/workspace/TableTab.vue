@@ -22,6 +22,8 @@ import {
   FilterX,
   Loader2,
   PenLine,
+  Pin,
+  PinOff,
   Play,
   Table2,
   Trash2,
@@ -38,7 +40,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
-import type { SelectionRange } from '@/components/data/useCellInteraction'
+import type { SelectionScope } from '@/components/data/useCellInteraction'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
@@ -391,6 +393,41 @@ async function copyColumnName(name: string): Promise<void> {
 const exportMenu = ref<{ x: number; y: number } | null>(null)
 const hiddenColumns = ref<Set<string>>(new Set())
 
+/** Pinned column names — a set, wherever the column sits in the table
+ *  (a pin pulls its column to the pane, it never freezes a prefix).
+ *  View state like the widths, owned here and handed to the grid. */
+const pinnedColumns = ref<Set<string>>(new Set())
+
+// Wide-table work loses the primary key first: every table starts with
+// its PK pinned, position irrelevant (pinning extracts the column).
+// One explicit choice per tab wins for its lifetime over this default.
+let pinChosen = false
+watch(
+  () => result.value?.columns,
+  (columns) => {
+    if (pinChosen || !columns?.length || !primaryKey.value) return
+    if (columns.some((column) => column.name === primaryKey.value)) {
+      pinnedColumns.value = new Set([primaryKey.value])
+    }
+  },
+)
+
+/** Pin one column in or out — the one verb behind every entry point
+ *  (menu item, panel button). */
+function togglePin(name: string): void {
+  pinChosen = true
+  const next = new Set(pinnedColumns.value)
+  if (next.has(name)) next.delete(name)
+  else next.add(name)
+  pinnedColumns.value = next
+}
+
+/** The menu's single freeze entry reflects the clicked column's own
+ *  state — pin it / unpin it, no separate unfreeze verb. */
+const menuColumnPinned = computed(() =>
+  pinnedColumns.value.has(headerMenu.value?.column ?? ''),
+)
+
 /** Anchor the export menu under the button, right edges aligned — the
  *  button lives at the row's right corner, so the menu drops straight
  *  down instead of flying left. */
@@ -531,7 +568,7 @@ const cellMenu = ref<{
   column: string
   value: unknown
   selectionText: string | null
-  selection: SelectionRange | null
+  selection: SelectionScope | null
 } | null>(null)
 
 /** The staging actions' target set: the spanning selection kept by an
@@ -545,8 +582,10 @@ const menuScope = computed(() => {
   }
   const buffer = edit.buffer.value
   const deleted = edit.deletedRows.value
-  const range = menu.selection
-  if (!range) {
+  // The scope's cells come as data indexes in display order (pins
+  // reorder; the list, not an interval, is the selection's truth).
+  const scope = menu.selection
+  if (!scope) {
     return {
       nullCells:
         menu.column !== primaryKey.value && !deleted.has(menu.row)
@@ -562,19 +601,17 @@ const menuScope = computed(() => {
   const columns = result.value?.columns ?? []
   const nullCells: Array<{ row: number; column: string }> = []
   const stagedCells: Array<{ row: number; column: string }> = []
-  for (let row = range.r1; row <= range.r2; row++) {
-    for (let index = range.c1; index <= range.c2; index++) {
-      const column = columns[index]?.name
-      // PK cells are uneditable by contract; deleted rows carry no
-      // staged cells, so their buffer probe misses on its own
-      if (!column || column === primaryKey.value) continue
-      if (!deleted.has(row)) nullCells.push({ row, column })
-      if (buffer.get(row)?.has(column)) stagedCells.push({ row, column })
-    }
+  for (const cell of scope.cells) {
+    const column = columns[cell.column]?.name
+    // PK cells are uneditable by contract; deleted rows carry no
+    // staged cells, so their buffer probe misses on its own
+    if (!column || column === primaryKey.value) continue
+    if (!deleted.has(cell.row)) nullCells.push({ row: cell.row, column })
+    if (buffer.get(cell.row)?.has(column)) stagedCells.push({ row: cell.row, column })
   }
   const deletableRows: number[] = []
   const stagedRows: number[] = []
-  for (let row = range.r1; row <= range.r2; row++) {
+  for (const row of scope.rows) {
     if (deleted.has(row)) stagedRows.push(row)
     else deletableRows.push(row)
   }
@@ -602,11 +639,9 @@ function undoCellEdit(): void {
 /** The Delete key and the menu entries share the staging primitives.
  *  The key batch-stages a spanning selection (idempotent — the menu's
  *  undo-delete is the way back), toggles a single row. */
-function onRowDelete({ row, selection }: { row: number; selection: SelectionRange | null }): void {
-  if (selection && selection.r2 > selection.r1) {
-    const rows: number[] = []
-    for (let index = selection.r1; index <= selection.r2; index++) rows.push(index)
-    edit.stageDeletes(rows)
+function onRowDelete({ row, selection }: { row: number; selection: SelectionScope | null }): void {
+  if (selection && selection.rows.length > 1) {
+    edit.stageDeletes(selection.rows)
     return
   }
   if (edit.deletedRows.value.has(row)) edit.unstageDelete(row)
@@ -646,7 +681,7 @@ function onPlainCellMenu(
     column: string
     value: unknown
     selectionText: string | null
-    selection: SelectionRange | null
+    selection: SelectionScope | null
   },
 ): void {
   cellMenu.value = payload
@@ -946,12 +981,14 @@ onMounted(async () => {
         v-if="columnsPanel && result"
         :columns="columnsMeta"
         :hidden-columns="[...hiddenColumns]"
+        :pinned-columns="[...pinnedColumns]"
         :relation-columns="fkColumns"
         :sort="sort"
         @locate="onPanelLocate"
         @sort="onPanelSort"
         @toggle="onPanelToggle"
         @toggle-all="onPanelToggleAll"
+        @pin="togglePin"
         @menu="onPanelMenu"
       />
 
@@ -965,6 +1002,7 @@ onMounted(async () => {
           :fk-columns="fkColumns"
           :sort="sort"
           :hidden-columns="[...hiddenColumns]"
+          :pinned-columns="[...pinnedColumns]"
           :data-epoch="pageEpoch"
           :scroll-reset-epoch="scrollEpoch"
           :editable="editable && !edit.applying.value"
@@ -1150,6 +1188,12 @@ onMounted(async () => {
       <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
         <EyeOff class="size-3 shrink-0" />
         {{ t('headerMenu.hide') }}
+      </UiPopoverItem>
+      <UiPopoverItem
+        @click="togglePin(headerMenu?.column ?? ''); headerMenu = null"
+      >
+        <component :is="menuColumnPinned ? PinOff : Pin" class="size-3 shrink-0" />
+        {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem

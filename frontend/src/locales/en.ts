@@ -151,6 +151,8 @@ export default {
     sortNone: 'none',
     copyName: 'Copy Column Name',
     hide: 'Hide Column',
+    freeze: 'Freeze This Column',
+    unfreeze: 'Unfreeze This Column',
     showTypes: 'Show Types',
     showComments: 'Show Comments',
     filter: 'Filter Column',

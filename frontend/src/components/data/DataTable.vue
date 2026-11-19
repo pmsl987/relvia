@@ -12,7 +12,7 @@
  */
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowUp } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Pin } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import type { ResultColumn } from '@/api/query'
@@ -20,11 +20,11 @@ import {
   columnOffsets,
   columnWidth,
   MIN_COLUMN_WIDTH,
-  rangeBounds,
+  pinnedFirst,
   ROW_HEIGHT,
-  visibleColumnRange,
+  scrolledColumnRange,
 } from './columnSizing'
-import { useCellInteraction, type SelectionRange } from './useCellInteraction'
+import { useCellInteraction, type SelectionScope } from './useCellInteraction'
 
 const { t } = useI18n()
 
@@ -38,6 +38,11 @@ const props = defineProps<{
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
   hiddenColumns?: string[]
+  /** Column names pinned into the left pane, whatever their table
+   *  position (a pin pulls its column out to lead the grid — set
+   *  semantics, not a prefix freeze). Order inside the pane follows
+   *  the table's own. */
+  pinnedColumns?: string[]
   /** Bumped by the host whenever the rows are replaced (not appended):
    *  coordinates into the old rows are stale from there on. */
   dataEpoch?: number
@@ -72,7 +77,7 @@ const emit = defineEmits<{
       column: string
       value: unknown
       selectionText: string | null
-      selection: SelectionRange | null
+      selection: SelectionScope | null
     },
   ]
   /** Right-click on a column header — the host renders the header menu. */
@@ -92,7 +97,7 @@ const emit = defineEmits<{
   columnFill: [payload: { key: string; column: string; x: number; y: number }]
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
-  rowDelete: [payload: { row: number; selection: SelectionRange | null }]
+  rowDelete: [payload: { row: number; selection: SelectionScope | null }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
 }>()
@@ -132,6 +137,11 @@ function focusDisplay(value: unknown): string {
 
 const viewport = ref<HTMLElement | null>(null)
 const header = ref<HTMLElement | null>(null)
+/** The header's overflow-hidden box — programmatically scrolled (an
+ *  overflow:hidden element still accepts scrollLeft), so the header
+ *  scrolls exactly like the body and frozen columns pin the same way
+ *  in both: sticky cells, no per-frame JS. */
+const headerScroll = ref<HTMLElement | null>(null)
 
 const {
   focusedCell,
@@ -142,7 +152,7 @@ const {
   editDiverged,
   selectionAnchor,
   selectionExtent,
-  selectedRange,
+  selectedCells,
   selectedColumn,
   dragArmed,
   dragStarted,
@@ -171,6 +181,13 @@ const {
   },
   viewport,
   header,
+  paneInset: () => paneWidth.value,
+  displayOrder: () => shownColumns.value.map(({ index }) => index),
+  // A slot the eye can see: the pane's own columns, plus scrolled
+  // columns past the occlusion boundary — the ones under the pane are
+  // skipped by drag expansion (no sweeping what cannot be seen).
+  slotVisible: (slot) =>
+    slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > scrollLeft.value + paneWidth.value,
   focusDisplay,
 })
 
@@ -234,33 +251,76 @@ const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
 const shownColumns = computed(() => {
-  const hidden = new Set(props.hiddenColumns ?? [])
-  const indexed: { column: ResultColumn; index: number }[] = []
-  for (let index = 0; index < props.columns.length; index++) {
-    if (!hidden.has(props.columns[index].name)) {
-      indexed.push({ column: props.columns[index], index })
-    }
-  }
-  return indexed
+  const ordered = pinnedFirst(props.columns, new Set(props.hiddenColumns ?? []), pinnedSet.value)
+  const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
+  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
 
 const columnWidths = computed(() => shownColumns.value.map(({ column }) => effectiveWidth(column)))
 const offsets = computed(() => columnOffsets(columnWidths.value))
 const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
 
-const visibleColumns = computed(() => {
-  const { start, end } = visibleColumnRange(
+// --- frozen pane: the pinned columns stay at the left edge while the
+// rest scroll. Sticky positioning does the pinning on the compositor —
+// no per-frame JS, and the pane costs nothing when idle (the grid's
+// standing rule for interaction effects). ---
+const pinnedSet = computed(() => new Set(props.pinnedColumns ?? []))
+/** How many of the shown columns are pinned — pin names that are
+ *  hidden or gone from the table don't render, so they don't count. */
+const pinnedCount = computed(
+  () => shownColumns.value.filter(({ column }) => pinnedSet.value.has(column.name)).length,
+)
+const paneWidth = computed(() => offsets.value[pinnedCount.value] ?? 0)
+/** The pane's edge draws only while the grid can actually scroll —
+ *  on a table that fits its viewport a standing shadow is noise. The
+ *  pinning itself is harmless without scroll (sticky no-ops, the
+ *  opaque backdrop composites to the same color); the headers' pin
+ *  badges carry the state regardless. */
+const paneScrolls = computed(() => totalWidth.value > viewportWidth.value)
+
+/** The rendered column set: the pinned pane (always in the DOM —
+ *  virtualization skips only the scrolled side) plus the scrolled
+ *  window. Header and body iterate this one list; a frozen cell and a
+ *  scrolled cell differ only in positioning, never in content. */
+const gridCells = computed(() => {
+  const cells: {
+    column: ResultColumn
+    index: number
+    slot: number
+    left: number
+    width: number
+    pinned: boolean
+  }[] = []
+  for (let slot = 0; slot < pinnedCount.value; slot++) {
+    const { column, index } = shownColumns.value[slot]
+    cells.push({
+      column,
+      index,
+      slot,
+      left: offsets.value[slot],
+      width: columnWidths.value[slot],
+      pinned: true,
+    })
+  }
+  const { start, end } = scrolledColumnRange(
     offsets.value,
     scrollLeft.value,
     viewportWidth.value,
+    pinnedCount.value,
     COLUMN_OVERSCAN,
   )
-  const window = []
   for (let slot = start; slot < end; slot++) {
     const { column, index } = shownColumns.value[slot]
-    window.push({ column, index, left: offsets.value[slot], width: columnWidths.value[slot] })
+    cells.push({
+      column,
+      index,
+      slot,
+      left: offsets.value[slot],
+      width: columnWidths.value[slot],
+      pinned: false,
+    })
   }
-  return window
+  return cells
 })
 
 let widthObserver: ResizeObserver | undefined
@@ -314,9 +374,9 @@ function onScroll(): void {
   const element = viewport.value
   if (!element) return
   scrollLeft.value = element.scrollLeft
-  if (header.value) {
-    header.value.style.transform = `translateX(${-element.scrollLeft}px)`
-  }
+  // The header mirrors the body's horizontal scroll by scrolling its
+  // own (clipped) box — same write count as the old transform sync.
+  if (headerScroll.value) headerScroll.value.scrollLeft = element.scrollLeft
   // Near-bottom sentinel: the host's loadMore is idempotent while a
   // load is in flight, so firing on every scroll event is safe.
   if (element.scrollHeight - element.scrollTop - element.clientHeight < ROW_HEIGHT * 15) {
@@ -341,10 +401,18 @@ function revealColumn(name: string): void {
   const slot = shownColumns.value.findIndex(({ column }) => column.name === name)
   const element = viewport.value
   if (slot === -1 || !element) return
+  // A pinned column is always in view — the chase would have nowhere
+  // to go; only the arrival flash applies.
+  if (slot < pinnedCount.value) {
+    flashColumn(name)
+    return
+  }
   const left = offsets.value[slot]
   const right = left + columnWidths.value[slot]
   let target = element.scrollLeft
-  if (left < element.scrollLeft) target = left
+  // The left stop clears the pane, not the viewport edge — landing
+  // flush against it would park the column under the pane.
+  if (left < element.scrollLeft + paneWidth.value) target = Math.max(0, left - paneWidth.value)
   else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
   // The flash starts when the travel ends — starting it with the
   // chase would spend it mid-flight, before the eye arrives.
@@ -409,29 +477,118 @@ function rowTint(row: number): string {
   return ''
 }
 
-/** The selection rectangle in grid pixels (see rangeBounds). A picked
- *  column speaks the same vocabulary — its box spans every loaded row,
- *  riding the same border, wash and chase as a range (one selection,
- *  one rendering path). */
+/** A frozen cell is the only opaque cell in the grid — the pane must
+ *  not leak the scrolled content behind it. The washes that normally
+ *  stack as translucent layers (the row band under the cell, the
+ *  changed fill on it) collapse into one computed background: several
+ *  background-color utilities on one element resolve by stylesheet
+ *  order, not by intent. */
+function frozenCellBg(row: number, index: number): string {
+  let base = 'var(--card)'
+  if (props.deletedRows?.has(row)) base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
+  else if (focusedCell.value?.row === row) {
+    base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'
+  }
+  if (props.changedCells?.has(`${row},${index}`)) {
+    base = `color-mix(in oklab, var(--success) 15%, ${base})`
+  }
+  return base
+}
+
+/** The frozen header cell's backdrop: the header wash (bg-muted/50)
+ *  pre-composited over the card, one opaque value instead of a
+ *  translucent class over scrolled cells sliding underneath. */
+const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
+
+// --- selection paints on the cells themselves — no overlay box, no
+// pane twin, no chase. The wash and the region border are one inline
+// box-shadow list: the fill via an oversized inset spread, the border
+// as 1px inset lines on exactly the edges where the set-neighbor is
+// absent. Zero layout impact (a real border would shift the text on
+// appearance), stackable over the changed-cell fill and the frozen
+// backdrop (shadows paint above background-color), and pinned cells
+// carry their own paint — the border crosses the pane natively. A
+// picked column paints the same way (one column, all rows).
+// The paint is a SNAP on purpose: transitioning shadows repaint every
+// interpolating cell every frame, and the 999px spread makes each of
+// those paints large — one crossing animates dozens of cells and the
+// frame budget dies. Excel and Navicat snap per cell too. ---
+const SELECTION_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%, transparent)'
+const PANE_EDGE_SHADOW =
+  '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
+
+function isSelected(row: number, index: number): boolean {
+  return selectedCells.value.has(`${row},${index}`) || selectedColumn.value === index
+}
+
+/** One cell's shadow stack: the pane edge (the last pinned cell) plus
+ *  the selection's fill and boundary lines — only where the cell
+ *  itself is the painter: pane columns always (their paint crosses
+ *  the pane natively), scrolled cells only when the box does NOT own
+ *  their band (no selection there, or a non-contiguous set where the
+ *  box cannot follow). */
+function cellShadow(row: number, index: number, paneEdge: boolean, painted: boolean): string | undefined {
+  const parts: string[] = []
+  if (paneEdge) parts.push(PANE_EDGE_SHADOW)
+  if (painted && isSelected(row, index)) {
+    parts.push(SELECTION_WASH)
+    if (!isSelected(row - 1, index)) parts.push('inset 0 1px 0 0 var(--primary)')
+    if (!isSelected(row + 1, index)) parts.push('inset 0 -1px 0 0 var(--primary)')
+    if (!isSelected(row, index - 1)) parts.push('inset 1px 0 0 0 var(--primary)')
+    if (!isSelected(row, index + 1)) parts.push('inset -1px 0 0 0 var(--primary)')
+  }
+  return parts.length > 0 ? parts.join(', ') : undefined
+}
+
+/** The selection's scrolled band as one box — the chase's home turf.
+ *  Derived from the set (occluded slots never joined, so the band is
+ *  contiguous by construction); a full-rectangle guard falls back to
+ *  per-cell painting for the shapes a box cannot be (the
+ *  discontiguous future). A picked column speaks the same vocabulary
+ *  through the same box. The box's left sliver slides under the pane
+ *  naturally — pane cells are opaque and above it. */
 const selectionBox = computed(() => {
-  const range =
-    selectedRange.value ??
-    (selectedColumn.value !== null && props.rows.length > 0
-      ? {
-          r1: 0,
-          r2: props.rows.length - 1,
-          c1: selectedColumn.value,
-          c2: selectedColumn.value,
-        }
-      : null)
-  if (!range) return null
-  return rangeBounds(
-    range,
-    shownColumns.value.map(({ index }) => index),
-    offsets.value,
-    columnWidths.value,
-  )
+  const slotOfData = new Map(shownColumns.value.map(({ index }, slot) => [index, slot]))
+  let r1 = Infinity
+  let r2 = -Infinity
+  let s1 = Infinity
+  let s2 = -1
+  let count = 0
+  for (const key of selectedCells.value) {
+    const comma = key.indexOf(',')
+    const row = Number(key.slice(0, comma))
+    const slot = slotOfData.get(Number(key.slice(comma + 1)))
+    if (slot === undefined || slot < pinnedCount.value) continue
+    r1 = Math.min(r1, row)
+    r2 = Math.max(r2, row)
+    s1 = Math.min(s1, slot)
+    s2 = Math.max(s2, slot)
+    count++
+  }
+  if (count === 0 && selectedColumn.value !== null && props.rows.length > 0) {
+    const slot = slotOfData.get(selectedColumn.value)
+    if (slot === undefined || slot < pinnedCount.value) return null // pane column: per-cell
+    r1 = 0
+    r2 = props.rows.length - 1
+    s1 = slot
+    s2 = slot
+    count = r2 - r1 + 1
+  }
+  if (count === 0 || count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
+  const left = offsets.value[s1]
+  const right = offsets.value[s2 + 1] ?? totalWidth.value
+  return {
+    left,
+    top: r1 * ROW_HEIGHT,
+    width: right - left,
+    height: (r2 - r1 + 1) * ROW_HEIGHT,
+  }
 })
+
+/** Whether the box owns the scrolled band — when it does, scrolled
+ *  cells leave selection painting to it (one moving element, the
+ *  frame budget's old friend). */
+const boxPaintsScrolled = computed(() => selectionBox.value !== null)
 
 /** The box chases its target every frame instead of via a CSS
  *  transition. A transition retarget mid-flight restarts its curve —
@@ -550,7 +707,7 @@ watch(
   () => {
     if (viewport.value) viewport.value.scrollTop = 0
     scrollLeft.value = 0
-    if (header.value) header.value.style.transform = ''
+    if (headerScroll.value) headerScroll.value.scrollLeft = 0
   },
 )
 
@@ -564,7 +721,7 @@ defineExpose({
   editBaseline,
   selectionAnchor,
   selectionExtent,
-  selectedRange,
+  selectedCells,
   selectedColumn,
   dragArmed,
   dragStarted,
@@ -574,25 +731,30 @@ defineExpose({
 
 <template>
   <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-    <!-- header (synced to body horizontal scroll) -->
-    <div class="overflow-hidden border-b border-border bg-muted/50">
+    <!-- header: scrolls its own clipped box in lockstep with the body
+         (overflow:hidden still accepts programmatic scrollLeft), so
+         frozen cells pin by the same sticky rule as the body's -->
+    <div ref="headerScroll" class="overflow-hidden border-b border-border bg-muted/50">
       <div
         ref="header"
-        class="relative font-mono text-xs text-foreground"
+        class="relative flex font-mono text-xs text-foreground"
         :style="{ width: totalWidth + 'px', height: headerHeight }"
       >
         <div
-          v-for="view in visibleColumns"
+          v-for="view in gridCells"
           :key="view.column.name"
-          class="absolute top-0 flex cursor-pointer flex-col px-2 font-semibold transition-colors"
+          class="flex cursor-pointer flex-col px-2 font-semibold transition-colors"
           :class="[
+            view.pinned ? 'sticky z-10 shrink-0' : 'absolute top-0',
             view.index === selectedColumn ? 'text-primary' : '',
             view.column.name === revealedColumn ? 'column-flash' : '',
+            view.pinned && view.slot === pinnedCount - 1 && paneScrolls ? 'pane-edge' : '',
           ]"
           :style="{
             left: view.left + 'px',
             width: view.width + 'px',
             height: headerHeight,
+            ...(view.pinned ? { background: FROZEN_HEADER_BG } : {}),
           }"
           :data-col="view.index"
           @click="selectColumn(view.index)"
@@ -600,6 +762,13 @@ defineExpose({
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
             {{ view.column.name }}
+            <!-- pinned marker: state the eye can find without scrolling —
+                 the pane's shadow only draws while the grid scrolls -->
+            <Pin
+              v-if="view.pinned"
+              class="ml-0.5 inline size-2.5 text-muted-foreground/70"
+              :title="t('headerMenu.unfreeze')"
+            />
             <span
               v-if="view.column.name === primaryKey"
               class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
@@ -662,29 +831,60 @@ defineExpose({
         v-else
         :style="{ height: virtualizer.getTotalSize() + 'px', width: totalWidth + 'px', position: 'relative' }"
       >
+        <!-- Rows position by `top`, not transform: a transformed row is
+             a stacking context, and the frozen cells' z-index (the pane
+             rides above scrolled content) would stay trapped inside it.
+             The row is flex so the pinned cells (sticky = in-flow) lay
+             out left-to-right at their column offsets. -->
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 w-full font-mono text-2xs"
+          class="absolute left-0 top-0 flex w-full font-mono text-2xs"
           :class="rowTint(virtualRow.index)"
           :style="{
-            transform: `translateY(${virtualRow.start}px)`,
+            top: virtualRow.start + 'px',
             height: ROW_HEIGHT + 'px',
             lineHeight: ROW_HEIGHT + 'px',
           }"
         >
           <div
-            v-for="view in visibleColumns"
+            v-for="view in gridCells"
             :key="view.column.name"
-            class="absolute top-0 h-full truncate px-2"
             :class="[
+              view.pinned ? 'sticky z-10 h-full shrink-0' : 'absolute top-0 h-full',
+              'truncate px-2',
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
-              changedCells?.has(`${virtualRow.index},${view.index}`) ? 'bg-success/15' : '',
+              !view.pinned && changedCells?.has(`${virtualRow.index},${view.index}`)
+                ? 'bg-success/15'
+                : '',
               view.column.name === revealedColumn ? 'column-flash' : '',
               ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
             ]"
-            :style="{ left: view.left + 'px', width: view.width + 'px' }"
+            :style="
+              view.pinned
+                ? {
+                    left: view.left + 'px',
+                    width: view.width + 'px',
+                    background: frozenCellBg(virtualRow.index, view.index),
+                    boxShadow: cellShadow(
+                      virtualRow.index,
+                      view.index,
+                      view.slot === pinnedCount - 1 && paneScrolls,
+                      true,
+                    ),
+                  }
+                : {
+                    left: view.left + 'px',
+                    width: view.width + 'px',
+                    boxShadow: cellShadow(
+                      virtualRow.index,
+                      view.index,
+                      false,
+                      !boxPaintsScrolled,
+                    ),
+                  }
+            "
             :data-cell="`${virtualRow.index},${view.index}`"
             @mousedown="pressCell($event, virtualRow.index, view.index)"
             @mouseover="hoverCell($event, virtualRow.index, view.index)"
@@ -750,13 +950,11 @@ defineExpose({
             <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
           </div>
         </div>
-        <!-- Selection = ONE object: the fill and border ride the same
-             div, so they cannot desync (a per-cell fill snaps per
-             crossing while the border glides — two speeds for one
-             selection reads as lag). Positioning comes from the rAF
-             chase above, not a CSS transition. The 10% wash paints
-             over changed/deleted cells; their stronger state colors
-             read straight through it. -->
+        <!-- The scrolled band's selection: ONE box object (fill and
+             border ride the same div, so they cannot desync), chased
+             per frame — the pane's own segment paints on its cells
+             instead, so this div never needs a pane twin: its left
+             sliver slides under the pane's opaque pinned cells. -->
         <div
           v-if="selectionBox"
           ref="boxEl"

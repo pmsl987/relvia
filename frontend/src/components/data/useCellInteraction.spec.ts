@@ -50,7 +50,10 @@ function key(name: string, overrides: Record<string, unknown> = {}): KeyboardEve
   } as unknown as KeyboardEvent
 }
 
-function harness(rows: unknown[][] = defaultRows()) {
+function harness(
+  rows: unknown[][] = defaultRows(),
+  hostExtra: { displayOrder?: () => number[]; slotVisible?: (slot: number) => boolean } = {},
+) {
   const props = reactive({
     editable: true,
     rows,
@@ -75,6 +78,7 @@ function harness(rows: unknown[][] = defaultRows()) {
     viewport,
     header,
     focusDisplay: (value) => (value === null || value === undefined ? '' : String(value)),
+    ...hostExtra,
   })
   return { props, events, viewport, grid }
 }
@@ -140,7 +144,7 @@ describe('pointer selection', () => {
     grid.hoverCell(mouse(120, 100, 1005), 0, 0)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     grid.endDrag()
-    expect(grid.selectedRange.value).toEqual({ r1: 0, r2: 1, c1: 0, c2: 1 })
+    expect([...grid.selectedCells.value]).toEqual(['0,0', '0,1', '1,0', '1,1'])
   })
 
   it('a click on the drag origin collapses the selection and edits', () => {
@@ -168,7 +172,7 @@ describe('pointer selection', () => {
     // what spans the selection; the click must keep it and not edit
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.clickCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
-    expect(grid.selectedRange.value).toEqual({ r1: 0, r2: 1, c1: 1, c2: 2 })
+    expect(grid.selectedCells.value.size).toBe(4)
     expect(grid.editing.value).toBe(false)
   })
 
@@ -191,7 +195,15 @@ describe('pointer selection', () => {
       column: 'note',
       value: 'x',
       selectionText: 'a\t\nb\tx',
-      selection: { r1: 0, r2: 1, c1: 1, c2: 2 },
+      selection: {
+        rows: [0, 1],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+        ],
+      },
     })
     // the focus (moved by the shift press) and the selection both
     // survive the inspection click
@@ -420,7 +432,15 @@ describe('keyboard navigation', () => {
     grid.cellKeydown(key('Delete'))
     expect(events.rowDelete).toHaveBeenCalledWith({
       row: 0,
-      selection: { r1: 0, r2: 1, c1: 1, c2: 2 },
+      selection: {
+        rows: [0, 1],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+        ],
+      },
     })
   })
 
@@ -581,5 +601,156 @@ describe('copy (ctrl+c)', () => {
     const native = key('c', { ctrlKey: true })
     editing.grid.cellKeydown(native)
     expect(native.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+// Pins reorder columns; selection must follow the eye, not the
+// declaration order — the display rectangle is the contract.
+describe('selection under a pinned display order', () => {
+  // 'note' (data 2) pinned to the front: display [2, 0, 1] — the
+  // data-index interval between two dragged endpoints is no longer
+  // the rectangle the user sees.
+  const pinned = () => harness(defaultRows(), { displayOrder: () => [2, 0, 1] })
+
+  it('a drag spans display slots, not the data-index interval between them', () => {
+    const { grid } = pinned()
+    grid.pressCell(mouse(100, 100, 1000), 0, 0) // data 0 → slot 1
+    grid.hoverCell(mouse(140, 100, 1200), 0, 2) // data 2 → slot 0
+    // slots 0–1 = note + id; data 1 ('name') sits between the endpoints
+    // in declaration order but is NOT between them on screen
+    expect([...grid.selectedCells.value]).toEqual(['0,2', '0,0'])
+  })
+
+  it('a drag never sweeps columns the eye cannot see (occluded under the pane)', () => {
+    // Identity order, slot 1 occluded under the pane: dragging across
+    // skips it — the span holds only what was visible to the eye.
+    const h = harness(defaultRows(), {
+      displayOrder: () => [0, 1, 2],
+      slotVisible: (slot) => slot !== 1,
+    })
+    h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0
+    h.grid.hoverCell(mouse(140, 100, 1200), 0, 2) // slot 2
+    expect([...h.grid.selectedCells.value]).toEqual(['0,0', '0,2'])
+  })
+
+  it('a pin change keeps the selected cells — identity, not position', () => {
+    // The set is materialized at production time: reordering the
+    // display must move the paint, never reinterpret the selection.
+    const order = ref([0, 1, 2])
+    const h = harness(defaultRows(), { displayOrder: () => [...order.value] })
+    h.grid.pressCell(mouse(100, 100, 1000), 0, 0)
+    h.grid.hoverCell(mouse(140, 100, 1200), 0, 2)
+    const before = [...h.grid.selectedCells.value]
+    order.value = [2, 0, 1]
+    expect([...h.grid.selectedCells.value]).toEqual(before)
+  })
+
+  it('the payload lists the selected columns as data indexes in display order', () => {
+    const { grid, events } = pinned()
+    grid.pressCell(mouse(100, 100, 1000), 0, 0)
+    grid.hoverCell(mouse(140, 100, 1200), 0, 2)
+    grid.contextMenuCell(mouse(90, 90, 1300), 'note', 2, 'x', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: {
+          rows: [0],
+          cells: [
+            { row: 0, column: 2 },
+            { row: 0, column: 0 },
+          ],
+        },
+      }),
+    )
+  })
+
+  it('TSV columns read in display order', () => {
+    const { grid, events } = pinned()
+    grid.pressCell(mouse(100, 100, 1000), 0, 1) // slot 2 (name)
+    grid.hoverCell(mouse(140, 100, 1200), 0, 2) // slot 0 (note) → spans 0–2
+    grid.contextMenuCell(mouse(90, 90, 1300), 'note', 2, 'x', 0)
+    // row 0: note = NULL reads empty, then id, then name — as laid out
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ selectionText: '\t1\ta' }),
+    )
+  })
+
+  it('an out-of-range right-click re-anchors — containment runs in slots', () => {
+    const { grid, events } = pinned()
+    grid.pressCell(mouse(100, 100, 1000), 0, 0) // slots 1..1 so far
+    grid.pressCell(mouse(120, 100, 1100, { shiftKey: true }), 0, 2) // extends to slot 0
+    // data 1 ('name') is slot 2 — outside the slot range [0,1] despite
+    // sitting inside the data interval [0,2]
+    grid.contextMenuCell(mouse(90, 90, 1300), 'name', 1, 'a', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ selectionText: null, selection: null }),
+    )
+  })
+})
+
+// The split selection: Ctrl+click toggles single cells into the set;
+// the accumulated base survives later rectangle extensions.
+describe('ctrl+click split selection', () => {
+  it('ctrl+click toggles a cell in, takes the focus, never edits', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    grid.clickCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    grid.endDrag()
+    expect([...grid.selectedCells.value]).toEqual(['0,2'])
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('ctrl+click again toggles the cell back out', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    grid.pressCell(mouse(100, 100, 1200, { ctrlKey: true }), 0, 2)
+    expect(grid.selectedCells.value.size).toBe(0)
+  })
+
+  it('the accumulated cells survive a shift extension from the last toggle', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    // extend a rectangle from the toggled anchor: rows 0..1 × cols 2..2
+    grid.pressCell(mouse(100, 100, 1200, { shiftKey: true }), 1, 2)
+    expect([...grid.selectedCells.value]).toEqual(['0,2', '1,2'])
+    // shrink back: the rectangle part follows the extent, the base stays
+    grid.pressCell(mouse(100, 100, 1300, { shiftKey: true }), 0, 2)
+    expect([...grid.selectedCells.value]).toEqual(['0,2'])
+  })
+
+  it('a plain press discards the split selection wholesale', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    grid.pressCell(mouse(100, 100, 1200), 1, 0)
+    expect(grid.selectedCells.value.size).toBe(0)
+  })
+
+  it('TSV reads the bounding rectangle with gaps empty', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 0)
+    grid.pressCell(mouse(100, 100, 1200, { ctrlKey: true }), 0, 2)
+    grid.contextMenuCell(mouse(90, 90, 1300), 'note', 2, 'x', 0)
+    // row 0: id=1, the untoggled name reads empty, note = NULL empty
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({ selectionText: '1\t\t' }),
+    )
+  })
+
+  it('the payload lists rows and cells in display order', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 1, 1)
+    grid.pressCell(mouse(100, 100, 1200, { ctrlKey: true }), 0, 2)
+    grid.contextMenuCell(mouse(90, 90, 1300), 'note', 2, 'x', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: {
+          rows: [0, 1],
+          cells: [
+            { row: 0, column: 2 },
+            { row: 1, column: 1 },
+          ],
+        },
+      }),
+    )
   })
 })

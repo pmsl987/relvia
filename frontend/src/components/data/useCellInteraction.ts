@@ -46,13 +46,13 @@ export interface CellInteractionProps {
   dataEpoch?: number
 }
 
-/** The rectangular region spanned by anchor and extent; column indices
- *  address the full column array, same basis as the row arrays. */
-export interface SelectionRange {
-  r1: number
-  r2: number
-  c1: number
-  c2: number
+/** A finished selection handed to the host: every touched row (the
+ *  delete/batch-row vocabulary) and the selected cells as
+ *  row + data-column pairs in display order — a split selection is
+ *  not an interval, the list is the truth. */
+export interface SelectionScope {
+  rows: number[]
+  cells: Array<{ row: number; column: number }>
 }
 
 /** Outbound events; the component wraps its emit. */
@@ -66,9 +66,9 @@ export interface CellInteractionEvents {
     column: string
     value: unknown
     selectionText: string | null
-    selection: SelectionRange | null
+    selection: SelectionScope | null
   }) => void
-  rowDelete: (payload: { row: number; selection: SelectionRange | null }) => void
+  rowDelete: (payload: { row: number; selection: SelectionScope | null }) => void
   columnFill: (payload: { key: string; column: string; x: number; y: number }) => void
 }
 
@@ -81,6 +81,19 @@ export interface CellInteractionHost {
   viewport: Ref<HTMLElement | null>
   /** The header row: the column-fill entry anchors under its cells. */
   header: Ref<HTMLElement | null>
+  /** Width of the frozen pane, when the host pins columns —
+   *  scrollIntoView cannot see sticky siblings, so keyboard navigation
+   *  corrects the landing itself. */
+  paneInset?: () => number
+  /** Data-column indexes in display order (pins pull columns to the
+   *  front, hides remove them): keyboard column walking follows the
+   *  eye, not the table's declaration order. Absent = table order. */
+  displayOrder?: () => number[]
+  /** Whether a display slot is visible to the eye at expansion time —
+   *  the pane's own columns and the unoccluded scrolled band. The
+   *  drag never sweeps columns it cannot see (the ones hidden under
+   *  the pinned pane). Absent = everything visible. */
+  slotVisible?: (slot: number) => boolean
   /** Focus-mode cell text: NULL drops to empty — the caret must not
    *  sit inside a literal 'NULL' (typing would stage it). */
   focusDisplay: (value: unknown) => string
@@ -100,8 +113,20 @@ export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
 
   const focusedCell = ref<{ row: number; column: number } | null>(null)
+  // Selection = a SET of cells keyed "row,dataColumn" — identity
+  // addressing, the edit buffer's own keying. The set is MATERIALIZED
+  // at production time, not derived: a later pin or hide repositions
+  // columns, and re-projecting a rectangle through the new order would
+  // silently reinterpret the selection. The anchor and extent (data
+  // coordinates) drive today's only producer — a drag/shift rectangle
+  // — expanded through the display order AT PRODUCTION TIME.
   const selectionAnchor = ref<{ row: number; column: number } | null>(null)
   const selectionExtent = ref<{ row: number; column: number } | null>(null)
+  /** The accumulated cells under a split selection (Ctrl+click): the
+   *  active rectangle draws on top of this base, so extending or
+   *  shrinking never disturbs cells picked individually. */
+  const selectionBase = ref<Set<string>>(new Set())
+  const selectedCells = ref<Set<string>>(new Set())
   // Column and cell selection are mutually exclusive (Excel parity):
   // the last pick wins.
   const selectedColumn = ref<number | null>(null)
@@ -123,33 +148,100 @@ export function useCellInteraction(host: CellInteractionHost) {
   const dragArmed = ref(false)
   const dragStarted = ref(false)
 
-  /** The rectangular region spanned by anchor and extent; a single
-   *  cell is no selection. */
-  const selectedRange = computed<SelectionRange | null>(() => {
-    const anchor = selectionAnchor.value
-    const extent = selectionExtent.value
-    if (!anchor || !extent) return null
-    if (anchor.row === extent.row && anchor.column === extent.column) return null
-    return {
-      r1: Math.min(anchor.row, extent.row),
-      r2: Math.max(anchor.row, extent.row),
-      c1: Math.min(anchor.column, extent.column),
-      c2: Math.max(anchor.column, extent.column),
-    }
-  })
+  /** Data-column indexes in display order — identity when the host
+   *  provides none (no pins, no hides: table order). */
+  function displayOrder(): number[] {
+    return host.displayOrder?.() ?? props.columns.map((_, index) => index)
+  }
 
-  // --- selection checkpoint: the only writers of anchor and extent ---
+  function slotOf(column: number): number {
+    return displayOrder().indexOf(column)
+  }
+
+  /** Expand the anchor–extent rectangle through the CURRENT display
+   *  order into cell keys. The drag follows the eye: the span is the
+   *  display run between the endpoints, whatever their declaration
+   *  distance — but columns the eye cannot see (occluded under the
+   *  pinned pane) are skipped, never swept in by the rectangle. A
+   *  single cell is no selection (empty set). */
+  function expandSelection(
+    anchor: { row: number; column: number },
+    extent: { row: number; column: number },
+    base: Set<string> = new Set(),
+  ): void {
+    const cells = new Set(base)
+    if (anchor.row !== extent.row || anchor.column !== extent.column) {
+      const order = displayOrder()
+      const from = Math.min(slotOf(anchor.column), slotOf(extent.column))
+      const to = Math.max(slotOf(anchor.column), slotOf(extent.column))
+      for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
+        for (let slot = from; slot <= to; slot++) {
+          if (host.slotVisible && !host.slotVisible(slot)) continue
+          cells.add(`${row},${order[slot]}`)
+        }
+      }
+    }
+    selectedCells.value = cells
+  }
+
+  /** The set as the host consumes it: every touched row plus the
+   *  cells as row + data-column pairs, rows ascending, columns in
+   *  display order within each row. */
+  function selectionScope(): SelectionScope | null {
+    const cells = selectedCells.value
+    if (cells.size === 0) return null
+    const order = displayOrder()
+    const slotOfData = new Map(order.map((index, slot) => [index, slot]))
+    const rows = new Set<number>()
+    const listed: Array<{ row: number; column: number; slot: number }> = []
+    for (const key of cells) {
+      const comma = key.indexOf(',')
+      const row = Number(key.slice(0, comma))
+      const column = Number(key.slice(comma + 1))
+      rows.add(row)
+      listed.push({ row, column, slot: slotOfData.get(column) ?? order.length })
+    }
+    listed.sort((a, b) => a.row - b.row || a.slot - b.slot)
+    return {
+      rows: [...rows].sort((a, b) => a - b),
+      cells: listed.map(({ row, column }) => ({ row, column })),
+    }
+  }
+
+  // --- selection checkpoint: the only writers of anchor, extent and
+  // the set ---
 
   /** Anchor and restart the selection on a single cell (a fresh
-   *  press). */
+   *  press). The accumulated base resets — a plain press discards a
+   *  split selection wholesale (Excel's rule). */
   function setSelection(cell: { row: number; column: number }): void {
     selectionAnchor.value = { ...cell }
     selectionExtent.value = { ...cell }
+    selectionBase.value = new Set()
+    selectedCells.value = new Set()
   }
 
-  /** Move the extent alone (a started drag, a shift extend). */
-  function extendSelection(cell: { row: number; column: number }): void {
+  /** Ctrl+click: toggle one cell in or out of the accumulated base —
+   *  the split selection's entry. The cell becomes the anchor too, so
+   *  a later shift+extend draws its rectangle from here. */
+  function toggleCell(cell: { row: number; column: number }): void {
+    selectionAnchor.value = { ...cell }
     selectionExtent.value = { ...cell }
+    const key = `${cell.row},${cell.column}`
+    const base = new Set(selectionBase.value)
+    if (base.has(key)) base.delete(key)
+    else base.add(key)
+    selectionBase.value = base
+    selectedCells.value = base
+  }
+
+  /** Move the extent alone (a started drag, a shift extend) and
+   *  re-materialize the set: the base plus the active rectangle. */
+  function extendSelection(cell: { row: number; column: number }): void {
+    const anchor = selectionAnchor.value
+    selectionExtent.value = { ...cell }
+    if (!anchor) return
+    expandSelection(anchor, { ...cell }, selectionBase.value)
   }
 
   /** Keyboard extension: the anchor is ensured from the pre-move
@@ -163,6 +255,8 @@ export function useCellInteraction(host: CellInteractionHost) {
   function clearSelection(): void {
     selectionAnchor.value = null
     selectionExtent.value = null
+    selectionBase.value = new Set()
+    selectedCells.value = new Set()
   }
 
   // --- edit session ---
@@ -262,18 +356,30 @@ export function useCellInteraction(host: CellInteractionHost) {
     const cell = focusedCell.value
     if (!cell) return
     const row = Math.min(props.rows.length - 1, Math.max(0, cell.row + rowDelta))
-    const column = Math.min(
-      props.columns.length - 1,
-      Math.max(0, cell.column + columnDelta),
-    )
+    // Columns walk the display order (pins pull columns to the front):
+    // the arrow key's "next" must be whatever sits next to the eye,
+    // not the table's declaration neighbor.
+    const order = host.displayOrder?.() ?? props.columns.map((_, index) => index)
+    const position = order.indexOf(cell.column)
+    const column = order[Math.min(order.length - 1, Math.max(0, position + columnDelta))]
     setFocus(row, column)
     // Scroll even when clamped to the same cell: the focus can sit
     // outside the viewport after a scroll, and the boundary stroke is
     // the user's way back.
     void nextTick(() => {
-      host.viewport.value
-        ?.querySelector(`[data-cell="${row},${column}"]`)
-        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      const container = host.viewport.value
+      const cell = container?.querySelector(`[data-cell="${row},${column}"]`)
+      if (!cell || !container) return
+      cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      // scrollIntoView knows nothing of the sticky pane: a cell it
+      // parks at the viewport's left edge sits hidden behind the pane.
+      // Shift the view until the cell clears it (frozen cells are
+      // pinned — their rect already sits past the pane).
+      const inset = host.paneInset?.() ?? 0
+      if (inset > 0) {
+        const rel = cell.getBoundingClientRect().left - container.getBoundingClientRect().left
+        if (rel < inset) container.scrollLeft -= inset - rel
+      }
     })
   }
 
@@ -297,6 +403,14 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     // The press default is ours to skip (see focus sovereignty above).
     event.preventDefault()
+    // Ctrl+press toggles one cell into the split selection — no drag
+    // arms from it (a rectangle producer starting on a toggle would
+    // read as the toggle leaking).
+    if (event.ctrlKey || event.metaKey) {
+      toggleCell({ row, column })
+      setFocus(row, column)
+      return
+    }
     if (event.shiftKey) {
       ensureSelectionAnchor()
       extendSelection({ row, column })
@@ -333,7 +447,8 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   function clickCell(event: MouseEvent, row: number, column: number): void {
-    if (!event.shiftKey) clearSelection()
+    const toggle = event.ctrlKey || event.metaKey
+    if (!event.shiftKey && !toggle) clearSelection()
     // Re-clicking the cell being edited keeps the session (setFocus
     // early-returns; re-entering would reset the draft to baseline).
     const sameCell =
@@ -342,10 +457,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Single click goes straight to edit (Navicat/DataGrip model): a
     // cell you point at is a cell you can type into. Drag-select never
     // lands here (no click on a moved press), Shift+click extends the
-    // selection instead (entering edit would spend it), and keyboard
-    // navigation keeps the bare selected state — typing there still
-    // enters edit.
-    if (!event.shiftKey && (!editing.value || !sameCell)) beginEdit()
+    // selection instead, Ctrl+click toggles a cell — neither enters
+    // edit — and keyboard navigation keeps the bare selected state;
+    // typing there still enters edit.
+    if (!toggle && !event.shiftKey && (!editing.value || !sameCell)) beginEdit()
   }
 
   /** Double-click enters edit with the whole value selected — the
@@ -384,16 +499,10 @@ export function useCellInteraction(host: CellInteractionHost) {
   ): void {
     // Windows rule: a right-click inside the spanning selection keeps
     // it — the menu then acts on the selection, whose bounds and TSV
-    // ride the payload. An inspection click must not tax finished
-    // work; outside a range the click re-anchors as before.
-    const range = selectedRange.value
-    if (
-      range &&
-      rowIndex >= range.r1 &&
-      rowIndex <= range.r2 &&
-      columnIndex >= range.c1 &&
-      columnIndex <= range.c2
-    ) {
+    // ride the payload. The containment test is a set lookup (the
+    // set's own basis). An inspection click must not tax finished
+    // work; outside the set the click re-anchors as before.
+    if (selectedCells.value.has(`${rowIndex},${columnIndex}`)) {
       host.events.cellMenu({
         x: event.clientX,
         y: event.clientY,
@@ -401,7 +510,7 @@ export function useCellInteraction(host: CellInteractionHost) {
         column,
         value,
         selectionText: selectionText(),
-        selection: range,
+        selection: selectionScope(),
       })
       return
     }
@@ -443,25 +552,46 @@ export function useCellInteraction(host: CellInteractionHost) {
     return event.ctrlKey || event.metaKey || event.altKey
   }
 
-  /** The selection object as TSV: the range when one spans, else the
-   *  focused cell. NULL reads as empty — the clipboard carries
-   *  paste-friendly semantics, not the grid's display convention.
-   *  Embedded tabs/newlines would break the row/column frame and
-   *  collapse to spaces. */
+  /** The selection object as TSV: the set's bounding rectangle,
+   *  display-ordered columns, gaps reading as empty cells (Excel's
+   *  clipboard rule for split selections — the block stays
+   *  paste-friendly), else the focused cell alone. NULL reads as
+   *  empty — the clipboard carries paste-friendly semantics, not the
+   *  grid's display convention. Embedded tabs/newlines would break
+   *  the row/column frame and collapse to spaces. */
   function selectionText(): string | null {
-    const focus = focusedCell.value
-    const bounds =
-      selectedRange.value ??
-      (focus ? { r1: focus.row, r2: focus.row, c1: focus.column, c2: focus.column } : null)
-    if (!bounds) return null
+    const cells = selectedCells.value
+    const clean = (value: unknown): string =>
+      value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' ')
+    if (cells.size === 0) {
+      const focus = focusedCell.value
+      return focus ? clean(props.rows[focus.row]?.[focus.column]) : null
+    }
+    const order = displayOrder()
+    const slotOfData = new Map(order.map((index, slot) => [index, slot]))
+    const columns = new Set<number>()
+    let r1 = Infinity
+    let r2 = -1
+    let s1 = Infinity
+    let s2 = -1
+    for (const key of cells) {
+      const comma = key.indexOf(',')
+      const row = Number(key.slice(0, comma))
+      const column = Number(key.slice(comma + 1))
+      r1 = Math.min(r1, row)
+      r2 = Math.max(r2, row)
+      const slot = slotOfData.get(column) ?? order.length
+      s1 = Math.min(s1, slot)
+      s2 = Math.max(s2, slot)
+      columns.add(column)
+    }
+    // The bounding range, not just the selected columns: a gap reads
+    // as an empty cell — the block keeps its shape (Excel's rule).
+    const cols = order.filter((_, slot) => slot >= s1 && slot <= s2)
     const lines: string[] = []
-    for (let row = bounds.r1; row <= bounds.r2; row++) {
-      const cells: string[] = []
-      for (let column = bounds.c1; column <= bounds.c2; column++) {
-        const value = props.rows[row]?.[column]
-        cells.push(value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' '))
-      }
-      lines.push(cells.join('\t'))
+    for (let row = r1; row <= r2; row++) {
+      const parts = cols.map((column) => (cells.has(`${row},${column}`) ? clean(props.rows[row]?.[column]) : ''))
+      lines.push(parts.join('\t'))
     }
     return lines.join('\n')
   }
@@ -565,7 +695,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (event.key === 'Delete' && !editing.value) {
       if (!props.editable || event.ctrlKey || event.metaKey || event.altKey) return
       event.preventDefault()
-      host.events.rowDelete({ row: focusedCell.value.row, selection: selectedRange.value })
+      host.events.rowDelete({
+        row: focusedCell.value.row,
+        selection: selectionScope(),
+      })
       return
     }
     // Printable keys and Backspace start an edit at the caret, which
@@ -690,14 +823,28 @@ export function useCellInteraction(host: CellInteractionHost) {
     },
   )
 
-  // Hiding the selected column clears it too — the highlight would
-  // otherwise point at nothing.
+  // Hiding a column clears the picked column (the highlight would
+  // point at nothing) and prunes its cells from the set — a selected
+  // cell that no longer renders must not ride along in copies and
+  // batch actions unseen.
   watch(
     () => props.hiddenColumns,
     (hidden) => {
-      if (selectedColumn.value === null) return
-      if (hidden && hidden.includes(props.columns[selectedColumn.value]?.name)) {
-        selectedColumn.value = null
+      if (selectedColumn.value !== null) {
+        if (hidden && hidden.includes(props.columns[selectedColumn.value]?.name)) {
+          selectedColumn.value = null
+        }
+      }
+      if (hidden && selectedCells.value.size > 0) {
+        const hiddenIndexes = new Set(
+          props.columns.flatMap((column, index) => (hidden.includes(column.name) ? [index] : [])),
+        )
+        if (hiddenIndexes.size === 0) return
+        const kept = new Set<string>()
+        for (const key of selectedCells.value) {
+          if (!hiddenIndexes.has(Number(key.slice(key.indexOf(',') + 1)))) kept.add(key)
+        }
+        selectedCells.value = kept
       }
     },
   )
@@ -712,7 +859,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     editDiverged,
     selectionAnchor,
     selectionExtent,
-    selectedRange,
+    selectedCells,
     selectedColumn,
     dragArmed,
     dragStarted,

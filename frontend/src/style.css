@@ -335,13 +335,16 @@ body {
 
 /* The located column's header breathes once: a tint that rises and
    falls marks the arrival far better than a flat block — the eye
-   follows change, not state. */
+   follows change, not state. The tint mixes over --card (opaque), not
+   transparent: on a frozen cell the flash must cover the cell's own
+   opaque backdrop, or the scrolled content underneath would bleed
+   through the pulse. */
 @keyframes column-flash {
   0% {
     background-color: transparent;
   }
   25% {
-    background-color: color-mix(in oklab, var(--primary) 24%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 24%, var(--card));
   }
   100% {
     background-color: transparent;
@@ -350,4 +353,12 @@ body {
 
 .column-flash {
   animation: column-flash 900ms ease-out;
+}
+
+/* The frozen pane's edge: a short shadow instead of a rule — the
+   pinned surface floats over content that slides beneath it, and the
+   shadow says exactly that. Per-cell shadows tile across the fixed
+   row height into one continuous edge. */
+.pane-edge {
+  box-shadow: 2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent);
 }

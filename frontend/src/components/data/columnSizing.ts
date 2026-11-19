@@ -23,6 +23,24 @@ export function columnOffsets(widths: number[]): number[] {
   return offsets
 }
 
+/** The grid's display order: pinned columns lead the pane (in table
+ *  order — a pin pulls a column out, it never reorders the survivors),
+ *  the rest keep table order. Hidden names leave entirely; pin names
+ *  the table no longer carries are ignored. */
+export function pinnedFirst<T extends { name: string }>(
+  columns: T[],
+  hidden: Set<string>,
+  pinned: Set<string>,
+): T[] {
+  const pane: T[] = []
+  const scrolled: T[] = []
+  for (const column of columns) {
+    if (hidden.has(column.name)) continue
+    ;(pinned.has(column.name) ? pane : scrolled).push(column)
+  }
+  return [...pane, ...scrolled]
+}
+
 /** The column window [start, end) covering the viewport at a scroll
  *  position, padded by `overscan` columns on each side. With column
  *  virtualization the render cost is bound to this window, not to the
@@ -51,32 +69,26 @@ export function visibleColumnRange(
   return { start, end }
 }
 
-/** Cell range → pixel rectangle. Rows are fixed-height; column edges
- *  come from the full prefix-sum (not just the rendered window), so
- *  the box is exact even past the virtualized edges. `shownIndexes`
- *  maps layout slots to data-column indexes; hidden columns inside
- *  the range are spanned, not skipped, and a fully hidden range
- *  returns null. The range must already be normalized (r1≤r2, c1≤c2). */
-export function rangeBounds(
-  range: { r1: number; r2: number; c1: number; c2: number },
-  shownIndexes: number[],
+/** The scrolled window under a frozen prefix: the pinned pane occludes
+ *  the first `frozen` column widths of the scrollport, so the visible
+ *  band runs [scrollLeft + paneWidth, scrollLeft + viewportWidth].
+ *  Slots below `frozen` are never returned — the pane renders them
+ *  unconditionally, not through the window. */
+export function scrolledColumnRange(
   offsets: number[],
-  widths: number[],
-): { left: number; top: number; width: number; height: number } | null {
-  let left = Infinity
-  let right = -Infinity
-  for (let slot = 0; slot < shownIndexes.length; slot++) {
-    const index = shownIndexes[slot]
-    if (index >= range.c1 && index <= range.c2) {
-      left = Math.min(left, offsets[slot])
-      right = Math.max(right, offsets[slot] + widths[slot])
-    }
-  }
-  if (right < 0) return null
+  scrollLeft: number,
+  viewportWidth: number,
+  frozen: number,
+  overscan: number,
+): { start: number; end: number } {
+  const pane = offsets[frozen] ?? 0
+  const width = viewportWidth - pane
+  // A pane wider than the viewport leaves nothing to scroll — the
+  // plain window would still pad one straddling column in.
+  if (width <= 0) return { start: frozen, end: frozen }
+  const window = visibleColumnRange(offsets, scrollLeft + pane, width, overscan)
   return {
-    left,
-    top: range.r1 * ROW_HEIGHT,
-    width: right - left,
-    height: (range.r2 - range.r1 + 1) * ROW_HEIGHT,
+    start: Math.max(window.start, frozen),
+    end: Math.max(window.end, frozen),
   }
 }
