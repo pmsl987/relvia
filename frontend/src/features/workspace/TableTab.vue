@@ -861,9 +861,6 @@ onMounted(async () => {
         >
           <Columns3 class="size-3" />
           {{ t('toolbar.columns') }}
-          <span v-if="hiddenColumns.size > 0" class="rounded bg-foreground/10 px-1 leading-4 text-3xs">
-            {{ hiddenColumns.size }}
-          </span>
         </UiButton>
       </div>
 
