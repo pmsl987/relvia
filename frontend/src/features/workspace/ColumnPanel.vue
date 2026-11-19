@@ -6,9 +6,10 @@
  * single state, different projection. Click a row to jump to its
  * column (a hidden one reappears on the way); the eye toggles
  * visibility in place; the inline button cycles the sort; beside the
- * search, Show-All / Hide-All reset the visibility set both ways.
- * Rides the table's left edge at its full height, so changes are seen
- * live; search narrows wide tables.
+ * search, the set-level buttons — hide/show everything, and the
+ * grid-wide type/comment header lines (global view preferences, the
+ * settings store's own state). Rides the table's left edge at its
+ * full height, so changes are seen live; search narrows wide tables.
  */
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -16,15 +17,18 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Braces,
   Eye,
   EyeOff,
   KeyRound,
   Link2,
+  MessageSquare,
   Search,
 } from 'lucide-vue-next'
 import type { ColumnMeta } from '@/api/metadata'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
+import { useSettingsStore } from '@/stores/settings'
 
 const props = defineProps<{
   /** Every column of the result set, in table order. */
@@ -52,6 +56,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const settings = useSettingsStore()
 
 const search = ref('')
 const matches = computed(() => {
@@ -100,7 +105,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
           @contextmenu.prevent.stop="editMenu = { x: $event.clientX, y: $event.clientY }"
         />
       </div>
-      <!-- set-level verb beside the search: one button, both ways —
+      <!-- set-level verbs beside the search: one button, both ways —
            it hides everything while anything is visible, shows
            everything once all is hidden -->
       <button
@@ -111,6 +116,26 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
       >
         <EyeOff v-if="!allHidden" class="size-3" />
         <Eye v-else class="size-3" />
+      </button>
+      <!-- grid-wide header lines: view preferences, not column verbs —
+           the settings store is their single state source -->
+      <button
+        type="button"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+        :class="settings.headerTypes ? 'text-foreground' : 'text-muted-foreground/40'"
+        :title="t('headerMenu.showTypes')"
+        @click="settings.setHeaderTypes(!settings.headerTypes)"
+      >
+        <Braces class="size-3" />
+      </button>
+      <button
+        type="button"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+        :class="settings.headerComments ? 'text-foreground' : 'text-muted-foreground/40'"
+        :title="t('headerMenu.showComments')"
+        @click="settings.setHeaderComments(!settings.headerComments)"
+      >
+        <MessageSquare class="size-3" />
       </button>
     </div>
 

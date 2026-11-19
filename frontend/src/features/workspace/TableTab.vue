@@ -41,7 +41,6 @@ import DataTable from '@/components/data/DataTable.vue'
 import type { SelectionRange } from '@/components/data/useCellInteraction'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
-import { useSettingsStore } from '@/stores/settings'
 import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
 import FKCellDialog from './FKCellDialog.vue'
@@ -63,7 +62,6 @@ const props = defineProps<{ tab: TableTabInfo }>()
 
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
-const settings = useSettingsStore()
 
 const columnsMeta = ref<ColumnMeta[]>([])
 const primaryKey = ref<string | undefined>(undefined)
@@ -380,17 +378,8 @@ function hideColumn(name: string): void {
   requestHide(name)
 }
 
-// The header's type and comment lines are grid-wide view preferences,
-// toggled apart from the header menu (their only entry point).
-function toggleHeaderTypes(): void {
-  settings.setHeaderTypes(!settings.headerTypes)
-  headerMenu.value = null
-}
-
-function toggleHeaderComments(): void {
-  settings.setHeaderComments(!settings.headerComments)
-  headerMenu.value = null
-}
+// The header's type and comment lines are grid-wide view preferences;
+// their entry lives in the column panel's set-level buttons.
 
 async function copyColumnName(name: string): Promise<void> {
   await navigator.clipboard.writeText(name)
@@ -872,10 +861,7 @@ onMounted(async () => {
         >
           <Columns3 class="size-3" />
           {{ t('toolbar.columns') }}
-          <span
-            v-if="hiddenColumns.size > 0"
-            class="rounded bg-foreground/10 px-1 leading-4 text-3xs"
-          >
+          <span v-if="hiddenColumns.size > 0" class="rounded bg-foreground/10 px-1 leading-4 text-3xs">
             {{ hiddenColumns.size }}
           </span>
         </UiButton>
@@ -1167,17 +1153,6 @@ onMounted(async () => {
       <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
         <EyeOff class="size-3 shrink-0" />
         {{ t('headerMenu.hide') }}
-      </UiPopoverItem>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="toggleHeaderTypes">
-        <Check v-if="settings.headerTypes" class="size-3 shrink-0" />
-        <span v-else class="inline-block size-3 shrink-0" />
-        {{ t('headerMenu.showTypes') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="toggleHeaderComments">
-        <Check v-if="settings.headerComments" class="size-3 shrink-0" />
-        <span v-else class="inline-block size-3 shrink-0" />
-        {{ t('headerMenu.showComments') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem
