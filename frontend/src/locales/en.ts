@@ -117,6 +117,9 @@ export default {
     columns: 'Columns',
     searchColumns: 'Search Columns',
     noColumnsMatch: 'No matching columns',
+    showColumn: 'Show Column',
+    showAll: 'Show All',
+    hideAll: 'Hide All',
   },
   editMenu: {
     cut: 'Cut',

@@ -116,6 +116,9 @@ export default {
     columns: '列',
     searchColumns: '搜索列',
     noColumnsMatch: '没有匹配的列',
+    showColumn: '显示列',
+    showAll: '显示全部',
+    hideAll: '隐藏全部',
   },
   editMenu: {
     cut: '剪切',

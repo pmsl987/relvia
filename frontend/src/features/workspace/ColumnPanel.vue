@@ -4,14 +4,24 @@
  * manageable row. The header stays the reading surface hugging the
  * data; this panel is the management surface — same verbs, same
  * single state, different projection. Click a row to jump to its
- * column (a hidden one reappears on the way); visibility rides the
- * header's right-click menu; the inline button cycles the sort.
+ * column (a hidden one reappears on the way); the eye toggles
+ * visibility in place; the inline button cycles the sort; beside the
+ * search, Show-All / Hide-All reset the visibility set both ways.
  * Rides the table's left edge at its full height, so changes are seen
  * live; search narrows wide tables.
  */
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowUp, ArrowUpDown, Eye, EyeOff, KeyRound, Link2, Search } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
+  Search,
+} from 'lucide-vue-next'
 import type { ColumnMeta } from '@/api/metadata'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
@@ -29,6 +39,13 @@ const props = defineProps<{
 const emit = defineEmits<{
   locate: [name: string]
   sort: [name: string]
+  /** Toggle one column's visibility in place (hiding rides the tab's
+   *  staged-edit guard on the host side). */
+  toggle: [name: string]
+  /** Flip the whole set: hide everything while anything is visible,
+   *  show everything once all is hidden (staged-edit columns stay
+   *  visible, host side). */
+  toggleAll: []
   /** Right-click opens the header's column menu on this column —
    *  same menu, same verbs, third entry point. */
   menu: [payload: { x: number; y: number; name: string }]
@@ -44,6 +61,9 @@ const matches = computed(() => {
 })
 const hiddenSet = computed(() => new Set(props.hiddenColumns))
 const relationSet = computed(() => new Set(props.relationColumns))
+const allHidden = computed(
+  () => props.columns.length > 0 && props.hiddenColumns.length >= props.columns.length,
+)
 
 /** The width is the list's own max-content (the longest column name
  * and its row furniture, measured by the layout engine), capped so
@@ -67,17 +87,31 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
     class="flex min-w-40 shrink-0 flex-col border-r border-border bg-popover/40"
     :style="{ width: panelWidth }"
   >
-    <div class="mx-1.5 mt-1.5 mb-1 flex items-center gap-1.5 rounded border border-border bg-card px-1.5 py-1">
-      <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
-      <UiInput
-        ref="searchField"
-        v-model="search"
-        bare
-        class="w-full"
-        spellcheck="false"
-        :placeholder="t('toolbar.searchColumns')"
-        @contextmenu.prevent.stop="editMenu = { x: $event.clientX, y: $event.clientY }"
-      />
+    <div class="mx-1.5 mt-1.5 mb-1 flex items-center gap-1.5">
+      <div class="flex min-w-0 flex-1 items-center gap-1.5 rounded border border-border bg-card px-1.5 py-1">
+        <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
+        <UiInput
+          ref="searchField"
+          v-model="search"
+          bare
+          class="w-full"
+          spellcheck="false"
+          :placeholder="t('toolbar.searchColumns')"
+          @contextmenu.prevent.stop="editMenu = { x: $event.clientX, y: $event.clientY }"
+        />
+      </div>
+      <!-- set-level verb beside the search: one button, both ways —
+           it hides everything while anything is visible, shows
+           everything once all is hidden -->
+      <button
+        type="button"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="allHidden ? t('toolbar.showAll') : t('toolbar.hideAll')"
+        @click="emit('toggleAll')"
+      >
+        <EyeOff v-if="!allHidden" class="size-3" />
+        <Eye v-else class="size-3" />
+      </button>
     </div>
 
     <div class="min-h-0 flex-1 overflow-y-auto p-1">
@@ -90,15 +124,22 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
           hiddenSet.has(column.name) || emit('menu', { x: $event.clientX, y: $event.clientY, name: column.name })
         "
       >
-        <!-- the eye is an indicator, not a control — visibility rides
-             the header's right-click menu -->
-        <Eye v-if="!hiddenSet.has(column.name)" class="size-3 shrink-0 text-muted-foreground/60" />
-        <EyeOff v-else class="size-3 shrink-0 text-muted-foreground/60" />
+        <!-- the eye toggles visibility in place; the row click keeps
+             its jump meaning, so the toggle stops propagation -->
+        <button
+          type="button"
+          class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+          :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
+          @click.stop="emit('toggle', column.name)"
+        >
+          <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground" />
+          <EyeOff v-else class="size-3 text-muted-foreground/40" />
+        </button>
         <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
         <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
         <span
           class="truncate font-mono text-xs"
-          :class="hiddenSet.has(column.name) ? 'text-muted-foreground/60' : ''"
+          :class="hiddenSet.has(column.name) ? 'text-muted-foreground/50' : ''"
         >
           {{ column.name }}
         </span>

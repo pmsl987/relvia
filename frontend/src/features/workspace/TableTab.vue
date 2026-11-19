@@ -476,6 +476,43 @@ function onColumnsClick(): void {
   columnsPanel.value = !columnsPanel.value
 }
 
+/** Eye toggle from the panel: showing is direct; hiding rides the
+ *  staged-edit guard (same path as the header menu's hide). */
+function onPanelToggle(name: string): void {
+  if (hiddenColumns.value.has(name)) {
+    const next = new Set(hiddenColumns.value)
+    next.delete(name)
+    hiddenColumns.value = next
+    return
+  }
+  requestHide(name)
+}
+
+/** Every column back — the reset the per-column eyes make frequent. */
+function onPanelShowAll(): void {
+  hiddenColumns.value = new Set()
+}
+
+/** Hide every column; ones carrying staged edits stay visible —
+ *  hiding them would discard the edits invisibly. */
+function onPanelHideAll(): void {
+  const names = result.value?.columns.map((column) => column.name) ?? []
+  const next = new Set<string>()
+  for (const name of names) {
+    if (edit.columnPending(name) === 0) next.add(name)
+  }
+  hiddenColumns.value = next
+}
+
+/** The panel's one set-level button, both directions. */
+function onPanelToggleAll(): void {
+  const anyVisible = (result.value?.columns ?? []).some(
+    (column) => !hiddenColumns.value.has(column.name),
+  )
+  if (anyVisible) onPanelHideAll()
+  else onPanelShowAll()
+}
+
 // --- hide guard: staged edits on a hidden column would apply
 // invisibly — hide discards them, after a confirm. ---
 const hideGuard = ref<string | null>(null)
@@ -930,6 +967,8 @@ onMounted(async () => {
         :sort="sort"
         @locate="onPanelLocate"
         @sort="onPanelSort"
+        @toggle="onPanelToggle"
+        @toggle-all="onPanelToggleAll"
         @menu="onPanelMenu"
       />
 
