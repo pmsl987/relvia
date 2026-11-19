@@ -13,6 +13,7 @@ import {
   Check,
   CircleOff,
   CircleStop,
+  Columns3,
   Copy,
   FileOutput,
   EyeOff,
@@ -20,11 +21,8 @@ import {
   Filter,
   FilterX,
   Loader2,
-  MoreHorizontal,
   PenLine,
   Play,
-  RotateCw,
-  Search,
   Table2,
   Trash2,
   TriangleAlert,
@@ -44,6 +42,7 @@ import type { SelectionRange } from '@/components/data/useCellInteraction'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import { useSettingsStore } from '@/stores/settings'
+import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
 import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
@@ -339,13 +338,41 @@ function pickSort(dir: 'asc' | 'desc' | null): void {
   headerMenu.value = null
 }
 
+/** The column panel's sort cycle — the header's three states in one
+ *  click: none → asc → desc → none. */
+function onPanelSort(column: string): void {
+  const current = sortDirOf(column)
+  if (current === null) onSortToggle(column, 'asc')
+  else if (current === 'asc') onSortToggle(column, 'desc')
+  else clearSort()
+}
+
+/** A panel-row click jumps to the column; a hidden one reappears on
+ *  the way (un-hiding has no edit guard — only hiding discards). */
+function onPanelLocate(name: string): void {
+  if (hiddenColumns.value.has(name)) {
+    const next = new Set(hiddenColumns.value)
+    next.delete(name)
+    hiddenColumns.value = next
+  }
+  dataTableEl.value?.revealColumn(name)
+}
+
+/** A panel-row right-click reuses the header's column menu verbatim —
+ *  its actions all read headerMenu.column, so this is just another
+ *  way to open it. */
+function onPanelMenu(payload: { x: number; y: number; name: string }): void {
+  headerMenu.value = { x: payload.x, y: payload.y, column: payload.name, fromPanel: true }
+}
+
 // --- header menu: acts on the right-clicked column (selection is the
 // menu's object). Real actions sort/hide/copy; the editing-era entries
-// stay visible-but-muted shells. ---
-const headerMenu = ref<{ x: number; y: number; column: string } | null>(null)
+// stay visible-but-muted shells. Data-level verbs (fill, filter)
+// stay header-only — the column panel is a management surface. ---
+const headerMenu = ref<{ x: number; y: number; column: string; fromPanel?: boolean } | null>(null)
 
 function onHeaderMenu(payload: { x: number; y: number; column: string }): void {
-  headerMenu.value = payload
+  headerMenu.value = { ...payload, fromPanel: false }
 }
 
 function hideColumn(name: string): void {
@@ -373,12 +400,7 @@ async function copyColumnName(name: string): Promise<void> {
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---
 const exportMenu = ref<{ x: number; y: number } | null>(null)
-const columnsMenu = ref<{ x: number; y: number } | null>(null)
 const hiddenColumns = ref<Set<string>>(new Set())
-
-function anchorBelow(event: MouseEvent, width: number): { x: number; y: number } {
-  return { x: event.clientX - width, y: event.clientY + 10 }
-}
 
 /** Anchor the export menu under the button, right edges aligned — the
  *  button lives at the row's right corner, so the menu drops straight
@@ -445,31 +467,13 @@ async function exportAll(format: ExportFormat): Promise<void> {
   }
 }
 
-function onColumnsClick(event: MouseEvent): void {
-  columnsSearch.value = ''
-  columnsMenu.value = columnsMenu.value ? null : anchorBelow(event, 200)
-}
+// Column visibility rides a right-edge panel at the table's full
+// height (ColumnPanel); changes are seen live on the grid next to it.
+const columnsPanel = ref(false)
+const dataTableEl = useTemplateRef<InstanceType<typeof DataTable>>('dataTableEl')
 
-// "…" panel: searchable column visibility — wide tables (50+ columns)
-// need a filter, not a taller list.
-const columnsSearch = ref('')
-// Component ref: the underlying element rides its exposed inputEl.
-const columnsSearchField = useTemplateRef<InstanceType<typeof UiInput>>('columnsSearchField')
-const columnsEditMenu = ref<{ x: number; y: number } | null>(null)
-const filteredColumns = computed(() => {
-  const columns = result.value?.columns ?? []
-  const needle = columnsSearch.value.toLowerCase()
-  return needle ? columns.filter((c) => c.name.toLowerCase().includes(needle)) : columns
-})
-
-function toggleColumn(name: string): void {
-  if (hiddenColumns.value.has(name)) {
-    const next = new Set(hiddenColumns.value)
-    next.delete(name)
-    hiddenColumns.value = next
-  } else {
-    requestHide(name)
-  }
+function onColumnsClick(): void {
+  columnsPanel.value = !columnsPanel.value
 }
 
 // --- hide guard: staged edits on a hidden column would apply
@@ -490,11 +494,6 @@ function doHideColumn(name: string): void {
   const next = new Set(hiddenColumns.value)
   next.add(name)
   hiddenColumns.value = next
-}
-
-function showAllColumns(): void {
-  hiddenColumns.value = new Set()
-  columnsMenu.value = null
 }
 
 // --- cell context menu: real staging actions plus shells that
@@ -689,8 +688,7 @@ function applyFill(): void {
  *  editor's first character, caret at its end. Open menus mean the
  *  user's keyboard belongs elsewhere. */
 function onColumnFill(payload: { key: string; column: string; x: number; y: number }): void {
-  if (headerMenu.value || cellMenu.value || exportMenu.value || columnsMenu.value || fillMenu.value)
-    return
+  if (headerMenu.value || cellMenu.value || exportMenu.value || fillMenu.value) return
   if (payload.column === primaryKey.value) return
   fillValue.value = payload.key
   fillMenu.value = { x: payload.x, y: payload.y, column: payload.column }
@@ -781,145 +779,114 @@ onMounted(async () => {
       />
     </div>
 
-    <!-- action row: three fixed groups — query (acts on the filter
-         above), edit (acts on the staged buffer), view (acts on the
-         result set) — plus the export entry alone at the right corner
-         (data leaving the app, not a view toggle). New buttons join a
-         group; selection-scoped verbs stay in context menus. A narrow
-         window scrolls the row — every item holds its size -->
+    <!-- action row: four groups in workflow order — query (fetch),
+         view (adjust the result set), edit (the staged buffer),
+         export (data leaving the app) — all left-aligned; a narrow
+         window scrolls the row from the right end. The separators
+         carry the grouping: query|view is whitespace (filter side vs
+         data side), hairlines subdivide the data-side verbs. New
+         buttons join a group; selection-scoped verbs stay in context
+         menus. Every item holds its size — nothing appears on demand -->
     <div
-      class="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border px-2 py-0.5"
+      class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-2 py-0.5"
+      :class="loading ? 'relative z-30' : ''"
     >
-      <!-- query group -->
-      <UiButton
-        variant="ghost"
-        size="sm"
-        class="h-6"
-        :title="t('filter.run')"
-        @click="filterBarEl?.run()"
-      >
-        <Play class="size-3" />
-      </UiButton>
-      <UiButton
-        variant="ghost"
-        size="sm"
-        class="h-6"
-        :title="t('filter.clear')"
-        @click="filterBarEl?.clear()"
-      >
-        <X class="size-3" />
-      </UiButton>
-
-      <div class="flex-1" />
-
-      <!-- edit group: always present, disabled while clean — appearing
-           on demand would shift the row -->      <UiButton
-        variant="ghost"
-        size="sm"
-        class="h-6"
-        :title="t('edit.discard')"
-        :disabled="edit.pending.value.rows === 0 || edit.applying.value"
-        @click="edit.reset()"
-      >
-        <Undo2 class="size-3" />
-      </UiButton>
-      <UiButton
-        variant="ghost"
-        size="sm"
-        class="h-6"
-        :title="t('edit.apply')"
-        :disabled="edit.pending.value.rows === 0 || edit.applying.value"
-        @click="onApply"
-      >
-        <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
-        <Check v-else class="size-3" />
-      </UiButton>
-
-      <div class="mx-0.5 h-4 w-px shrink-0 bg-border" />
-
-      <!-- view group -->
-      <UiButton
-        variant="ghost"
-        size="sm"
-        class="h-6"
-        :title="t('workspace.refresh')"
-        :disabled="loading"
-        @click="guardReload(refresh)"
-      >
-        <RotateCw class="size-3" :class="loading ? 'animate-spin' : ''" />
-      </UiButton>
-      <div v-if="result" class="shrink-0">
+      <!-- query group: Run is the tab's primary action; loading swaps
+           it in place for Stop — the row is the only stop entry, the
+           busy overlay stays read-only -->
+      <div class="flex items-center gap-0.5">
         <UiButton
-          variant="ghost"
+          v-if="!loading"
+          variant="primary"
           size="sm"
           class="h-6"
-          :title="t('toolbar.columns')"
-          @mousedown.stop
-          @click="onColumnsClick"
+          @click="filterBarEl?.run()"
         >
-          <MoreHorizontal class="size-3" />
+          <Play class="size-3" />
+          {{ t('filter.run') }}
         </UiButton>
-        <UiPopoverMenu
-          :open="!!columnsMenu"
-          :x="columnsMenu?.x ?? 0"
-          :y="columnsMenu?.y ?? 0"
-          @close="columnsMenu = null"
+        <UiButton
+          v-else
+          variant="primary"
+          size="sm"
+          class="h-6"
+          @click="cancelLoad"
         >
-          <div class="mx-1 mb-1 flex items-center gap-1.5 rounded border border-border px-1.5 py-1">
-            <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
-            <UiInput
-              ref="columnsSearchField"
-              v-model="columnsSearch"
-              bare
-              class="w-24"
-              spellcheck="false"
-              :placeholder="t('toolbar.searchColumns')"
-              @contextmenu.prevent.stop="columnsEditMenu = { x: $event.clientX, y: $event.clientY }"
-            />
-          </div>
-          <!-- scrollable list: scrolls inside the card, which the menu
-                 exempts from scroll-dismissal -->
-          <div class="max-h-56 overflow-y-auto">
-            <UiPopoverItem
-              v-for="column in filteredColumns"
-              :key="column.name"
-              mono
-              @click="toggleColumn(column.name)"
-            >
-              <Check v-if="!hiddenColumns.has(column.name)" class="size-3 shrink-0" />
-              <span v-else class="inline-block size-3 shrink-0" />
-              {{ column.name }}
-            </UiPopoverItem>
-            <div
-              v-if="filteredColumns.length === 0"
-              class="px-2 py-1.5 text-2xs text-muted-foreground/60"
-            >
-              {{ t('toolbar.noColumnsMatch') }}
-            </div>
-          </div>
-          <UiPopoverItem @click="showAllColumns">{{ t('toolbar.showAll') }}</UiPopoverItem>
-        </UiPopoverMenu>
-        <UiEditMenu
-          :input="columnsSearchField?.inputEl ?? null"
-          :open="!!columnsEditMenu"
-          :x="columnsEditMenu?.x ?? 0"
-          :y="columnsEditMenu?.y ?? 0"
-          @close="columnsEditMenu = null"
-        />
+          <CircleStop class="size-3" />
+          {{ t('workspace.stop') }}
+        </UiButton>
       </div>
 
-      <!-- export sits alone at the row's right corner: data leaving
-           the app, not a view toggle on the result set -->
-      <div class="ml-1 shrink-0">
+      <!-- view group: Run also doubles as refresh — with unchanged
+           text it simply refetches, so the row carries no separate
+           reload verb -->
+      <div class="flex items-center gap-0.5">
+        <!-- columns: always present, disabled without a result —
+             appearing on demand would shift the row. Open state shows
+             on the button; a hidden-count badge keeps hidden columns
+             from being forgotten -->
         <UiButton
           variant="ghost"
           size="sm"
           class="h-6"
-          :title="t('exportMenu.title')"
+          :class="columnsPanel ? 'bg-foreground/5 text-foreground' : ''"
+          :disabled="!result"
+          @click="onColumnsClick"
+        >
+          <Columns3 class="size-3" />
+          {{ t('toolbar.columns') }}
+          <span
+            v-if="hiddenColumns.size > 0"
+            class="rounded bg-foreground/10 px-1 leading-4 text-3xs"
+          >
+            {{ hiddenColumns.size }}
+          </span>
+        </UiButton>
+      </div>
+
+      <div class="h-4 w-px shrink-0 bg-border" />
+
+      <!-- edit group: always present, disabled while clean — appearing
+           on demand would shift the row -->
+      <div class="flex items-center gap-0.5">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :disabled="loading || edit.pending.value.rows === 0 || edit.applying.value"
+          @click="edit.reset()"
+        >
+          <Undo2 class="size-3" />
+          {{ t('edit.discard') }}
+        </UiButton>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :disabled="loading || edit.pending.value.rows === 0 || edit.applying.value"
+          @click="onApply"
+        >
+          <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
+          <Check v-else class="size-3" />
+          {{ t('edit.apply') }}
+        </UiButton>
+      </div>
+
+      <div class="h-4 w-px shrink-0 bg-border" />
+
+      <!-- export: data leaving the app, not a view toggle on the
+           result set -->
+      <div class="flex items-center gap-0.5">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :disabled="loading"
           @mousedown.stop
           @click="onExportClick"
         >
           <FileOutput class="size-3" />
+          {{ t('exportMenu.title') }}
         </UiButton>
         <UiPopoverMenu
           :open="!!exportMenu"
@@ -952,47 +919,63 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="flex min-h-0 flex-1 flex-col">
-      <DataTable
-        v-if="result"
-        :columns="result.columns"
-        :rows="displayRows"
-        :primary-key="primaryKey"
-        :fk-columns="fkColumns"
-        :sort="sort"
+    <div class="flex min-h-0 flex-1">
+      <!-- column visibility panel: left edge, full table height —
+           stays open while adjusting, never covers the grid -->
+      <ColumnPanel
+        v-if="columnsPanel && result"
+        :columns="columnsMeta"
         :hidden-columns="[...hiddenColumns]"
-        :data-epoch="pageEpoch"
-        :scroll-reset-epoch="scrollEpoch"
-        :editable="editable && !edit.applying.value"
-        :changed-cells="changedCells"
-        :deleted-rows="edit.deletedRows.value"
-        :filled-columns="[...filledColumns]"
-        :column-comments="columnComments"
-        @cell-menu="onPlainCellMenu"
-        @header-menu="onHeaderMenu"
-        @cell-focus="onCellFocus"
-        @cell-edit="onCellEdit"
-        @column-fill="onColumnFill"
-        @row-delete="onRowDelete"
-        @load-more="onLoadMore"
+        :relation-columns="fkColumns"
+        :sort="sort"
+        @locate="onPanelLocate"
+        @sort="onPanelSort"
+        @menu="onPanelMenu"
       />
-      <!-- user aborted: quiet state, not the red error panel -->
-      <UiStatePanel
-        v-else-if="cancelled"
-        :message="t('workspace.cancelled')"
-        :action-label="t('workspace.retry')"
-        @action="guardReload(refresh)"
-      />
-      <!-- query failed: the grid's "why is there no content" state -->
-      <UiStatePanel
-        v-else-if="error"
-        :icon="TriangleAlert"
-        :message="error"
-        tone="error"
-        mono
-        :action-label="t('workspace.retry')"
-        @action="guardReload(refresh)"
-      />
+
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <DataTable
+          v-if="result"
+          ref="dataTableEl"
+          :columns="result.columns"
+          :rows="displayRows"
+          :primary-key="primaryKey"
+          :fk-columns="fkColumns"
+          :sort="sort"
+          :hidden-columns="[...hiddenColumns]"
+          :data-epoch="pageEpoch"
+          :scroll-reset-epoch="scrollEpoch"
+          :editable="editable && !edit.applying.value"
+          :changed-cells="changedCells"
+          :deleted-rows="edit.deletedRows.value"
+          :filled-columns="[...filledColumns]"
+          :column-comments="columnComments"
+          @cell-menu="onPlainCellMenu"
+          @header-menu="onHeaderMenu"
+          @cell-focus="onCellFocus"
+          @cell-edit="onCellEdit"
+          @column-fill="onColumnFill"
+          @row-delete="onRowDelete"
+          @load-more="onLoadMore"
+        />
+        <!-- user aborted: quiet state, not the red error panel -->
+        <UiStatePanel
+          v-else-if="cancelled"
+          :message="t('workspace.cancelled')"
+          :action-label="t('workspace.retry')"
+          @action="guardReload(refresh)"
+        />
+        <!-- query failed: the grid's "why is there no content" state -->
+        <UiStatePanel
+          v-else-if="error"
+          :icon="TriangleAlert"
+          :message="error"
+          tone="error"
+          mono
+          :action-label="t('workspace.retry')"
+          @action="guardReload(refresh)"
+        />
+      </div>
     </div>
 
     <!-- status footer: stats + SQL; dirty bottom line + apply-failure
@@ -1009,20 +992,16 @@ onMounted(async () => {
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
-         re-running mid-query), not just the grid — any long task in this
-         tab can raise it -->
+         re-running mid-query), not just the grid — any long task in
+         this tab can raise it. The action row rides above it (z-30):
+         Stop is the one live button there, every query verb is
+         disabled while loading. The apply overlay below covers the
+         row too — a transaction owns the tab exclusively -->
     <UiOverlay v-if="loading">
       <Loader2 class="size-4 animate-spin text-muted-foreground" />
       <span class="ml-2 text-xs text-muted-foreground">
         {{ t('workspace.loading') }} · {{ (elapsedMs / 1000).toFixed(1) }}s
       </span>
-      <button
-        class="ml-3 flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-xs text-muted-foreground hover:border-error/50 hover:bg-error/10 hover:text-error"
-        @click="cancelLoad"
-      >
-        <CircleStop class="size-3" />
-        <span>{{ t('workspace.stop') }}</span>
-      </button>
     </UiOverlay>
 
     <!-- apply overlay: the transaction owns the tab exclusively — no
@@ -1162,7 +1141,11 @@ onMounted(async () => {
         {{ t('headerMenu.showComments') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem class="cursor-default text-muted-foreground/60" @click="showPlannedNotice()">
+      <UiPopoverItem
+        v-if="!headerMenu?.fromPanel"
+        class="cursor-default text-muted-foreground/60"
+        @click="showPlannedNotice()"
+      >
         <Filter class="size-3 shrink-0" />
         {{ t('headerMenu.filter') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
@@ -1170,7 +1153,7 @@ onMounted(async () => {
         </span>
       </UiPopoverItem>
       <UiPopoverItem
-        v-if="editable && headerMenu?.column !== primaryKey"
+        v-if="editable && !headerMenu?.fromPanel && headerMenu?.column !== primaryKey"
         @click="openFillMenu(headerMenu?.column ?? '')"
       >
         <PenLine class="size-3 shrink-0" />

@@ -2,8 +2,8 @@
 /**
  * Free-WHERE filter bar: transparent input text over a colored backdrop
  * (token colors + the unknown-column squiggle), the completion popup
- * (useWhereCompletion), and run/clear. The tab (TableTab) owns the
- * text; this bar is controlled.
+ * (useWhereCompletion), and run. The tab (TableTab) owns the text;
+ * this bar is controlled.
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -27,7 +27,7 @@ const props = defineProps<{
   relationColumns: string[]
 }>()
 const emit = defineEmits<{
-  /** Commit the (possibly edited) text and run — Enter, clear. */
+  /** Commit the (possibly edited) text and run — Enter. */
   run: [text: string]
 }>()
 
@@ -68,15 +68,9 @@ watch(
   },
 )
 
-/** Clear resets the filter and reruns — the tab reloads unfiltered. */
-function clear(): void {
-  draft.value = ''
-  run()
-}
-
-// The run/clear buttons live in the action row below the field; they
-// drive the draft through these handles instead of leaking it out.
-defineExpose({ run, clear })
+// The run button lives in the action row below the field; it drives
+// the draft through this handle instead of leaking it out.
+defineExpose({ run })
 
 const relationSet = computed(() => new Set(props.relationColumns))
 

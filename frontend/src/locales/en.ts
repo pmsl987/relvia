@@ -114,8 +114,7 @@ export default {
     cancel: 'Cancel',
   },
   toolbar: {
-    columns: 'Show / Hide Columns',
-    showAll: 'Show All',
+    columns: 'Columns',
     searchColumns: 'Search Columns',
     noColumnsMatch: 'No matching columns',
   },
@@ -237,7 +236,6 @@ export default {
   },
   filter: {
     run: 'Run',
-    clear: 'Clear Filter',
     fieldHeader: 'Fields',
     operatorHeader: 'Operators',
     opEq: 'Equals',

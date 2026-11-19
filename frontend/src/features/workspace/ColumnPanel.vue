@@ -1,0 +1,139 @@
+<script setup lang="ts">
+/**
+ * The header's vertical twin: every column of the result set as a
+ * manageable row. The header stays the reading surface hugging the
+ * data; this panel is the management surface — same verbs, same
+ * single state, different projection. Click a row to jump to its
+ * column (a hidden one reappears on the way); visibility rides the
+ * header's right-click menu; the inline button cycles the sort.
+ * Rides the table's left edge at its full height, so changes are seen
+ * live; search narrows wide tables.
+ */
+import { computed, ref, useTemplateRef } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ArrowDown, ArrowUp, ArrowUpDown, Eye, EyeOff, KeyRound, Link2, Search } from 'lucide-vue-next'
+import type { ColumnMeta } from '@/api/metadata'
+import UiInput from '@/components/ui/UiInput.vue'
+import UiEditMenu from '@/components/ui/UiEditMenu.vue'
+
+const props = defineProps<{
+  /** Every column of the result set, in table order. */
+  columns: ColumnMeta[]
+  /** Hidden column names (visibility state stays with the tab). */
+  hiddenColumns: string[]
+  /** Relation-endpoint column names of this table (link badge). */
+  relationColumns: string[]
+  /** The standing sort (single column), shared with the header. */
+  sort: { column: string; dir: 'asc' | 'desc' } | null
+}>()
+const emit = defineEmits<{
+  locate: [name: string]
+  sort: [name: string]
+  /** Right-click opens the header's column menu on this column —
+   *  same menu, same verbs, third entry point. */
+  menu: [payload: { x: number; y: number; name: string }]
+}>()
+
+const { t } = useI18n()
+
+const search = ref('')
+const matches = computed(() => {
+  const needle = search.value.trim().toLowerCase()
+  if (!needle) return props.columns
+  return props.columns.filter((column) => column.name.toLowerCase().includes(needle))
+})
+const hiddenSet = computed(() => new Set(props.hiddenColumns))
+const relationSet = computed(() => new Set(props.relationColumns))
+
+/** The width is the list's own max-content (the longest column name
+ * and its row furniture, measured by the layout engine), capped so
+ * mega-names truncate instead of eating the grid. */
+const panelWidth = 'min(max-content, 20rem)'
+
+/** The row's sort icon state: the active column shows its direction,
+ *  others offer the cycle on hover (none → asc → desc → none, the
+ *  header's own three states). */
+function sortStateOf(name: string): 'asc' | 'desc' | null {
+  return props.sort?.column === name ? props.sort.dir : null
+}
+
+// The system edit menu on the search input, same as every other field.
+const searchField = useTemplateRef<InstanceType<typeof UiInput>>('searchField')
+const editMenu = ref<{ x: number; y: number } | null>(null)
+</script>
+
+<template>
+  <div
+    class="flex min-w-40 shrink-0 flex-col border-r border-border bg-popover/40"
+    :style="{ width: panelWidth }"
+  >
+    <div class="mx-1.5 mt-1.5 mb-1 flex items-center gap-1.5 rounded border border-border bg-card px-1.5 py-1">
+      <Search class="size-2.5 shrink-0 text-muted-foreground/60" />
+      <UiInput
+        ref="searchField"
+        v-model="search"
+        bare
+        class="w-full"
+        spellcheck="false"
+        :placeholder="t('toolbar.searchColumns')"
+        @contextmenu.prevent.stop="editMenu = { x: $event.clientX, y: $event.clientY }"
+      />
+    </div>
+
+    <div class="min-h-0 flex-1 overflow-y-auto p-1">
+      <button
+        v-for="column in matches"
+        :key="column.name"
+        class="group flex w-full cursor-pointer items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
+        @click="emit('locate', column.name)"
+        @contextmenu.prevent.stop="
+          hiddenSet.has(column.name) || emit('menu', { x: $event.clientX, y: $event.clientY, name: column.name })
+        "
+      >
+        <!-- the eye is an indicator, not a control — visibility rides
+             the header's right-click menu -->
+        <Eye v-if="!hiddenSet.has(column.name)" class="size-3 shrink-0 text-muted-foreground/60" />
+        <EyeOff v-else class="size-3 shrink-0 text-muted-foreground/60" />
+        <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
+        <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
+        <span
+          class="truncate font-mono text-xs"
+          :class="hiddenSet.has(column.name) ? 'text-muted-foreground/60' : ''"
+        >
+          {{ column.name }}
+        </span>
+        <!-- sort cycle: hidden columns carry no visible order to
+             read — show it once the column is back -->
+        <template v-if="!hiddenSet.has(column.name)">
+          <ArrowUp
+            v-if="sortStateOf(column.name) === 'asc'"
+            class="ml-auto size-3 shrink-0 text-muted-foreground"
+            @click.stop="emit('sort', column.name)"
+          />
+          <ArrowDown
+            v-else-if="sortStateOf(column.name) === 'desc'"
+            class="ml-auto size-3 shrink-0 text-muted-foreground"
+            @click.stop="emit('sort', column.name)"
+          />
+          <ArrowUpDown
+            v-else
+            class="ml-auto size-3 shrink-0 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:text-foreground"
+            @click.stop="emit('sort', column.name)"
+          />
+        </template>
+        <span v-else class="ml-auto inline-block size-3 shrink-0" />
+      </button>
+      <div v-if="matches.length === 0" class="px-2 py-1.5 text-2xs text-muted-foreground/60">
+        {{ t('toolbar.noColumnsMatch') }}
+      </div>
+    </div>
+
+    <UiEditMenu
+      :input="searchField?.inputEl ?? null"
+      :open="!!editMenu"
+      :x="editMenu?.x ?? 0"
+      :y="editMenu?.y ?? 0"
+      @close="editMenu = null"
+    />
+  </div>
+</template>

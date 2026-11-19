@@ -332,6 +332,28 @@ function onHeaderContext(event: MouseEvent, column: string): void {
   emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
 
+// The column panel's locate: bring one column fully into view and
+// flash its header, so the eye lands on it after the jump.
+const revealedColumn = ref('')
+let revealTimer = 0
+
+function revealColumn(name: string): void {
+  const slot = shownColumns.value.findIndex(({ column }) => column.name === name)
+  const element = viewport.value
+  if (slot === -1 || !element) return
+  const left = offsets.value[slot]
+  const right = left + columnWidths.value[slot]
+  if (left < element.scrollLeft) element.scrollLeft = left
+  else if (right > element.scrollLeft + element.clientWidth) {
+    element.scrollLeft = right - element.clientWidth
+  }
+  revealedColumn.value = name
+  clearTimeout(revealTimer)
+  revealTimer = window.setTimeout(() => (revealedColumn.value = ''), 800)
+}
+
+onBeforeUnmount(() => clearTimeout(revealTimer))
+
 /** The row band: the focused cell's row at the selection wash's
  *  strength — it marks the current row but, borderless and full
  *  width, never reads as a selection extent; a staged delete outranks
@@ -501,6 +523,7 @@ defineExpose({
   selectedColumn,
   dragArmed,
   dragStarted,
+  revealColumn,
 })
 </script>
 
@@ -516,8 +539,11 @@ defineExpose({
         <div
           v-for="view in visibleColumns"
           :key="view.column.name"
-          class="absolute top-0 flex cursor-pointer flex-col px-2 font-semibold"
-          :class="view.index === selectedColumn ? 'text-primary' : ''"
+          class="absolute top-0 flex cursor-pointer flex-col px-2 font-semibold transition-colors"
+          :class="[
+            view.index === selectedColumn ? 'text-primary' : '',
+            view.column.name === revealedColumn ? 'bg-primary/20' : '',
+          ]"
           :style="{
             left: view.left + 'px',
             width: view.width + 'px',

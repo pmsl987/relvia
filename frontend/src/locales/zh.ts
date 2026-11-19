@@ -113,8 +113,7 @@ export default {
     cancel: '取消',
   },
   toolbar: {
-    columns: '显示 / 隐藏列',
-    showAll: '显示全部',
+    columns: '列',
     searchColumns: '搜索列',
     noColumnsMatch: '没有匹配的列',
   },
@@ -235,7 +234,6 @@ export default {
   },
   filter: {
     run: '运行',
-    clear: '清空筛选',
     fieldHeader: '字段',
     operatorHeader: '运算符',
     opEq: '等于',
