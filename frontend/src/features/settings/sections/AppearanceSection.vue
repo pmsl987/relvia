@@ -78,16 +78,17 @@ const sansPick = computed({
   set: (value: string) => setFontPrefs({ sans: value }),
 })
 
-/** Preset picks are visual too — the same mini-window grammar as the
- * theme cards: the swatch previews the preset's own separation (a
- * deeper chrome and a bordered, shadowed card read as "pulled
- * apart"; the flat one reads as the softer look). Fixed zinc palette
- * classes, so the preview never follows the live theme. */
+/** Preset picks are this section's only previewed group — the
+ * difference between presets is surface separation, which only a
+ * miniature reads at a glance. Fixed zinc palette classes, so the
+ * preview never follows the live theme; retro's border and shadow are
+ * exaggerated so the split survives at thumbnail size. */
 interface PresetCard {
   value: SurfacePreset
   label: string
   surface: string
   card: string
+  cardBg: string
   band: string
 }
 
@@ -97,90 +98,36 @@ const presetCards: PresetCard[] = [
     label: t('settings.presetModern'),
     surface: 'bg-zinc-100',
     card: '',
+    cardBg: 'bg-zinc-50',
     band: 'bg-zinc-200',
   },
   {
     value: 'retro',
     label: t('settings.presetRetro'),
     surface: 'bg-zinc-200',
-    card: 'border border-zinc-400 shadow-1',
-    band: 'bg-zinc-400',
+    card: 'border border-zinc-500 shadow-1',
+    cardBg: 'bg-white',
+    band: 'bg-zinc-500',
   },
 ]
 
-/** Theme picks are visual — each option previews as a mini window
- *  instead of a text button. Palette classes are fixed on purpose:
- *  the swatch shows the other theme's look regardless of the active
- *  one (Tailwind palette classes, not tokens, so they never follow
- *  the live theme). */
-interface ThemeCard {
-  value: ThemeMode
-  label: string
-  surface: string
-  chrome: string
-  block: string
-}
-
-const themeCards: ThemeCard[] = [
-  {
-    value: 'system',
-    label: t('settings.themeSystem'),
-    surface: 'bg-gradient-to-r from-white to-zinc-900',
-    chrome: 'bg-zinc-500/30',
-    block: 'bg-zinc-500/30',
-  },
-  {
-    value: 'light',
-    label: t('settings.themeLight'),
-    surface: 'bg-white',
-    chrome: 'bg-zinc-100',
-    block: 'bg-zinc-200',
-  },
-  {
-    value: 'dark',
-    label: t('settings.themeDark'),
-    surface: 'bg-zinc-900',
-    chrome: 'bg-zinc-800',
-    block: 'bg-zinc-700',
-  },
+/** Theme picks ride a plain menu — the light/dark/system triple is
+ *  the seed of a long theme-pack list, and a menu scales there; the
+ *  preset cards stay this section's only previewed group. */
+const themeOptions = [
+  { value: 'system', label: t('settings.themeSystem') },
+  { value: 'light', label: t('settings.themeLight') },
+  { value: 'dark', label: t('settings.themeDark') },
 ]
+const themePick = computed({
+  get: () => mode.value,
+  set: (value: string) => setMode(value as ThemeMode),
+})
 </script>
 
 <template>
   <div class="max-w-md space-y-5">
     <p class="text-xs font-medium text-foreground">{{ t('settings.styleSection') }}</p>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
-      <div class="flex gap-2">
-        <button
-          v-for="card in themeCards"
-          :key="card.value"
-          class="flex w-24 cursor-pointer flex-col gap-1 rounded-md border p-1"
-          :class="
-            mode === card.value ? 'border-primary' : 'border-border hover:border-muted-foreground/40'
-          "
-          :title="card.label"
-          @click="setMode(card.value)"
-        >
-          <span class="block h-14 overflow-hidden rounded" :class="card.surface">
-            <span :class="card.chrome" class="block h-2" />
-            <span class="flex gap-1 p-1">
-              <span :class="card.chrome" class="block h-8 w-3 rounded" />
-              <span class="flex flex-1 flex-col gap-1">
-                <span :class="card.block" class="block h-1.5 rounded" />
-                <span :class="card.block" class="block h-1.5 w-2/3 rounded" />
-              </span>
-            </span>
-          </span>
-          <span
-            class="text-center text-3xs"
-            :class="mode === card.value ? 'font-medium text-foreground' : 'text-muted-foreground'"
-          >
-            {{ card.label }}
-          </span>
-        </button>
-      </div>
-    </div>
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.preset') }}</p>
       <div class="flex gap-2">
@@ -199,10 +146,10 @@ const themeCards: ThemeCard[] = [
           <span class="block h-14 overflow-hidden rounded" :class="preset.surface">
             <span :class="preset.band" class="block h-2" />
             <span class="flex gap-1 p-1">
-              <span class="block h-8 w-3 rounded bg-white" :class="preset.card" />
+              <span class="block h-8 w-3 rounded" :class="[preset.cardBg, preset.card]" />
               <span class="flex flex-1 flex-col gap-1">
                 <span :class="preset.band" class="block h-1.5 rounded" />
-                <span class="mt-1 block h-3 w-2/3 rounded bg-white" :class="preset.card" />
+                <span class="mt-1 block h-3 w-2/3 rounded" :class="[preset.cardBg, preset.card]" />
               </span>
             </span>
           </span>
@@ -214,6 +161,10 @@ const themeCards: ThemeCard[] = [
           </span>
         </button>
       </div>
+    </div>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
+      <UiSelect v-model="themePick" :options="themeOptions" compact class="w-44" />
     </div>
     <div class="flex items-center justify-between gap-4">
       <p class="text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
