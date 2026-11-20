@@ -4,7 +4,8 @@
  * horizontal scroll. Dense by design (28px rows, mono cells, NULL in
  * italic gray) — the frozen design language for data surfaces. Column
  * widths default to a type heuristic; dragging a header cell's right
- * edge overrides it (double-click the edge to reset).
+ * edge overrides it, double-clicking the edge fits the column to its
+ * content.
  *
  * Cell interaction (focus / selection / drag / edit session) is a
  * state machine owned by useCellInteraction; this component binds its
@@ -148,6 +149,39 @@ const header = ref<HTMLElement | null>(null)
  *  in both: sticky cells, no per-frame JS. */
 const headerScroll = ref<HTMLElement | null>(null)
 
+/** The row under the pointer, for the hover band. Tracked by
+ *  coordinates from one viewport mousemove, not per-row listeners:
+ *  virtualized rows enter and leave the DOM under a still pointer,
+ *  which never fires enter events — the y math stays correct through
+ *  every window swap. */
+const hoveredRow = ref(-1)
+
+/** Row under a client y; -1 above the first row. */
+function rowAtY(clientY: number): number {
+  const box = viewport.value
+  if (!box) return -1
+  const y = clientY - box.getBoundingClientRect().top + box.scrollTop
+  return y >= 0 ? Math.floor(y / ROW_HEIGHT) : -1
+}
+
+let pointerY = -1
+
+/** A held button means an interaction owns the pointer (selection
+ *  drag, edit sweep): its own paint already marks the position, a
+ *  hover band on top reads as noise, and its re-renders would fight
+ *  the interaction's — hover stands down until the button releases. */
+function onHoverMove(event: MouseEvent): void {
+  pointerY = event.clientY
+  hoveredRow.value = event.buttons === 0 ? rowAtY(event.clientY) : -1
+}
+
+/** Wheel-scrolling moves rows under a still pointer — recompute from
+ *  the remembered y so the band keeps marking the row under the
+ *  pointer. A cleared band means the pointer left; it stays left. */
+function onHoverScroll(): void {
+  if (hoveredRow.value !== -1) hoveredRow.value = rowAtY(pointerY)
+}
+
 const {
   focusedCell,
   editing,
@@ -239,6 +273,7 @@ onDeactivated(() => {
   document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrag)
   resetDrag()
+  hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
 
 /** Manual width overrides per column name, set by header-edge drags. */
@@ -378,8 +413,53 @@ function endResize(): void {
   document.removeEventListener('mouseup', endResize)
 }
 
-function resetWidth(column: ResultColumn): void {
-  delete widthOverrides.value[column.name]
+// Double-click the resize handle: fit the column to its content — the
+// header label and every loaded cell of the column, measured with the
+// canvas (string widths, no layout passes). The scan covers all loaded
+// rows capped at 50k; the result clamps into the band the type
+// heuristics live in, so a long-text column fits its viewport band
+// rather than its longest row.
+const AUTOFIT_SCAN_CAP = 50_000
+const AUTOFIT_MAX_WIDTH = 400
+
+let measureCtx: CanvasRenderingContext2D | null = null
+
+function textWidth(text: string, font: string): number {
+  measureCtx ??= document.createElement('canvas').getContext('2d')
+  if (!measureCtx) return 0
+  measureCtx.font = font
+  return measureCtx.measureText(text).width
+}
+
+/** A rendered cell's computed font — the exact face/size the column
+ *  shows in (user data font, user scale). Empty grids render no cells;
+ *  a blank font simply skips the body half of the measurement. */
+function cellFont(): string {
+  const probe = viewport.value?.querySelector<HTMLElement>('[data-cell]')
+  return probe ? getComputedStyle(probe).font : ''
+}
+
+function autofitColumn(column: ResultColumn): void {
+  const index = props.columns.findIndex((entry) => entry.name === column.name)
+  if (index < 0) return
+  const body = cellFont()
+  let widest = 0
+  if (body) {
+    const cap = Math.min(props.rows.length, AUTOFIT_SCAN_CAP)
+    for (let row = 0; row < cap; row++) {
+      widest = Math.max(widest, textWidth(display(props.rows[row][index]), body))
+    }
+  }
+  // The header half: label width in the header's own font, plus a flat
+  // allowance for the row's trailing marks (PK badge, pin, sort arrow).
+  const head = header.value ? getComputedStyle(header.value).font : ''
+  const headWidth = (head ? textWidth(column.name, head) : 0) + 24
+  widthOverrides.value[column.name] = Math.round(
+    Math.min(
+      AUTOFIT_MAX_WIDTH,
+      Math.max(MIN_COLUMN_WIDTH, Math.max(widest, headWidth) + 20),
+    ),
+  )
 }
 
 onBeforeUnmount(endResize)
@@ -545,11 +625,14 @@ onBeforeUnmount(() => {
 /** The row band: the focused cell's row at the selection wash's
  *  strength — it marks the current row but, borderless and full
  *  width, never reads as a selection extent; a staged delete outranks
- *  the band, and the zebra stripe ranks under both (a view wash, not
- *  a state — odd rows only, so the first row keeps the card's own). */
+ *  the band; the hover band ranks under both (the focus marks "where
+ *  I am", a hover doesn't displace it) and over the zebra stripe (a
+ *  view wash, not a state — odd rows only, so the first row keeps the
+ *  card's own). */
 function rowTint(row: number): string {
   if (props.deletedRows?.has(row)) return 'bg-error/15'
   if (focusedCell.value?.row === row) return 'bg-primary/10'
+  if (hoveredRow.value === row) return 'bg-muted/40'
   if (settings.rowStripe && row % 2 === 1) return 'bg-muted/30'
   return ''
 }
@@ -560,7 +643,8 @@ function rowTint(row: number): string {
  *  changed fill on it) collapse into one computed background: several
  *  background-color utilities on one element resolve by stylesheet
  *  order, not by intent. The zebra stripe folds into the base the
- *  same rank it holds on the row (under deleted and focused). */
+ *  same rank it holds on the row (under deleted, focused, and
+ *  hovered). */
 function frozenCellBg(row: number, index: number): string {
   let base =
     settings.rowStripe && row % 2 === 1
@@ -569,6 +653,8 @@ function frozenCellBg(row: number, index: number): string {
   if (props.deletedRows?.has(row)) base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
   else if (focusedCell.value?.row === row) {
     base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'
+  } else if (hoveredRow.value === row) {
+    base = 'color-mix(in oklab, var(--muted) 40%, var(--card))'
   }
   if (props.changedCells?.has(`${row},${index}`)) {
     base = `color-mix(in oklab, var(--success) 15%, ${base})`
@@ -887,19 +973,25 @@ defineExpose({
           >
             {{ columnComments?.[view.column.name] ?? '' }}
           </div>
-          <!-- resize handle: drag to resize, double-click to reset -->
+          <!-- resize handle: drag to resize, double-click to fit content -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
             @click.stop
             @mousedown="beginResize(view.column, $event)"
-            @dblclick.stop="resetWidth(view.column)"
+            @dblclick.stop="autofitColumn(view.column)"
           />
         </div>
       </div>
     </div>
 
     <!-- body -->
-    <div ref="viewport" class="flex-1 overflow-auto select-text" @scroll.passive="onScroll">
+    <div
+      ref="viewport"
+      class="flex-1 overflow-auto select-text"
+      @scroll.passive="onScroll(); onHoverScroll()"
+      @mousemove="onHoverMove"
+      @mouseleave="hoveredRow = -1"
+    >
       <!-- explicit empty state: loaded-and-empty must read differently
            from still-loading (spinner) and from real NULL cells -->
       <div
