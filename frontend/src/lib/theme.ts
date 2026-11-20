@@ -68,11 +68,15 @@ function applyScale(): void {
   localStorage.setItem(SCALE_KEY, scale.value)
 }
 
+/** Discrete steps from min to max — a menu commits once per pick. */
+const scaleValues: number[] = []
+for (let value = SCALE_MIN; value <= SCALE_MAX; value += SCALE_STEP) scaleValues.push(value)
+
 export function useUiScale() {
   applyScale()
   return {
     scale,
-    scaleRange: { min: SCALE_MIN, max: SCALE_MAX, step: SCALE_STEP },
+    scaleRange: { values: scaleValues },
     setScale: (next: UiScale) => {
       scale.value = next
       applyScale()

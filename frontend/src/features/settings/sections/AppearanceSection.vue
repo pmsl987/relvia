@@ -43,9 +43,15 @@ const shadowPick = computed({
   set: (value: number) => setHierarchy({ [activeTheme.value]: { shadow: value } }),
 })
 
+// Scale is a pick, not a drag: a menu commits once per choice, so the
+// form never zooms under the pointer mid-adjust.
+const scaleOptions = scaleRange.values.map((value: number) => ({
+  value: String(value),
+  label: `${value}%`,
+}))
 const scalePick = computed({
-  get: () => Number(scale.value),
-  set: (value: number) => setScale(String(value) as UiScale),
+  get: () => String(scale.value),
+  set: (value: string) => setScale(value as UiScale),
 })
 const fontPick = computed({
   get: () => fontPrefs.value.dataFontSize,
@@ -189,16 +195,7 @@ const themePick = computed({
     </p>
     <div class="flex items-center justify-between gap-4">
       <p class="text-xs text-muted-foreground">{{ t('settings.scale') }}</p>
-      <div class="flex items-center gap-3">
-        <UiSlider
-          v-model="scalePick"
-          :min="scaleRange.min"
-          :max="scaleRange.max"
-          :step="scaleRange.step"
-          class="w-40"
-        />
-        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">{{ scale }}%</span>
-      </div>
+      <UiSelect v-model="scalePick" :options="scaleOptions" compact class="w-44" />
     </div>
     <div class="flex items-center justify-between gap-4">
       <p class="text-xs text-muted-foreground">{{ t('settings.fontMono') }}</p>
