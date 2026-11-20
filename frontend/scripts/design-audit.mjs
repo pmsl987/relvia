@@ -106,6 +106,64 @@ if (primaryCount > PRIMARY_BUDGET) {
   )
 }
 
+// WCAG AA contrast on the palette itself: text roles must clear 4.5:1
+// on card in both themes. The semantic fills (warning/success/error/
+// info) are exempt — they tint backs and washes, not text; their -text
+// variants are the readable pair. Parsed from style.css so the check
+// tracks the real tokens, not a copied list.
+const CONTRAST_MIN = 4.5
+const CONTRAST_PAIRS = [
+  ['foreground', 'card'],
+  ['muted-foreground', 'card'],
+  ['warning-text', 'card'],
+  ['success-text', 'card'],
+  ['error-text', 'card'],
+  ['info-text', 'card'],
+]
+
+function blockTokens(css, opener) {
+  const start = css.indexOf(opener)
+  const end = css.indexOf('}', start)
+  const tokens = {}
+  for (const match of css.slice(start, end).matchAll(/--([a-z-]+):\s*(#[0-9a-fA-F]{6})\b/g)) {
+    tokens[match[1]] = match[2]
+  }
+  return tokens
+}
+
+function luminance(hex) {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)))
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+}
+
+function contrast(a, b) {
+  const la = luminance(a)
+  const lb = luminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+const styleCss = readFileSync(join(SRC, 'style.css'), 'utf8')
+for (const [theme, opener] of [
+  ['light', ':root {'],
+  ['dark', '.dark {'],
+]) {
+  const tokens = blockTokens(styleCss, opener)
+  for (const [fg, bg] of CONTRAST_PAIRS) {
+    if (!tokens[fg] || !tokens[bg]) {
+      violations.push(`style.css ${theme}: --${fg} or --${bg} missing for the contrast check`)
+      continue
+    }
+    const ratio = contrast(tokens[fg], tokens[bg])
+    if (ratio < CONTRAST_MIN) {
+      violations.push(
+        `style.css ${theme}: --${fg} on --${bg} contrasts ${ratio.toFixed(2)}:1 ` +
+          `(min ${CONTRAST_MIN}) — darken the text role`,
+      )
+    }
+  }
+}
+
 if (violations.length > 0) {
   console.error(`design:audit — ${violations.length} violation(s)`)
   for (const violation of violations) console.error(`  ${violation}`)
