@@ -124,6 +124,9 @@ func TestExportIntegration(t *testing.T) {
 	if !strings.Contains(csvText, "2,\r\n") {
 		t.Fatalf("empty string must be an empty field")
 	}
+	if !strings.Contains(csvText, "4,\\N\r\n") {
+		t.Fatalf("null must render as the default \\N literal, distinct from empty")
+	}
 	if !strings.Contains(csvText, "3,\"line1\nline2\"\r\n") {
 		t.Fatalf("line break must be quoted: %q", firstN(csvText, 80))
 	}
@@ -201,7 +204,7 @@ func TestExportIntegration(t *testing.T) {
 	}
 	semiBody, _ := os.ReadFile(filepath.Join(dir, "semi.csv"))
 	semiText := string(semiBody)
-	if strings.Contains(semiText, "id,name") {
+	if strings.Contains(semiText, "id;name") {
 		t.Fatalf("header must be omitted: %q", firstN(semiText, 30))
 	}
 	if !strings.Contains(semiText, "1;\"'=SUM(A1),\"\"x\"\"\"\r\n") {
