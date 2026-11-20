@@ -184,10 +184,12 @@ const {
   paneInset: () => paneWidth.value,
   displayOrder: () => shownColumns.value.map(({ index }) => index),
   // A slot the eye can see: the pane's own columns, plus scrolled
-  // columns past the occlusion boundary — the ones under the pane are
-  // skipped by drag expansion (no sweeping what cannot be seen).
+  // columns past the pane's occlusion boundary. Only the pane occludes
+  // — the viewport edge does not: a column scrolled out of sight is
+  // still selected between two endpoints (a shift span keeps its
+  // interval; rows already work that way).
   slotVisible: (slot) =>
-    slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > scrollLeft.value + paneWidth.value,
+    slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value,
   focusDisplay,
 })
 
