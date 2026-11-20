@@ -5,11 +5,14 @@
  * data; this panel is the management surface — same verbs, same
  * single state, different projection. Click a row to jump to its
  * column (a hidden one reappears on the way); the eye toggles
- * visibility in place; the inline button cycles the sort; beside the
- * search, the set-level buttons — hide/show everything, and the
- * grid-wide type/comment header lines (global view preferences, the
- * settings store's own state). Rides the table's left edge at its
- * full height, so changes are seen live; search narrows wide tables.
+ * visibility in place; the inline button cycles the sort; rows
+ * drag to reorder the grid's columns themselves (the user's
+ * arranged order — the reset button, shown only while one exists,
+ * returns the table's own); beside the search, the set-level
+ * buttons — hide/show everything, and the grid-wide type/comment
+ * header lines (global view preferences, the settings store's own
+ * state). Rides the table's left edge at its full height, so
+ * changes are seen live; search narrows wide tables.
  */
 import { computed, ref, useTemplateRef } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -25,12 +28,15 @@ import {
   MessageSquare,
   Pin,
   PinOff,
+  RotateCcw,
   Search,
 } from 'lucide-vue-next'
 import type { ColumnMeta } from '@/api/metadata'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import { useSettingsStore } from '@/stores/settings'
+import { applyOrder } from '@/components/data/columnSizing'
+import { usePanelRowDrag } from './usePanelRowDrag'
 
 const props = defineProps<{
   /** Every column of the result set, in table order. */
@@ -40,6 +46,9 @@ const props = defineProps<{
   /** Pinned column names — the frozen pane's membership, mirrored here
    *  as the pin buttons' state. */
   pinnedColumns?: string[]
+  /** The user's arranged column order (names), null for table order;
+   *  reorders the rows here and the grid's columns on the host side. */
+  columnOrder?: string[] | null
   /** Relation-endpoint column names of this table (link badge). */
   relationColumns: string[]
   /** The standing sort (single column), shared with the header. */
@@ -54,6 +63,11 @@ const emit = defineEmits<{
   /** Pin one column into the frozen pane, or pull it back out — the
    *  grid's most discoverable freeze entry, one click. */
   pin: [name: string]
+  /** A dragged row landed: move `name` to just before `before` (the
+   *  end of the list when null) in the user's column order. */
+  reorder: [name: string, before: string | null]
+  /** Drop the user's arrangement — the table's own order returns. */
+  resetOrder: []
   /** Flip the whole set: hide everything while anything is visible,
    *  show everything once all is hidden (staged-edit columns stay
    *  visible, host side). */
@@ -68,9 +82,10 @@ const settings = useSettingsStore()
 
 const search = ref('')
 const matches = computed(() => {
+  const ordered = applyOrder(props.columns, props.columnOrder ?? null)
   const needle = search.value.trim().toLowerCase()
-  if (!needle) return props.columns
-  return props.columns.filter((column) => column.name.toLowerCase().includes(needle))
+  if (!needle) return ordered
+  return ordered.filter((column) => column.name.toLowerCase().includes(needle))
 })
 const hiddenSet = computed(() => new Set(props.hiddenColumns))
 const pinnedSet = computed(() => new Set(props.pinnedColumns ?? []))
@@ -80,8 +95,8 @@ const allHidden = computed(
 )
 
 /** The width is the list's own max-content (the longest column name
- * and its row furniture, measured by the layout engine), capped so
- * mega-names truncate instead of eating the grid. */
+ *  and its row furniture, measured by the layout engine), capped so
+ *  mega-names truncate instead of eating the grid. */
 const panelWidth = 'min(max-content, 20rem)'
 
 /** The row's sort icon state: the active column shows its direction,
@@ -90,6 +105,19 @@ const panelWidth = 'min(max-content, 20rem)'
 function sortStateOf(name: string): 'asc' | 'desc' | null {
   return props.sort?.column === name ? props.sort.dir : null
 }
+
+// Row drag: the composable owns the pointer mechanics, the rows stay
+// in place (dimmed) while a ghost follows and a line marks the slot.
+const listEl = useTemplateRef<HTMLElement>('listEl')
+const { draggingName, insertBeforeIndex, ghostX, ghostY, onRowPointerDown } =
+  usePanelRowDrag(listEl, (name, beforeIndex) => {
+    const before =
+      beforeIndex != null ? (matches.value[beforeIndex]?.name ?? null) : null
+    if (before !== name) emit('reorder', name, before)
+  })
+const ghostColumn = computed(() =>
+  props.columns.find((column) => column.name === draggingName.value),
+)
 
 // The system edit menu on the search input, same as every other field.
 const searchField = useTemplateRef<InstanceType<typeof UiInput>>('searchField')
@@ -146,76 +174,116 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
       >
         <MessageSquare class="size-3" />
       </button>
+      <!-- the arrangement's way back: appears only once the user has
+           dragged one, returns the table's own order -->
+      <button
+        v-if="columnOrder != null"
+        type="button"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('toolbar.resetOrder')"
+        @click="emit('resetOrder')"
+      >
+        <RotateCcw class="size-3" />
+      </button>
     </div>
 
-    <div class="min-h-0 flex-1 overflow-y-auto p-1">
-      <button
-        v-for="column in matches"
-        :key="column.name"
-        class="group flex w-full cursor-pointer items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
-        @click="emit('locate', column.name)"
-        @contextmenu.prevent.stop="
-          hiddenSet.has(column.name) || emit('menu', { x: $event.clientX, y: $event.clientY, name: column.name })
-        "
-      >
-        <!-- the eye toggles visibility in place; the row click keeps
-             its jump meaning, so the toggle stops propagation -->
+    <div ref="listEl" class="min-h-0 flex-1 overflow-y-auto p-1">
+      <template v-for="(column, index) in matches" :key="column.name">
+        <!-- the drop slot's line: the first row the pointer's center
+             crossing names -->
+        <div
+          v-if="draggingName && insertBeforeIndex === index"
+          class="mx-1 my-0.5 h-0.5 rounded-full bg-primary"
+        />
         <button
-          type="button"
-          class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-          :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
-          @click.stop="emit('toggle', column.name)"
+          :data-col-name="column.name"
+          class="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
+          :class="draggingName === column.name ? 'opacity-40' : ''"
+          @pointerdown="onRowPointerDown($event, column.name)"
+          @click="emit('locate', column.name)"
+          @contextmenu.prevent.stop="
+            hiddenSet.has(column.name) || emit('menu', { x: $event.clientX, y: $event.clientY, name: column.name })
+          "
         >
-          <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground" />
-          <EyeOff v-else class="size-3 text-muted-foreground/40" />
+          <!-- the eye toggles visibility in place; the row click keeps
+               its jump meaning, so the toggle stops propagation -->
+          <button
+            type="button"
+            data-row-action
+            class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+            :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
+            @click.stop="emit('toggle', column.name)"
+          >
+            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground" />
+            <EyeOff v-else class="size-3 text-muted-foreground/40" />
+          </button>
+          <!-- the pin freezes the column into the pane — the fast, always
+               visible entry (the menu's freeze item is the same verb);
+               hidden columns carry no pane slot to read, so it waits
+               until the column is back -->
+          <button
+            v-if="!hiddenSet.has(column.name)"
+            type="button"
+            data-row-action
+            class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+            :title="pinnedSet.has(column.name) ? t('headerMenu.unfreeze') : t('headerMenu.freeze')"
+            @click.stop="emit('pin', column.name)"
+          >
+            <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-muted-foreground" />
+            <PinOff v-else class="size-3 text-muted-foreground/40" />
+          </button>
+          <span v-else class="inline-block size-4 shrink-0" />
+          <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
+          <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
+          <span
+            class="truncate font-mono text-xs"
+            :class="hiddenSet.has(column.name) ? 'text-muted-foreground/50' : ''"
+          >
+            {{ column.name }}
+          </span>
+          <!-- sort cycle: hidden columns carry no visible order to
+               read — show it once the column is back -->
+          <template v-if="!hiddenSet.has(column.name)">
+            <ArrowUp
+              v-if="sortStateOf(column.name) === 'asc'"
+              data-row-action
+              class="ml-auto size-3 shrink-0 text-muted-foreground"
+              @click.stop="emit('sort', column.name)"
+            />
+            <ArrowDown
+              v-else-if="sortStateOf(column.name) === 'desc'"
+              data-row-action
+              class="ml-auto size-3 shrink-0 text-muted-foreground"
+              @click.stop="emit('sort', column.name)"
+            />
+            <ArrowUpDown
+              v-else
+              data-row-action
+              class="ml-auto size-3 shrink-0 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:text-foreground"
+              @click.stop="emit('sort', column.name)"
+            />
+          </template>
+          <span v-else class="ml-auto inline-block size-3 shrink-0" />
         </button>
-        <!-- the pin freezes the column into the pane — the fast, always
-             visible entry (the menu's freeze item is the same verb);
-             hidden columns carry no pane slot to read, so it waits
-             until the column is back -->
-        <button
-          v-if="!hiddenSet.has(column.name)"
-          type="button"
-          class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-          :title="pinnedSet.has(column.name) ? t('headerMenu.unfreeze') : t('headerMenu.freeze')"
-          @click.stop="emit('pin', column.name)"
-        >
-          <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-muted-foreground" />
-          <PinOff v-else class="size-3 text-muted-foreground/40" />
-        </button>
-        <span v-else class="inline-block size-4 shrink-0" />
-        <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
-        <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
-        <span
-          class="truncate font-mono text-xs"
-          :class="hiddenSet.has(column.name) ? 'text-muted-foreground/50' : ''"
-        >
-          {{ column.name }}
-        </span>
-        <!-- sort cycle: hidden columns carry no visible order to
-             read — show it once the column is back -->
-        <template v-if="!hiddenSet.has(column.name)">
-          <ArrowUp
-            v-if="sortStateOf(column.name) === 'asc'"
-            class="ml-auto size-3 shrink-0 text-muted-foreground"
-            @click.stop="emit('sort', column.name)"
-          />
-          <ArrowDown
-            v-else-if="sortStateOf(column.name) === 'desc'"
-            class="ml-auto size-3 shrink-0 text-muted-foreground"
-            @click.stop="emit('sort', column.name)"
-          />
-          <ArrowUpDown
-            v-else
-            class="ml-auto size-3 shrink-0 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:text-foreground"
-            @click.stop="emit('sort', column.name)"
-          />
-        </template>
-        <span v-else class="ml-auto inline-block size-3 shrink-0" />
-      </button>
+      </template>
+      <div
+        v-if="draggingName && insertBeforeIndex === null"
+        class="mx-1 my-0.5 h-0.5 rounded-full bg-primary"
+      />
       <div v-if="matches.length === 0" class="px-2 py-1.5 text-2xs text-muted-foreground/60">
         {{ t('toolbar.noColumnsMatch') }}
       </div>
+    </div>
+
+    <!-- the dragged row's ghost, centered under the pointer -->
+    <div
+      v-if="draggingName && ghostColumn"
+      class="pointer-events-none fixed left-0 top-0 z-50 flex items-center gap-1.5 rounded border border-border bg-popover px-2 py-1 shadow-lg"
+      :style="{ transform: `translate(${ghostX}px, ${ghostY}px) translate(-50%, -50%)` }"
+    >
+      <KeyRound v-if="ghostColumn.is_primary" class="size-3 shrink-0 text-warning" />
+      <Link2 v-else-if="relationSet.has(ghostColumn.name)" class="size-3 shrink-0 text-primary" />
+      <span class="font-mono text-xs">{{ ghostColumn.name }}</span>
     </div>
 
     <UiEditMenu

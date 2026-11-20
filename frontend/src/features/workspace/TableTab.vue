@@ -41,6 +41,7 @@ import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import type { SelectionScope } from '@/components/data/useCellInteraction'
+import { reconcileOrder } from '@/components/data/columnSizing'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
@@ -397,6 +398,30 @@ const hiddenColumns = ref<Set<string>>(new Set())
  *  (a pin pulls its column to the pane, it never freezes a prefix).
  *  View state like the widths, owned here and handed to the grid. */
 const pinnedColumns = ref<Set<string>>(new Set())
+
+/** The user's arranged column order (names), null for the table's
+ *  own — dragged in the column panel. View state like the pins:
+ *  owned here, applied as a display permutation on the grid. */
+const columnOrder = ref<string[] | null>(null)
+
+// A metadata turn (refresh, schema change) reconciles the stored
+// order: dropped names leave, new columns join in table order.
+watch(columnsMeta, (columns) => {
+  columnOrder.value = reconcileOrder(columnOrder.value, columns)
+})
+
+/** A dragged panel row landed: splice the full order once. The first
+ *  drag materializes the table order to splice into. */
+function onPanelReorder(name: string, before: string | null): void {
+  const base = columnOrder.value ?? columnsMeta.value.map((column) => column.name)
+  const from = base.indexOf(name)
+  if (from < 0) return
+  base.splice(from, 1)
+  const to = before != null ? base.indexOf(before) : base.length
+  if (to < 0) base.push(name)
+  else base.splice(to, 0, name)
+  columnOrder.value = base
+}
 
 // Wide-table work loses the primary key first: every table starts with
 // its PK pinned, position irrelevant (pinning extracts the column).
@@ -982,6 +1007,7 @@ onMounted(async () => {
         :columns="columnsMeta"
         :hidden-columns="[...hiddenColumns]"
         :pinned-columns="[...pinnedColumns]"
+        :column-order="columnOrder"
         :relation-columns="fkColumns"
         :sort="sort"
         @locate="onPanelLocate"
@@ -989,6 +1015,8 @@ onMounted(async () => {
         @toggle="onPanelToggle"
         @toggle-all="onPanelToggleAll"
         @pin="togglePin"
+        @reorder="onPanelReorder"
+        @reset-order="columnOrder = null"
         @menu="onPanelMenu"
       />
 
@@ -1003,6 +1031,7 @@ onMounted(async () => {
           :sort="sort"
           :hidden-columns="[...hiddenColumns]"
           :pinned-columns="[...pinnedColumns]"
+          :column-order="columnOrder"
           :data-epoch="pageEpoch"
           :scroll-reset-epoch="scrollEpoch"
           :editable="editable && !edit.applying.value"

@@ -120,6 +120,7 @@ export default {
     showColumn: 'Show Column',
     showAll: 'Show All',
     hideAll: 'Hide All',
+    resetOrder: 'Reset to Table Order',
   },
   editMenu: {
     cut: 'Cut',

@@ -119,6 +119,7 @@ export default {
     showColumn: '显示列',
     showAll: '显示全部',
     hideAll: '隐藏全部',
+    resetOrder: '恢复表序',
   },
   editMenu: {
     cut: '剪切',
