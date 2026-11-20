@@ -3,11 +3,16 @@
  * palette flattens; a future shortcut-settings page would read it too.
  * Titles stay as i18n keys — every consumer renders in its own locale.
  */
+import { PACK_KEYS, themeChoice, type ThemeChoice } from '@/lib/theme'
 
 export interface MenuAction {
   key: string
   shortcut?: string
   planned?: boolean
+  /** Submenu children: the row opens a flyout instead of running. */
+  children?: MenuAction[]
+  /** Live checkmark state (e.g. the active theme); the palette ignores it. */
+  checked?: () => boolean
 }
 
 export interface Menu {
@@ -28,9 +33,13 @@ export const menus: Menu[] = [
   {
     key: 'view',
     items: [
-      { key: 'themeLight' },
-      { key: 'themeDark' },
-      { key: 'themeSystem' },
+      {
+        key: 'theme',
+        children: (['system', 'light', 'dark', ...PACK_KEYS] as ThemeChoice[]).map((choice) => ({
+          key: choice,
+          checked: () => themeChoice.value === choice,
+        })),
+      },
       { key: 'relations' },
       { key: 'inspector' },
     ],
@@ -56,7 +65,8 @@ export const menus: Menu[] = [
   },
 ]
 
-/** Flattened view for the command palette (group headers preserved). */
+/** Flattened view for the command palette (group headers preserved);
+ *  submenu children surface as their own commands. */
 export interface PaletteCommand {
   id: string
   titleKey: string
@@ -66,11 +76,23 @@ export interface PaletteCommand {
 
 export function paletteCommands(): PaletteCommand[] {
   return menus.flatMap((menu) =>
-    menu.items.map((action) => ({
-      id: `${menu.key}.${action.key}`,
-      titleKey: `menuItems.${menu.key}.${action.key}`,
-      groupKey: `menu.${menu.key}`,
-      action,
-    })),
+    menu.items.flatMap((action) => {
+      if (!action.children) {
+        return [
+          {
+            id: `${menu.key}.${action.key}`,
+            titleKey: `menuItems.${menu.key}.${action.key}`,
+            groupKey: `menu.${menu.key}`,
+            action,
+          },
+        ]
+      }
+      return action.children.map((leaf) => ({
+        id: `${menu.key}.${action.key}.${leaf.key}`,
+        titleKey: `menuItems.${menu.key}.${action.key}.${leaf.key}`,
+        groupKey: `menu.${menu.key}`,
+        action: leaf,
+      }))
+    }),
   )
 }

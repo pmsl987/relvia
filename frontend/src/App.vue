@@ -21,7 +21,13 @@ import { useCommandPalette } from '@/features/shell/useCommandPalette'
 import { useCloseGuard } from '@/features/shell/useCloseGuard'
 import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
-import { useFontPrefs, useTheme, useUiScale } from '@/lib/theme'
+import {
+  useFontPrefs,
+  useTheme,
+  useUiScale,
+  isThemeChoice,
+  setThemeChoice,
+} from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import type { ConnConfig } from '@/api/connection'
@@ -32,7 +38,9 @@ const { effectiveSidebarWidth, effectiveDockWidth, effectiveBottomHeight, onResi
 useCloseGuard()
 
 const { t } = useI18n()
-const { setMode } = useTheme()
+// Startup apply only — theme switching itself goes through the shared
+// choice API below, so every switcher behaves identically.
+useTheme()
 useUiScale() // applies the saved root font-size at startup
 useFontPrefs() // applies the saved font faces and data step at startup
 const workspace = useWorkspaceStore()
@@ -93,8 +101,8 @@ function runMenuAction(action: MenuAction): void {
     location.hash = '#/dev/design'
     return
   }
-  if (action.key === 'themeLight' || action.key === 'themeDark' || action.key === 'themeSystem') {
-    setMode(action.key.slice(5).toLowerCase() as 'light' | 'dark' | 'system')
+  if (isThemeChoice(action.key)) {
+    setThemeChoice(action.key)
     return
   }
   if (action.key === 'connections') {

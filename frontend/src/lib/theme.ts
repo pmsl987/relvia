@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 
 /** 'system' follows the OS preference and tracks its changes live. */
 export type ThemeMode = 'light' | 'dark' | 'system'
@@ -686,4 +686,36 @@ export function useThemePack() {
       apply()
     },
   }
+}
+
+/** The one theme pick every switcher shares (the settings menu, the
+ *  menubar submenu, the command palette): the default palette's
+ *  brightness picks and the packs form one namespace. Writing a pack
+ *  switches to it; writing a brightness hands the chrome back to the
+ *  default palette first. */
+export const PACK_KEYS = Object.keys(PACKS) as Exclude<ThemePack, 'default'>[]
+
+export type ThemeChoice = 'system' | 'light' | 'dark' | Exclude<ThemePack, 'default'>
+
+export const themeChoice = computed<ThemeChoice>(() =>
+  pack.value !== 'default' ? pack.value : mode.value,
+)
+
+export function isThemeChoice(key: string): key is ThemeChoice {
+  return (
+    key === 'system' || key === 'light' || key === 'dark' || (PACK_KEYS as string[]).includes(key)
+  )
+}
+
+function isPackKey(key: string): key is Exclude<ThemePack, 'default'> {
+  return (PACK_KEYS as string[]).includes(key)
+}
+
+export function setThemeChoice(choice: ThemeChoice): void {
+  if (isPackKey(choice)) pack.value = choice
+  else {
+    pack.value = 'default'
+    mode.value = choice
+  }
+  apply()
 }

@@ -15,21 +15,20 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import { setLocale } from '@/lib/i18n'
 import {
   fontAvailable,
-  useTheme,
-  useThemePack,
   useUiScale,
   useFontPrefs,
   useSurfacePreset,
+  setThemeChoice,
+  themeChoice,
   type SurfacePreset,
+  type ThemeChoice,
   type UiScale,
 } from '@/lib/theme'
 
 const { t, locale } = useI18n()
-const { mode, setMode } = useTheme()
 const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
 const { surface, setSurface } = useSurfacePreset()
-const { pack, setPack } = useThemePack()
 
 // Scale is a pick, not a drag: a menu commits once per choice, so the
 // form never zooms under the pointer mid-adjust.
@@ -73,18 +72,10 @@ const sansPick = computed({
 })
 
 /** One theme menu — the IDEA model: the light/dark/system picks and
- *  the named packs are one flat list of looks. A pack entry owns the
- *  whole palette while it is on; a default entry hands the chrome
- *  back. The surface style (modern/retro cards above) is a separate
- *  axis that rides any theme. */
-const PACK_CHOICES = ['monokai', 'oneDark', 'dracula', 'solarizedLight', 'solarizedDark'] as const
-
-function isPackChoice(choice: ThemeChoice): choice is (typeof PACK_CHOICES)[number] {
-  return (PACK_CHOICES as readonly string[]).includes(choice)
-}
-
-type ThemeChoice = 'system' | 'light' | 'dark' | (typeof PACK_CHOICES)[number]
-
+ *  the named packs are one flat list of looks, driven by the shared
+ *  choice API (the menubar submenu switches through the same door).
+ *  The surface style (modern/retro cards above) is a separate axis
+ *  that rides any theme. */
 // Locale-reactive: the labels rebuild when the language flips (a
 // plain array would keep the first language's words).
 const themeOptions = computed<{ value: ThemeChoice; label: string }[]>(() => [
@@ -98,14 +89,8 @@ const themeOptions = computed<{ value: ThemeChoice; label: string }[]>(() => [
   { value: 'solarizedDark', label: t('settings.packSolarizedDark') },
 ])
 const themePick = computed<ThemeChoice>({
-  get: () => (pack.value !== 'default' ? pack.value : mode.value),
-  set: (choice) => {
-    if (isPackChoice(choice)) setPack(choice)
-    else {
-      setPack('default')
-      setMode(choice)
-    }
-  },
+  get: () => themeChoice.value,
+  set: (choice) => setThemeChoice(choice),
 })
 
 /** Preset cards are this section's only previewed group — the
