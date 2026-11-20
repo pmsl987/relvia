@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
  * Appearance settings in two groups: style (the modern/retro style
- * cards as an axis over any theme; one theme menu for light/dark/
- * system and the named packs) and typography (scale, fonts, data
- * size); language sits between the groups. Writes through the
- * appearance composables; reads no props — the settings shell owns
- * layout, this owns the form.
+ * cards over the default palette — under a pack they stand down; one
+ * theme menu for light/dark/system and the named packs) and
+ * typography (scale, fonts, data size); language sits between the
+ * groups. Writes through the appearance composables; reads no props —
+ * the settings shell owns layout, this owns the form.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +18,7 @@ import {
   useUiScale,
   useFontPrefs,
   useSurfacePreset,
+  useThemePack,
   setThemeChoice,
   themeChoice,
   type SurfacePreset,
@@ -29,6 +30,7 @@ const { t, locale } = useI18n()
 const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
 const { surface, setSurface } = useSurfacePreset()
+const { pack } = useThemePack()
 
 // Scale is a pick, not a drag: a menu commits once per choice, so the
 // form never zooms under the pointer mid-adjust.
@@ -75,7 +77,7 @@ const sansPick = computed({
  *  the named packs are one flat list of looks, driven by the shared
  *  choice API (the menubar submenu switches through the same door).
  *  The surface style (modern/retro cards above) is a separate axis
- *  that rides any theme. */
+ *  over the default palette only. */
 // Locale-reactive: the labels rebuild when the language flips (a
 // plain array would keep the first language's words).
 const themeOptions = computed<{ value: ThemeChoice; label: string }[]>(() => [
@@ -96,9 +98,9 @@ const themePick = computed<ThemeChoice>({
 /** Preset cards are this section's only previewed group — the
  * difference between presets is surface separation, which only a
  * miniature reads at a glance. Fixed zinc palette classes, so the
- * preview never follows the live theme. The style itself applies to
- * every theme: over a pack, the same separation is re-derived from
- * the pack's own colors. */
+ * preview never follows the live theme. The presets shape the
+ * default palette only: under a pack the cards disable — a pack
+ * ships its official colors, and the pick resumes when it is off. */
 interface PresetCard {
   value: SurfacePreset
   label: string
@@ -137,13 +139,14 @@ const presetCards = computed<PresetCard[]>(() => [
         <button
           v-for="preset in presetCards"
           :key="preset.value"
-          class="flex w-24 cursor-pointer flex-col gap-1 rounded-md border p-1"
+          :disabled="pack !== 'default'"
+          class="flex w-24 flex-col gap-1 rounded-md border p-1 enabled:cursor-pointer disabled:pointer-events-none disabled:opacity-50"
           :class="
             surface === preset.value
               ? 'border-primary'
               : 'border-border hover:border-muted-foreground/40'
           "
-          :title="preset.label"
+          :title="pack !== 'default' ? t('settings.presetPackOnly') : preset.label"
           @click="setSurface(preset.value)"
         >
           <span class="block h-14 overflow-hidden rounded" :class="preset.surface">

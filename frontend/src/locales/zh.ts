@@ -195,6 +195,7 @@ export default {
     preset: '界面',
     presetModern: '现代',
     presetRetro: '复古',
+    presetPackOnly: '界面预设只作用于默认主题；主题包使用官方配色',
     typographySection: '排版',
     scale: '界面缩放',
     fontMono: '数据字体',

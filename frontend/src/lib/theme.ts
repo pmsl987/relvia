@@ -212,65 +212,44 @@ function initialHierarchy(): Record<'light' | 'dark', HierarchyPrefs> {
 const hierarchy = ref(initialHierarchy())
 
 /** Writes only the active theme's overrides — a flip re-runs this
- * through the theme's own apply(). */
+ * through the theme's own apply(). The axis owns the default palette
+ * only: under a pack it clears the shadow overrides and writes
+ * nothing else — the pack ships its own calibrated chrome, and
+ * applyPack has already written its background over any dial value. */
 function applyHierarchy(): void {
   const el = document.documentElement
   const mode = el.classList.contains('dark') ? 'dark' : 'light'
-  const { tone, shadow } = hierarchy.value[mode]
   const root = el.style
-  // The tone dial works over any base. Under the default palette it
-  // offsets the shipped endpoints from the active preset's baseline
-  // (absolute math, unchanged). Over a pack it re-derives from the
-  // style-layer base each run — never the live inline value, which
-  // would compound the mix tick over tick (the gray-wash bug).
-  if (pack.value === 'default') {
-    if (tone === 0) {
-      // Only clear when no style layer owns the background below —
-      // retro writes its own in both modes, and a blind remove used
-      // to wipe it.
-      if (surface.value !== 'retro') root.removeProperty('--background')
-    } else {
-      const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
-      const k = Math.abs(tone) / 100
-      // The tone dial offsets whichever surface preset is active — the
-      // chrome base follows the preset's baseline.
-      const base =
-        mode === 'dark'
-          ? surface.value === 'retro'
-            ? [0x07, 0x0a, 0x10]
-            : [0x0a, 0x0e, 0x15]
-          : surface.value === 'retro'
-            ? [0xdf, 0xe5, 0xee]
-            : [0xe4, 0xe9, 0xf0]
-      const hex = base
-        .map((v, i) => Math.round(v + (edge[i] - v) * k))
-        .map((v) => v.toString(16).padStart(2, '0'))
-        .join('')
-      root.setProperty('--background', `#${hex}`)
-    }
+  if (pack.value !== 'default') {
+    root.removeProperty('--sheet-shadow')
+    root.removeProperty('--overlay-shadow')
+    localStorage.setItem(HIERARCHY_KEY, JSON.stringify(hierarchy.value))
+    return
+  }
+  const { tone, shadow } = hierarchy.value[mode]
+  if (tone === 0) {
+    // Only clear when no style layer owns the background below —
+    // retro writes its own in both modes, and a blind remove used
+    // to wipe it.
+    if (surface.value !== 'retro') root.removeProperty('--background')
   } else {
-    const packBg = PACKS[pack.value].tokens['--background']
-    if (packBg) {
-      const retroBg = RETRO_DERIVE[mode]['--background']
-      const base =
-        surface.value === 'retro' && retroBg
-          ? `color-mix(in oklab, ${packBg}, ${retroBg.anchor} ${retroBg.share}%)`
-          : packBg
-      if (tone === 0) {
-        // Tone 0 restores the base — writing nothing would leave the
-        // previous tick's wash behind.
-        root.setProperty('--background', base)
-      } else {
-        // Shares of white/black at the full dial, back-solved from
-        // the default endpoints' relative reach (light chrome darkens
-        // harder, dark chrome lightens harder).
-        const k = Math.abs(tone) / 100
-        const reach = tone < 0 ? (mode === 'dark' ? 9 : 24) : mode === 'dark' ? 35 : 11
-        const anchor = tone < 0 ? 'white' : 'black'
-        const share = (reach * k).toFixed(1)
-        root.setProperty('--background', `color-mix(in oklab, ${base}, ${anchor} ${share}%)`)
-      }
-    }
+    const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
+    const k = Math.abs(tone) / 100
+    // The tone dial offsets whichever surface preset is active — the
+    // chrome base follows the preset's baseline.
+    const base =
+      mode === 'dark'
+        ? surface.value === 'retro'
+          ? [0x07, 0x0a, 0x10]
+          : [0x0a, 0x0e, 0x15]
+        : surface.value === 'retro'
+          ? [0xdf, 0xe5, 0xee]
+          : [0xe4, 0xe9, 0xf0]
+    const hex = base
+      .map((v, i) => Math.round(v + (edge[i] - v) * k))
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+    root.setProperty('--background', `#${hex}`)
   }
   if (shadow === HIERARCHY_DEFAULT[mode].shadow) {
     root.removeProperty('--sheet-shadow')
@@ -333,13 +312,15 @@ export function useGridLine() {
   }
 }
 
-/** Surface presets: named looks over the surface tokens. 'modern' is
- * the shipped palette — it writes nothing, so stylesheet changes
- * keep flowing. 'retro' is the separation-pulled-apart look (the
- * 2026-11-20 retune, kept as a fixed snapshot against later palette
- * drift). Written per active theme — inline overrides beat both
- * stylesheet blocks, so the other theme's entries must be cleared,
- * never left behind. */
+/** Surface presets: named looks over the surface tokens, owned by the
+ * default palette — under a pack they stand down entirely (a pack
+ * ships its official colors untouched; the preset resumes when the
+ * pack switches off). 'modern' is the shipped palette — it writes
+ * nothing, so stylesheet changes keep flowing. 'retro' is the
+ * separation-pulled-apart look (the 2026-11-20 retune, kept as a
+ * fixed snapshot against later palette drift). Written per active
+ * theme — inline overrides beat both stylesheet blocks, so the other
+ * theme's entries must be cleared, never left behind. */
 export type SurfacePreset = 'modern' | 'retro'
 
 const SURFACE_KEY = 'kingfisher.surface'
@@ -374,57 +355,15 @@ function initialSurface(): SurfacePreset {
 
 const surface = ref<SurfacePreset>(initialSurface())
 
-/** How the retro style derives over a pack: per-token mix steps
- *  (anchor + share) back-solved from the shipped retro table over the
- *  default palette, symmetric in both modes — the chrome deepens,
- *  the bands and hairlines lift, the card stays put. Light rides a
- *  slate anchor (the shipped retro hue); dark mixes toward
- *  black/white so a pack's own hue survives the step. */
-interface RetroStep {
-  anchor: string
-  share: number
-}
-const RETRO_DERIVE: Record<
-  'light' | 'dark',
-  Partial<Record<(typeof SURFACE_PROPS)[number], RetroStep>>
-> = {
-  light: {
-    '--background': { anchor: '#94a3b8', share: 11 },
-    '--muted': { anchor: '#94a3b8', share: 24 },
-    '--accent': { anchor: '#94a3b8', share: 40 },
-    '--border': { anchor: '#94a3b8', share: 30 },
-    '--input': { anchor: '#94a3b8', share: 30 },
-  },
-  dark: {
-    '--background': { anchor: 'black', share: 18 },
-    '--muted': { anchor: 'white', share: 8 },
-    '--accent': { anchor: 'white', share: 10 },
-    '--border': { anchor: 'white', share: 10 },
-    '--input': { anchor: 'white', share: 10 },
-  },
-}
-
 function applySurface(): void {
   localStorage.setItem(SURFACE_KEY, surface.value)
   const el = document.documentElement
+  // The axis owns the default palette only. Under a pack nothing is
+  // written here: applyPack just wrote the pack's own tokens, and the
+  // pack ships its official colors untouched — the preset resumes
+  // through the same apply() once the pack switches off.
+  if (pack.value !== 'default') return
   const mode = el.classList.contains('dark') ? 'dark' : 'light'
-  // The style is an axis over ANY theme: on the default palette it
-  // swaps in the retro token snapshot; over a pack it re-derives the
-  // same separation steps from the pack's own colors (applyPack just
-  // wrote them — modern leaves them be, retro re-tunes the style
-  // props on top).
-  if (pack.value !== 'default') {
-    if (surface.value !== 'retro') return
-    const packTokens = PACKS[pack.value].tokens
-    for (const prop of SURFACE_PROPS) {
-      const step = RETRO_DERIVE[mode][prop]
-      const base = packTokens[prop]
-      if (step && base) {
-        el.style.setProperty(prop, `color-mix(in oklab, ${base}, ${step.anchor} ${step.share}%)`)
-      }
-    }
-    return
-  }
   const tokens = SURFACE_TOKENS[surface.value][mode] ?? {}
   for (const prop of SURFACE_PROPS) {
     if (prop in tokens) el.style.setProperty(prop, tokens[prop])
@@ -438,8 +377,9 @@ export function useSurfacePreset() {
     surface,
     setSurface: (next: SurfacePreset) => {
       surface.value = next
-      // The style rides whatever theme is on — the full apply()
-      // repaints the stack (pack tokens first, then this layer).
+      // The full apply() repaints the stack — under the default
+      // palette the new preset takes effect, under a pack it stands
+      // down (the pick persists and resumes when the pack is off).
       apply()
     },
   }
@@ -450,8 +390,9 @@ export function useSurfacePreset() {
  *  the shipped look and writes nothing: the light/dark pick, surface
  *  preset, and tone dial all stay live. Every other pack brings its
  *  own brightness (it drives the dark class) and replaces the full
- *  token set while it is on; those default-look controls stand down
- *  until the pack is switched off. Palettes are the official ones
+ *  token set while it is on, and those default-look controls stand
+ *  down until the pack is switched off — a pack is its official
+ *  palette, nothing re-tunes it. Palettes are the official ones
  *  (One Dark, Dracula, Solarized); where a scheme ships only editor
  *  colors (Monokai), the chrome steps are blends of its own grays.
  *  Semantic colors (success/warning/error/info) stay with the app —

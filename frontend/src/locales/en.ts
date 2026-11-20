@@ -197,6 +197,7 @@ export default {
     preset: 'Preset',
     presetModern: 'Modern',
     presetRetro: 'Retro',
+    presetPackOnly: 'Presets shape the default theme only; packs ship their official palette',
     typographySection: 'Typography',
     scale: 'UI Scale',
     fontMono: 'Data Font',
