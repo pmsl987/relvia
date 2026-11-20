@@ -161,19 +161,6 @@ html,
   transition: font-size 100ms ease-out;
 }
 
-/* JSON tree syntax colors (used by value renderers). */
-:root {
-  --json-string: hsl(145 60% 40%);
-  --json-number: hsl(210 100% 50%);
-  --json-boolean: hsl(260 80% 55%);
-}
-
-.dark {
-  --json-string: hsl(145 60% 55%);
-  --json-number: hsl(210 100% 65%);
-  --json-boolean: hsl(260 80% 70%);
-}
-
 /* SQL editor syntax colors (CodeMirror palette anchor). */
 :root {
   --syntax-keyword: hsl(258 70% 45%);

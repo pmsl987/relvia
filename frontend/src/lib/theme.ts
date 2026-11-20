@@ -467,7 +467,7 @@ export type ThemePack =
 const PACK_KEY = 'kingfisher.themePack'
 
 // The roles a pack may carry: the chrome + primary set plus the two
-// editor palettes (SQL syntax, JSON preview).
+// editor palette (SQL syntax).
 const PACK_PROPS = [
   '--background',
   '--foreground',
@@ -490,9 +490,6 @@ const PACK_PROPS = [
   '--syntax-comment',
   '--syntax-name',
   '--syntax-operator',
-  '--json-string',
-  '--json-number',
-  '--json-boolean',
 ] as const
 
 type PackToken = (typeof PACK_PROPS)[number]
@@ -530,9 +527,6 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
       '--syntax-comment': '#75715e',
       '--syntax-name': '#66d9ef',
       '--syntax-operator': '#f8f8f2',
-      '--json-string': '#e6db74',
-      '--json-number': '#ae81ff',
-      '--json-boolean': '#f92672',
     },
   },
   oneDark: {
@@ -559,9 +553,6 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
       '--syntax-comment': '#5c6370',
       '--syntax-name': '#61afef',
       '--syntax-operator': '#56b6c2',
-      '--json-string': '#98c379',
-      '--json-number': '#d19a66',
-      '--json-boolean': '#c678dd',
     },
   },
   dracula: {
@@ -588,9 +579,6 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
       '--syntax-comment': '#6272a4',
       '--syntax-name': '#8be9fd',
       '--syntax-operator': '#f8f8f2',
-      '--json-string': '#f1fa8c',
-      '--json-number': '#bd93f9',
-      '--json-boolean': '#ff79c6',
     },
   },
   solarizedLight: {
@@ -619,9 +607,6 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
       '--syntax-comment': '#93a1a1',
       '--syntax-name': '#268bd2',
       '--syntax-operator': '#657b83',
-      '--json-string': '#2aa198',
-      '--json-number': '#d33682',
-      '--json-boolean': '#859900',
     },
   },
   solarizedDark: {
@@ -650,9 +635,6 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
       '--syntax-comment': '#586e75',
       '--syntax-name': '#268bd2',
       '--syntax-operator': '#839496',
-      '--json-string': '#2aa198',
-      '--json-number': '#d33682',
-      '--json-boolean': '#859900',
     },
   },
 }
