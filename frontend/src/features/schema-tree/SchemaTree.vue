@@ -693,7 +693,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
         <!-- The banner covers the one fatal case: the connection list
              itself failed, leaving no tree to show. Per-node fetch
              failures announce as toasts instead. -->
-        <p v-if="loadError" class="px-2 py-1 text-3xs text-error">{{ loadError }}</p>
+        <p v-if="loadError" class="px-2 py-1 text-3xs text-error-text">{{ loadError }}</p>
         <div v-if="connections.length === 0" class="px-2 py-2">
           <p class="text-3xs text-muted-foreground">{{ t('schemaTree.empty') }}</p>
           <button
@@ -729,7 +729,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
             <span class="truncate font-medium">{{ connection.name }}</span>
             <span
               v-if="connection.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning"
+              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
@@ -738,8 +738,8 @@ async function exportTable(format: ExportFormat): Promise<void> {
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
               :class="
                 connectionTests[connection.id].ok
-                  ? 'bg-success/10 text-success'
-                  : 'bg-error/10 text-error'
+                  ? 'bg-success/10 text-success-text'
+                  : 'bg-error/10 text-error-text'
               "
             >
               {{ connectionTests[connection.id].text }}
@@ -814,7 +814,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
                       v-if="isTableShown(connection.id, schema.name, table.name)"
                       class="size-1.5 shrink-0 rounded-full bg-primary"
                     />
-                    <span v-if="table.kind === 'view'" class="text-4xs text-info">V</span>
+                    <span v-if="table.kind === 'view'" class="text-4xs text-info-text">V</span>
                     <span class="ml-auto shrink-0 pr-1 text-4xs text-muted-foreground">
                       {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
                     </span>
@@ -844,14 +844,14 @@ async function exportTable(format: ExportFormat): Promise<void> {
                       />
                       <span
                         v-if="column.is_primary"
-                        class="inline-flex items-center rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
+                        class="inline-flex items-center rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
                       >
                         <KeyRound class="size-2.5" />
                         PK
                       </span>
                       <span
                         v-if="foreignKeyOf(tableKey(connection.id, schema.name, table.name), column.name)"
-                        class="inline-flex items-center rounded bg-info/15 px-1 text-4xs font-semibold text-info"
+                        class="inline-flex items-center rounded bg-info/15 px-1 text-4xs font-semibold text-info-text"
                         :title="`${table.name}.${column.name} → ${fkReference(tableKey(connection.id, schema.name, table.name), column.name)}`"
                       >
                         <GitBranch class="size-2.5" />

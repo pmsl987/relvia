@@ -35,6 +35,18 @@
   --error: #ef4444;
   --error-foreground: #ffffff;
   --info: #3b82f6;
+  /* Semantic colors double as fills (tinted badge backs, cell washes);
+     as text they fall short of AA on light surfaces — the text roles
+     carry their own darker step. Dark already clears AA, so its text
+     roles simply mirror the fill colors. */
+  --warning-text: #b45309;
+  --success-text: #047857;
+  --error-text: #b91c1c;
+  --info-text: #1d4ed8;
+  /* The data font size: the one text step the user retunes at runtime
+     (the settings slider, px, data surfaces only). Chrome keeps the
+     fixed rem steps in @theme; see the text-data utility. */
+  --data-font-size: 0.75rem;
 }
 
 .dark {
@@ -63,6 +75,10 @@
   --error: #f87171;
   --error-foreground: #ffffff;
   --info: #60a5fa;
+  --warning-text: #fbbf24;
+  --success-text: #34d399;
+  --error-text: #f87171;
+  --info-text: #60a5fa;
 }
 
 @theme inline {
@@ -86,6 +102,10 @@
   --color-error: var(--error);
   --color-error-foreground: var(--error-foreground);
   --color-info: var(--info);
+  --color-warning-text: var(--warning-text);
+  --color-success-text: var(--success-text);
+  --color-error-text: var(--error-text);
+  --color-info-text: var(--info-text);
 
   --radius-sm: 4px;
   --radius-md: 8px;
@@ -120,13 +140,19 @@
   --text-4xs: 0.5625rem; /* 9px — badges */
 }
 
+/* Data surfaces (grid cells, value preview, SQL text) ride the user's
+   data font size — a runtime variable, not a static theme step, so it
+   gets a named utility instead of a @theme token. */
+@utility text-data {
+  font-size: var(--data-font-size);
+}
+
 /* Dragging the scale or font-size sliders steps the value; the step
    lands as an instant jump unless the affected font sizes transition.
-   Both settings are the only writers of these font sizes. */
+   The scale rides html (rem propagates through), the data size rides
+   its utility — each has exactly one writer. */
 html,
-.text-2xs,
-.text-3xs,
-.text-4xs {
+.text-data {
   transition: font-size 100ms ease-out;
 }
 

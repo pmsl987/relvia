@@ -28,7 +28,7 @@ const BRAND_FILL = /fill="(#[0-9A-Fa-f]{6})"/.exec(mysqlSvg)?.[1] ?? ''
   <span
     v-if="svg"
     class="driver-mark shrink-0"
-    :class="state === 'error' ? 'text-error' : state === 'muted' ? 'text-muted-foreground/60' : ''"
+    :class="state === 'error' ? 'text-error-text' : state === 'muted' ? 'text-muted-foreground/60' : ''"
     :style="state === 'brand' || state === undefined ? { color: BRAND_FILL } : undefined"
     role="img"
     :aria-label="props.driver"

@@ -33,7 +33,7 @@ const { t } = useI18n()
   <div
     class="flex h-7 shrink-0 items-center justify-between border-t border-border px-3 font-mono text-2xs text-muted-foreground"
   >
-    <span v-if="applyError" class="min-w-0 flex-1 truncate text-error" :title="applyError">
+    <span v-if="applyError" class="min-w-0 flex-1 truncate text-error-text" :title="applyError">
       {{ applyError }}
     </span>
     <span v-else-if="droppedRows" class="min-w-0 flex-1 truncate">

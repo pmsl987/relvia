@@ -44,7 +44,7 @@ watch(
 )
 
 function outcomeClass(entry: HistoryEntry): string {
-  if (entry.state === 'failed') return 'text-error'
+  if (entry.state === 'failed') return 'text-error-text'
   return 'text-muted-foreground'
 }
 
@@ -70,7 +70,7 @@ function outcomeText(entry: HistoryEntry): string {
         <button
           v-for="entry in entries"
           :key="entry.id"
-          class="group flex max-w-64 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-2xs"
+          class="group flex max-w-64 shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-mono text-data"
           :class="[
             entry.id === selectedId ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-foreground/5',
             outcomeClass(entry),

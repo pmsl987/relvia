@@ -30,13 +30,13 @@ const emit = defineEmits<{ action: [] }>()
         :is="icon"
         v-if="icon"
         class="size-5"
-        :class="tone === 'error' ? 'text-error' : 'text-muted-foreground'"
+        :class="tone === 'error' ? 'text-error-text' : 'text-muted-foreground'"
       />
       <p
         class="select-text break-words text-xs"
         :class="[
           tone === 'error' || mono ? 'font-mono' : '',
-          tone === 'error' ? 'text-error' : 'text-muted-foreground',
+          tone === 'error' ? 'text-error-text' : 'text-muted-foreground',
         ]"
       >
         {{ message }}

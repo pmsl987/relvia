@@ -234,7 +234,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
           </button>
           <span v-else class="inline-block size-4 shrink-0" />
-          <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
+          <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
           <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
           <span
             class="truncate font-mono text-xs"

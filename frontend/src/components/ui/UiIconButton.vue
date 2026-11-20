@@ -29,7 +29,7 @@ withDefaults(
       'p-1': size === 'sm',
       'p-0.5': size === 'xs',
       'hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10': variant === 'ghost',
-      'hover:bg-error/10 hover:text-error active:bg-error/20': variant === 'danger',
+      'hover:bg-error/10 hover:text-error-text active:bg-error/20': variant === 'danger',
     }"
   >
     <component :is="icon" class="size-3" />

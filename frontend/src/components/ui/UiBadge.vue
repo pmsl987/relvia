@@ -8,7 +8,7 @@ withDefaults(defineProps<{ variant?: 'primary' | 'muted' | 'info' }>(), { varian
     :class="{
       'bg-primary/15 text-primary': variant === 'primary',
       'bg-muted text-muted-foreground': variant === 'muted',
-      'bg-info/15 text-info': variant === 'info',
+      'bg-info/15 text-info-text': variant === 'info',
     }"
   >
     <slot />

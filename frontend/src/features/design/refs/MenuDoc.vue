@@ -51,7 +51,7 @@ function toggle(event: MouseEvent): void {
           <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">planned</span>
         </UiPopoverItem>
         <UiPopoverItem danger>
-          <Trash2 class="size-3 text-error" />
+          <Trash2 class="size-3 text-error-text" />
           Delete
         </UiPopoverItem>
       </UiPopoverMenu>

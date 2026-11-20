@@ -26,18 +26,18 @@ const notes = [
         <div class="w-48 overflow-hidden rounded border border-border bg-card text-2xs shadow-1">
           <div class="flex h-7 items-center gap-1 border-b border-border bg-muted/60 px-2 font-mono font-medium">
             <span class="truncate">orders</span>
-            <span class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info">dev</span>
+            <span class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info-text">dev</span>
             <span class="ml-auto shrink-0 text-4xs text-muted-foreground">7</span>
           </div>
           <div class="divide-y divide-muted-foreground/15">
             <div class="flex h-[19px] items-center gap-1 px-2 font-mono bg-primary/15">
               <span class="size-1 shrink-0 rounded-full bg-primary" />
               <span class="font-semibold">user_id</span>
-              <KeyRound class="size-2.5 shrink-0 text-warning" />
+              <KeyRound class="size-2.5 shrink-0 text-warning-text" />
             </div>
             <div class="flex h-[19px] items-center gap-1 px-2 font-mono">
               <span class="font-semibold">id</span>
-              <KeyRound class="size-2.5 shrink-0 text-warning" />
+              <KeyRound class="size-2.5 shrink-0 text-warning-text" />
             </div>
             <div class="flex h-[19px] items-center px-2 font-mono text-muted-foreground">amount</div>
             <div class="flex h-[19px] items-center px-2 font-mono text-muted-foreground">created_at</div>

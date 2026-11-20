@@ -39,8 +39,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
       class="fixed bottom-3 left-3 z-50 flex max-w-md items-start gap-1.5 rounded border bg-card px-3 py-2 text-xs shadow-2"
       :class="[
         tone === 'success'
-          ? 'border-success/40 text-success'
-          : 'toast-attention border-error/40 text-error',
+          ? 'border-success/40 text-success-text'
+          : 'toast-attention border-error/40 text-error-text',
       ]"
     >
       <Check v-if="tone === 'success'" class="mt-px size-3 shrink-0" />

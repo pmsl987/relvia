@@ -184,7 +184,7 @@ async function submit(): Promise<void> {
             <span class="text-2xs text-muted-foreground">{{ t('connections.readonlyHint') }}</span>
           </div>
 
-          <p v-if="saveError" class="text-xs text-error">{{ saveError }}</p>
+          <p v-if="saveError" class="text-xs text-error-text">{{ saveError }}</p>
         </div>
       </div>
 
@@ -196,7 +196,7 @@ async function submit(): Promise<void> {
           <span
             v-if="testResult"
             class="truncate text-xs"
-            :class="testResult.ok ? 'text-success' : 'text-error'"
+            :class="testResult.ok ? 'text-success-text' : 'text-error-text'"
           >
             {{ testResult.text }}
           </span>

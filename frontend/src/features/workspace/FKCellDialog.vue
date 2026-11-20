@@ -88,7 +88,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       >
         <!-- header: the relation condition this preview resolves -->
         <div class="flex h-9 shrink-0 items-center gap-1.5 border-b border-border px-2 pl-3">
-          <span class="min-w-0 flex-1 truncate font-mono text-2xs">
+          <span class="min-w-0 flex-1 truncate font-mono text-data">
             {{ table }}.{{ column }} = {{ value }}
           </span>
           <UiButton variant="ghost" size="sm" :title="t('workspace.openInTab')" @click="openInTab">
@@ -103,8 +103,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <div class="relative flex min-h-0 flex-1 flex-col">
           <DataTable v-if="result" :columns="result.columns" :rows="result.rows" />
           <div v-else-if="error" class="flex flex-1 flex-col items-center justify-center gap-2 p-6">
-            <TriangleAlert class="size-5 text-error" />
-            <p class="max-w-lg select-text break-words text-center font-mono text-xs text-error">
+            <TriangleAlert class="size-5 text-error-text" />
+            <p class="max-w-lg select-text break-words text-center font-mono text-xs text-error-text">
               {{ error }}
             </p>
             <UiButton variant="ghost" size="sm" :title="t('workspace.retry')" @click="load">

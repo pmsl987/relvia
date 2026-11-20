@@ -163,7 +163,7 @@ const state = computed(() => [
     <aside class="flex w-72 shrink-0 flex-col border-l border-border">
       <div class="border-b border-border p-2">
         <p class="mb-1.5 text-2xs font-semibold">live state</p>
-        <dl class="space-y-1 font-mono text-2xs">
+        <dl class="space-y-1 font-mono text-data">
           <div v-for="[label, value] in state" :key="label" class="flex justify-between gap-2">
             <dt class="text-muted-foreground">{{ label }}</dt>
             <dd class="truncate">{{ value }}</dd>

@@ -37,7 +37,7 @@ function isStale(relation: Relation): boolean {
         {{ t('relations.list') }} ({{ relationsStore.relations.length }})
       </span>
       <button
-        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-error"
+        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-error-text"
         :title="t('relations.clear')"
         @click="$emit('clear')"
       >
@@ -59,12 +59,12 @@ function isStale(relation: Relation): boolean {
         </span>
         <span
           v-if="relation.from_connection_id !== relation.to_connection_id"
-          class="shrink-0 rounded bg-info/15 px-1 text-4xs text-info"
+          class="shrink-0 rounded bg-info/15 px-1 text-4xs text-info-text"
         >
           ×2
         </span>
         <span class="shrink-0 rounded bg-primary/10 px-1 text-4xs text-primary">{{ relation.type }}</span>
-        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-4xs text-error">
+        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-4xs text-error-text">
           {{ t('relations.stale') }}
         </span>
         <span class="ml-auto flex shrink-0 items-center gap-0.5">
@@ -76,7 +76,7 @@ function isStale(relation: Relation): boolean {
             <Pencil class="size-3" />
           </button>
           <button
-            class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-error/10 hover:text-error"
+            class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-error/10 hover:text-error-text"
             :title="t('relations.remove')"
             @click="$emit('remove', relation.id)"
           >

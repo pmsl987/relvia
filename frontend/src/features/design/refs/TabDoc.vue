@@ -76,7 +76,7 @@ const runs = [
             @click="activeInline = run.id"
           >
             <span class="shrink-0 font-medium">#{{ run.sequence }}</span>
-            <span class="shrink-0" :class="run.meta === 'failed' ? 'text-error' : 'text-muted-foreground'">
+            <span class="shrink-0" :class="run.meta === 'failed' ? 'text-error-text' : 'text-muted-foreground'">
               {{ run.meta }}
             </span>
             <span class="shrink-0 rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100">

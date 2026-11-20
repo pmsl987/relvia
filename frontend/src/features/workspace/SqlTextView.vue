@@ -51,5 +51,5 @@ watch(
 </script>
 
 <template>
-  <div ref="host" class="min-h-0 flex-1 font-mono text-2xs select-text" />
+  <div ref="host" class="min-h-0 flex-1 font-mono text-data select-text" />
 </template>

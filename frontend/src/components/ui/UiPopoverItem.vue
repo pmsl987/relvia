@@ -21,7 +21,7 @@ withDefaults(defineProps<{ mono?: boolean; danger?: boolean; disabled?: boolean 
         ? 'cursor-default text-muted-foreground/60'
         : 'cursor-pointer hover:bg-foreground/5',
       mono ? 'font-mono' : '',
-      danger ? 'text-error hover:bg-error/10' : '',
+      danger ? 'text-error-text hover:bg-error/10' : '',
     ]"
   >
     <slot />

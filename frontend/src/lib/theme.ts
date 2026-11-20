@@ -121,7 +121,9 @@ function applyFontPrefs(): void {
   else root.removeProperty('--font-mono')
   if (fontPrefs.value.sans) root.setProperty('--font-sans', `"${fontPrefs.value.sans}", sans-serif`)
   else root.removeProperty('--font-sans')
-  root.setProperty('--text-2xs', `${fontPrefs.value.dataFontSize}px`)
+  // Data surfaces only (the text-data utility) — the chrome keeps its
+  // fixed steps; writing --text-2xs here used to resize the whole UI.
+  root.setProperty('--data-font-size', `${fontPrefs.value.dataFontSize}px`)
   localStorage.setItem(FONT_KEY, JSON.stringify(fontPrefs.value))
 }
 

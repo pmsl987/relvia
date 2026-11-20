@@ -88,8 +88,8 @@ const columnSet = computed(() => new Set(props.columns.map((column) => column.na
  *  subquery are not ours to judge). */
 function spanClass(span: HighlightSpan): string {
   if (span.kind === 'keyword') return 'text-primary'
-  if (span.kind === 'string') return 'text-success'
-  if (span.kind === 'number') return 'text-warning'
+  if (span.kind === 'string') return 'text-success-text'
+  if (span.kind === 'number') return 'text-warning-text'
   if (span.kind === 'op') return 'text-muted-foreground'
   if (span.kind === 'ident' && !parseError.value) {
     const name = span.text.replace(/^`|`$/g, '')
@@ -189,7 +189,7 @@ function onInputContext(event: MouseEvent): void {
                 @mousedown.prevent="pick(column.name)"
                 @mousemove="session.highlighted = index"
               >
-                <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
+                <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
                 <span class="font-mono" :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
                 <span class="ml-auto shrink-0 font-mono text-3xs text-muted-foreground">{{ column.type }}</span>

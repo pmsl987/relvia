@@ -846,7 +846,7 @@ defineExpose({
             />
             <span
               v-if="view.column.name === primaryKey"
-              class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning"
+              class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
             >
               PK
             </span>
@@ -914,7 +914,7 @@ defineExpose({
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-full font-mono text-2xs"
+          class="absolute left-0 top-0 flex w-full font-mono text-data"
           :class="rowTint(virtualRow.index)"
           :style="{
             top: virtualRow.start + 'px',
@@ -994,7 +994,7 @@ defineExpose({
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               :readonly="!editing"
-              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-2xs text-foreground not-italic outline-none"
+              class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-data text-foreground not-italic outline-none"
               :class="[
                 // Navicat's three-state read: selected = deep fill, no
                 // caret (it hides behind caret-transparent — the input

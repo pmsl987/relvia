@@ -97,7 +97,7 @@ function onCompositionEnd(event: CompositionEvent): void {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div v-if="cell" class="flex h-6 shrink-0 items-center gap-2 border-b border-border/60 px-2">
-      <span class="font-mono text-2xs font-semibold text-foreground">{{ cell.column }}</span>
+      <span class="font-mono text-data font-semibold text-foreground">{{ cell.column }}</span>
       <span class="font-mono text-3xs text-muted-foreground">{{ cell.type }}</span>
     </div>
     <div class="flex min-h-0 flex-1 flex-col">
@@ -107,7 +107,7 @@ function onCompositionEnd(event: CompositionEvent): void {
         v-model="draft"
         :readonly="!cell.editable || editLocked"
         :placeholder="isNull ? 'NULL' : ''"
-        class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-2xs leading-5 text-foreground outline-none"
+        class="min-h-0 flex-1 resize-none bg-transparent px-2 py-1 font-mono text-data leading-5 text-foreground outline-none"
         :class="[
           isNull ? 'placeholder:italic placeholder:text-muted-foreground/60' : '',
           cell.editable && !editLocked ? 'cursor-text' : '',

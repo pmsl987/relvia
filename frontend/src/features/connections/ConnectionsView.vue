@@ -108,7 +108,7 @@ onMounted(load)
       <p v-if="loading" class="px-2 py-2 text-xs text-muted-foreground">
         {{ t('connections.loading') }}
       </p>
-      <p v-else-if="loadError" class="px-2 py-2 text-xs text-error">{{ loadError }}</p>
+      <p v-else-if="loadError" class="px-2 py-2 text-xs text-error-text">{{ loadError }}</p>
       <p v-else-if="filteredConnections.length === 0" class="px-2 py-3 text-xs text-muted-foreground">
         {{ filter ? t('connections.noMatch') : t('connections.empty') }}
       </p>
@@ -129,14 +129,14 @@ onMounted(load)
             <span class="truncate text-sm font-medium">{{ config.name }}</span>
             <span
               v-if="config.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning"
+              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
             <span
               v-if="testResult[config.id]"
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
-              :class="testResult[config.id].ok ? 'bg-success/10 text-success' : 'bg-error/10 text-error'"
+              :class="testResult[config.id].ok ? 'bg-success/10 text-success-text' : 'bg-error/10 text-error-text'"
             >
               {{ testResult[config.id].text }}
             </span>
