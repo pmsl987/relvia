@@ -6,9 +6,10 @@
  * single state, different projection. Click a row to jump to its
  * column (a hidden one reappears on the way); the eye toggles
  * visibility in place; the inline button cycles the sort; rows
- * drag to reorder the grid's columns themselves (the user's
- * arranged order — the reset button, shown only while one exists,
- * returns the table's own); beside the search, the set-level
+ * drag to reorder the grid's columns themselves (the tab strip's
+ * lift-and-reflow: the grabbed row follows the pointer, siblings
+ * make way around the slot; the reset button, shown only while an
+ * arrangement exists, returns the table's own); beside the search, the set-level
  * buttons — hide/show everything, and the grid-wide type/comment
  * header lines (global view preferences, the settings store's own
  * state). Rides the table's left edge at its full height, so
@@ -106,18 +107,16 @@ function sortStateOf(name: string): 'asc' | 'desc' | null {
   return props.sort?.column === name ? props.sort.dir : null
 }
 
-// Row drag: the composable owns the pointer mechanics, the rows stay
-// in place (dimmed) while a ghost follows and a line marks the slot.
+// Row drag: the tab strip's vertical sibling — the grabbed row
+// lifts as a fixed ghost, a placeholder keeps its slot, and the
+// siblings reflow around the slot via flex order.
 const listEl = useTemplateRef<HTMLElement>('listEl')
-const { draggingName, insertBeforeIndex, ghostX, ghostY, onRowPointerDown } =
+const { draggingName, insertBeforeIndex, placeholderHeight, onRowPointerDown } =
   usePanelRowDrag(listEl, (name, beforeIndex) => {
     const before =
       beforeIndex != null ? (matches.value[beforeIndex]?.name ?? null) : null
     if (before !== name) emit('reorder', name, before)
   })
-const ghostColumn = computed(() =>
-  props.columns.find((column) => column.name === draggingName.value),
-)
 
 // The system edit menu on the search input, same as every other field.
 const searchField = useTemplateRef<InstanceType<typeof UiInput>>('searchField')
@@ -187,18 +186,12 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
       </button>
     </div>
 
-    <div ref="listEl" class="min-h-0 flex-1 overflow-y-auto p-1">
+    <div ref="listEl" class="flex min-h-0 flex-1 flex-col overflow-y-auto p-1">
       <template v-for="(column, index) in matches" :key="column.name">
-        <!-- the drop slot's line: the first row the pointer's center
-             crossing names -->
-        <div
-          v-if="draggingName && insertBeforeIndex === index"
-          class="mx-1 my-0.5 h-0.5 rounded-full bg-primary"
-        />
         <button
           :data-col-name="column.name"
+          :style="draggingName ? { order: index + 1 } : undefined"
           class="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
-          :class="draggingName === column.name ? 'opacity-40' : ''"
           @pointerdown="onRowPointerDown($event, column.name)"
           @click="emit('locate', column.name)"
           @contextmenu.prevent.stop="
@@ -266,24 +259,16 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
           <span v-else class="ml-auto inline-block size-3 shrink-0" />
         </button>
       </template>
+      <!-- the lifted row's slot: siblings reflow around it via flex
+           order (rows carry order = index + 1 while a drag runs) -->
       <div
-        v-if="draggingName && insertBeforeIndex === null"
-        class="mx-1 my-0.5 h-0.5 rounded-full bg-primary"
+        v-if="draggingName"
+        :style="{ order: insertBeforeIndex ?? matches.length, height: placeholderHeight + 'px' }"
+        class="mx-1 shrink-0 rounded border border-dashed border-primary/40 bg-primary/5"
       />
       <div v-if="matches.length === 0" class="px-2 py-1.5 text-2xs text-muted-foreground/60">
         {{ t('toolbar.noColumnsMatch') }}
       </div>
-    </div>
-
-    <!-- the dragged row's ghost, centered under the pointer -->
-    <div
-      v-if="draggingName && ghostColumn"
-      class="pointer-events-none fixed left-0 top-0 z-50 flex items-center gap-1.5 rounded border border-border bg-popover px-2 py-1 shadow-lg"
-      :style="{ transform: `translate(${ghostX}px, ${ghostY}px) translate(-50%, -50%)` }"
-    >
-      <KeyRound v-if="ghostColumn.is_primary" class="size-3 shrink-0 text-warning" />
-      <Link2 v-else-if="relationSet.has(ghostColumn.name)" class="size-3 shrink-0 text-primary" />
-      <span class="font-mono text-xs">{{ ghostColumn.name }}</span>
     </div>
 
     <UiEditMenu
