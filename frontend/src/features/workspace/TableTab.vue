@@ -5,7 +5,7 @@
  * lifecycle (useTableQuery) — this component is the composition layer,
  * the pieces own their logic.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Check,
@@ -55,6 +55,7 @@ import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
 import { useCellMenu } from './useCellMenu'
 import { useHeaderMenu } from './useHeaderMenu'
+import { useColumnFill } from './useColumnFill'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -560,74 +561,53 @@ const {
   openDialog,
 }))
 
-// --- column fill: one value staged into every loaded row of a column
-// (the header menu's edit entry). While a fill is pending the loaded
-// range is frozen — appending rows would mix filled and unfilled rows
-// under one column. ---
-const fillMenu = ref<{ x: number; y: number; column: string } | null>(null)
-const fillValue = ref('')
-// Component ref: the underlying element rides its exposed inputEl.
-const fillInput = useTemplateRef<InstanceType<typeof UiInput>>('fillInput')
-const fillEditMenu = ref<{ x: number; y: number } | null>(null)
-const filledColumns = ref<Set<string>>(new Set())
-
+// --- column fill: the editor state, the two entries, and the
+// loaded-range freeze live in useColumnFill. ---
 const loadedCount = computed(() => result.value?.rows.length ?? 0)
 
-function openFillMenu(column: string): void {
+const {
+  fillMenu,
+  fillValue,
+  fillInput,
+  fillEditMenu,
+  filledColumns,
+  loadFrozen,
+  openMenuEntry,
+  openKeystroke,
+  applyFill,
+} = useColumnFill(() => ({
+  loadedCount: loadedCount.value,
+  edit,
+  toCellValue: emptyValue,
+}))
+
+/** The header menu's fill entry hands its anchor to the fill editor:
+ *  open there, close here. */
+function onEditColumn(column: string): void {
   const anchor = headerMenu.value
   headerMenu.value = null
-  if (!anchor) return
-  fillValue.value = ''
-  fillMenu.value = { x: anchor.x, y: anchor.y, column }
-  // The popover mounts invisible until it measures itself; focusing
-  // before that silently fails (hidden elements refuse focus), so
-  // wait a frame past the mount flush.
-  void nextTick(() =>
-    requestAnimationFrame(() => {
-      fillInput.value?.inputEl?.focus()
-      fillInput.value?.inputEl?.select()
-    }),
-  )
+  if (anchor) openMenuEntry(anchor.x, anchor.y, column)
 }
 
-function applyFill(): void {
-  const column = fillMenu.value?.column
-  if (!column || loadedCount.value === 0) return
-  edit.stageColumn(column, emptyValue(fillValue.value, column), loadedCount.value)
-  filledColumns.value = new Set(filledColumns.value).add(column)
-  fillMenu.value = null
-}
-
-/** Typed entry (column selected, keystroke): the stroke is the fill
- *  editor's first character, caret at its end. Open menus mean the
- *  user's keyboard belongs elsewhere. */
+/** Typed entry (column selected, keystroke). Open menus mean the
+ *  user's keyboard belongs elsewhere; the PK column is unfillable. */
 function onColumnFill(payload: { key: string; column: string; x: number; y: number }): void {
   if (headerMenu.value || cellMenu.value || exportMenu.value || fillMenu.value) return
   if (payload.column === primaryKey.value) return
-  fillValue.value = payload.key
-  fillMenu.value = { x: payload.x, y: payload.y, column: payload.column }
-  void nextTick(() =>
-    requestAnimationFrame(() => {
-      const input = fillInput.value?.inputEl
-      if (!input) return
-      input.focus()
-      input.setSelectionRange(input.value.length, input.value.length)
-    }),
-  )
+  openKeystroke(payload)
 }
 
 // Rows dropped by a replacing load, for the footer notice; a fresh
 // stage clears it (the watch below).
 const droppedRows = ref(0)
 
-// The buffer emptying (revert, successful apply) ends the freeze and
-// the header badges. Pending rows, not buffer size: a staged delete
-// must also clear the dropped-rows notice and keep the freeze honest.
+// Pending rows, not buffer size: a staged delete must also clear the
+// dropped-rows notice. (The fill-freeze half of this watch lives in
+// useColumnFill.)
 watch(
   () => edit.pending.value.rows,
   (rows) => {
-    if (rows === 0) filledColumns.value = new Set()
-    else droppedRows.value = 0
+    if (rows > 0) droppedRows.value = 0
   },
 )
 
@@ -645,10 +625,10 @@ watch(pageEpoch, () => {
   }
 })
 
-// The grid's infinite scroll is gated behind the freeze here — the
-// query hook itself knows nothing about fills.
+// The grid's infinite scroll is gated behind the fill freeze here —
+// the query hook itself knows nothing about fills.
 function onLoadMore(): void {
-  if (filledColumns.value.size === 0) loadMore()
+  if (!loadFrozen.value) loadMore()
 }
 
 // The bottom dock overlays the shell's lower edge. Query tabs honor it
@@ -1066,7 +1046,7 @@ onMounted(async () => {
       </UiPopoverItem>
       <UiPopoverItem
         v-if="editable && !headerMenu?.fromPanel && headerMenu?.column !== primaryKey"
-        @click="openFillMenu(headerMenu?.column ?? '')"
+        @click="onEditColumn(headerMenu?.column ?? '')"
       >
         <PenLine class="size-3 shrink-0" />
         {{ t('headerMenu.editColumn') }}
