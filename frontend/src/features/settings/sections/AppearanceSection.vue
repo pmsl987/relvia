@@ -2,11 +2,10 @@
 /**
  * Appearance settings in two groups: style (the modern/retro style
  * cards as an axis over any theme; one theme menu for light/dark/
- * system and the named packs — the tone/shadow dials are parked,
- * their calibration baked into the stylesheet) and typography (scale,
- * fonts, data size); language sits between the groups. Writes through
- * the appearance composables; reads no props — the settings shell
- * owns layout, this owns the form.
+ * system and the named packs) and typography (scale, fonts, data
+ * size); language sits between the groups. Writes through the
+ * appearance composables; reads no props — the settings shell owns
+ * layout, this owns the form.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -31,24 +30,6 @@ const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
 const { surface, setSurface } = useSurfacePreset()
 const { pack, setPack } = useThemePack()
-
-// Parked (2026-11-20): the tone/shadow dials came out of the form —
-// their calibration is baked into the stylesheet (style.css) and
-// HIERARCHY_DEFAULT in theme.ts. To revive, restore the
-// useHierarchyPrefs + resolved imports, this block, and the two rows
-// in the template below.
-// const { hierarchy, setHierarchy } = useHierarchyPrefs()
-// // The hierarchy dials edit the theme the user is looking at; each
-// // theme keeps its own values.
-// const activeTheme = computed(() => resolved(mode.value))
-// const tonePick = computed({
-//   get: () => hierarchy.value[activeTheme.value].tone,
-//   set: (value: number) => setHierarchy({ [activeTheme.value]: { tone: value } }),
-// })
-// const shadowPick = computed({
-//   get: () => hierarchy.value[activeTheme.value].shadow,
-//   set: (value: number) => setHierarchy({ [activeTheme.value]: { shadow: value } }),
-// })
 
 // Scale is a pick, not a drag: a menu commits once per choice, so the
 // form never zooms under the pointer mid-adjust.
@@ -203,29 +184,6 @@ const presetCards = computed<PresetCard[]>(() => [
       <p class="text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
       <UiSelect v-model="themePick" :options="themeOptions" compact class="w-44" />
     </div>
-    <!-- Parked (2026-11-20): the tone/shadow dials came out of the
-         form; their calibration now lives in style.css and
-         HIERARCHY_DEFAULT (see the parked block in the script for
-         what a revival restores).
-    <div class="flex items-center justify-between gap-4">
-      <p class="text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
-      <div class="flex items-center gap-3">
-        <UiSlider v-model="tonePick" :min="-100" :max="100" :step="5" class="w-40" />
-        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
-          {{ tonePick > 0 ? `+${tonePick}` : tonePick }}
-        </span>
-      </div>
-    </div>
-    <div class="flex items-center justify-between gap-4">
-      <p class="text-xs text-muted-foreground">{{ t('settings.shadowStrength') }}</p>
-      <div class="flex items-center gap-3">
-        <UiSlider v-model="shadowPick" :min="0" :max="100" :step="5" class="w-40" />
-        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
-          {{ shadowPick }}%
-        </span>
-      </div>
-    </div>
-    -->
     <!-- language rides the border the typography heading owns — the
          row reads as style's last, the line still splits the groups -->
     <div class="flex items-center justify-between gap-4">

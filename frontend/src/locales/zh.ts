@@ -190,8 +190,6 @@ export default {
     preset: '界面',
     presetModern: '现代',
     presetRetro: '复古',
-    chromeTone: '界面底色',
-    shadowStrength: '界面阴影',
     typographySection: '排版',
     scale: '界面缩放',
     fontMono: '数据字体',

@@ -192,8 +192,6 @@ export default {
     preset: 'Preset',
     presetModern: 'Modern',
     presetRetro: 'Retro',
-    chromeTone: 'Background Tone',
-    shadowStrength: 'Shadow Strength',
     typographySection: 'Typography',
     scale: 'UI Scale',
     fontMono: 'Data Font',
