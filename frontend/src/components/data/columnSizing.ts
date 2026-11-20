@@ -41,6 +41,44 @@ export function pinnedFirst<T extends { name: string }>(
   return [...pane, ...scrolled]
 }
 
+/** A caller-supplied column order: the names reorder, columns the
+ *  order no longer carries (fresh from the server) keep table order
+ *  at the tail, stale names are ignored. Null means table order —
+ *  the identity, same reference. Applied below pinnedFirst, so pins
+ *  partition whatever order the user arranged. */
+export function applyOrder<T extends { name: string }>(
+  columns: T[],
+  order: string[] | null,
+): T[] {
+  if (!order) return columns
+  const byName = new Map(columns.map((column) => [column.name, column]))
+  const picked: T[] = []
+  for (const name of order) {
+    const column = byName.get(name)
+    if (!column) continue
+    byName.delete(name)
+    picked.push(column)
+  }
+  return [...picked, ...columns.filter((column) => byName.has(column.name))]
+}
+
+/** Keep a stored order honest across a metadata turn: names the
+ *  table dropped leave, columns the order never saw join in table
+ *  order at the tail. Null (table order) stays null. */
+export function reconcileOrder(
+  order: string[] | null,
+  columns: { name: string }[],
+): string[] | null {
+  if (!order) return null
+  const names = new Set(columns.map((column) => column.name))
+  const kept = order.filter((name) => names.has(name))
+  const keptSet = new Set(kept)
+  for (const column of columns) {
+    if (!keptSet.has(column.name)) kept.push(column.name)
+  }
+  return kept
+}
+
 /** The column window [start, end) covering the viewport at a scroll
  *  position, padded by `overscan` columns on each side. With column
  *  virtualization the render cost is bound to this window, not to the

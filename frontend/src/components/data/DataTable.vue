@@ -17,6 +17,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import type { ResultColumn } from '@/api/query'
 import {
+  applyOrder,
   columnOffsets,
   columnWidth,
   MIN_COLUMN_WIDTH,
@@ -38,6 +39,10 @@ const props = defineProps<{
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
   hiddenColumns?: string[]
+  /** The user's arranged column order (names), null for table order.
+   *  A permutation of the display only — data addressing (selection,
+   *  edit buffer, changed cells) rides raw indexes and never moves. */
+  columnOrder?: string[] | null
   /** Column names pinned into the left pane, whatever their table
    *  position (a pin pulls its column out to lead the grid — set
    *  semantics, not a prefix freeze). Order inside the pane follows
@@ -253,7 +258,13 @@ const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
 const shownColumns = computed(() => {
-  const ordered = pinnedFirst(props.columns, new Set(props.hiddenColumns ?? []), pinnedSet.value)
+  // User order first, pins partition on top of it — the pane leads,
+  // keeping the user's relative order inside it.
+  const ordered = pinnedFirst(
+    applyOrder(props.columns, props.columnOrder ?? null),
+    new Set(props.hiddenColumns ?? []),
+    pinnedSet.value,
+  )
   const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
   return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })

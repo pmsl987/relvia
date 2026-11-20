@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyOrder,
   columnOffsets,
   pinnedFirst,
+  reconcileOrder,
   scrolledColumnRange,
   visibleColumnRange,
 } from './columnSizing'
@@ -84,5 +86,35 @@ describe('scrolledColumnRange', () => {
 
   it('returns an empty window when the pane swallows the viewport', () => {
     expect(scrolledColumnRange(offsets, 0, 150, 2, 0)).toEqual({ start: 2, end: 2 })
+  })
+})
+
+// The user's arranged column order: a name permutation the pins then
+// partition. Stays honest against a metadata turn (reconcileOrder).
+describe('applyOrder', () => {
+  const cols = ['a', 'b', 'c', 'd'].map((name) => ({ name }))
+
+  it('null order is the identity — the same reference', () => {
+    expect(applyOrder(cols, null)).toBe(cols)
+  })
+
+  it('reorders by names and appends columns the order never saw', () => {
+    expect(applyOrder(cols, ['c', 'a']).map((c) => c.name)).toEqual(['c', 'a', 'b', 'd'])
+  })
+
+  it('ignores stale names the table no longer carries', () => {
+    expect(applyOrder(cols, ['gone', 'd', 'b']).map((c) => c.name)).toEqual(['d', 'b', 'a', 'c'])
+  })
+})
+
+describe('reconcileOrder', () => {
+  it('null stays null — table order needs no bookkeeping', () => {
+    expect(reconcileOrder(null, [{ name: 'a' }])).toBeNull()
+  })
+
+  it('drops names the table lost and appends new columns in table order', () => {
+    const order = ['c', 'gone', 'a']
+    const cols = ['a', 'c', 'd'].map((name) => ({ name }))
+    expect(reconcileOrder(order, cols)).toEqual(['c', 'a', 'd'])
   })
 })
