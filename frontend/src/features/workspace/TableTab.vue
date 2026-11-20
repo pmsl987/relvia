@@ -44,10 +44,7 @@ import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
-import { exportFileName, type ExportFormat } from '@/lib/exportData'
-import { exportFullSet } from '@/lib/exportRun'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import type { ExportFormat } from '@/lib/exportData'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
@@ -56,6 +53,7 @@ import { useTableEdit } from './useTableEdit'
 import { useCellMenu } from './useCellMenu'
 import { useHeaderMenu } from './useHeaderMenu'
 import { useColumnFill } from './useColumnFill'
+import { useTableExport } from './useTableExport'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -327,7 +325,6 @@ function onPanelLocate(name: string): void {
 
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---
-const exportMenu = ref<{ x: number; y: number } | null>(null)
 const hiddenColumns = ref<Set<string>>(new Set())
 
 /** Pinned column names — a set, wherever the column sits in the table
@@ -406,70 +403,24 @@ const {
   togglePin,
 }))
 
-/** Anchor the export menu under the button, right edges aligned — the
- *  button lives at the row's right corner, so the menu drops straight
- *  down instead of flying left. */
-const EXPORT_MENU_WIDTH = 130
-
-function onExportClick(event: MouseEvent): void {
-  if (exportMenu.value) {
-    exportMenu.value = null
-    return
-  }
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
-  exportMenu.value = { x: Math.max(rect.right - EXPORT_MENU_WIDTH, 8), y: rect.bottom + 6 }
-}
-
-/** Export. Quick items export the full match set (current WHERE +
- *  order); the advanced entry opens the wizard window. */
-const exportNotice = ref<{ message: string; tone: 'attention' | 'success' } | null>(null)
-const exporting = ref(false)
-const exportWizard = ref(false)
-
-// Quick items wait for the count sidecar — the total is the promised
-// scope of the export; it lands shortly after the first page.
-const exportAllDisabled = computed(() => result.value?.total === undefined)
-
-/** The loaded page as the wizard's loaded-scope source. */
-const loadedExportContext = computed(() => {
-  const page = result.value
-  if (!page) return null
-  return { columns: page.columns.map((column) => column.name), rows: page.rows }
-})
-
-async function exportAll(format: ExportFormat): Promise<void> {
-  exportMenu.value = null
-  if (exporting.value) return
-  exporting.value = true
-  try {
-    const outcome = await exportFullSet(
-      {
-        conn_id: props.tab.connectionId,
-        schema: props.tab.schema,
-        table: props.tab.table,
-        where: whereText.value || undefined,
-        order: effectiveOrder(),
-        filename: exportFileName(props.tab.schema, props.tab.table, format),
-      },
-      format,
-    )
-    // Desktop saves land in a chosen folder — the toast carries the
-    // count and path; browser downloads show their own completion UI.
-    if (outcome.kind === 'saved') {
-      exportNotice.value = {
-        message: t('exportMenu.done', { count: outcome.count, path: outcome.path }),
-        tone: 'success',
-      }
-    }
-  } catch (error) {
-    exportNotice.value = {
-      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-      tone: 'attention',
-    }
-  } finally {
-    exporting.value = false
-  }
-}
+// --- export: the quick items, the wizard entry, and the completion
+// notice live in useTableExport. ---
+const {
+  exportMenu,
+  onExportClick,
+  exportNotice,
+  exportWizard,
+  exportAllDisabled,
+  loadedExportContext,
+  exportAll,
+} = useTableExport(() => ({
+  connectionId: props.tab.connectionId,
+  schema: props.tab.schema,
+  table: props.tab.table,
+  where: whereText.value,
+  order: effectiveOrder(),
+  result: result.value,
+}))
 
 // Column visibility rides a right-edge panel at the table's full
 // height (ColumnPanel); changes are seen live on the grid next to it.
