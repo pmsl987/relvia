@@ -24,6 +24,7 @@ export function resolved(mode: ThemeMode): 'light' | 'dark' {
 function apply(): void {
   document.documentElement.classList.toggle('dark', resolved(mode.value) === 'dark')
   localStorage.setItem(KEY, mode.value)
+  applySurface()
   applyHierarchy()
 }
 
@@ -208,7 +209,14 @@ function applyHierarchy(): void {
   else {
     const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
     const k = Math.abs(tone) / 100
-    const base = mode === 'dark' ? [0x0a, 0x0e, 0x15] : [0xdf, 0xe5, 0xee]
+    // The tone dial offsets whichever surface preset is active — the
+    // chrome base follows the preset's baseline.
+    const base =
+      mode === 'dark'
+        ? [0x0a, 0x0e, 0x15]
+        : surface.value === 'fresh'
+          ? [0xea, 0xee, 0xf3]
+          : [0xdf, 0xe5, 0xee]
     const hex = base
       .map((v, i) => Math.round(v + (edge[i] - v) * k))
       .map((v) => v.toString(16).padStart(2, '0'))
@@ -236,6 +244,64 @@ export function useHierarchyPrefs() {
         light: { ...hierarchy.value.light, ...(patch.light ?? {}) },
         dark: { ...hierarchy.value.dark, ...(patch.dark ?? {}) },
       }
+      applyHierarchy()
+    },
+  }
+}
+
+/** Surface presets: named looks over the surface tokens. 'solid' is
+ * the shipped palette — it writes nothing, so stylesheet changes
+ * keep flowing. 'fresh' is the pre-retune look (softer separation);
+ * its values are the preset's own, fixed against later palette
+ * drift. Written per active theme — inline overrides beat both
+ * stylesheet blocks, so the other theme's entries must be cleared,
+ * never left behind. */
+export type SurfacePreset = 'solid' | 'fresh'
+
+const SURFACE_KEY = 'kingfisher.surface'
+const SURFACE_PROPS = ['--background', '--muted', '--accent', '--border', '--input'] as const
+const SURFACE_TOKENS: Record<SurfacePreset, Partial<Record<'light' | 'dark', Record<string, string>>>> = {
+  solid: {},
+  fresh: {
+    light: {
+      '--background': '#eaeef3',
+      '--muted': '#e9edf3',
+      '--accent': '#e2e8f0',
+      '--border': '#e7ebf1',
+      '--input': '#e7ebf1',
+    },
+    dark: {
+      '--muted': '#1a2230',
+    },
+  },
+}
+
+function initialSurface(): SurfacePreset {
+  const saved = localStorage.getItem(SURFACE_KEY)
+  return saved === 'fresh' ? 'fresh' : 'solid'
+}
+
+const surface = ref<SurfacePreset>(initialSurface())
+
+function applySurface(): void {
+  const el = document.documentElement
+  const mode = el.classList.contains('dark') ? 'dark' : 'light'
+  const tokens = SURFACE_TOKENS[surface.value][mode] ?? {}
+  for (const prop of SURFACE_PROPS) {
+    if (prop in tokens) el.style.setProperty(prop, tokens[prop])
+    else el.style.removeProperty(prop)
+  }
+  localStorage.setItem(SURFACE_KEY, surface.value)
+}
+
+export function useSurfacePreset() {
+  applySurface()
+  return {
+    surface,
+    setSurface: (next: SurfacePreset) => {
+      surface.value = next
+      applySurface()
+      // The tone dial offsets the preset's baseline — re-apply it.
       applyHierarchy()
     },
   }

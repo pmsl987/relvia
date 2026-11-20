@@ -17,6 +17,7 @@ import {
   useUiScale,
   useFontPrefs,
   useHierarchyPrefs,
+  useSurfacePreset,
   resolved,
   type ThemeMode,
   type UiScale,
@@ -27,6 +28,7 @@ const { mode, setMode } = useTheme()
 const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
 const { hierarchy, setHierarchy } = useHierarchyPrefs()
+const { surface, setSurface } = useSurfacePreset()
 
 // The hierarchy dials edit the theme the user is looking at; each
 // theme keeps its own values.
@@ -146,6 +148,25 @@ const themeCards: ThemeCard[] = [
             {{ card.label }}
           </span>
         </button>
+      </div>
+    </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.preset') }}</p>
+      <div class="flex gap-1">
+        <UiButton
+          size="sm"
+          :variant="surface === 'fresh' ? 'primary' : 'default'"
+          @click="setSurface('fresh')"
+        >
+          {{ t('settings.presetFresh') }}
+        </UiButton>
+        <UiButton
+          size="sm"
+          :variant="surface === 'solid' ? 'primary' : 'default'"
+          @click="setSurface('solid')"
+        >
+          {{ t('settings.presetSolid') }}
+        </UiButton>
       </div>
     </div>
     <div>
