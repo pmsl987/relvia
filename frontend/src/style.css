@@ -13,7 +13,7 @@
    Sibling flat panels never shadow each other; tone and hairlines
    separate those. Values switch per theme so palettes can retune them. */
 :root {
-  --background: #eaeef3;
+  --background: #dfe5ee;
   --foreground: #0f172a;
   --sheet-shadow: -10px 0 18px -10px rgba(15, 23, 42, 0.1);
   --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.1);
@@ -23,12 +23,12 @@
   --popover-foreground: #0f172a;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --muted: #e9edf3;
+  --muted: #d3dbe7;
   --muted-foreground: #64748b;
-  --accent: #e2e8f0;
+  --accent: #c2cddd;
   --accent-foreground: #0f172a;
-  --border: #e7ebf1;
-  --input: #e7ebf1;
+  --border: #cbd4e2;
+  --input: #cbd4e2;
   --ring: #2563eb;
   --success: #10b981;
   --warning: #f59e0b;
@@ -63,7 +63,7 @@
   --popover-foreground: #e2e8f0;
   --primary: #3b82f6;
   --primary-foreground: #ffffff;
-  --muted: #1a2230;
+  --muted: #202a3a;
   --muted-foreground: #9ca8bd;
   --accent: #232d40;
   --accent-foreground: #e2e8f0;
