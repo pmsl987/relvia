@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScanEye, SlidersHorizontal, TableProperties } from 'lucide-vue-next'
+import { ScanEye, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
 import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
-import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import ConnectionDialog from '@/features/connections/ConnectionDialog.vue'
@@ -131,11 +130,6 @@ const DesignStudio = import.meta.env.DEV
 const GridProbe = import.meta.env.DEV
   ? defineAsyncComponent(() => import('@/features/dev/GridProbe.vue'))
   : null
-// Dev-only overlay: the hierarchy calibration dial (footer wrench).
-const HierarchyCalib = import.meta.env.DEV
-  ? defineAsyncComponent(() => import('@/features/dev/HierarchyCalib.vue'))
-  : null
-const calibOpen = ref(false)
 const devRoute = ref(import.meta.env.DEV ? location.hash : '')
 const onHashChange = () => (devRoute.value = location.hash)
 onMounted(() => window.addEventListener('hashchange', onHashChange))
@@ -312,9 +306,6 @@ onMounted(() => void relationsStore.loadEdges())
     <!-- command palette: Ctrl+K summon, entries from the shell -->
     <UiCommandPalette :open="paletteOpen" :items="paletteItems" @run="onPaletteRun" @close="paletteOpen = false" />
 
-    <!-- dev-only overlay: the hierarchy calibration dial -->
-    <HierarchyCalib v-if="HierarchyCalib && calibOpen" />
-
     <!-- global planned-feature notice (shells with unimplemented actions) -->
     <Transition name="fade">
       <div
@@ -331,12 +322,6 @@ onMounted(() => void relationsStore.loadEdges())
       class="flex h-7 shrink-0 items-center justify-end border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
     >
       <span class="flex select-text items-center gap-2">
-        <UiIconButton
-          v-if="isDev"
-          :icon="SlidersHorizontal"
-          title="Dev: hierarchy calibration"
-          @click="calibOpen = !calibOpen"
-        />
         <template v-if="isDev">
           <span v-if="backendMemory">Go {{ backendMemory }}</span>
           <span v-if="jsMemory">JS {{ jsMemory }}</span>

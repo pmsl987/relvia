@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * Appearance settings: theme (visual swatch cards), UI scale, fonts
- * and language. Writes through the appearance composposables; reads no
+ * Appearance settings in two groups: style (theme, chrome tone,
+ * shadow strength) and typography (scale, fonts, data size), plus
+ * language. Writes through the appearance composposables; reads no
  * props — the settings shell owns layout, this owns the form.
  */
 import { computed } from 'vue'
@@ -15,6 +16,8 @@ import {
   useTheme,
   useUiScale,
   useFontPrefs,
+  useHierarchyPrefs,
+  resolved,
   type ThemeMode,
   type UiScale,
 } from '@/lib/theme'
@@ -23,6 +26,19 @@ const { t, locale } = useI18n()
 const { mode, setMode } = useTheme()
 const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
+const { hierarchy, setHierarchy } = useHierarchyPrefs()
+
+// The hierarchy dials edit the theme the user is looking at; each
+// theme keeps its own values.
+const activeTheme = computed(() => resolved(mode.value))
+const tonePick = computed({
+  get: () => hierarchy.value[activeTheme.value].tone,
+  set: (value: number) => setHierarchy({ [activeTheme.value]: { tone: value } }),
+})
+const shadowPick = computed({
+  get: () => hierarchy.value[activeTheme.value].shadow,
+  set: (value: number) => setHierarchy({ [activeTheme.value]: { shadow: value } }),
+})
 
 const scalePick = computed({
   get: () => Number(scale.value),
@@ -99,6 +115,7 @@ const themeCards: ThemeCard[] = [
 
 <template>
   <div class="max-w-md space-y-5">
+    <p class="text-xs font-medium text-foreground">{{ t('settings.styleSection') }}</p>
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
       <div class="flex gap-2">
@@ -131,6 +148,25 @@ const themeCards: ThemeCard[] = [
         </button>
       </div>
     </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
+      <div class="flex items-center gap-3">
+        <UiSlider v-model="tonePick" :min="-100" :max="100" :step="5" class="w-40" />
+        <span class="w-10 font-mono text-2xs text-muted-foreground">
+          {{ tonePick > 0 ? `+${tonePick}` : tonePick }}
+        </span>
+      </div>
+    </div>
+    <div>
+      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.shadowStrength') }}</p>
+      <div class="flex items-center gap-3">
+        <UiSlider v-model="shadowPick" :min="0" :max="100" :step="5" class="w-40" />
+        <span class="w-10 font-mono text-2xs text-muted-foreground">{{ shadowPick }}%</span>
+      </div>
+    </div>
+    <p class="border-t border-border pt-4 text-xs font-medium text-foreground">
+      {{ t('settings.typographySection') }}
+    </p>
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.scale') }}</p>
       <div class="flex items-center gap-3">
@@ -166,7 +202,7 @@ const themeCards: ThemeCard[] = [
         </span>
       </div>
     </div>
-    <div>
+    <div class="border-t border-border pt-4">
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.language') }}</p>
       <div class="flex gap-1">
         <UiButton size="sm" :variant="locale === 'zh' ? 'primary' : 'default'" @click="setLocale('zh')">

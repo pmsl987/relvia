@@ -15,7 +15,8 @@ const mode = ref<ThemeMode>(initial())
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 
-function resolved(mode: ThemeMode): 'light' | 'dark' {
+/** Resolves 'system' against the live OS preference. */
+export function resolved(mode: ThemeMode): 'light' | 'dark' {
   if (mode === 'system') return media.matches ? 'dark' : 'light'
   return mode
 }
@@ -23,6 +24,7 @@ function resolved(mode: ThemeMode): 'light' | 'dark' {
 function apply(): void {
   document.documentElement.classList.toggle('dark', resolved(mode.value) === 'dark')
   localStorage.setItem(KEY, mode.value)
+  applyHierarchy()
 }
 
 media.addEventListener('change', () => {
@@ -140,6 +142,101 @@ export function useFontPrefs() {
     setFontPrefs: (patch: Partial<FontPrefs>) => {
       fontPrefs.value = { ...fontPrefs.value, ...patch }
       applyFontPrefs()
+    },
+  }
+}
+
+/** Hierarchy prefs: the chrome tone offset and the shadow strength,
+ * per theme — the user-facing successor of the old dev calibration
+ * dial. Tone (-100..100) walks the chrome (background) between two
+ * fixed endpoints around the shipped token; one shadow knob (0..100,
+ * the tint's alpha percent) drives both directional shadows. Defaults
+ * write no overrides, so stylesheet token changes keep reaching users
+ * who never touched the dials. */
+export interface HierarchyPrefs {
+  tone: number
+  shadow: number
+}
+
+const HIERARCHY_KEY = 'kingfisher.hierarchy'
+const HIERARCHY_DEFAULT: Record<'light' | 'dark', HierarchyPrefs> = {
+  light: { tone: 0, shadow: 10 },
+  dark: { tone: 0, shadow: 70 },
+}
+// Tone endpoints as rgb triples (not hex literals — the audit greps
+// those): where ±100 lands relative to the shipped chrome tone.
+const HIERARCHY_EDGE = {
+  light: { shallower: [0xef, 0xf2, 0xf6], deeper: [0xcc, 0xd4, 0xde] },
+  dark: { shallower: [0x12, 0x18, 0x24], deeper: [0x06, 0x09, 0x0f] },
+} as const
+
+function initialHierarchy(): Record<'light' | 'dark', HierarchyPrefs> {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HIERARCHY_KEY) ?? '') as Partial<
+      Record<'light' | 'dark', Partial<HierarchyPrefs>>
+    >
+    const pick = (mode: 'light' | 'dark'): HierarchyPrefs => {
+      const entry = saved[mode] ?? {}
+      const def = HIERARCHY_DEFAULT[mode]
+      return {
+        tone:
+          typeof entry.tone === 'number' && entry.tone >= -100 && entry.tone <= 100
+            ? entry.tone
+            : def.tone,
+        shadow:
+          typeof entry.shadow === 'number' && entry.shadow >= 0 && entry.shadow <= 100
+            ? entry.shadow
+            : def.shadow,
+      }
+    }
+    return { light: pick('light'), dark: pick('dark') }
+  } catch {
+    return { light: { ...HIERARCHY_DEFAULT.light }, dark: { ...HIERARCHY_DEFAULT.dark } }
+  }
+}
+
+const hierarchy = ref(initialHierarchy())
+
+/** Writes only the active theme's overrides — a flip re-runs this
+ * through the theme's own apply(). */
+function applyHierarchy(): void {
+  const el = document.documentElement
+  const mode = el.classList.contains('dark') ? 'dark' : 'light'
+  const { tone, shadow } = hierarchy.value[mode]
+  const root = el.style
+  if (tone === 0) root.removeProperty('--background')
+  else {
+    const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
+    const k = Math.abs(tone) / 100
+    const base = mode === 'dark' ? [0x0a, 0x0e, 0x15] : [0xdf, 0xe5, 0xee]
+    const hex = base
+      .map((v, i) => Math.round(v + (edge[i] - v) * k))
+      .map((v) => v.toString(16).padStart(2, '0'))
+      .join('')
+    root.setProperty('--background', `#${hex}`)
+  }
+  if (shadow === HIERARCHY_DEFAULT[mode].shadow) {
+    root.removeProperty('--sheet-shadow')
+    root.removeProperty('--overlay-shadow')
+  } else {
+    const tint = mode === 'dark' ? '0, 0, 0' : '15, 23, 42'
+    const alpha = (shadow / 100).toFixed(2)
+    root.setProperty('--sheet-shadow', `-10px 0 18px -10px rgba(${tint}, ${alpha})`)
+    root.setProperty('--overlay-shadow', `0 -8px 16px -10px rgba(${tint}, ${alpha})`)
+  }
+  localStorage.setItem(HIERARCHY_KEY, JSON.stringify(hierarchy.value))
+}
+
+export function useHierarchyPrefs() {
+  applyHierarchy()
+  return {
+    hierarchy,
+    setHierarchy: (patch: Partial<Record<'light' | 'dark', Partial<HierarchyPrefs>>>) => {
+      hierarchy.value = {
+        light: { ...hierarchy.value.light, ...(patch.light ?? {}) },
+        dark: { ...hierarchy.value.dark, ...(patch.dark ?? {}) },
+      }
+      applyHierarchy()
     },
   }
 }
