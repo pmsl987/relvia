@@ -17,9 +17,7 @@ import {
   Copy,
   FileOutput,
   EyeOff,
-  FileSpreadsheet,
   Filter,
-  FilterX,
   Loader2,
   PenLine,
   Pin,
@@ -40,7 +38,6 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
-import type { SelectionScope } from '@/components/data/useCellInteraction'
 import { reconcileOrder } from '@/components/data/columnSizing'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
@@ -50,7 +47,6 @@ import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
-import { copyText } from '@/lib/clipboard'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
 import { exportFullSet } from '@/lib/exportRun'
 import { RpcError } from '@/api/rpc'
@@ -60,6 +56,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
+import { useCellMenu } from './useCellMenu'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -585,153 +582,29 @@ function doHideColumn(name: string): void {
   hiddenColumns.value = next
 }
 
-// --- cell context menu: real staging actions plus shells that
-// surface the planned notice until they land. ---
-const cellMenu = ref<{
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
-} | null>(null)
-
-/** The staging actions' target set: the spanning selection kept by an
- *  in-range right-click, else the clicked cell alone. An empty set
- *  hides its action; copy, relation jumps and filters stay
- *  clicked-cell — they read one value. */
-const menuScope = computed(() => {
-  const menu = cellMenu.value
-  if (!menu) {
-    return { nullCells: [], stagedCells: [], deletableRows: [], stagedRows: [] }
-  }
-  const buffer = edit.buffer.value
-  const deleted = edit.deletedRows.value
-  // The scope's cells come as data indexes in display order (pins
-  // reorder; the list, not an interval, is the selection's truth).
-  const scope = menu.selection
-  if (!scope) {
-    return {
-      nullCells:
-        menu.column !== primaryKey.value && !deleted.has(menu.row)
-          ? [{ row: menu.row, column: menu.column }]
-          : [],
-      stagedCells: buffer.get(menu.row)?.has(menu.column)
-        ? [{ row: menu.row, column: menu.column }]
-        : [],
-      deletableRows: deleted.has(menu.row) ? [] : [menu.row],
-      stagedRows: deleted.has(menu.row) ? [menu.row] : [],
-    }
-  }
-  const columns = result.value?.columns ?? []
-  const nullCells: Array<{ row: number; column: string }> = []
-  const stagedCells: Array<{ row: number; column: string }> = []
-  for (const cell of scope.cells) {
-    const column = columns[cell.column]?.name
-    // PK cells are uneditable by contract; deleted rows carry no
-    // staged cells, so their buffer probe misses on its own
-    if (!column || column === primaryKey.value) continue
-    if (!deleted.has(cell.row)) nullCells.push({ row: cell.row, column })
-    if (buffer.get(cell.row)?.has(column)) stagedCells.push({ row: cell.row, column })
-  }
-  const deletableRows: number[] = []
-  const stagedRows: number[] = []
-  for (const row of scope.rows) {
-    if (deleted.has(row)) stagedRows.push(row)
-    else deletableRows.push(row)
-  }
-  return { nullCells, stagedCells, deletableRows, stagedRows }
-})
-
-/** Plural label once the scope holds more than one target. */
-function scopeLabel(count: number, one: string, many: string): string {
-  return count > 1 ? t(many, { count }) : t(one)
-}
-
-/** Explicit NULL entry (Navicat-style): typing can only clear to ''
- *  or NULL by the column-type rule; NULL-as-data goes through here. */
-function setCellNull(): void {
-  if (menuScope.value) edit.stageNulls(menuScope.value.nullCells)
-  cellMenu.value = null
-}
-
-/** Drop the scope cells' staged edits; only offered where one exists. */
-function undoCellEdit(): void {
-  if (menuScope.value) edit.unstageCells(menuScope.value.stagedCells)
-  cellMenu.value = null
-}
-
-/** The Delete key and the menu entries share the staging primitives.
- *  The key batch-stages a spanning selection (idempotent — the menu's
- *  undo-delete is the way back), toggles a single row. */
-function onRowDelete({ row, selection }: { row: number; selection: SelectionScope | null }): void {
-  if (selection && selection.rows.length > 1) {
-    edit.stageDeletes(selection.rows)
-    return
-  }
-  if (edit.deletedRows.value.has(row)) edit.unstageDelete(row)
-  else edit.stageDelete(row)
-}
-
-function deleteMenuRows(): void {
-  if (menuScope.value) edit.stageDeletes(menuScope.value.deletableRows)
-  cellMenu.value = null
-}
-
-function undeleteMenuRows(): void {
-  if (menuScope.value) edit.unstageDeletes(menuScope.value.stagedRows)
-  cellMenu.value = null
-}
-
-// TODO(phase-4): implement the copy and filter actions — the entries
-// below are shells grouped into submenus until they land.
-const cellMenuGroups = [
-  {
-    key: 'copy',
-    items: ['copyValue', 'copyRowCsv'] as const,
-    icons: { copyValue: Copy, copyRowCsv: FileSpreadsheet } as const,
-  },
-  {
-    key: 'filter',
-    items: ['filterByValue', 'filterNull'] as const,
-    icons: { filterByValue: Filter, filterNull: FilterX } as const,
-  },
-]
-
-function onPlainCellMenu(
-  payload: {
-    x: number
-    y: number
-    row: number
-    column: string
-    value: unknown
-    selectionText: string | null
-    selection: SelectionScope | null
-  },
-): void {
-  cellMenu.value = payload
-}
-
-/** Copy the spanning selection as TSV — the menu's discoverable path
- *  for the range copy; Ctrl+C on the grid is the fast one. */
-function copySelection(): void {
-  const target = cellMenu.value
-  if (target?.selectionText) copyText(target.selectionText)
-  cellMenu.value = null
-}
-
-// Relation jumps lead the menu: one target goes straight in, 2+ fold
-// into a submenu so the top level never grows with the graph.
-const cellJumpTargets = computed(() =>
-  cellMenu.value ? jumpTargets(cellMenu.value.column, cellMenu.value.value) : [],
-)
-
-/** Menu pick: close the menu, preview the target in the dialog. */
-function jumpToTarget(target: (typeof cellJumpTargets.value)[number]): void {
-  cellMenu.value = null
-  openDialog(target)
-}
+// --- cell context menu: the scope projection and the staging verbs
+// live in useCellMenu; the template renders what it returns. ---
+const {
+  cellMenu,
+  menuScope,
+  scopeLabel,
+  setCellNull,
+  undoCellEdit,
+  onRowDelete,
+  deleteMenuRows,
+  undeleteMenuRows,
+  onPlainCellMenu,
+  copySelection,
+  cellJumpTargets,
+  jumpToTarget,
+  cellMenuGroups,
+} = useCellMenu(() => ({
+  primaryKey: primaryKey.value,
+  columns: result.value?.columns ?? [],
+  edit,
+  targets: jumpTargets,
+  openDialog,
+}))
 
 // --- column fill: one value staged into every loaded row of a column
 // (the header menu's edit entry). While a fill is pending the loaded
