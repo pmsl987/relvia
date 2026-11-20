@@ -13,10 +13,10 @@
    Sibling flat panels never shadow each other; tone and hairlines
    separate those. Values switch per theme so palettes can retune them. */
 :root {
-  --background: #eaeef3;
+  --background: #e4e9f0;
   --foreground: #0f172a;
-  --sheet-shadow: -10px 0 18px -10px rgba(15, 23, 42, 0.1);
-  --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.1);
+  --sheet-shadow: -10px 0 18px -10px rgba(15, 23, 42, 0.13);
+  --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.13);
   --card: #ffffff;
   --card-foreground: #0f172a;
   --popover: #ffffff;
@@ -60,8 +60,8 @@
      read as drift, not hierarchy. */
   --background: #0a0e15;
   --foreground: #e2e8f0;
-  --sheet-shadow: -10px 0 18px -10px rgba(0, 0, 0, 0.7);
-  --overlay-shadow: 0 -8px 16px -10px rgba(0, 0, 0, 0.7);
+  --sheet-shadow: -10px 0 18px -10px rgba(0, 0, 0, 0.65);
+  --overlay-shadow: 0 -8px 16px -10px rgba(0, 0, 0, 0.65);
   --card: #161c28;
   --card-foreground: #e2e8f0;
   --popover: #161c28;

@@ -186,6 +186,8 @@ export default {
     themeSystem: 'System',
     themeLight: 'Light',
     themeDark: 'Dark',
+    packSolarizedLight: 'Solarized Light',
+    packSolarizedDark: 'Solarized Dark',
     styleSection: 'Style',
     preset: 'Preset',
     presetModern: 'Modern',

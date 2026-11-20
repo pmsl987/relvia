@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /**
- * Appearance settings in two groups: style (theme, chrome tone,
- * shadow strength) and typography (scale, fonts, data size);
- * language sits between the groups. Writes through the appearance
- * composables; reads no props — the settings shell owns layout,
- * this owns the form.
+ * Appearance settings in two groups: style (the modern/retro style
+ * cards as an axis over any theme; one theme menu for light/dark/
+ * system and the named packs — the tone/shadow dials are parked,
+ * their calibration baked into the stylesheet) and typography (scale,
+ * fonts, data size); language sits between the groups. Writes through
+ * the appearance composables; reads no props — the settings shell
+ * owns layout, this owns the form.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -15,13 +17,11 @@ import { setLocale } from '@/lib/i18n'
 import {
   fontAvailable,
   useTheme,
+  useThemePack,
   useUiScale,
   useFontPrefs,
-  useHierarchyPrefs,
   useSurfacePreset,
-  resolved,
   type SurfacePreset,
-  type ThemeMode,
   type UiScale,
 } from '@/lib/theme'
 
@@ -29,20 +29,26 @@ const { t, locale } = useI18n()
 const { mode, setMode } = useTheme()
 const { scale, scaleRange, setScale } = useUiScale()
 const { fontPrefs, fontSteps, setFontPrefs } = useFontPrefs()
-const { hierarchy, setHierarchy } = useHierarchyPrefs()
 const { surface, setSurface } = useSurfacePreset()
+const { pack, setPack } = useThemePack()
 
-// The hierarchy dials edit the theme the user is looking at; each
-// theme keeps its own values.
-const activeTheme = computed(() => resolved(mode.value))
-const tonePick = computed({
-  get: () => hierarchy.value[activeTheme.value].tone,
-  set: (value: number) => setHierarchy({ [activeTheme.value]: { tone: value } }),
-})
-const shadowPick = computed({
-  get: () => hierarchy.value[activeTheme.value].shadow,
-  set: (value: number) => setHierarchy({ [activeTheme.value]: { shadow: value } }),
-})
+// Parked (2026-11-20): the tone/shadow dials came out of the form —
+// their calibration is baked into the stylesheet (style.css) and
+// HIERARCHY_DEFAULT in theme.ts. To revive, restore the
+// useHierarchyPrefs + resolved imports, this block, and the two rows
+// in the template below.
+// const { hierarchy, setHierarchy } = useHierarchyPrefs()
+// // The hierarchy dials edit the theme the user is looking at; each
+// // theme keeps its own values.
+// const activeTheme = computed(() => resolved(mode.value))
+// const tonePick = computed({
+//   get: () => hierarchy.value[activeTheme.value].tone,
+//   set: (value: number) => setHierarchy({ [activeTheme.value]: { tone: value } }),
+// })
+// const shadowPick = computed({
+//   get: () => hierarchy.value[activeTheme.value].shadow,
+//   set: (value: number) => setHierarchy({ [activeTheme.value]: { shadow: value } }),
+// })
 
 // Scale is a pick, not a drag: a menu commits once per choice, so the
 // form never zooms under the pointer mid-adjust.
@@ -85,11 +91,48 @@ const sansPick = computed({
   set: (value: string) => setFontPrefs({ sans: value }),
 })
 
-/** Preset picks are this section's only previewed group — the
+/** One theme menu — the IDEA model: the light/dark/system picks and
+ *  the named packs are one flat list of looks. A pack entry owns the
+ *  whole palette while it is on; a default entry hands the chrome
+ *  back. The surface style (modern/retro cards above) is a separate
+ *  axis that rides any theme. */
+const PACK_CHOICES = ['monokai', 'oneDark', 'dracula', 'solarizedLight', 'solarizedDark'] as const
+
+function isPackChoice(choice: ThemeChoice): choice is (typeof PACK_CHOICES)[number] {
+  return (PACK_CHOICES as readonly string[]).includes(choice)
+}
+
+type ThemeChoice = 'system' | 'light' | 'dark' | (typeof PACK_CHOICES)[number]
+
+// Locale-reactive: the labels rebuild when the language flips (a
+// plain array would keep the first language's words).
+const themeOptions = computed<{ value: ThemeChoice; label: string }[]>(() => [
+  { value: 'system', label: t('settings.themeSystem') },
+  { value: 'light', label: t('settings.themeLight') },
+  { value: 'dark', label: t('settings.themeDark') },
+  { value: 'monokai', label: 'Monokai' },
+  { value: 'oneDark', label: 'One Dark' },
+  { value: 'dracula', label: 'Dracula' },
+  { value: 'solarizedLight', label: t('settings.packSolarizedLight') },
+  { value: 'solarizedDark', label: t('settings.packSolarizedDark') },
+])
+const themePick = computed<ThemeChoice>({
+  get: () => (pack.value !== 'default' ? pack.value : mode.value),
+  set: (choice) => {
+    if (isPackChoice(choice)) setPack(choice)
+    else {
+      setPack('default')
+      setMode(choice)
+    }
+  },
+})
+
+/** Preset cards are this section's only previewed group — the
  * difference between presets is surface separation, which only a
  * miniature reads at a glance. Fixed zinc palette classes, so the
- * preview never follows the live theme; retro's border and shadow are
- * exaggerated so the split survives at thumbnail size. */
+ * preview never follows the live theme. The style itself applies to
+ * every theme: over a pack, the same separation is re-derived from
+ * the pack's own colors. */
 interface PresetCard {
   value: SurfacePreset
   label: string
@@ -99,7 +142,7 @@ interface PresetCard {
   band: string
 }
 
-const presetCards: PresetCard[] = [
+const presetCards = computed<PresetCard[]>(() => [
   {
     value: 'modern',
     label: t('settings.presetModern'),
@@ -116,20 +159,7 @@ const presetCards: PresetCard[] = [
     cardBg: 'bg-white',
     band: 'bg-zinc-500',
   },
-]
-
-/** Theme picks ride a plain menu — the light/dark/system triple is
- *  the seed of a long theme-pack list, and a menu scales there; the
- *  preset cards stay this section's only previewed group. */
-const themeOptions = [
-  { value: 'system', label: t('settings.themeSystem') },
-  { value: 'light', label: t('settings.themeLight') },
-  { value: 'dark', label: t('settings.themeDark') },
-]
-const themePick = computed({
-  get: () => mode.value,
-  set: (value: string) => setMode(value as ThemeMode),
-})
+])
 </script>
 
 <template>
@@ -173,6 +203,10 @@ const themePick = computed({
       <p class="text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
       <UiSelect v-model="themePick" :options="themeOptions" compact class="w-44" />
     </div>
+    <!-- Parked (2026-11-20): the tone/shadow dials came out of the
+         form; their calibration now lives in style.css and
+         HIERARCHY_DEFAULT (see the parked block in the script for
+         what a revival restores).
     <div class="flex items-center justify-between gap-4">
       <p class="text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
       <div class="flex items-center gap-3">
@@ -191,6 +225,7 @@ const themePick = computed({
         </span>
       </div>
     </div>
+    -->
     <!-- language rides the border the typography heading owns — the
          row reads as style's last, the line still splits the groups -->
     <div class="flex items-center justify-between gap-4">

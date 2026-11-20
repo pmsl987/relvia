@@ -184,6 +184,8 @@ export default {
     themeSystem: '跟随系统',
     themeLight: '浅色',
     themeDark: '深色',
+    packSolarizedLight: 'Solarized 浅色',
+    packSolarizedDark: 'Solarized 深色',
     styleSection: '风格',
     preset: '界面',
     presetModern: '现代',
