@@ -410,10 +410,11 @@ watch(columnsMeta, (columns) => {
   columnOrder.value = reconcileOrder(columnOrder.value, columns)
 })
 
-/** A dragged panel row landed: splice the full order once. The first
- *  drag materializes the table order to splice into. */
+/** A dragged panel row landed: splice into a fresh array — the
+ *  replace must change the reference, or downstream watchers (the
+ *  grid's move animation) see the same value and stay quiet. */
 function onPanelReorder(name: string, before: string | null): void {
-  const base = columnOrder.value ?? columnsMeta.value.map((column) => column.name)
+  const base = [...(columnOrder.value ?? columnsMeta.value.map((column) => column.name))]
   const from = base.indexOf(name)
   if (from < 0) return
   base.splice(from, 1)
