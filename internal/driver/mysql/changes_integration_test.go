@@ -8,16 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/go-sql-driver/mysql"
-
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
 // TestApplyChangesIntegration verifies the edit applier against a real
-// MySQL: committed updates/deletes/inserts, the no-op-rewrite affected
-// count (clientFoundRows), type casts from JSON values, and the
-// whole-set rollback when a located row is gone. Set KF_TEST_MYSQL_DSN
-// to run.
+// MySQL: committed updates/deletes/inserts, the vanished-row no-op,
+// type casts from JSON values, and the whole-set rollback on a
+// statement error. Set KF_TEST_MYSQL_DSN to run.
 func TestApplyChangesIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -46,15 +43,7 @@ func TestApplyChangesIntegration(t *testing.T) {
 	exec("CREATE TABLE `" + schema + "`.t (" +
 		"id BIGINT PRIMARY KEY, qty INT, name VARCHAR(50) NOT NULL, note VARCHAR(50) NULL)")
 
-	// The applier's affected-row contract depends on clientFoundRows;
-	// the production DSN sets it in Connect's settings (mysql.go), the
-	// raw test DSN does not — so mirror it here.
-	dsnConfig, err := mysql.ParseDSN(dsn)
-	if err != nil {
-		t.Fatalf("parse dsn: %v", err)
-	}
-	dsnConfig.ClientFoundRows = true
-	conn, err := openPool(dsnConfig.FormatDSN())
+	conn, err := openPool(dsn)
 	if err != nil {
 		t.Fatalf("open pool: %v", err)
 	}
@@ -107,8 +96,7 @@ func TestApplyChangesIntegration(t *testing.T) {
 	}
 
 	// The no-op rewrite: setting a column to the value already stored
-	// must succeed (clientFoundRows makes matched rows count), not read
-	// as "row vanished".
+	// commits as a plain no-op.
 	_, err = conn.ApplyChanges(ctx, domain.ChangeSet{
 		Schema: schema, Table: "t", KeyColumns: []string{"id"},
 		Updates: []domain.RowUpdate{{
@@ -120,8 +108,9 @@ func TestApplyChangesIntegration(t *testing.T) {
 		t.Fatalf("no-op rewrite should succeed: %v", err)
 	}
 
-	// Rollback path: the second update targets a vanished row — the
-	// first update must roll back with it.
+	// A vanished row is a no-op, not a failure: the second update
+	// targets a row nobody re-inserted — the first update still
+	// commits.
 	fresh()
 	_, err = conn.ApplyChanges(ctx, domain.ChangeSet{
 		Schema: schema, Table: "t", KeyColumns: []string{"id"},
@@ -130,18 +119,15 @@ func TestApplyChangesIntegration(t *testing.T) {
 			{KeyValues: []any{float64(777)}, Sets: []domain.CellChange{{Column: "qty", Value: float64(1)}}},
 		},
 	})
-	if err == nil {
-		t.Fatal("vanished row should fail the set")
-	}
-	if coded, ok := err.(*domain.Error); !ok || coded.Code != domain.ErrCodeQueryApplyFailed {
-		t.Fatalf("expected coded apply failure, got: %v", err)
+	if err != nil {
+		t.Fatalf("vanished row should commit as a no-op: %v", err)
 	}
 	if err := control.QueryRowContext(ctx,
 		"SELECT qty FROM `"+schema+"`.t WHERE id = 1").Scan(&qty); err != nil {
-		t.Fatalf("verify rollback: %v", err)
+		t.Fatalf("verify commit: %v", err)
 	}
-	if qty != 10 {
-		t.Fatalf("first update rolled back too? qty=%d", qty)
+	if qty != 99 {
+		t.Fatalf("first update did not commit: qty=%d", qty)
 	}
 
 	// Constraint failure rolls the whole set back as well: the second

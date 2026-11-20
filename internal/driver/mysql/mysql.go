@@ -82,10 +82,6 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	// the raw WHERE channel feeds user text into single-statement
 	// calls — one call, one statement is the invariant they run on.
 	settings["multiStatements"] = "false"
-	// Affected-row counts report matched rows, not changed values — the
-	// edit applier treats a zero count as "row vanished", and without
-	// this a no-op rewrite of identical values would read as missing.
-	settings["clientFoundRows"] = "true"
 	// User-marked read-only connections pin the session server-side:
 	// writes are rejected by MySQL itself, not by a client-side promise.
 	if config.ReadOnly {

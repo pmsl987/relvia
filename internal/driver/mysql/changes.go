@@ -14,9 +14,10 @@ import (
 
 // ApplyChanges commits the buffered edits as one transaction: updates,
 // deletes, and inserts each run as their own parameterized statements
-// in one batch. Any failure — including an affected-row count != 1 on
-// an update/delete, meaning the row was deleted or re-keyed
-// concurrently — rolls the whole set back.
+// in one batch; any statement error rolls the whole set back. Writes
+// are last-write-wins — no version check, and a zero-match update or
+// delete (the row vanished concurrently) commits as a no-op rather
+// than failing the set.
 func (conn *Conn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
 	if len(changes.KeyColumns) != 1 {
 		// v1 contract: single-column primary key only; composite-key
@@ -79,7 +80,8 @@ func applyRowUpdate(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, u
 	args = append(args, whereArgs...)
 
 	query := "UPDATE " + table + " SET " + strings.Join(sets, ", ") + " WHERE " + keyWhere(changes)
-	return expectOneRow(ctx, tx, query, args)
+	_, err = tx.ExecContext(ctx, query, args...)
+	return err
 }
 
 func applyRowDelete(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, delete domain.RowDelete) error {
@@ -88,7 +90,8 @@ func applyRowDelete(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, d
 		return err
 	}
 	query := "DELETE FROM " + table + " WHERE " + keyWhere(changes)
-	return expectOneRow(ctx, tx, query, append([]any{}, whereArgs...))
+	_, err = tx.ExecContext(ctx, query, append([]any{}, whereArgs...)...)
+	return err
 }
 
 func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, insert domain.RowInsert) error {
@@ -108,26 +111,6 @@ func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, i
 		") VALUES (" + strings.Join(placeholders, ", ") + ")"
 	_, err := tx.ExecContext(ctx, query, args...)
 	return err
-}
-
-// expectOneRow runs a statement and requires exactly one affected row;
-// zero means the located row vanished (concurrent delete / re-key).
-// clientFoundRows=true in the DSN makes the count match rows, not
-// changed values — otherwise a no-op rewrite of identical values would
-// read as "row missing".
-func expectOneRow(ctx context.Context, tx *sql.Tx, query string, args []any) error {
-	result, err := tx.ExecContext(ctx, query, args...)
-	if err != nil {
-		return err
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected != 1 {
-		return fmt.Errorf("row not found (deleted or re-keyed concurrently)")
-	}
-	return nil
 }
 
 func keyedTable(changes domain.ChangeSet, keyValues []any) (string, []any, error) {
