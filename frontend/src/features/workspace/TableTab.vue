@@ -606,7 +606,7 @@ onMounted(async () => {
 
 <template>
   <div
-    class="relative flex min-h-0 min-w-0 flex-1 flex-col"
+    class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     :style="{ paddingBottom: dockInset + 'px' }"
   >
     <!-- filter row: the field alone; every action lives in the row

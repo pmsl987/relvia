@@ -62,6 +62,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 const tabStrip = ref<HTMLElement | null>(null)
 const { draggingTabId, insertBefore, placeholderWidth, onTabPointerDown } = useTabDrag(tabStrip)
 
+/** Press activates, release does not get a say (browser behavior): the
+ *  click path stays bound but is idempotent (same-tab activate is a
+ *  no-op), while the close button, middle and right buttons keep their
+ *  own meanings. */
+function onTabPress(event: PointerEvent, tab: WorkspaceTab): void {
+  if (event.button !== 0) return
+  if ((event.target as HTMLElement).closest('[data-tab-close]')) return
+  if (workspace.activeTabId !== tab.id) workspace.activateTab(tab.id)
+  onTabPointerDown(event, tab.id)
+}
+
 /** Keep the active tab visible in the strip (reload resets scrollLeft,
  *  a newly opened tab lands beyond the right edge). */
 watch(
@@ -194,7 +205,7 @@ function copyTabName(): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/40 px-1"
+      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-muted/40 px-2"
       @wheel="onTabStripWheel"
       @dblclick="onTabStripDblclick"
     >
@@ -202,12 +213,12 @@ function copyTabName(): void {
         v-for="(tab, index) in workspace.tabs"
         :key="tab.id"
         :data-tab-id="tab.id"
-        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-1 font-mono text-2xs"
+        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-t-md px-2 font-mono text-2xs"
         :class="[
           tab.id === workspace.activeTabId
-            ? 'border-border bg-card text-foreground shadow-1'
-            : 'border-transparent text-muted-foreground hover:bg-foreground/5',
-          tab.id === draggingTabId ? 'opacity-80 shadow-2 ring-1 ring-primary/50' : '',
+            ? 'z-10 bg-card text-foreground shadow-1 tab-feet'
+            : 'text-muted-foreground hover:bg-foreground/5',
+          tab.id === draggingTabId ? 'bg-card shadow-2 tab-feet' : '',
           workspace.tabStatus[tab.id]?.busy ? 'tab-busy' : '',
         ]"
         :style="
@@ -215,13 +226,12 @@ function copyTabName(): void {
             ? { order: index >= insertBefore ? index + 1 : index }
             : undefined
         "
-        @pointerdown="onTabPointerDown($event, tab.id)"
+        @pointerdown="onTabPress($event, tab)"
         @click="workspace.activateTab(tab.id)"
         @contextmenu.prevent="onTabContext(tab.id, $event)"
         @mousedown.middle.prevent
         @auxclick="onTabAuxClick($event, tab.id)"
       >
-        <span v-if="tab.id === workspace.activeTabId" class="absolute inset-x-1 top-0 h-0.5 rounded-full bg-primary" />
         <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
         <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
         {{ tabTitle(tab) }}
@@ -239,10 +249,11 @@ function copyTabName(): void {
         </span>
       </button>
       <!-- drop-slot placeholder: participates in the flex layout so
-           siblings reflow around it and can never overlap -->
+           siblings reflow around it and can never overlap — a plain
+           gap (Chrome style: the opening, not an outline of it) -->
       <div
         v-if="draggingTabId"
-        class="h-6 shrink-0 self-center rounded border border-dashed border-primary/50 bg-primary/5"
+        class="shrink-0"
         :style="{ order: insertBefore, width: placeholderWidth + 'px' }"
       />
     </div>

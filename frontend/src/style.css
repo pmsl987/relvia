@@ -215,6 +215,34 @@ html,
 /* Tab busy sweep: a tinted fill advances across the tab while one of
    its data operations runs, a brighter band riding its leading edge;
    the loop resets and repeats. */
+/* Chrome-style tab feet: the active tab's bottom corners extend into
+   the pane edge with a concave arc — the way a drop meets the water
+   surface, the strip's surface rises to meet the side wall. The arc
+   is a crescent (disc cut out of the corner square), which a border
+   radius cannot express; a hard-stop radial gradient can, exactly.
+   The feet sit outside the tab's own box (±8px), so the tab must
+   raise above its siblings and the strip's padding must be at least
+   a foot wide. */
+.tab-feet::before,
+.tab-feet::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  width: 8px;
+  height: 8px;
+  pointer-events: none;
+}
+
+.tab-feet::before {
+  left: -8px;
+  background: radial-gradient(circle 8px at 0 0, transparent 100%, var(--card) 100%);
+}
+
+.tab-feet::after {
+  right: -8px;
+  background: radial-gradient(circle 8px at 100% 0, transparent 100%, var(--card) 100%);
+}
+
 .tab-busy {
   overflow: hidden;
 }

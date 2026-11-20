@@ -1,10 +1,11 @@
 /**
- * Pointer drag-to-reorder for the tab strip, VS Code style: the grabbed
+ * Pointer drag-to-reorder for the tab strip, browser style: the grabbed
  * tab lifts out of the strip as a fixed ghost following the pointer (a
  * ghost overlapping tabs reads as "picked up", not as a layout bug),
- * while a placeholder in the strip marks the drop slot. Siblings reflow
- * around the placeholder via flex order — browser layout, so strip tabs
- * can never overlap each other. The slot follows the ghost's center
+ * while a plain-width placeholder in the strip holds the drop slot open.
+ * Siblings reflow around the placeholder via flex order — browser
+ * layout, so strip tabs can never overlap each other — and the reflow
+ * animates as a FLIP slide. The slot follows the ghost's center
  * crossing sibling centers; release splices the array once and settles
  * the ghost into the slot. Near the strip edges the strip auto-scrolls.
  */
@@ -13,7 +14,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 
 const DRAG_THRESHOLD = 4
 const EDGE = 28
-const SCROLL_STEP = 8
+const SCROLL_STEP = 16
 const SETTLE_MS = 150
 const REFLOW_MS = 150
 
@@ -69,6 +70,10 @@ export function useTabDrag(tabStrip: Ref<HTMLElement | null>): {
     placeholderWidth.value = rect.width
     el.style.position = 'fixed'
     el.style.top = rect.top + 'px'
+    // The strip's stretch sizing is gone once fixed (fixed items leave
+    // the flex layout) — pin the lifted height or the ghost collapses
+    // to its text line.
+    el.style.height = rect.height + 'px'
     el.style.width = ghostWidth + 'px'
     el.style.zIndex = '50'
     el.style.pointerEvents = 'none'
@@ -85,9 +90,14 @@ export function useTabDrag(tabStrip: Ref<HTMLElement | null>): {
     const ghostCenter = pointerX - grabOffset + ghostWidth / 2
     const tabs = tabElements()
     let before = tabs.length
+    // Chrome-style anticipation: the slot flips a third of a tab before
+    // the geometric 50% — siblings step over while the intent is
+    // forming, not after it's proven. The lead applies to every
+    // comparison, so both directions anticipate equally.
+    const lead = ghostWidth / 3
     for (let i = 0; i < tabs.length; i++) {
       if (tabs[i] === ghost) continue // fixed — not in the layout
-      if (ghostCenter < base + tabs[i].offsetLeft + tabs[i].offsetWidth / 2) {
+      if (ghostCenter < base + tabs[i].offsetLeft + tabs[i].offsetWidth / 2 + lead) {
         before = i
         break
       }
@@ -146,6 +156,7 @@ export function useTabDrag(tabStrip: Ref<HTMLElement | null>): {
     draggingTabId.value = null
     el.style.position = ''
     el.style.top = ''
+    el.style.height = ''
     el.style.left = ''
     el.style.width = ''
     el.style.zIndex = ''
