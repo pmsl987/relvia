@@ -718,6 +718,25 @@ describe('ctrl+click split selection', () => {
     expect([...grid.selectedCells.value]).toEqual(['0,2'])
   })
 
+  it('a finished drag rectangle folds into the split selection', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1000), 0, 0)
+    grid.hoverCell(mouse(120, 100, 1005), 1, 1) // rows 0..1 × cols 0..1
+    grid.endDrag()
+    // ctrl+click adds to the rectangle instead of replacing it
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
+    expect([...grid.selectedCells.value].sort()).toEqual(['0,0', '0,1', '0,2', '1,0', '1,1'])
+  })
+
+  it('ctrl+click a cell inside the folded rectangle toggles it out', () => {
+    const { grid } = focused()
+    grid.pressCell(mouse(100, 100, 1000), 0, 0)
+    grid.hoverCell(mouse(120, 100, 1005), 1, 1) // rows 0..1 × cols 0..1
+    grid.endDrag()
+    grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 1)
+    expect([...grid.selectedCells.value].sort()).toEqual(['0,0', '1,0', '1,1'])
+  })
+
   it('a plain press discards the split selection wholesale', () => {
     const { grid } = focused()
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)

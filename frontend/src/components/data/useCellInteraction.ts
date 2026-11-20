@@ -158,29 +158,38 @@ export function useCellInteraction(host: CellInteractionHost) {
     return displayOrder().indexOf(column)
   }
 
-  /** Expand the anchor–extent rectangle through the CURRENT display
+  /** The anchor–extent rectangle expanded through the CURRENT display
    *  order into cell keys. The drag follows the eye: the span is the
    *  display run between the endpoints, whatever their declaration
    *  distance — but columns the eye cannot see (occluded under the
    *  pinned pane) are skipped, never swept in by the rectangle. A
    *  single cell is no selection (empty set). */
+  function rectangleCells(
+    anchor: { row: number; column: number },
+    extent: { row: number; column: number },
+  ): Set<string> {
+    const cells = new Set<string>()
+    if (anchor.row === extent.row && anchor.column === extent.column) return cells
+    const order = displayOrder()
+    const from = Math.min(slotOf(anchor.column), slotOf(extent.column))
+    const to = Math.max(slotOf(anchor.column), slotOf(extent.column))
+    for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
+      for (let slot = from; slot <= to; slot++) {
+        if (host.slotVisible && !host.slotVisible(slot)) continue
+        cells.add(`${row},${order[slot]}`)
+      }
+    }
+    return cells
+  }
+
+  /** Materialize the base plus the active rectangle into the set. */
   function expandSelection(
     anchor: { row: number; column: number },
     extent: { row: number; column: number },
     base: Set<string> = new Set(),
   ): void {
     const cells = new Set(base)
-    if (anchor.row !== extent.row || anchor.column !== extent.column) {
-      const order = displayOrder()
-      const from = Math.min(slotOf(anchor.column), slotOf(extent.column))
-      const to = Math.max(slotOf(anchor.column), slotOf(extent.column))
-      for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
-        for (let slot = from; slot <= to; slot++) {
-          if (host.slotVisible && !host.slotVisible(slot)) continue
-          cells.add(`${row},${order[slot]}`)
-        }
-      }
-    }
+    for (const key of rectangleCells(anchor, extent)) cells.add(key)
     selectedCells.value = cells
   }
 
@@ -222,16 +231,25 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Ctrl+click: toggle one cell in or out of the accumulated base —
-   *  the split selection's entry. The cell becomes the anchor too, so
-   *  a later shift+extend draws its rectangle from here. */
+   *  the split selection's entry. A finished rectangle folds into the
+   *  base first: the toggle's starting point is the selection as the
+   *  eye sees it (base plus the rectangle still drawn on top), or the
+   *  first toggle after a drag would discard the rectangle. The cell
+   *  becomes the anchor too, so a later shift+extend draws its
+   *  rectangle from here. */
   function toggleCell(cell: { row: number; column: number }): void {
-    selectionAnchor.value = { ...cell }
-    selectionExtent.value = { ...cell }
-    const key = `${cell.row},${cell.column}`
+    const anchor = selectionAnchor.value
+    const extent = selectionExtent.value
     const base = new Set(selectionBase.value)
+    if (anchor && extent) {
+      for (const key of rectangleCells(anchor, extent)) base.add(key)
+    }
+    const key = `${cell.row},${cell.column}`
     if (base.has(key)) base.delete(key)
     else base.add(key)
     selectionBase.value = base
+    selectionAnchor.value = { ...cell }
+    selectionExtent.value = { ...cell }
     selectedCells.value = base
   }
 
