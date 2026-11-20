@@ -108,6 +108,12 @@ export interface CellInteractionHost {
 const DRAG_DEAD_ZONE_PX = 4
 const DRAG_SWIPE_PX = 16
 const DRAG_DELAY_MS = 120
+/** Auto-scroll band: inside this rim the viewport chases the drag
+ *  (every grid since Excel), ramping from rest at the band's inner
+ *  edge to full speed at the viewport rim — deep enough to reach,
+ *  narrow enough not to fire on edge-adjacent work. */
+const DRAG_EDGE_PX = 48
+const DRAG_SPEED_PX = 12
 
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
@@ -147,6 +153,13 @@ export function useCellInteraction(host: CellInteractionHost) {
   const dragStart = { x: 0, y: 0, t: 0 }
   const dragArmed = ref(false)
   const dragStarted = ref(false)
+  // Last known pointer position while dragging (client coordinates).
+  // A document-level mousemove keeps it current — cell hovers are too
+  // discrete a source: a fast fling's last hover lands far from the
+  // edge, or the pointer leaves the grid entirely, and the edge band
+  // then never arms.
+  const dragPointer = { x: 0, y: 0 }
+  let dragScrollRaf = 0
 
   /** Data-column indexes in display order — identity when the host
    *  provides none (no pins, no hides: table order). */
@@ -435,6 +448,10 @@ export function useCellInteraction(host: CellInteractionHost) {
       setFocus(row, column)
       return
     }
+    // The press seeds the pointer before any move arrives — the
+    // auto-scroll reads it from the drag's first frame on.
+    dragPointer.x = event.clientX
+    dragPointer.y = event.clientY
     setSelection({ row, column })
     setFocus(row, column)
     dragArmed.value = true
@@ -460,8 +477,78 @@ export function useCellInteraction(host: CellInteractionHost) {
         return
       }
       dragStarted.value = true
+      startDragScroll()
     }
     extendSelection({ row, column })
+  }
+
+  /** The cell under the standing pointer, clamped into the viewport's
+   *  content box — a pointer driven past the grid's rim selects along
+   *  the rim (Excel reads outside-the-grid as its edge), so the
+   *  scroll and the selection never part company. The clamp aims a
+   *  scrollbar-width inside the rim: hit-testing the scrollbar band
+   *  lands on the container (or nothing), never a cell. Hit-tested,
+   *  not computed: the scrolled geometry (sticky pane, per-column
+   *  widths) is the layout engine's truth. */
+  function cellUnderPointer(container: HTMLElement): { row: number; column: number } | null {
+    const rect = container.getBoundingClientRect()
+    const hBar = container.offsetHeight - container.clientHeight
+    const vBar = container.offsetWidth - container.clientWidth
+    const x = Math.min(Math.max(dragPointer.x, rect.left), rect.right - vBar - 1)
+    const y = Math.min(Math.max(dragPointer.y, rect.top), rect.bottom - hBar - 1)
+    const element = document.elementFromPoint(x, y)
+    const cell = (element as HTMLElement | null)?.closest('[data-cell]')
+    if (!cell) return null
+    const [row, column] = (cell.getAttribute('data-cell') ?? '').split(',').map(Number)
+    return Number.isInteger(row) && Number.isInteger(column) ? { row, column } : null
+  }
+
+  /** Document-level pointer tracking while the drag runs (see
+   *  dragPointer above for why not cell hovers). */
+  function trackDragPointer(event: MouseEvent): void {
+    dragPointer.x = event.clientX
+    dragPointer.y = event.clientY
+  }
+
+  /** One auto-scroll frame: scroll by the edge ramp, then extend the
+   *  selection through a hit-test — the pointer never moves during
+   *  the scroll, so no hover ever arrives to do it. */
+  function dragScrollStep(): void {
+    const container = host.viewport.value
+    if (!dragStarted.value || !container) {
+      dragScrollRaf = 0
+      return
+    }
+    const rect = container.getBoundingClientRect()
+    // Clamped ramp: rest at the band's inner rim, full speed at the
+    // viewport rim and beyond it — a flung pointer leaves the viewport,
+    // and distance past the rim must not outrun full speed.
+    const speed = (depth: number) =>
+      DRAG_SPEED_PX * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
+    const xDepth = dragPointer.x - rect.left
+    const xFromRight = rect.right - dragPointer.x
+    if (xDepth < xFromRight) container.scrollLeft -= speed(xDepth)
+    else container.scrollLeft += speed(xFromRight)
+    const yDepth = dragPointer.y - rect.top
+    const yFromBottom = rect.bottom - dragPointer.y
+    if (yDepth < yFromBottom) container.scrollTop -= speed(yDepth)
+    else container.scrollTop += speed(yFromBottom)
+    const cell = cellUnderPointer(container)
+    if (cell) extendSelection(cell)
+    dragScrollRaf = requestAnimationFrame(dragScrollStep)
+  }
+
+  function startDragScroll(): void {
+    document.addEventListener('mousemove', trackDragPointer)
+    if (!dragScrollRaf) dragScrollRaf = requestAnimationFrame(dragScrollStep)
+  }
+
+  function stopDragScroll(): void {
+    document.removeEventListener('mousemove', trackDragPointer)
+    if (dragScrollRaf) {
+      cancelAnimationFrame(dragScrollRaf)
+      dragScrollRaf = 0
+    }
   }
 
   function clickCell(event: MouseEvent, row: number, column: number): void {
@@ -497,6 +584,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (dragArmed.value && !dragStarted.value) clearSelection()
     dragArmed.value = false
     dragStarted.value = false
+    stopDragScroll()
   }
 
   /** The drag cannot survive a deactivation (KeepAlive tab switch):
@@ -504,6 +592,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   function resetDrag(): void {
     dragArmed.value = false
     dragStarted.value = false
+    stopDragScroll()
   }
 
   /** The right-clicked cell is also the anchor: once the menu closes,
@@ -838,6 +927,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       focusedCell.value = null
       selectedColumn.value = null
       clearSelection()
+      resetDrag()
     },
   )
 

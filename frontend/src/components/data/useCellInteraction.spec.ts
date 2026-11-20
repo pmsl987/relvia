@@ -5,7 +5,20 @@ import { useCellInteraction } from './useCellInteraction'
 
 // The machine is tested headless: the viewport stays null (every DOM
 // query no-ops) except where a case explicitly fakes the editing
-// input. State, not DOM, is the contract here.
+// input. State, not DOM, is the contract here. The drag auto-scroll is
+// frame-driven and headless has no frames — the rAF stub never fires
+// the callback, so the loop stays dormant through every drag below;
+// the pointer tracker needs only the listener pair to exist, and the
+// clipboard fallback a inert textarea.
+vi.stubGlobal('requestAnimationFrame', () => 1)
+vi.stubGlobal('cancelAnimationFrame', () => {})
+vi.stubGlobal('document', {
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  createElement: () => ({ value: '', style: {}, select: () => {}, remove: () => {} }),
+  body: { appendChild: () => {} },
+  execCommand: () => {},
+})
 
 const columns: ResultColumn[] = [
   { name: 'id', type: 'INT', nullable: false },
