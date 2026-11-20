@@ -10,7 +10,7 @@
  * state machine owned by useCellInteraction; this component binds its
  * actions to the DOM and renders its state.
  */
-import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp, Pin } from 'lucide-vue-next'
 import { useVirtualizer } from '@tanstack/vue-virtual'
@@ -254,6 +254,7 @@ function effectiveWidth(column: ResultColumn): number {
 // columns leave the layout entirely; the row array stays untouched and
 // every view keeps its index into the full column set. ---
 const COLUMN_OVERSCAN = 2
+const COLUMN_FLIP_MS = 150
 const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
@@ -382,6 +383,49 @@ function resetWidth(column: ResultColumn): void {
 }
 
 onBeforeUnmount(endResize)
+
+/** The grid's answer to a column reorder: a FLIP — the columns slide
+ *  from where the eye last saw them. The header element is its
+ *  column's position probe (raw-index keyed, stable across the
+ *  permutation); every visible cell then shares its column's dx, one
+ *  compositor transform each. */
+watch(
+  () => props.columnOrder,
+  async () => {
+    const headerEl = header.value
+    if (!headerEl) return
+    const headers = [...headerEl.querySelectorAll<HTMLElement>('[data-col]')]
+    const was = new Map<string, number>()
+    for (const el of headers) {
+      if (el.dataset.col != null) was.set(el.dataset.col, el.getBoundingClientRect().left)
+    }
+    await nextTick()
+    const dxByIndex = new Map<string, number>()
+    for (const el of headers) {
+      const key = el.dataset.col
+      if (key == null || !was.has(key)) continue
+      const dx = was.get(key)! - el.getBoundingClientRect().left
+      if (dx) dxByIndex.set(key, dx)
+    }
+    if (!dxByIndex.size) return
+    const animate = (el: HTMLElement, dx: number): void => {
+      el.animate(
+        [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
+        { duration: COLUMN_FLIP_MS, easing: 'ease' },
+      )
+    }
+    for (const el of headers) {
+      const dx = el.dataset.col != null ? dxByIndex.get(el.dataset.col) : undefined
+      if (dx !== undefined) animate(el, dx)
+    }
+    const cells = viewport.value?.querySelectorAll<HTMLElement>('[data-cell]') ?? []
+    for (const el of cells) {
+      const index = el.dataset.cell?.split(',')[1]
+      const dx = index != null ? dxByIndex.get(index) : undefined
+      if (dx !== undefined) animate(el, dx)
+    }
+  },
+)
 
 /** The column window the ref last rendered — the gate that keeps
  *  horizontal scrolling off the render path (see onScroll). */
