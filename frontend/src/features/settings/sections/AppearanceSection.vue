@@ -19,6 +19,7 @@ import {
   useHierarchyPrefs,
   useSurfacePreset,
   resolved,
+  type SurfacePreset,
   type ThemeMode,
   type UiScale,
 } from '@/lib/theme'
@@ -76,6 +77,36 @@ const sansPick = computed({
   get: () => fontPrefs.value.sans,
   set: (value: string) => setFontPrefs({ sans: value }),
 })
+
+/** Preset picks are visual too — the same mini-window grammar as the
+ * theme cards: the swatch previews the preset's own separation (a
+ * deeper chrome and a bordered, shadowed card read as "pulled
+ * apart"; the flat one reads as the softer look). Fixed zinc palette
+ * classes, so the preview never follows the live theme. */
+interface PresetCard {
+  value: SurfacePreset
+  label: string
+  surface: string
+  card: string
+  band: string
+}
+
+const presetCards: PresetCard[] = [
+  {
+    value: 'fresh',
+    label: t('settings.presetFresh'),
+    surface: 'bg-zinc-100',
+    card: '',
+    band: 'bg-zinc-200',
+  },
+  {
+    value: 'solid',
+    label: t('settings.presetSolid'),
+    surface: 'bg-zinc-200',
+    card: 'border border-zinc-400 shadow-1',
+    band: 'bg-zinc-400',
+  },
+]
 
 /** Theme picks are visual — each option previews as a mini window
  *  instead of a text button. Palette classes are fixed on purpose:
@@ -152,44 +183,61 @@ const themeCards: ThemeCard[] = [
     </div>
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.preset') }}</p>
-      <div class="flex gap-1">
-        <UiButton
-          size="sm"
-          :variant="surface === 'fresh' ? 'primary' : 'default'"
-          @click="setSurface('fresh')"
+      <div class="flex gap-2">
+        <button
+          v-for="preset in presetCards"
+          :key="preset.value"
+          class="flex w-24 cursor-pointer flex-col gap-1 rounded-md border p-1"
+          :class="
+            surface === preset.value
+              ? 'border-primary'
+              : 'border-border hover:border-muted-foreground/40'
+          "
+          :title="preset.label"
+          @click="setSurface(preset.value)"
         >
-          {{ t('settings.presetFresh') }}
-        </UiButton>
-        <UiButton
-          size="sm"
-          :variant="surface === 'solid' ? 'primary' : 'default'"
-          @click="setSurface('solid')"
-        >
-          {{ t('settings.presetSolid') }}
-        </UiButton>
+          <span class="block h-14 overflow-hidden rounded" :class="preset.surface">
+            <span :class="preset.band" class="block h-2" />
+            <span class="flex gap-1 p-1">
+              <span class="block h-8 w-3 rounded bg-white" :class="preset.card" />
+              <span class="flex flex-1 flex-col gap-1">
+                <span :class="preset.band" class="block h-1.5 rounded" />
+                <span class="mt-1 block h-3 w-2/3 rounded bg-white" :class="preset.card" />
+              </span>
+            </span>
+          </span>
+          <span
+            class="text-center text-3xs"
+            :class="surface === preset.value ? 'font-medium text-foreground' : 'text-muted-foreground'"
+          >
+            {{ preset.label }}
+          </span>
+        </button>
       </div>
     </div>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.chromeTone') }}</p>
       <div class="flex items-center gap-3">
         <UiSlider v-model="tonePick" :min="-100" :max="100" :step="5" class="w-40" />
-        <span class="w-10 font-mono text-2xs text-muted-foreground">
+        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
           {{ tonePick > 0 ? `+${tonePick}` : tonePick }}
         </span>
       </div>
     </div>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.shadowStrength') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.shadowStrength') }}</p>
       <div class="flex items-center gap-3">
         <UiSlider v-model="shadowPick" :min="0" :max="100" :step="5" class="w-40" />
-        <span class="w-10 font-mono text-2xs text-muted-foreground">{{ shadowPick }}%</span>
+        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
+          {{ shadowPick }}%
+        </span>
       </div>
     </div>
     <p class="border-t border-border pt-4 text-xs font-medium text-foreground">
       {{ t('settings.typographySection') }}
     </p>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.scale') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.scale') }}</p>
       <div class="flex items-center gap-3">
         <UiSlider
           v-model="scalePick"
@@ -198,19 +246,19 @@ const themeCards: ThemeCard[] = [
           :step="scaleRange.step"
           class="w-40"
         />
-        <span class="w-10 font-mono text-2xs text-muted-foreground">{{ scale }}%</span>
+        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">{{ scale }}%</span>
       </div>
     </div>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.fontMono') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.fontMono') }}</p>
       <UiSelect v-model="monoPick" :options="monoOption" compact class="w-44" />
     </div>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.fontSans') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.fontSans') }}</p>
       <UiSelect v-model="sansPick" :options="sansOption" compact class="w-44" />
     </div>
-    <div>
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.dataFontSize') }}</p>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.dataFontSize') }}</p>
       <div class="flex items-center gap-3">
         <UiSlider
           v-model="fontPick"
@@ -218,13 +266,13 @@ const themeCards: ThemeCard[] = [
           :max="fontSteps[fontSteps.length - 1]"
           class="w-40"
         />
-        <span class="w-10 font-mono text-2xs text-muted-foreground">
+        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
           {{ fontPrefs.dataFontSize }}px
         </span>
       </div>
     </div>
-    <div class="border-t border-border pt-4">
-      <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.language') }}</p>
+    <div class="flex items-center justify-between gap-4 border-t border-border pt-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.language') }}</p>
       <div class="flex gap-1">
         <UiButton size="sm" :variant="locale === 'zh' ? 'primary' : 'default'" @click="setLocale('zh')">
           中文
