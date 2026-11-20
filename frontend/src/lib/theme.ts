@@ -214,9 +214,9 @@ function applyHierarchy(): void {
     const base =
       mode === 'dark'
         ? [0x0a, 0x0e, 0x15]
-        : surface.value === 'fresh'
-          ? [0xea, 0xee, 0xf3]
-          : [0xdf, 0xe5, 0xee]
+        : surface.value === 'retro'
+          ? [0xdf, 0xe5, 0xee]
+          : [0xea, 0xee, 0xf3]
     const hex = base
       .map((v, i) => Math.round(v + (edge[i] - v) * k))
       .map((v) => v.toString(16).padStart(2, '0'))
@@ -249,36 +249,39 @@ export function useHierarchyPrefs() {
   }
 }
 
-/** Surface presets: named looks over the surface tokens. 'solid' is
+/** Surface presets: named looks over the surface tokens. 'modern' is
  * the shipped palette — it writes nothing, so stylesheet changes
- * keep flowing. 'fresh' is the pre-retune look (softer separation);
- * its values are the preset's own, fixed against later palette
- * drift. Written per active theme — inline overrides beat both
+ * keep flowing. 'retro' is the separation-pulled-apart look (the
+ * 2026-11-20 retune, kept as a fixed snapshot against later palette
+ * drift). Written per active theme — inline overrides beat both
  * stylesheet blocks, so the other theme's entries must be cleared,
  * never left behind. */
-export type SurfacePreset = 'solid' | 'fresh'
+export type SurfacePreset = 'modern' | 'retro'
 
 const SURFACE_KEY = 'kingfisher.surface'
 const SURFACE_PROPS = ['--background', '--muted', '--accent', '--border', '--input'] as const
 const SURFACE_TOKENS: Record<SurfacePreset, Partial<Record<'light' | 'dark', Record<string, string>>>> = {
-  solid: {},
-  fresh: {
+  modern: {},
+  retro: {
     light: {
-      '--background': '#eaeef3',
-      '--muted': '#e9edf3',
-      '--accent': '#e2e8f0',
-      '--border': '#e7ebf1',
-      '--input': '#e7ebf1',
+      '--background': '#dfe5ee',
+      '--muted': '#d3dbe7',
+      '--accent': '#c2cddd',
+      '--border': '#cbd4e2',
+      '--input': '#cbd4e2',
     },
     dark: {
-      '--muted': '#1a2230',
+      '--muted': '#202a3a',
     },
   },
 }
 
 function initialSurface(): SurfacePreset {
   const saved = localStorage.getItem(SURFACE_KEY)
-  return saved === 'fresh' ? 'fresh' : 'solid'
+  // Values from the pre-rename build map onto their same look.
+  if (saved === 'solid' || saved === 'retro') return 'retro'
+  if (saved === 'fresh' || saved === 'modern') return 'modern'
+  return 'modern'
 }
 
 const surface = ref<SurfacePreset>(initialSurface())

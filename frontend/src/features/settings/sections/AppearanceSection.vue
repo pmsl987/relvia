@@ -93,15 +93,15 @@ interface PresetCard {
 
 const presetCards: PresetCard[] = [
   {
-    value: 'fresh',
-    label: t('settings.presetFresh'),
+    value: 'modern',
+    label: t('settings.presetModern'),
     surface: 'bg-zinc-100',
     card: '',
     band: 'bg-zinc-200',
   },
   {
-    value: 'solid',
-    label: t('settings.presetSolid'),
+    value: 'retro',
+    label: t('settings.presetRetro'),
     surface: 'bg-zinc-200',
     card: 'border border-zinc-400 shadow-1',
     band: 'bg-zinc-400',
