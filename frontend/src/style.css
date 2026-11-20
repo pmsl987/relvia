@@ -220,27 +220,28 @@ html,
    surface, the strip's surface rises to meet the side wall. The arc
    is a crescent (disc cut out of the corner square), which a border
    radius cannot express; a hard-stop radial gradient can, exactly.
-   The feet sit outside the tab's own box (±8px), so the tab must
-   raise above its siblings and the strip's padding must be at least
-   a foot wide. */
+   Sized to the base radius tier (4px) so the tab speaks the system's
+   square-cut language — 8px is the popover tier. The feet sit outside
+   the tab's own box, so the tab must raise above its siblings and
+   the strip's padding must be at least a foot wide. */
 .tab-feet::before,
 .tab-feet::after {
   content: '';
   position: absolute;
   bottom: 0;
-  width: 8px;
-  height: 8px;
+  width: 4px;
+  height: 4px;
   pointer-events: none;
 }
 
 .tab-feet::before {
-  left: -8px;
-  background: radial-gradient(circle 8px at 0 0, transparent 100%, var(--card) 100%);
+  left: -4px;
+  background: radial-gradient(circle 4px at 0 0, transparent 100%, var(--card) 100%);
 }
 
 .tab-feet::after {
-  right: -8px;
-  background: radial-gradient(circle 8px at 100% 0, transparent 100%, var(--card) 100%);
+  right: -4px;
+  background: radial-gradient(circle 4px at 100% 0, transparent 100%, var(--card) 100%);
 }
 
 .tab-busy {

@@ -205,7 +205,7 @@ function copyTabName(): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-muted/40 px-2"
+      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-muted/40 px-1"
       @wheel="onTabStripWheel"
       @dblclick="onTabStripDblclick"
     >
@@ -213,7 +213,7 @@ function copyTabName(): void {
         v-for="(tab, index) in workspace.tabs"
         :key="tab.id"
         :data-tab-id="tab.id"
-        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-t-md px-2 font-mono text-2xs"
+        class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-t px-2 font-mono text-2xs"
         :class="[
           tab.id === workspace.activeTabId
             ? 'z-10 bg-card text-foreground shadow-1 tab-feet'

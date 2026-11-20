@@ -21,7 +21,9 @@ const SPACING_STEPS = new Set(['0', '0.5', '1', '1.5', '2', '3', '4', '6'])
 const SPACING_WHITELIST = new Set(['pr-12']) // FilterBar: run/clear overlay reserve
 // Radius tiers: rounded (4px, controls/rows/inset cards), rounded-md
 // (8px, L1 popovers), rounded-lg (16px, L2 dialogs), rounded-full
-// (circular markers). Anything else — including rounded-sm/xl and
+// (circular markers). A direction qualifier (rounded-t, rounded-t-md)
+// narrows where the radius applies, not which tier it is — normalized
+// away before the check. Anything else — including rounded-sm/xl and
 // arbitrary values — is off-system.
 const RADIUS_ALLOWED = new Set(['rounded', 'rounded-md', 'rounded-lg', 'rounded-full'])
 
@@ -51,8 +53,13 @@ for (const path of walk(SRC)) {
       violations.push(`${at} arbitrary font size — use a size token (text-2xs/3xs/4xs)`)
     }
 
-    for (const match of line.matchAll(/\brounded(-[a-z0-9]+)?(?=[ /"']|$)/g)) {
-      if (!RADIUS_ALLOWED.has(match[0])) {
+    for (const match of line.matchAll(/\brounded(?:-[trbl]{1,4})?(?:-[a-z0-9.[\]]+)?/g)) {
+      // Normalize the direction qualifier away (rounded-t-md is the
+      // popover tier on the top edge, not a new tier). The old
+      // lookahead form stopped at the second hyphen and never matched
+      // qualified tokens at all.
+      const tier = match[0].replace(/^rounded(?:-[trbl]{1,4})?/, 'rounded')
+      if (!RADIUS_ALLOWED.has(tier)) {
         violations.push(
           `${at} off-system radius ${match[0]} — use rounded / rounded-md / rounded-lg / rounded-full`,
         )
