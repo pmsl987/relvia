@@ -108,9 +108,6 @@ interface PersistedState {
   /** Bottom dock (output views), same lifecycle contract as the right. */
   bottomOpen: boolean
   bottomHeight: number
-  /** Monotonic counter behind query-tab numbering (closing tabs never
-   *  recycles a number in use). */
-  querySequence: number
   /** Resume lists for the empty panel — newest first, capped (see
    *  noteRecentTable / pushQueryHistory). */
   recentTables: RecentTableRef[]
@@ -137,7 +134,6 @@ function loadPersisted(): PersistedState {
       dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
       bottomOpen: false,
       bottomHeight: parsed.bottomHeight ?? 120,
-      querySequence: parsed.querySequence ?? 0,
       recentTables: (parsed.recentTables ?? [])
         .filter(
           (entry) =>
@@ -164,7 +160,6 @@ function loadPersisted(): PersistedState {
       dockView: 'ddl',
       bottomOpen: false,
       bottomHeight: 120,
-      querySequence: 0,
       recentTables: [],
       queryHistory: [],
     }
@@ -230,7 +225,6 @@ export const useWorkspaceStore = defineStore('workspace', {
           dockView: this.dockView,
           bottomOpen: this.bottomOpen,
           bottomHeight: this.bottomHeight,
-          querySequence: this.querySequence,
           recentTables: this.recentTables,
           queryHistory: this.queryHistory,
         }),
@@ -289,15 +283,16 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  `initialSql` seeds the editor (a history reopen). */
     openQuery(connectionId: string, schema: string, initialSql = ''): void {
       const id = `query:${uuid()}`
-      this.querySequence++
-      this.tabs.push({
-        kind: 'query',
-        id,
-        sequence: this.querySequence,
-        connectionId,
-        schema,
-        initialSql,
-      })
+      // Open-set-local numbering: one past the highest in use, so open
+      // tabs never collide and the count restarts naturally once every
+      // query tab is closed. Derived at open time, never persisted —
+      // the number exists for the title, not as product state.
+      const sequence =
+        Math.max(
+          0,
+          ...this.tabs.filter((tab) => tab.kind === 'query').map((tab) => tab.sequence),
+        ) + 1
+      this.tabs.push({ kind: 'query', id, sequence, connectionId, schema, initialSql })
       this.activateTab(id)
       this.persist()
     },
