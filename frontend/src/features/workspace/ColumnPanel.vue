@@ -3,8 +3,10 @@
  * The header's vertical twin: every column of the result set as a
  * manageable row. The header stays the reading surface hugging the
  * data; this panel is the management surface — same verbs, same
- * single state, different projection. Click a row to jump to its
- * column (a hidden one reappears on the way); the eye toggles
+ * single state, different projection. Idle rows fold their icons —
+ * actions surface on hover, only set states (hidden, pinned,
+ * sorted) stay on. Click a row to jump to its column (a hidden one
+ * reappears on the way); the eye toggles
  * visibility in place; the inline button cycles the sort; rows
  * drag to reorder the grid's columns themselves (the tab strip's
  * lift-and-reflow: the grabbed row follows the pointer, siblings
@@ -213,8 +215,8 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
             @click.stop="emit('toggle', column.name)"
           >
-            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground" />
-            <EyeOff v-else class="size-3 text-muted-foreground/40" />
+            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
+            <EyeOff v-else class="size-3 text-muted-foreground" />
           </button>
           <!-- the pin freezes the column into the pane — the fast, always
                visible entry (the menu's freeze item is the same verb);
@@ -228,8 +230,8 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             :title="pinnedSet.has(column.name) ? t('headerMenu.unfreeze') : t('headerMenu.freeze')"
             @click.stop="emit('pin', column.name)"
           >
-            <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-muted-foreground" />
-            <PinOff v-else class="size-3 text-muted-foreground/40" />
+            <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-foreground" />
+            <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
           </button>
           <span v-else class="inline-block size-4 shrink-0" />
           <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning" />
@@ -246,13 +248,13 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             <ArrowUp
               v-if="sortStateOf(column.name) === 'asc'"
               data-row-action
-              class="ml-auto size-3 shrink-0 text-muted-foreground"
+              class="ml-auto size-3 shrink-0 text-foreground"
               @click.stop="emit('sort', column.name)"
             />
             <ArrowDown
               v-else-if="sortStateOf(column.name) === 'desc'"
               data-row-action
-              class="ml-auto size-3 shrink-0 text-muted-foreground"
+              class="ml-auto size-3 shrink-0 text-foreground"
               @click.stop="emit('sort', column.name)"
             />
             <ArrowUpDown
