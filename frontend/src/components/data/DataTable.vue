@@ -914,7 +914,7 @@ defineExpose({
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
-          class="absolute left-0 top-0 flex w-full border-b border-border/50 font-mono text-data"
+          class="absolute left-0 top-0 flex w-full border-b border-(--grid-line) font-mono text-data"
           :class="rowTint(virtualRow.index)"
           :style="{
             top: virtualRow.start + 'px',

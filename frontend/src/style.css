@@ -43,6 +43,11 @@
   --success-text: #047857;
   --error-text: #b91c1c;
   --info-text: #1d4ed8;
+  /* Row rules in the data grid: the border hue at a user-tunable share
+     (the grid-line-strength setting). Themes and presets retune the
+     color for free — the strength owns only visibility. */
+  --grid-line-strength: 50%;
+  --grid-line: color-mix(in oklab, var(--border) var(--grid-line-strength), transparent);
   /* The data font size: the one text step the user retunes at runtime
      (the settings slider, px, data surfaces only). Chrome keeps the
      fixed rem steps in @theme; see the text-data utility. */

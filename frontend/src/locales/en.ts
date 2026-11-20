@@ -205,6 +205,7 @@ export default {
     nullItalic: 'NULL, Italic Gray',
     nullPlain: 'NULL, Plain',
     nullEmpty: '(empty)',
+    gridLine: 'Row Line Strength',
   },
   menuItems: {
     file: {

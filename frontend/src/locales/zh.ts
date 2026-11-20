@@ -185,7 +185,7 @@ export default {
     themeLight: '浅色',
     themeDark: '深色',
     styleSection: '风格',
-    preset: '界面预设',
+    preset: '界面',
     presetModern: '现代',
     presetRetro: '复古',
     chromeTone: '界面底色',
@@ -203,6 +203,7 @@ export default {
     nullItalic: 'NULL（灰色斜体）',
     nullPlain: 'NULL（普通）',
     nullEmpty: '留空',
+    gridLine: '行线浓度',
   },
   menuItems: {
     file: {

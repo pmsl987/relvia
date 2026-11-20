@@ -249,6 +249,41 @@ export function useHierarchyPrefs() {
   }
 }
 
+/** Grid line strength: how visible the data grid's row rules are
+ *  (0 = none, 100 = full border weight). The color derives from
+ *  --border, so themes and presets retune it for free — the knob owns
+ *  only the share. Global on purpose: an alpha percent reads the same
+ *  in both themes, unlike tone/shadow whose palettes differ. Default
+ *  writes no override, so stylesheet retunes keep reaching users who
+ *  never touched the slider. */
+const GRID_LINE_KEY = 'kingfisher.gridLine'
+const GRID_LINE_DEFAULT = 50
+
+function initialGridLine(): number {
+  const saved = Number(localStorage.getItem(GRID_LINE_KEY))
+  return Number.isInteger(saved) && saved >= 0 && saved <= 100 ? saved : GRID_LINE_DEFAULT
+}
+
+const gridLine = ref(initialGridLine())
+
+function applyGridLine(): void {
+  const root = document.documentElement.style
+  if (gridLine.value === GRID_LINE_DEFAULT) root.removeProperty('--grid-line-strength')
+  else root.setProperty('--grid-line-strength', `${gridLine.value}%`)
+  localStorage.setItem(GRID_LINE_KEY, String(gridLine.value))
+}
+
+export function useGridLine() {
+  applyGridLine()
+  return {
+    gridLine,
+    setGridLine: (next: number) => {
+      gridLine.value = next
+      applyGridLine()
+    },
+  }
+}
+
 /** Surface presets: named looks over the surface tokens. 'modern' is
  * the shipped palette — it writes nothing, so stylesheet changes
  * keep flowing. 'retro' is the separation-pulled-apart look (the

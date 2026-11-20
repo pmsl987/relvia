@@ -1,16 +1,20 @@
 <script setup lang="ts">
 /**
- * Data-grid behavior settings: rows per load and the NULL rendering
- * contract. Writes through the settings store; both apply from the
- * next load/render on.
+ * Data-grid presentation settings: rows per load, the NULL rendering
+ * contract, and the row-rule tint. Behavior writes through the
+ * settings store; the row lines ride the theme variables (see
+ * useGridLine).
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import UiSelect from '@/components/ui/UiSelect.vue'
+import UiSlider from '@/components/ui/UiSlider.vue'
+import { useGridLine } from '@/lib/theme'
 import { useSettingsStore, type NullStyle } from '@/stores/settings'
 
 const { t } = useI18n()
 const settings = useSettingsStore()
+const { gridLine, setGridLine } = useGridLine()
 
 const pageSizeOptions = [200, 500, 1000].map((size) => ({
   value: String(size),
@@ -30,6 +34,11 @@ const nullStyle = computed({
   get: () => settings.nullStyle,
   set: (value: string) => settings.setNullStyle(value as NullStyle),
 })
+
+const gridLinePick = computed({
+  get: () => gridLine.value,
+  set: (value: number) => setGridLine(value),
+})
 </script>
 
 <template>
@@ -44,6 +53,15 @@ const nullStyle = computed({
     <div>
       <p class="mb-1.5 text-xs text-muted-foreground">{{ t('settings.nullStyle') }}</p>
       <UiSelect v-model="nullStyle" :options="nullStyles" compact class="w-44" />
+    </div>
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.gridLine') }}</p>
+      <div class="flex items-center gap-3">
+        <UiSlider v-model="gridLinePick" :min="0" :max="100" :step="5" class="w-40" />
+        <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
+          {{ gridLine }}%
+        </span>
+      </div>
     </div>
   </div>
 </template>
