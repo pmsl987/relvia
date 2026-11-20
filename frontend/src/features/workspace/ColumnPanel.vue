@@ -113,8 +113,14 @@ function sortStateOf(name: string): 'asc' | 'desc' | null {
 const listEl = useTemplateRef<HTMLElement>('listEl')
 const { draggingName, insertBeforeIndex, placeholderHeight, onRowPointerDown } =
   usePanelRowDrag(listEl, (name, beforeIndex) => {
+    // The drop slot lives in the filtered list's terms — the end of
+    // the list means after the last shown row, not after every
+    // column the search hides.
+    const shown = matches.value
     const before =
-      beforeIndex != null ? (matches.value[beforeIndex]?.name ?? null) : null
+      beforeIndex != null
+        ? (shown[beforeIndex]?.name ?? null)
+        : (shown[shown.length - 1]?.name ?? null)
     if (before !== name) emit('reorder', name, before)
   })
 
