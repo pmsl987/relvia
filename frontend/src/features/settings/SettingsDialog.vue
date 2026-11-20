@@ -40,11 +40,11 @@ const activeSection = computed(
 // all of them), while the forms stay in their sections.
 const registry: { category: CategoryKey; titleKey: string }[] = [
   { category: 'appearance', titleKey: 'settings.theme' },
+  { category: 'appearance', titleKey: 'settings.language' },
   { category: 'appearance', titleKey: 'settings.scale' },
   { category: 'appearance', titleKey: 'settings.fontMono' },
   { category: 'appearance', titleKey: 'settings.fontSans' },
   { category: 'appearance', titleKey: 'settings.dataFontSize' },
-  { category: 'appearance', titleKey: 'settings.language' },
   { category: 'dataGrid', titleKey: 'settings.pageSize' },
   { category: 'dataGrid', titleKey: 'settings.nullStyle' },
   { category: 'dataGrid', titleKey: 'settings.gridLine' },

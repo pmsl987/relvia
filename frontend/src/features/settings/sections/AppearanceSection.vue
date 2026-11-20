@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * Appearance settings in two groups: style (theme, chrome tone,
- * shadow strength) and typography (scale, fonts, data size), plus
- * language. Writes through the appearance composposables; reads no
- * props — the settings shell owns layout, this owns the form.
+ * shadow strength) and typography (scale, fonts, data size);
+ * language sits between the groups. Writes through the appearance
+ * composables; reads no props — the settings shell owns layout,
+ * this owns the form.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -190,6 +191,19 @@ const themePick = computed({
         </span>
       </div>
     </div>
+    <!-- language rides the border the typography heading owns — the
+         row reads as style's last, the line still splits the groups -->
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.language') }}</p>
+      <div class="flex gap-1">
+        <UiButton size="sm" :variant="locale === 'zh' ? 'primary' : 'default'" @click="setLocale('zh')">
+          中文
+        </UiButton>
+        <UiButton size="sm" :variant="locale === 'en' ? 'primary' : 'default'" @click="setLocale('en')">
+          English
+        </UiButton>
+      </div>
+    </div>
     <p class="border-t border-border pt-4 text-xs font-medium text-foreground">
       {{ t('settings.typographySection') }}
     </p>
@@ -217,17 +231,6 @@ const themePick = computed({
         <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
           {{ fontPrefs.dataFontSize }}px
         </span>
-      </div>
-    </div>
-    <div class="flex items-center justify-between gap-4 border-t border-border pt-4">
-      <p class="text-xs text-muted-foreground">{{ t('settings.language') }}</p>
-      <div class="flex gap-1">
-        <UiButton size="sm" :variant="locale === 'zh' ? 'primary' : 'default'" @click="setLocale('zh')">
-          中文
-        </UiButton>
-        <UiButton size="sm" :variant="locale === 'en' ? 'primary' : 'default'" @click="setLocale('en')">
-          English
-        </UiButton>
       </div>
     </div>
   </div>
