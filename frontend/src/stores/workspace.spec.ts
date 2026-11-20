@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { listConnections } from '@/api/connection'
 import { useWorkspaceStore } from './workspace'
+
+vi.mock('@/api/connection', () => ({ listConnections: vi.fn() }))
 
 // Node has no localStorage; actions persist to it.
 const memory = new Map<string, string>()
@@ -208,5 +211,71 @@ describe('dockView persistence', () => {
     memory.set('kingfisher.workspace', JSON.stringify({ dockView: 'bogus' }))
     setActivePinia(createPinia())
     expect(useWorkspaceStore().dockView).toBe('ddl')
+  })
+})
+
+// The empty panel's resume lists: newest first, capped, and a
+// consecutive repeat refreshes in place instead of piling up.
+describe('resume lists', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('records table opens newest-first, deduped, capped at 8', () => {
+    const workspace = useWorkspaceStore()
+    for (const name of ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'a']) {
+      workspace.noteRecentTable('c1', 's', name)
+    }
+    expect(workspace.recentTables.map((entry) => entry.table)).toEqual([
+      'a', 'i', 'h', 'g', 'f', 'e', 'd', 'c',
+    ])
+  })
+
+  it('collapses a consecutive repeat and caps history at 50', () => {
+    const workspace = useWorkspaceStore()
+    workspace.pushQueryHistory('SELECT 1', 'c1', 's')
+    workspace.pushQueryHistory('SELECT 1', 'c1', 's') // consecutive repeat
+    workspace.pushQueryHistory('SELECT 2', 'c1', 's')
+    expect(workspace.queryHistory.map((entry) => entry.sql)).toEqual(['SELECT 2', 'SELECT 1'])
+    for (let index = 0; index < 60; index++) {
+      workspace.pushQueryHistory(`SELECT ${index}`, 'c1', 's')
+    }
+    expect(workspace.queryHistory).toHaveLength(50)
+    expect(workspace.queryHistory[0]?.sql).toBe('SELECT 59')
+  })
+})
+
+// newQuery is what every entry (menu, Ctrl+T, strip double-click) funnels
+// through: the newest contextful tab wins, and with zero tabs the first
+// connection's default database keeps the entries alive.
+describe('newQuery', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('falls back to the first connection with zero tabs', async () => {
+    vi.mocked(listConnections).mockResolvedValue([
+      { id: 'c1', name: 'local', database: 'app' },
+    ] as Awaited<ReturnType<typeof listConnections>>)
+    const workspace = useWorkspaceStore()
+    await workspace.newQuery()
+    expect(workspace.tabs).toHaveLength(1)
+    expect(workspace.tabs[0]).toMatchObject({ kind: 'query', connectionId: 'c1', schema: 'app' })
+  })
+
+  it('prefers the newest contextful tab over the api', async () => {
+    vi.mocked(listConnections).mockResolvedValue([])
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({ kind: 'canvas', id: 'canvas' }) // carries no context
+    workspace.tabs.push({ kind: 'query', id: 'q1', sequence: 1, connectionId: 'c9', schema: 'ctx' })
+    workspace.activateTab('canvas')
+    await workspace.newQuery()
+    expect(workspace.tabs.at(-1)).toMatchObject({
+      kind: 'query',
+      connectionId: 'c9',
+      schema: 'ctx',
+    })
   })
 })

@@ -437,8 +437,30 @@ async function revealTable(connectionId: string, schemaName: string, tableName: 
     ?.scrollIntoView({ block: 'center' })
 }
 
+/** Reveal a schema (a query tab carries no table): expand down to the
+ *  schema level and scroll the schema row into view. */
+async function revealSchema(connectionId: string, schemaName: string): Promise<void> {
+  query.value = ''
+  searchActive.value = false
+  expandedConnections.value.add(connectionId)
+  if (!(await ensureSchemas(connectionId))) return
+  expandedSchemas.value.add(schemaKey(connectionId, schemaName))
+  await nextTick()
+  treeScroll.value
+    ?.querySelector(`[data-schema-key="${schemaKey(connectionId, schemaName)}"]`)
+    ?.scrollIntoView({ block: 'center' })
+}
+
 defineExpose({ reloadConnections: loadConnections, revealTable })
-onMounted(loadConnections)
+onMounted(async () => {
+  await loadConnections()
+  // A reload restores the tab working set but not the tree's
+  // expansion — walk the tree out to the active tab so its context is
+  // visible where it lives.
+  const tab = workspace.activeTab
+  if (tab?.kind === 'table') await revealTable(tab.connectionId, tab.schema, tab.table)
+  else if (tab?.kind === 'query') await revealSchema(tab.connectionId, tab.schema)
+})
 
 // --- context menus ---
 const connectionMenu = ref<{ x: number; y: number; connection: ConnConfig } | null>(null)
@@ -751,6 +773,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
                 class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
+                :data-schema-key="schemaKey(connection.id, schema.name)"
                 @click="onSchemaRowClick($event, connection.id, schema.name)"
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >

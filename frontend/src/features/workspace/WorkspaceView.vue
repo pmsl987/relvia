@@ -10,12 +10,12 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { copyText } from '@/lib/clipboard'
 import { desktopAllowClose } from '@/api/rpc'
 import TableTab from './TableTab.vue'
 import QueryTab from './QueryTab.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
+import WorkspaceEmpty from './WorkspaceEmpty.vue'
 import { useTabDrag } from './useTabDrag'
 import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 
@@ -26,6 +26,9 @@ const emit = defineEmits<{
   /** Reveal a table in the navigation tree — the tab menu's entry,
    *  host-wired to the tree component (per-tab, not active-only). */
   'reveal-table': [payload: { connectionId: string; schema: string; table: string }]
+  /** Shell-owned dialogs the empty panel reaches for. */
+  'create-connection': []
+  'open-palette': []
 }>()
 
 function tabTitle(tab: WorkspaceTab): string {
@@ -34,10 +37,9 @@ function tabTitle(tab: WorkspaceTab): string {
   return `${t('workspace.queryTab')} ${tab.sequence}`
 }
 
-/** Ctrl+T opens a query tab on the active tab's context; the canvas
- *  carries none, so it falls back to the newest contextful tab (the
- *  tree's context menu covers the no-tab case). Ctrl+Tab cycles tabs,
- *  Shift reverses. */
+/** Ctrl+T opens a query tab on the best context available (see the
+ *  store's newQuery — with zero tabs it falls back to the first
+ *  connection). Ctrl+Tab cycles tabs, Shift reverses. */
 function onKeydown(event: KeyboardEvent): void {
   if (!(event.ctrlKey || event.metaKey)) return
   if (event.key === 'Tab') {
@@ -50,10 +52,8 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if (event.key.toLowerCase() !== 't') return
-  const context = workspace.latestContextTab
-  if (!context) return
   event.preventDefault()
-  workspace.openQuery(context.connectionId, context.schema)
+  void workspace.newQuery()
 }
 
 onMounted(() => window.addEventListener('keydown', onKeydown))
@@ -87,6 +87,13 @@ function onTabStripWheel(event: WheelEvent): void {
   const delta =
     event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 16 : event.deltaY
   strip.scrollLeft += delta
+}
+
+/** Double-click on the strip's empty area opens a query tab — the
+ *  strip itself becomes a way back in, browser-convention style. */
+function onTabStripDblclick(event: MouseEvent): void {
+  if ((event.target as HTMLElement).closest('[data-tab-id]')) return
+  void workspace.newQuery()
 }
 
 
@@ -189,6 +196,7 @@ function copyTabName(): void {
       ref="tabStrip"
       class="scrollbar-none relative flex h-7 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border bg-muted/40 px-1"
       @wheel="onTabStripWheel"
+      @dblclick="onTabStripDblclick"
     >
       <button
         v-for="(tab, index) in workspace.tabs"
@@ -354,11 +362,10 @@ function copyTabName(): void {
           v-else-if="tab.kind === 'canvas' && tab.id === workspace.activeTabId"
         />
       </KeepAlive>
-      <UiStatePanel
+      <WorkspaceEmpty
         v-if="!workspace.activeTab"
-        :icon="SquareCode"
-        :message="t('workspace.empty')"
-        class="flex-1"
+        @create-connection="emit('create-connection')"
+        @open-palette="emit('open-palette')"
       />
     </div>
   </div>

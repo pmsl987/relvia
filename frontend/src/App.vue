@@ -81,8 +81,7 @@ function runMenuAction(action: MenuAction): void {
     return
   }
   if (action.key === 'newQuery') {
-    const context = workspace.latestContextTab
-    if (context) workspace.openQuery(context.connectionId, context.schema)
+    void workspace.newQuery()
     return
   }
   if (action.key === 'newConnection') {
@@ -196,6 +195,8 @@ onMounted(() => void relationsStore.loadEdges())
             @reveal-table="
               (payload) => schemaTree?.revealTable(payload.connectionId, payload.schema, payload.table)
             "
+            @create-connection="openConnectionForm(null)"
+            @open-palette="paletteOpen = true"
           />
         </main>
         <UiDock

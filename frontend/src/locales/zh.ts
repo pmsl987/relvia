@@ -3,7 +3,12 @@ export default {
     title: 'Kingfisher',
   },
   workspace: {
-    empty: '双击左侧表开始探索',
+    emptyTitle: '开始查询',
+    emptySubtitle: '从上次停下的地方继续，或开始一段新的查询',
+    emptyHint: '双击空白处新建查询',
+    firstRunHint: '添加第一个数据库连接以开始',
+    historySection: '历史查询',
+    recentSection: '最近打开的表',
     loading: '加载中…',
     noRows: '查询结果为空',
     refresh: '刷新',

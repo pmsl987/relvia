@@ -29,7 +29,9 @@ const editor = ref<InstanceType<typeof SqlEditor> | null>(null)
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
 
-const text = ref('')
+// A history-panel reopen seeds the editor with its statement; typed
+// content after that lives here (KeepAlive), never back in the tab.
+const text = ref(props.tab.initialSql ?? '')
 const connections = ref<ConnConfig[]>([])
 const schemas = ref<Schema[]>([])
 /** Table-name supply for completion; columns stay out (one request per
@@ -111,6 +113,7 @@ watch(latest, (entry) => {
 })
 
 function onRun(statement: string): void {
+  workspace.pushQueryHistory(statement, props.tab.connectionId, props.tab.schema)
   void run(statement)
 }
 
@@ -125,8 +128,11 @@ function onRunCurrent(): void {
 function onRunAll(): void {
   const statements = splitStatements(text.value).map((span) => span.text)
   if (statements.length === 1) {
-    void run(statements[0])
+    onRun(statements[0])
     return
+  }
+  for (const statement of statements) {
+    workspace.pushQueryHistory(statement, props.tab.connectionId, props.tab.schema)
   }
   void runAll(statements)
 }

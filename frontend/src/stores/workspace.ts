@@ -5,6 +5,7 @@
  */
 import { defineStore } from 'pinia'
 import { uuid } from '@/lib/id'
+import { listConnections } from '@/api/connection'
 
 export interface TableTab {
   kind: 'table'
@@ -23,6 +24,9 @@ export interface QueryTab {
   sequence: number
   connectionId: string
   schema: string
+  /** Seed text (a history-panel reopen); consumed by the editor's
+   *  first mount — later edits live in the editor, not here. */
+  initialSql?: string
 }
 
 /** The global ER canvas — a singleton tab (one canvas, any connections). */
@@ -74,6 +78,22 @@ export interface PreviewEdit {
 
 const STORAGE_KEY = 'kingfisher.workspace'
 
+/** A table the user opened — the empty panel's resume list. */
+export interface RecentTableRef {
+  connectionId: string
+  schema: string
+  table: string
+  at: number
+}
+
+/** An executed statement — the empty panel's query history. */
+export interface QueryHistoryEntry {
+  sql: string
+  connectionId: string
+  schema: string
+  at: number
+}
+
 interface PersistedState {
   tabs: WorkspaceTab[]
   activeTabId: string
@@ -91,6 +111,10 @@ interface PersistedState {
   /** Monotonic counter behind query-tab numbering (closing tabs never
    *  recycles a number in use). */
   querySequence: number
+  /** Resume lists for the empty panel — newest first, capped (see
+   *  noteRecentTable / pushQueryHistory). */
+  recentTables: RecentTableRef[]
+  queryHistory: QueryHistoryEntry[]
 }
 
 function loadPersisted(): PersistedState {
@@ -114,6 +138,21 @@ function loadPersisted(): PersistedState {
       bottomOpen: false,
       bottomHeight: parsed.bottomHeight ?? 120,
       querySequence: parsed.querySequence ?? 0,
+      recentTables: (parsed.recentTables ?? [])
+        .filter(
+          (entry) =>
+            typeof entry.connectionId === 'string' &&
+            typeof entry.schema === 'string' &&
+            typeof entry.table === 'string',
+        )
+        .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
+        .slice(0, 8),
+      queryHistory: (parsed.queryHistory ?? [])
+        .filter(
+          (entry) => typeof entry.sql === 'string' && typeof entry.connectionId === 'string',
+        )
+        .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
+        .slice(0, 50),
     }
   } catch {
     return {
@@ -126,6 +165,8 @@ function loadPersisted(): PersistedState {
       bottomOpen: false,
       bottomHeight: 120,
       querySequence: 0,
+      recentTables: [],
+      queryHistory: [],
     }
   }
 }
@@ -190,6 +231,8 @@ export const useWorkspaceStore = defineStore('workspace', {
           bottomOpen: this.bottomOpen,
           bottomHeight: this.bottomHeight,
           querySequence: this.querySequence,
+          recentTables: this.recentTables,
+          queryHistory: this.queryHistory,
         }),
       )
     },
@@ -237,17 +280,75 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (!existing) {
         this.tabs.push({ kind: 'table', id, connectionId, schema, table })
       }
+      this.noteRecentTable(connectionId, schema, table)
       this.activateTab(id)
       this.persist()
     },
 
-    /** Open a new query tab; every one is its own editor (no reuse). */
-    openQuery(connectionId: string, schema: string): void {
+    /** Open a new query tab; every one is its own editor (no reuse).
+     *  `initialSql` seeds the editor (a history reopen). */
+    openQuery(connectionId: string, schema: string, initialSql = ''): void {
       const id = `query:${uuid()}`
       this.querySequence++
-      this.tabs.push({ kind: 'query', id, sequence: this.querySequence, connectionId, schema })
+      this.tabs.push({
+        kind: 'query',
+        id,
+        sequence: this.querySequence,
+        connectionId,
+        schema,
+        initialSql,
+      })
       this.activateTab(id)
       this.persist()
+    },
+
+    /** Record a table open for the empty panel's resume list (newest
+     *  first, capped; callers persist alongside their own writes). */
+    noteRecentTable(connectionId: string, schema: string, table: string): void {
+      this.recentTables = [
+        { connectionId, schema, table, at: Date.now() },
+        ...this.recentTables.filter(
+          (entry) =>
+            !(
+              entry.connectionId === connectionId &&
+              entry.schema === schema &&
+              entry.table === table
+            ),
+        ),
+      ].slice(0, 8)
+    },
+
+    /** Record an executed statement for the empty panel's history
+     *  (newest first, capped; a consecutive repeat refreshes its
+     *  timestamp instead of piling up). */
+    pushQueryHistory(sql: string, connectionId: string, schema: string): void {
+      const trimmed = sql.trim()
+      if (!trimmed) return
+      const head = this.queryHistory[0]
+      if (head && head.sql === trimmed && head.connectionId === connectionId) {
+        head.at = Date.now()
+        this.persist()
+        return
+      }
+      this.queryHistory = [
+        { sql: trimmed, connectionId, schema, at: Date.now() },
+        ...this.queryHistory,
+      ].slice(0, 50)
+      this.persist()
+    },
+
+    /** New query on the best context available: the active tab's (or
+     *  the newest contextful one), else the first connection's default
+     *  database — the menu, Ctrl+T, and the strip's double-click stay
+     *  alive with zero tabs open. */
+    async newQuery(): Promise<void> {
+      const context = this.latestContextTab
+      if (context) {
+        this.openQuery(context.connectionId, context.schema)
+        return
+      }
+      const first = (await listConnections())[0]
+      if (first) this.openQuery(first.id, first.database)
     },
 
     /** Open (or activate) the ER canvas tab — there is only one. */

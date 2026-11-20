@@ -3,7 +3,12 @@ export default {
     title: 'Kingfisher',
   },
   workspace: {
-    empty: 'Double-click a table on the left to explore',
+    emptyTitle: 'Start querying',
+    emptySubtitle: 'Pick up where you left off, or start something new',
+    emptyHint: 'Double-click the blank to start a query',
+    firstRunHint: 'Add your first database connection to get started',
+    historySection: 'Recent Queries',
+    recentSection: 'Recently Opened Tables',
     loading: 'loading…',
     noRows: 'No rows',
     refresh: 'Refresh',
