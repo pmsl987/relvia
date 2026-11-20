@@ -32,6 +32,10 @@ func main() {
 		Title:  "Kingfisher",
 		Width:  1280,
 		Height: 800,
+		// The layouts degrade gracefully but not infinitely — below
+		// this the action row and dialogs cramp.
+		MinWidth:  960,
+		MinHeight: 640,
 	})
 	// The native close asks the frontend first; AllowClose (the
 	// confirmed path) closes for real.
