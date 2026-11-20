@@ -44,9 +44,17 @@ func TestExportIntegration(t *testing.T) {
 	exec("CREATE TABLE `" + schema + "`.n (id INT PRIMARY KEY, k INT NULL)")
 
 	// 2500 rows = three keyset pages; the early rows carry the hostile
-	// values the encoding rules exist for.
+	// values the encoding rules exist for — a formula, an empty string,
+	// a line break, and a NULL the encoders must keep apart from the
+	// empty string.
 	values := make([]string, 0, 2500)
 	for id := 1; id <= 2500; id++ {
+		if id == 4 {
+			// The NULL fixture rides the bare keyword — the quoting
+			// path below would make it the string 'NULL'.
+			values = append(values, "(4, NULL)")
+			continue
+		}
 		name := fmt.Sprintf("row-%d", id)
 		switch id {
 		case 1:
@@ -196,10 +204,10 @@ func TestExportIntegration(t *testing.T) {
 	if strings.Contains(semiText, "id,name") {
 		t.Fatalf("header must be omitted: %q", firstN(semiText, 30))
 	}
-	if !strings.Contains(semiText, "1;'=SUM(A1),\"x\"\r\n") {
+	if !strings.Contains(semiText, "1;\"'=SUM(A1),\"\"x\"\"\"\r\n") {
 		t.Fatalf("semicolon fields: %q", firstN(semiText, 40))
 	}
-	if !strings.Contains(semiText, "3;NULL\r\n") {
+	if !strings.Contains(semiText, "4;NULL\r\n") {
 		t.Fatalf("NULL literal: %q", firstN(semiText, 60))
 	}
 
