@@ -204,6 +204,9 @@ export default {
     nullPlain: 'NULL（普通）',
     nullEmpty: '留空',
     gridLine: '行线浓度',
+    rowStripe: '隔行底色',
+    stripeOff: '关闭',
+    stripeOn: '开启',
   },
   menuItems: {
     file: {

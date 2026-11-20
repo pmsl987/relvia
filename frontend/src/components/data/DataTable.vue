@@ -545,10 +545,12 @@ onBeforeUnmount(() => {
 /** The row band: the focused cell's row at the selection wash's
  *  strength — it marks the current row but, borderless and full
  *  width, never reads as a selection extent; a staged delete outranks
- *  the band. */
+ *  the band, and the zebra stripe ranks under both (a view wash, not
+ *  a state — odd rows only, so the first row keeps the card's own). */
 function rowTint(row: number): string {
   if (props.deletedRows?.has(row)) return 'bg-error/15'
   if (focusedCell.value?.row === row) return 'bg-primary/10'
+  if (settings.rowStripe && row % 2 === 1) return 'bg-muted/30'
   return ''
 }
 
@@ -557,9 +559,13 @@ function rowTint(row: number): string {
  *  stack as translucent layers (the row band under the cell, the
  *  changed fill on it) collapse into one computed background: several
  *  background-color utilities on one element resolve by stylesheet
- *  order, not by intent. */
+ *  order, not by intent. The zebra stripe folds into the base the
+ *  same rank it holds on the row (under deleted and focused). */
 function frozenCellBg(row: number, index: number): string {
-  let base = 'var(--card)'
+  let base =
+    settings.rowStripe && row % 2 === 1
+      ? 'color-mix(in oklab, var(--muted) 30%, var(--card))'
+      : 'var(--card)'
   if (props.deletedRows?.has(row)) base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
   else if (focusedCell.value?.row === row) {
     base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'

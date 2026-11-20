@@ -47,6 +47,8 @@ const registry: { category: CategoryKey; titleKey: string }[] = [
   { category: 'appearance', titleKey: 'settings.language' },
   { category: 'dataGrid', titleKey: 'settings.pageSize' },
   { category: 'dataGrid', titleKey: 'settings.nullStyle' },
+  { category: 'dataGrid', titleKey: 'settings.gridLine' },
+  { category: 'dataGrid', titleKey: 'settings.rowStripe' },
 ]
 const search = ref('')
 const searching = computed(() => search.value.trim() !== '')

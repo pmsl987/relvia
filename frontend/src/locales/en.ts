@@ -206,6 +206,9 @@ export default {
     nullPlain: 'NULL, Plain',
     nullEmpty: '(empty)',
     gridLine: 'Row Line Strength',
+    rowStripe: 'Striped Rows',
+    stripeOff: 'Off',
+    stripeOn: 'On',
   },
   menuItems: {
     file: {

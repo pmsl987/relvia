@@ -1,12 +1,13 @@
 <script setup lang="ts">
 /**
  * Data-grid presentation settings: rows per load, the NULL rendering
- * contract, and the row-rule tint. Behavior writes through the
- * settings store; the row lines ride the theme variables (see
- * useGridLine).
+ * contract, the row-rule tint, and the zebra stripe. Behavior writes
+ * through the settings store; the row lines ride the theme variables
+ * (see useGridLine).
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import { useGridLine } from '@/lib/theme'
@@ -61,6 +62,27 @@ const gridLinePick = computed({
         <span class="w-10 text-right font-mono text-2xs text-muted-foreground">
           {{ gridLine }}%
         </span>
+      </div>
+    </div>
+    <!-- the stripe's on/off pair mirrors the language row's two-button
+         pick — a boolean with a place to read the current state -->
+    <div class="flex items-center justify-between gap-4">
+      <p class="text-xs text-muted-foreground">{{ t('settings.rowStripe') }}</p>
+      <div class="flex gap-1">
+        <UiButton
+          size="sm"
+          :variant="!settings.rowStripe ? 'primary' : 'default'"
+          @click="settings.setRowStripe(false)"
+        >
+          {{ t('settings.stripeOff') }}
+        </UiButton>
+        <UiButton
+          size="sm"
+          :variant="settings.rowStripe ? 'primary' : 'default'"
+          @click="settings.setRowStripe(true)"
+        >
+          {{ t('settings.stripeOn') }}
+        </UiButton>
       </div>
     </div>
   </div>

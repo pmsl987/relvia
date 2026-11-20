@@ -15,13 +15,22 @@ interface PersistedState {
   /** Rows per load; the server clamps at MaxPageLimit (1000). */
   pageSize: number
   nullStyle: NullStyle
+  /** Zebra stripe on the grid's odd rows (a view wash, under the
+   *  deleted/focused row states in rank). */
+  rowStripe: boolean
   /** Grid header extra lines: the type and the comment, toggled apart. */
   headerTypes: boolean
   headerComments: boolean
 }
 
 function defaults(): PersistedState {
-  return { pageSize: 1000, nullStyle: 'italic-gray', headerTypes: true, headerComments: true }
+  return {
+    pageSize: 1000,
+    nullStyle: 'italic-gray',
+    rowStripe: false,
+    headerTypes: true,
+    headerComments: true,
+  }
 }
 
 function loadPersisted(): PersistedState {
@@ -35,6 +44,7 @@ function loadPersisted(): PersistedState {
         parsed.nullStyle === 'plain' || parsed.nullStyle === 'empty'
           ? parsed.nullStyle
           : 'italic-gray',
+      rowStripe: typeof parsed.rowStripe === 'boolean' ? parsed.rowStripe : false,
       headerTypes: typeof parsed.headerTypes === 'boolean' ? parsed.headerTypes : true,
       headerComments: typeof parsed.headerComments === 'boolean' ? parsed.headerComments : true,
     }
@@ -59,6 +69,11 @@ export const useSettingsStore = defineStore('settings', {
 
     setNullStyle(style: NullStyle): void {
       this.nullStyle = style
+      this.persist()
+    },
+
+    setRowStripe(show: boolean): void {
+      this.rowStripe = show
       this.persist()
     },
 
