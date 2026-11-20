@@ -372,10 +372,28 @@ function resetWidth(column: ResultColumn): void {
 
 onBeforeUnmount(endResize)
 
+/** The column window the ref last rendered — the gate that keeps
+ *  horizontal scrolling off the render path (see onScroll). */
+let renderedRange = { start: 0, end: 0 }
+
 function onScroll(): void {
   const element = viewport.value
   if (!element) return
-  scrollLeft.value = element.scrollLeft
+  // The render window is this ref's only reactive consumer, and it
+  // moves in column grains — write the position only when the window
+  // actually shifts, so the between-grain frames stay pure compositor
+  // scrolling (the vertical axis has always worked this way).
+  const range = scrolledColumnRange(
+    offsets.value,
+    element.scrollLeft,
+    viewportWidth.value,
+    pinnedCount.value,
+    COLUMN_OVERSCAN,
+  )
+  if (range.start !== renderedRange.start || range.end !== renderedRange.end) {
+    renderedRange = range
+    scrollLeft.value = element.scrollLeft
+  }
   // The header mirrors the body's horizontal scroll by scrolling its
   // own (clipped) box — same write count as the old transform sync.
   if (headerScroll.value) headerScroll.value.scrollLeft = element.scrollLeft
