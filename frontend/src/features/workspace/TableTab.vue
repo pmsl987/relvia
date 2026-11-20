@@ -8,8 +8,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ArrowDown,
-  ArrowUp,
   Check,
   CircleOff,
   CircleStop,
@@ -27,7 +25,6 @@ import {
   Trash2,
   TriangleAlert,
   Undo2,
-  X,
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
@@ -57,6 +54,7 @@ import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
 import { useCellMenu } from './useCellMenu'
+import { useHeaderMenu } from './useHeaderMenu'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -303,39 +301,6 @@ function clearSort(): void {
   })
 }
 
-/** The menu column's current radio state: asc / desc / null (= none). */
-function sortDirOf(column: string | undefined): 'asc' | 'desc' | null {
-  const current = sort.value
-  if (!current || current.column !== column) return null
-  return current.dir
-}
-
-// Sort segment: the three states in one row of content-width pills —
-// the row spans the menu without stretching the pills. The active
-// state highlights, including "none": the segment always shows where
-// the column stands.
-const sortOptions = computed(() => [
-  {
-    dir: 'asc' as const,
-    icon: ArrowUp,
-    short: t('headerMenu.sortAsc'),
-    label: t('headerMenu.sortAsc'),
-  },
-  {
-    dir: 'desc' as const,
-    icon: ArrowDown,
-    short: t('headerMenu.sortDesc'),
-    label: t('headerMenu.sortDesc'),
-  },
-  { dir: null, icon: X, short: t('headerMenu.sortNone'), label: t('headerMenu.removeSort') },
-])
-
-function pickSort(dir: 'asc' | 'desc' | null): void {
-  if (dir) onSortToggle(headerMenu.value?.column ?? '', dir)
-  else clearSort()
-  headerMenu.value = null
-}
-
 /** The column panel's sort cycle — the header's three states in one
  *  click: none → asc → desc → none. */
 function onPanelSort(column: string): void {
@@ -356,35 +321,8 @@ function onPanelLocate(name: string): void {
   dataTableEl.value?.revealColumn(name)
 }
 
-/** A panel-row right-click reuses the header's column menu verbatim —
- *  its actions all read headerMenu.column, so this is just another
- *  way to open it. */
-function onPanelMenu(payload: { x: number; y: number; name: string }): void {
-  headerMenu.value = { x: payload.x, y: payload.y, column: payload.name, fromPanel: true }
-}
-
-// --- header menu: acts on the right-clicked column (selection is the
-// menu's object). Real actions sort/hide/copy; the editing-era entries
-// stay visible-but-muted shells. Data-level verbs (fill, filter)
-// stay header-only — the column panel is a management surface. ---
-const headerMenu = ref<{ x: number; y: number; column: string; fromPanel?: boolean } | null>(null)
-
-function onHeaderMenu(payload: { x: number; y: number; column: string }): void {
-  headerMenu.value = { ...payload, fromPanel: false }
-}
-
-function hideColumn(name: string): void {
-  headerMenu.value = null
-  requestHide(name)
-}
-
 // The header's type and comment lines are grid-wide view preferences;
 // their entry lives in the column panel's set-level buttons.
-
-async function copyColumnName(name: string): Promise<void> {
-  await navigator.clipboard.writeText(name)
-  headerMenu.value = null
-}
 
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---
@@ -445,11 +383,27 @@ function togglePin(name: string): void {
   pinnedColumns.value = next
 }
 
-/** The menu's single freeze entry reflects the clicked column's own
- *  state — pin it / unpin it, no separate unfreeze verb. */
-const menuColumnPinned = computed(() =>
-  pinnedColumns.value.has(headerMenu.value?.column ?? ''),
-)
+// --- header menu (the column panel's right-click reuses it): the
+// sort-segment projection and the column verbs live in useHeaderMenu;
+// the sort, pin, and hide verbs themselves stay above. ---
+const {
+  headerMenu,
+  onHeaderMenu,
+  onPanelMenu,
+  hideColumn,
+  copyColumnName,
+  sortDirOf,
+  sortOptions,
+  pickSort,
+  menuColumnPinned,
+} = useHeaderMenu(() => ({
+  sort: sort.value,
+  pinnedColumns: pinnedColumns.value,
+  setSort: onSortToggle,
+  clearSort,
+  requestHide,
+  togglePin,
+}))
 
 /** Anchor the export menu under the button, right edges aligned — the
  *  button lives at the row's right corner, so the menu drops straight
