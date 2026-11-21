@@ -27,7 +27,7 @@ export function splitStatements(sql: string): StatementSpan[] {
       index = skipQuoted(sql, index)
       continue
     }
-    if (char === '-' && sql[index + 1] === '-') {
+    if (char === '-' && sql[index + 1] === '-' && opensLineComment(sql[index + 2])) {
       index = skipToLineEnd(sql, index)
       continue
     }
@@ -93,6 +93,12 @@ function skipQuoted(sql: string, start: number): number {
     index++
   }
   return index // unterminated literal: let the server complain
+}
+
+/** MySQL opens a `--` comment only when whitespace follows the dashes
+ *  (end of input counts as end of line) — `1--2` is arithmetic. */
+function opensLineComment(after: string | undefined): boolean {
+  return after === undefined || /\s/.test(after)
 }
 
 function skipToLineEnd(sql: string, start: number): number {

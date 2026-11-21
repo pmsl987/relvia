@@ -32,6 +32,16 @@ describe('splitStatements', () => {
     expect(spans.map((span) => span.text)).toEqual(['SELECT 1 -- ; not a terminator', 'SELECT 2 /* ; */', 'SELECT 3'])
   })
 
+  it('does not treat a double dash without trailing whitespace as a comment', () => {
+    const spans = splitStatements('SELECT 1--2; SELECT 2')
+    expect(spans.map((span) => span.text)).toEqual(['SELECT 1--2', 'SELECT 2'])
+  })
+
+  it('keeps a trailing double dash a comment at end of input', () => {
+    const spans = splitStatements('SELECT 1 --')
+    expect(spans.map((span) => span.text)).toEqual(['SELECT 1 --'])
+  })
+
   it('drops whitespace-only spans', () => {
     const spans = splitStatements('  ;  ; SELECT 1  ')
     expect(spans.map((span) => span.text)).toEqual(['SELECT 1'])
