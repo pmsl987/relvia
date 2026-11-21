@@ -1,7 +1,7 @@
 /**
  * App-wide behavior preferences. Consumers (table paging, the grid
- * renderer) read directly; the settings dialog is the only writer.
- * Persisted to localStorage.
+ * renderer) read directly; the settings dialog and the grid's corner
+ * menu write. Persisted to localStorage.
  */
 import { defineStore } from 'pinia'
 
@@ -18,6 +18,9 @@ interface PersistedState {
   /** Zebra stripe on the grid's odd rows (a view wash, under the
    *  deleted/focused row states in rank). */
   rowStripe: boolean
+  /** Row numbers in the grid's gutter. The gutter itself stays — it
+   *  is the whole-row selection's handle; this only shows the count. */
+  rowNumbers: boolean
   /** Grid header extra lines: the type and the comment, toggled apart. */
   headerTypes: boolean
   headerComments: boolean
@@ -28,6 +31,7 @@ function defaults(): PersistedState {
     pageSize: 1000,
     nullStyle: 'italic-gray',
     rowStripe: false,
+    rowNumbers: false,
     headerTypes: true,
     headerComments: true,
   }
@@ -45,6 +49,7 @@ function loadPersisted(): PersistedState {
           ? parsed.nullStyle
           : 'italic-gray',
       rowStripe: typeof parsed.rowStripe === 'boolean' ? parsed.rowStripe : false,
+      rowNumbers: typeof parsed.rowNumbers === 'boolean' ? parsed.rowNumbers : false,
       headerTypes: typeof parsed.headerTypes === 'boolean' ? parsed.headerTypes : true,
       headerComments: typeof parsed.headerComments === 'boolean' ? parsed.headerComments : true,
     }
@@ -80,6 +85,11 @@ export const useSettingsStore = defineStore('settings', {
 
     setRowStripe(show: boolean): void {
       this.rowStripe = show
+      this.persist()
+    },
+
+    setRowNumbers(show: boolean): void {
+      this.rowNumbers = show
       this.persist()
     },
 

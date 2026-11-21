@@ -123,6 +123,10 @@ export default {
     run: 'Export',
     cancel: 'Cancel',
   },
+  gridMenu: {
+    settings: 'Grid options',
+    rowNumbers: 'Row numbers',
+  },
   toolbar: {
     columns: 'Columns',
     searchColumns: 'Search Columns',

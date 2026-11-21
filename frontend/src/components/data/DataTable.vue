@@ -13,7 +13,9 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowUp, Pin } from 'lucide-vue-next'
+import { ArrowDown, ArrowUp, Eye, EyeOff, MoreHorizontal, Pin } from 'lucide-vue-next'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import type { ResultColumn } from '@/api/query'
@@ -125,6 +127,10 @@ const emit = defineEmits<{
    *  text fills every cell of the selection captured at edit entry —
    *  the host stages the batch. */
   selectionFill: [payload: { text: string; selection: SelectionScope }]
+  /** The bare Delete key on a non-editing selection: every scope cell
+   *  clears (the host maps clear to its column's empty value — '' on
+   *  strings, NULL elsewhere). Ctrl/Cmd+Delete keeps the row delete. */
+  selectionClear: [payload: { selection: SelectionScope }]
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
@@ -238,6 +244,9 @@ const {
   resetDrag,
   selectColumn,
   toggleColumn,
+  pressRowHeader,
+  hoverRowHeader,
+  endRowDrag,
   cellKeydown,
   editInput,
   editBlur,
@@ -249,6 +258,7 @@ const {
   events: {
     cellEdit: (payload) => emit('cellEdit', payload),
     selectionFill: (payload) => emit('selectionFill', payload),
+    selectionClear: (payload) => emit('selectionClear', payload),
     cellFocus: (cell) => emit('cellFocus', cell),
     cellMenu: (payload) => emit('cellMenu', payload),
     rowDelete: (payload) => emit('rowDelete', payload),
@@ -293,7 +303,7 @@ onMounted(() => {
   if (viewport.value) widthObserver.observe(viewport.value)
   requestAnimationFrame(() => virtualizer.value?._willUpdate())
   document.addEventListener('keydown', columnKeydown)
-  document.addEventListener('mouseup', endDrag)
+  document.addEventListener('mouseup', endDrags)
 })
 // Deactivated instances stay alive (KeepAlive unmounts nothing), so
 // document-level listening is armed only while activated; the repeated
@@ -301,14 +311,21 @@ onMounted(() => {
 onActivated(() => {
   virtualizer.value?._willUpdate()
   document.addEventListener('keydown', columnKeydown)
-  document.addEventListener('mouseup', endDrag)
+  document.addEventListener('mouseup', endDrags)
 })
 onDeactivated(() => {
   document.removeEventListener('keydown', columnKeydown)
-  document.removeEventListener('mouseup', endDrag)
+  document.removeEventListener('mouseup', endDrags)
   resetDrag()
   hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
+
+/** One release ends whichever drag runs — cell or gutter; only one can
+ *  be armed at a time, both end on the document-level release. */
+const endDrags = () => {
+  endDrag()
+  endRowDrag()
+}
 
 /** Manual width overrides per column name, set by header-edge drags
  *  and autofit. Controlled when the host passes its own map (two
@@ -429,7 +446,7 @@ let widthObserver: ResizeObserver | undefined
 onBeforeUnmount(() => {
   widthObserver?.disconnect()
   document.removeEventListener('keydown', columnKeydown)
-  document.removeEventListener('mouseup', endDrag)
+  document.removeEventListener('mouseup', endDrags)
 })
 
 // Column resize drag. The body cursor is locked for the drag — see the
@@ -780,6 +797,10 @@ function onScroll(): void {
   // The header mirrors the body's horizontal scroll by scrolling its
   // own (clipped) box — same write count as the old transform sync.
   if (headerScroll.value) headerScroll.value.scrollLeft = element.scrollLeft
+  // The row gutter rides the vertical axis the same direct-DOM way.
+  if (gutterInner.value) {
+    gutterInner.value.style.transform = `translateY(${-element.scrollTop}px)`
+  }
 }
 
 /** Right-click on a header: select the column and hand the menu to
@@ -938,6 +959,48 @@ function frozenCellBg(row: number, index: number): string {
  *  translucent class over scrolled cells sliding underneath. */
 const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
 
+/** The row-number gutter: the whole-row selection's entry — a press
+ *  materializes the row as a cell rectangle inside the existing
+ *  selection, so no third state exists here. It sits OUTSIDE the
+ *  scrolling viewport: the content coordinate system (offsets, FLIP,
+ *  the header drag) never sees it; the inner slab translates with the
+ *  body's scrollTop, the same direct-DOM sync the header uses. The
+ *  width breathes with its content: 40px carries the row count, the
+ *  blank handle state takes a slim 24px — the corner button fills
+ *  whatever slot it gets, so it never binds the width. */
+const gutterWidth = computed(() => (settings.rowNumbers ? 40 : 24))
+const gutterInner = ref<HTMLElement | null>(null)
+/** The corner menu (top-left slot, beside the header): the table's own
+ *  display options live on the table, not in a settings page. */
+const tableMenu = ref<{ x: number; y: number } | null>(null)
+
+function toggleRowNumbers(): void {
+  settings.setRowNumbers(!settings.rowNumbers)
+  tableMenu.value = null
+}
+/** A wheel over the gutter must not die there — the viewport is a
+ *  sibling, not an ancestor, so the delta is forwarded by hand (line
+ *  and page delta modes normalized first). */
+function onGutterWheel(event: WheelEvent): void {
+  const element = viewport.value
+  if (!element) return
+  const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? ROW_HEIGHT : 1
+  element.scrollTop += event.deltaY * scale
+  element.scrollLeft += event.deltaX * scale
+  if (event.cancelable) event.preventDefault()
+}
+
+/** The gutter cell's own tint ladder — background states only: the
+ *  deleted-row state outranks the view washes (two bg classes of
+ *  equal specificity would resolve by stylesheet order, not by
+ *  meaning). The row selection is NOT here: the gutter box (the third
+ *  chase) owns it, riding above these tints like the band and pane
+ *  boxes ride above the cells'. */
+function gutterTint(row: number): string {
+  if (props.deletedRows?.has(row)) return 'bg-error/15'
+  return rowTint(row)
+}
+
 // --- selection paints on the cells themselves — no overlay box, no
 // pane twin, no chase. The wash and the region border are one inline
 // box-shadow list: the fill via an oversized inset spread, the border
@@ -979,10 +1042,10 @@ function headerClick(event: MouseEvent, index: number): void {
 
 /** One cell's shadow stack: the pane edge (the last pinned cell) plus
  *  the selection's fill and boundary lines — only where the cell
- *  itself is the painter: pane columns always (their paint crosses
- *  the pane natively), scrolled cells only when the box does NOT own
- *  their band (no selection there, or a non-contiguous set where the
- *  box cannot follow). */
+ *  itself is the painter: a column paints its own selection when its
+ *  band's box does not own it (the pane's twin absent, or a
+ *  non-contiguous set the box cannot follow); scrolled cells likewise
+ *  hand off to the band box when it owns their band. */
 function cellShadow(row: number, index: number, paneEdge: boolean, painted: boolean): string | undefined {
   const parts: string[] = []
   if (paneEdge) parts.push(PANE_EDGE_SHADOW)
@@ -1000,14 +1063,17 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
   return parts.length > 0 ? parts.join(', ') : undefined
 }
 
-/** The selection's scrolled band as one box — the chase's home turf.
- *  Derived from the set (occluded slots never joined, so the band is
- *  contiguous by construction); a full-rectangle guard falls back to
- *  per-cell painting for the shapes a box cannot be (the
- *  discontiguous future). A picked column speaks the same vocabulary
- *  through the same box. The box's left sliver slides under the pane
- *  naturally — pane cells are opaque and above it. */
-const selectionBox = computed(() => {
+/** The selection's bounding row/slot range within a slot band — the
+ *  one derivation all three box projections speak. `slotIn` picks the
+ *  band (scrolled slots, pane slots, or every slot for the gutter's
+ *  row-only view); a pick widens to full columns when no cells joined;
+ *  the full-rectangle guard (optional — the gutter's box means "rows
+ *  touched", which a split selection still has) keeps a box honest
+ *  for the shapes a box cannot be. */
+function selectionBounds(
+  slotIn: (slot: number) => boolean,
+  requireRectangle = true,
+): { rows: [number, number]; slots: [number, number] } | null {
   const slotOfData = new Map(shownColumns.value.map(({ index }, slot) => [index, slot]))
   let r1 = Infinity
   let r2 = -Infinity
@@ -1018,7 +1084,7 @@ const selectionBox = computed(() => {
     const comma = key.indexOf(',')
     const row = Number(key.slice(0, comma))
     const slot = slotOfData.get(Number(key.slice(comma + 1)))
-    if (slot === undefined || slot < pinnedCount.value) continue
+    if (slot === undefined || !slotIn(slot)) continue
     r1 = Math.min(r1, row)
     r2 = Math.max(r2, row)
     s1 = Math.min(s1, slot)
@@ -1026,14 +1092,9 @@ const selectionBox = computed(() => {
     count++
   }
   if (count === 0 && selectedColumns.value.size > 0 && props.rows.length > 0) {
-    // Every scrolled-band pick contributes its full column; the
-    // full-rectangle guard below falls back to per-cell painting when
-    // the picks leave gaps a single box cannot be. Pane picks render
-    // per-cell from here on out (their paint crosses the pane
-    // natively).
     for (const pick of selectedColumns.value) {
       const slot = slotOfData.get(pick)
-      if (slot === undefined || slot < pinnedCount.value) continue
+      if (slot === undefined || !slotIn(slot)) continue
       r1 = 0
       r2 = props.rows.length - 1
       s1 = Math.min(s1, slot)
@@ -1041,7 +1102,23 @@ const selectionBox = computed(() => {
       count += props.rows.length
     }
   }
-  if (count === 0 || count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
+  if (count === 0) return null
+  if (requireRectangle && count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
+  return { rows: [r1, r2], slots: [s1, s2] }
+}
+
+/** The selection's scrolled band as one box — the chase's home turf.
+ *  Derived from the set (occluded slots never joined, so the band is
+ *  contiguous by construction); the full-rectangle guard falls back to
+ *  per-cell painting for the shapes a box cannot be (the
+ *  discontiguous future). A picked column speaks the same vocabulary
+ *  through the same box. The box's left sliver slides under the pane
+ *  naturally — pane cells are opaque and above it. */
+const selectionBox = computed(() => {
+  const bounds = selectionBounds((slot) => slot >= pinnedCount.value)
+  if (!bounds) return null
+  const [r1, r2] = bounds.rows
+  const [s1, s2] = bounds.slots
   const left = offsets.value[s1]
   const right = offsets.value[s2 + 1] ?? totalWidth.value
   return {
@@ -1056,6 +1133,47 @@ const selectionBox = computed(() => {
  *  cells leave selection painting to it (one moving element, the
  *  frame budget's old friend). */
 const boxPaintsScrolled = computed(() => selectionBox.value !== null)
+
+/** The pane's own segment of the same selection — the band box's twin,
+ *  so a selection crossing the pane edge moves as one body on both
+ *  sides (the pane cells used to light up instantly while the band was
+ *  still gliding). Same derivation with the slot range capped below
+ *  the pinned count, same full-rectangle guard. */
+const selectionPaneBox = computed(() => {
+  const bounds = selectionBounds((slot) => slot < pinnedCount.value)
+  if (!bounds) return null
+  const [r1, r2] = bounds.rows
+  const [s1, s2] = bounds.slots
+  const left = offsets.value[s1]
+  const right = offsets.value[s2 + 1] ?? totalWidth.value
+  return {
+    left,
+    top: r1 * ROW_HEIGHT,
+    width: right - left,
+    height: (r2 - r1 + 1) * ROW_HEIGHT,
+  }
+})
+
+/** Same handoff for the pane's cells. */
+const boxPaintsPane = computed(() => selectionPaneBox.value !== null)
+
+/** The gutter's own segment: the selection's row span as a box in the
+ *  gutter slab — the third projection of the one chase, so the row
+ *  handle lights up in step with the columns it stands for (the row
+ *  numbers used to flip their class instantly beside gliding boxes).
+ *  Unguarded on purpose: the box means "rows touched", a span a split
+ *  selection still has. */
+const selectionGutterBox = computed(() => {
+  const bounds = selectionBounds(() => true, false)
+  if (!bounds) return null
+  const [r1, r2] = bounds.rows
+  return {
+    left: 0,
+    top: r1 * ROW_HEIGHT,
+    width: gutterWidth.value,
+    height: (r2 - r1 + 1) * ROW_HEIGHT,
+  }
+})
 
 /** The box chases its target every frame instead of via a CSS
  *  transition. A transition retarget mid-flight restarts its curve —
@@ -1075,58 +1193,98 @@ const boxPaintsScrolled = computed(() => selectionBox.value !== null)
 const BOX_TRACK_TAU = 50 // ms — target hopping: hug it
 const BOX_SETTLE_TAU = 160 // ms — target quiet: glide the gap shut
 const BOX_QUIET_MS = 100 // hop silence that switches the regime
+/** One chased rectangle. The scrolled band's box and the pane's twin
+ *  are two instances sharing one rAF and one regime clock — the two
+ *  segments of a single selection move as one body. */
+interface BoxChase {
+  anim: { left: number; top: number; width: number; height: number }
+  target: () => { left: number; top: number; width: number; height: number } | null
+  el: () => HTMLElement | null
+}
+
 const boxEl = ref<HTMLElement | null>(null)
-const boxAnim = { left: 0, top: 0, width: 0, height: 0 }
+const paneBoxEl = ref<HTMLElement | null>(null)
+const gutterBoxEl = ref<HTMLElement | null>(null)
+const boxChases: BoxChase[] = [
+  {
+    anim: { left: 0, top: 0, width: 0, height: 0 },
+    target: () => selectionBox.value,
+    el: () => boxEl.value,
+  },
+  {
+    anim: { left: 0, top: 0, width: 0, height: 0 },
+    target: () => selectionPaneBox.value,
+    el: () => paneBoxEl.value,
+  },
+  {
+    anim: { left: 0, top: 0, width: 0, height: 0 },
+    target: () => selectionGutterBox.value,
+    el: () => gutterBoxEl.value,
+  },
+]
 let boxRaf = 0
 let boxLast = 0
 let boxTargetAt = 0
 
-function writeBox(): void {
-  const el = boxEl.value
+function writeBox(chase: BoxChase): void {
+  const el = chase.el()
   if (!el) return
-  el.style.left = `${boxAnim.left}px`
-  el.style.top = `${boxAnim.top}px`
-  el.style.width = `${boxAnim.width}px`
-  el.style.height = `${boxAnim.height}px`
+  el.style.left = `${chase.anim.left}px`
+  el.style.top = `${chase.anim.top}px`
+  el.style.width = `${chase.anim.width}px`
+  el.style.height = `${chase.anim.height}px`
 }
 
 function boxStep(now: number): void {
-  const target = selectionBox.value
-  if (!target) {
-    boxRaf = 0
-    boxLast = 0
-    return
-  }
   const dt = boxLast ? Math.min(now - boxLast, 100) : 16
   boxLast = now
   const tau = now - boxTargetAt > BOX_QUIET_MS ? BOX_SETTLE_TAU : BOX_TRACK_TAU
   const k = 1 - Math.exp(-dt / tau)
   let moving = false
-  for (const key of ['left', 'top', 'width', 'height'] as const) {
-    const delta = target[key] - boxAnim[key]
-    if (Math.abs(delta) > 0.5) moving = true
-    boxAnim[key] += delta * k
+  let live = false
+  for (const chase of boxChases) {
+    const target = chase.target()
+    if (!target) continue
+    live = true
+    let settled = true
+    for (const key of ['left', 'top', 'width', 'height'] as const) {
+      const delta = target[key] - chase.anim[key]
+      if (Math.abs(delta) > 0.5) settled = false
+      chase.anim[key] += delta * k
+    }
+    if (settled) {
+      // τ never lands exactly — snap the last half-pixel
+      Object.assign(chase.anim, target)
+    }
+    writeBox(chase)
+    if (!settled) moving = true
   }
-  if (!moving) {
-    // τ never lands exactly — snap the last half-pixel
-    Object.assign(boxAnim, target)
+  if (!live) {
+    boxRaf = 0
     boxLast = 0
+    return
   }
-  writeBox()
   boxRaf = moving ? requestAnimationFrame(boxStep) : 0
+  if (!boxRaf) boxLast = 0
 }
 
 watch(
-  selectionBox,
-  (target, prev) => {
-    if (!target) return
+  [selectionBox, selectionPaneBox, selectionGutterBox],
+  ([band, pane, gutter], [prevBand, prevPane, prevGutter]) => {
+    if (!band && !pane && !gutter) return
     boxTargetAt = performance.now()
     // A fresh box starts ON its target (no fly-in from a stale spot);
     // later hops always glide from wherever the box stands — even
     // after the chase had fully settled in between.
-    if (!prev) {
-      Object.assign(boxAnim, target)
-      writeBox()
+    for (const [chase, target, prev] of [
+      [boxChases[0], band, prevBand],
+      [boxChases[1], pane, prevPane],
+      [boxChases[2], gutter, prevGutter],
+    ] as const) {
+      if (target && !prev) {
+        Object.assign(chase.anim, target)
+        writeBox(chase)
+      }
     }
     if (!boxRaf) {
       boxLast = 0
@@ -1139,7 +1297,9 @@ watch(
 onBeforeUnmount(() => cancelAnimationFrame(boxRaf))
 onDeactivated(() => cancelAnimationFrame(boxRaf))
 onActivated(() => {
-  if (selectionBox.value && !boxRaf) boxRaf = requestAnimationFrame(boxStep)
+  if ((selectionBox.value || selectionPaneBox.value || selectionGutterBox.value) && !boxRaf) {
+    boxRaf = requestAnimationFrame(boxStep)
+  }
 })
 
 /** Numeric types right-align (magnitude comparison convention).
@@ -1213,16 +1373,40 @@ defineExpose({
 
 <template>
   <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
-    <!-- header: scrolls its own clipped box in lockstep with the body
-         (overflow:hidden still accepts programmatic scrollLeft), so
-         frozen cells pin by the same sticky rule as the body's -->
-    <div ref="headerScroll" class="overflow-hidden border-b border-border bg-muted/50">
+    <!-- header row: the corner slot (the table's own options menu)
+         rides left of the clipped header box, in line with the gutter
+         below. The header scrolls its own clipped box in lockstep with
+         the body (overflow:hidden still accepts programmatic
+         scrollLeft), so frozen cells pin by the same sticky rule as
+         the body's. -->
+    <div class="flex">
+      <div
+        class="flex shrink-0 items-center justify-center border-b border-r border-border bg-muted/50"
+        :style="{ width: gutterWidth + 'px' }"
+      >
+        <button
+          type="button"
+          class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          :title="t('gridMenu.settings')"
+          @click="tableMenu = { x: $event.clientX, y: $event.clientY }"
+        >
+          <MoreHorizontal class="size-3.5" />
+        </button>
+      </div>
+      <div
+        ref="headerScroll"
+        class="min-w-0 flex-1 overflow-hidden border-b border-border bg-muted/50"
+      >
       <div
         ref="header"
         class="relative flex font-mono text-xs text-foreground"
         :class="headerDragged !== null ? 'select-none' : ''"
         :style="{ width: totalWidth + 'px', height: headerHeight }"
       >
+        <!-- double-click fits a column to its content — the whole
+             header is the target (the 1.5px resize handle was a needle
+             to thread); the two leading single clicks pick the column,
+             idempotent under the replace rule -->
         <div
           v-for="view in gridCells"
           :key="view.column.name"
@@ -1248,6 +1432,7 @@ defineExpose({
           :data-col="view.index"
           @mousedown="pressHeader($event, view.slot)"
           @click="headerClick($event, view.index)"
+          @dblclick="autofitColumn(view.column)"
           @contextmenu.prevent.stop="onHeaderContext($event, view.column.name)"
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
@@ -1299,28 +1484,71 @@ defineExpose({
           >
             {{ columnComments?.[view.column.name] ?? '' }}
           </div>
-          <!-- resize handle: drag to resize, double-click to fit content -->
+          <!-- resize handle: drag to resize (double-click anywhere on
+               the header fits the column — see the header's own binding) -->
           <span
             class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
             @click.stop
             @mousedown="beginResize(view.column, $event)"
-            @dblclick.stop="autofitColumn(view.column)"
           />
         </div>
       </div>
+      </div>
     </div>
 
-    <!-- body: focusable so a column pick can park DOM focus inside
-         the grid (clipboard and key events keep bubbling from it) -->
-    <div
-      ref="viewport"
-      tabindex="-1"
-      class="flex-1 overflow-auto select-text [scrollbar-gutter:stable] focus:outline-none"
-      :class="ghostScrollbar ? 'scrollbar-ghost' : ''"
-      @scroll.passive="onScroll(); onHoverScroll()"
-      @mousemove="onHoverMove"
-      @mouseleave="hoveredRow = -1"
-    >
+    <!-- body row: the gutter (whole-row selection's entry) rides the
+         viewport's left edge, outside the scroller itself -->
+    <div class="flex min-h-0 flex-1">
+      <div
+        class="relative shrink-0 overflow-hidden border-r border-border bg-card"
+        :style="{ width: gutterWidth + 'px' }"
+        @wheel="onGutterWheel"
+      >
+        <div
+          ref="gutterInner"
+          class="relative font-mono text-2xs"
+          :style="{ height: virtualizer.getTotalSize() + 'px' }"
+        >
+          <button
+            v-for="virtualRow in virtualizer.getVirtualItems()"
+            :key="virtualRow.index"
+            type="button"
+            tabindex="-1"
+            class="absolute left-0 w-full cursor-default select-none border-b border-(--grid-line) pr-1.5 text-right text-muted-foreground/60"
+            :class="[gutterTint(virtualRow.index)]"
+            :style="{
+              top: virtualRow.start + 'px',
+              height: ROW_HEIGHT + 'px',
+              lineHeight: ROW_HEIGHT + 'px',
+            }"
+            @mousedown="pressRowHeader($event, virtualRow.index)"
+            @mouseover="hoverRowHeader($event, virtualRow.index)"
+          >
+            <!-- numbers only when asked for: the gutter's real job is
+                 the whole-row handle; the count is an option -->
+            <span v-if="settings.rowNumbers">{{ virtualRow.index + 1 }}</span>
+          </button>
+          <!-- the row selection's gutter segment — the chase's third
+               projection, above the row-number tints like its siblings
+               ride above the cells' -->
+          <div
+            v-if="selectionGutterBox"
+            ref="gutterBoxEl"
+            class="pointer-events-none absolute border border-primary bg-primary/10"
+          ></div>
+        </div>
+      </div>
+      <!-- body: focusable so a column pick can park DOM focus inside
+           the grid (clipboard and key events keep bubbling from it) -->
+      <div
+        ref="viewport"
+        tabindex="-1"
+        class="min-w-0 flex-1 overflow-auto select-text [scrollbar-gutter:stable] focus:outline-none"
+        :class="ghostScrollbar ? 'scrollbar-ghost' : ''"
+        @scroll.passive="onScroll(); onHoverScroll()"
+        @mousemove="onHoverMove"
+        @mouseleave="hoveredRow = -1"
+      >
       <!-- explicit empty state: loaded-and-empty must read differently
            from still-loading (spinner) and from real NULL cells -->
       <div
@@ -1386,7 +1614,7 @@ defineExpose({
                       virtualRow.index,
                       view.index,
                       view.slot === pinnedCount - 1 && paneScrolls,
-                      true,
+                      !boxPaintsPane,
                     ),
                   }
                 : {
@@ -1472,15 +1700,34 @@ defineExpose({
         </div>
         <!-- The scrolled band's selection: ONE box object (fill and
              border ride the same div, so they cannot desync), chased
-             per frame — the pane's own segment paints on its cells
-             instead, so this div never needs a pane twin: its left
-             sliver slides under the pane's opaque pinned cells. -->
+             per frame; its left sliver slides under the pane's opaque
+             pinned cells. The pane's twin below is the same chase's
+             second projection — one selection, one motion, on both
+             sides of the pane edge. -->
         <div
           v-if="selectionBox"
           ref="boxEl"
           class="pointer-events-none absolute border border-primary bg-primary/10"
         ></div>
+        <div
+          v-if="selectionPaneBox"
+          ref="paneBoxEl"
+          class="pointer-events-none absolute z-10 border border-primary bg-primary/10"
+        ></div>
+        </div>
       </div>
     </div>
+    <!-- the corner menu: the table's own display options -->
+    <UiPopoverMenu
+      :open="!!tableMenu"
+      :x="tableMenu?.x ?? 0"
+      :y="tableMenu?.y ?? 0"
+      @close="tableMenu = null"
+    >
+      <UiPopoverItem @click="toggleRowNumbers">
+        <component :is="settings.rowNumbers ? Eye : EyeOff" class="size-3 shrink-0" />
+        {{ t('gridMenu.rowNumbers') }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
   </div>
 </template>

@@ -79,6 +79,7 @@ function harness(
   const events = {
     cellEdit: vi.fn(),
     selectionFill: vi.fn(),
+    selectionClear: vi.fn(),
     cellFocus: vi.fn(),
     cellMenu: vi.fn(),
     rowDelete: vi.fn(),
@@ -442,18 +443,20 @@ describe('keyboard navigation', () => {
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
   })
 
-  it('Delete on a focused cell stages the row delete', () => {
+  it('Delete on a focused cell clears it (the single-cell scope)', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('Delete'))
-    expect(events.rowDelete).toHaveBeenCalledWith({ row: 1, selection: null })
+    expect(events.selectionClear).toHaveBeenCalledWith({
+      selection: { rows: [1], cells: [{ row: 1, column: 1 }] },
+    })
+    expect(events.rowDelete).not.toHaveBeenCalled()
   })
 
-  it('Delete under a spanning selection carries its bounds', () => {
+  it('Delete under a spanning selection clears its cells', () => {
     const { grid, events } = focused()
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.cellKeydown(key('Delete'))
-    expect(events.rowDelete).toHaveBeenCalledWith({
-      row: 0,
+    expect(events.selectionClear).toHaveBeenCalledWith({
       selection: {
         rows: [0, 1],
         cells: [
@@ -466,12 +469,106 @@ describe('keyboard navigation', () => {
     })
   })
 
+  it('Ctrl+Delete stages the row delete — the heavier verb, one modifier up', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.cellKeydown(key('Delete', { ctrlKey: true }))
+    expect(events.rowDelete).toHaveBeenCalledWith({
+      row: 0,
+      selection: {
+        rows: [0, 1],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+        ],
+      },
+    })
+    expect(events.selectionClear).not.toHaveBeenCalled()
+  })
+
+  it('Backspace under a spanning selection clears like Delete (one verb)', () => {
+    const { grid, events } = focused()
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
+    grid.cellKeydown(key('Backspace'))
+    expect(events.selectionClear).toHaveBeenCalledWith({
+      selection: {
+        rows: [0, 1],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+        ],
+      },
+    })
+  })
+
+  it('Backspace on a bare focus stays the caret entry, not a clear', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('Backspace'))
+    expect(events.selectionClear).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(true)
+  })
+
   it('Delete while editing stays with the caret', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('F2'))
     grid.cellKeydown(key('Delete'))
+    expect(events.selectionClear).not.toHaveBeenCalled()
     expect(events.rowDelete).not.toHaveBeenCalled()
     expect(grid.editing.value).toBe(true)
+  })
+})
+
+describe('row gutter selection', () => {
+  it('a gutter press selects the whole visible row and parks the focus on it', () => {
+    const { grid } = focused()
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    expect(grid.selectedCells.value).toEqual(new Set(['0,0', '0,1', '0,2']))
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
+  })
+
+  it('Shift on the gutter spans rows from the anchor row', () => {
+    const { grid } = focused()
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    grid.pressRowHeader(mouse(0, 0, 1100, { shiftKey: true }), 2)
+    expect(grid.selectedCells.value.size).toBe(9)
+    expect(grid.selectedCells.value.has('2,2')).toBe(true)
+    expect(grid.focusedCell.value).toEqual({ row: 2, column: 1 })
+  })
+
+  it('Ctrl on the gutter toggles the row as one unit', () => {
+    const { grid } = focused()
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    grid.pressRowHeader(mouse(0, 0, 1100, { ctrlKey: true }), 1)
+    expect(grid.selectedCells.value.has('1,0')).toBe(true)
+    grid.pressRowHeader(mouse(0, 0, 1200, { ctrlKey: true }), 1)
+    expect(grid.selectedCells.value.has('1,0')).toBe(false)
+    expect(grid.selectedCells.value.has('0,0')).toBe(true)
+  })
+
+  it('dragging down the gutter extends the row span', () => {
+    const { grid } = focused()
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    grid.hoverRowHeader(mouse(0, 100, 1300), 2)
+    expect(grid.selectedCells.value.size).toBe(9)
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // focus stays at the press origin
+  })
+
+  it("a click's twitch inside the dead zone never spans a second row", () => {
+    const { grid } = focused()
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    grid.hoverRowHeader(mouse(0, 2, 1050), 1)
+    expect(grid.selectedCells.value).toEqual(new Set(['0,0', '0,1', '0,2']))
+  })
+
+  it('a gutter press clears a standing column pick', () => {
+    const { grid } = focused()
+    grid.selectColumn(1)
+    grid.pressRowHeader(mouse(0, 0, 1000), 0)
+    expect(grid.selectedColumns.value.size).toBe(0)
   })
 })
 
@@ -623,6 +720,70 @@ describe('multi-column pick (ctrl+click)', () => {
         ],
       },
     })
+  })
+
+  it('Delete clears the picked writable columns; the PK pick drops out', () => {
+    const { grid, events } = focused()
+    grid.selectColumn(1)
+    grid.toggleColumn(0)
+    grid.toggleColumn(2)
+    grid.columnKeydown(key('Delete'))
+    expect(events.selectionClear).toHaveBeenCalledWith({
+      selection: {
+        rows: [0, 1, 2],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+          { row: 2, column: 1 },
+          { row: 2, column: 2 },
+        ],
+      },
+    })
+  })
+
+  it('Ctrl+Delete under a pick deletes the loaded rows', () => {
+    const { grid, events } = focused()
+    grid.selectColumn(1)
+    grid.columnKeydown(key('Delete', { ctrlKey: true }))
+    expect(events.rowDelete).toHaveBeenCalledWith({
+      row: 0,
+      selection: {
+        rows: [0, 1, 2],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 1, column: 1 },
+          { row: 2, column: 1 },
+        ],
+      },
+    })
+  })
+
+  it('Backspace under a pick clears the picked columns like Delete', () => {
+    const { grid, events } = focused()
+    grid.selectColumn(1)
+    grid.columnKeydown(key('Backspace'))
+    expect(events.selectionClear).toHaveBeenCalledWith({
+      selection: {
+        rows: [0, 1, 2],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 1, column: 1 },
+          { row: 2, column: 1 },
+        ],
+      },
+    })
+  })
+
+  it('the opening keystroke itself lands in the draft (not only the session)', () => {
+    const h = harness()
+    renderCells(h, ['0,0', '0,1', '0,2'])
+    h.grid.selectColumn(1)
+    h.grid.columnKeydown(key('7'))
+    expect(h.grid.editing.value).toBe(true)
+    expect(h.grid.editDraft.value).toBe('7')
+    expect(h.grid.editDiverged.value).toBe(true)
   })
 
   it('a pick of only the PK column never fills', () => {
@@ -796,7 +957,7 @@ describe('column typing', () => {
     h.grid.columnKeydown(key('x'))
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // topmost rendered row
-    expect(h.grid.editDraft.value).toBe('') // the typing entry replaces
+    expect(h.grid.editDraft.value).toBe('x') // the opening stroke itself, first char in
     expect([...h.grid.fillPendingKeys.value]).toEqual(['0,1', '1,1', '2,1'])
     expect(h.grid.selectedColumn.value).toBeNull() // spent at entry, like a cell selection
     h.grid.editInput({ target: { value: 'xx' } } as unknown as Event)
@@ -807,12 +968,12 @@ describe('column typing', () => {
     })
   })
 
-  it('Backspace and the IME Process key open the session too; a deleted top row yields the anchor', () => {
+  it('the IME Process key opens the session too; a deleted top row yields the anchor', () => {
     const h = harness()
     h.props.deletedRows = new Set([0])
     renderCells(h, ['0,1', '1,1'])
     h.grid.selectColumn(1)
-    h.grid.columnKeydown(key('Backspace'))
+    h.grid.columnKeydown(key('x'))
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     h.grid.cellKeydown(key('Escape'))

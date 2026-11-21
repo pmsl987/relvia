@@ -104,9 +104,10 @@ export function useCellMenu(
     cellMenu.value = null
   }
 
-  /** The Delete key and the menu entries share the staging primitives.
-   *  The key batch-stages a spanning selection (idempotent — the menu's
-   *  undo-delete is the way back), toggles a single row. */
+  /** Ctrl/Cmd+Delete and the menu entries share the staging
+   *  primitives. The key batch-stages a spanning selection
+   *  (idempotent — the menu's undo-delete is the way back), toggles a
+   *  single row; the bare Delete clears cell values instead. */
   function onRowDelete({ row, selection }: { row: number; selection: SelectionScope | null }): void {
     const { edit } = context()
     if (selection && selection.rows.length > 1) {

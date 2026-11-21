@@ -62,6 +62,11 @@ export interface CellInteractionEvents {
    *  text fills every cell of the selection captured at edit entry
    *  (the spreadsheet rule) — the host stages them as one batch. */
   selectionFill: (payload: { text: string; selection: SelectionScope }) => void
+  /** The bare Delete key on a non-editing state: every scope cell
+   *  clears to its column's empty value (the host's own rule — '' on
+   *  strings, NULL elsewhere). The row delete is Ctrl/Cmd+Delete: one
+   *  modifier heavier than the verb it outweighs. */
+  selectionClear: (payload: { selection: SelectionScope }) => void
   cellFocus: (cell: FocusedProjection | null) => void
   cellMenu: (payload: {
     x: number
@@ -178,6 +183,15 @@ export function useCellInteraction(host: CellInteractionHost) {
   // then never arms.
   const dragPointer = { x: 0, y: 0 }
   let dragScrollRaf = 0
+  // The gutter's own drag (whole-row spans) — the row-shaped sibling
+  // of the cell drag above, same arm constants, separate state: the
+  // two never run at once (a press is either on a cell or on the
+  // gutter) but each ends itself on its own release.
+  const rowDragStart = { x: 0, y: 0, t: 0 }
+  const rowDragArmed = ref(false)
+  const rowDragStarted = ref(false)
+  const rowDragAnchor = ref<number | null>(null)
+  let rowDragRaf = 0
 
   /** Data-column indexes in display order — identity when the host
    *  provides none (no pins, no hides: table order). */
@@ -657,6 +671,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     dragArmed.value = false
     dragStarted.value = false
     stopDragScroll()
+    rowDragArmed.value = false
+    rowDragStarted.value = false
+    stopRowDragScroll()
   }
 
   /** The right-clicked cell is also the anchor: once the menu closes,
@@ -727,6 +744,140 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   function toggleColumn(columnIndex: number): void {
     pickColumn(columnIndex, true)
+  }
+
+  /** The visible-row rectangle between two rows — the row selection's
+   *  one shape, shared by the shift entry and the gutter drag. */
+  function spanRows(anchorRow: number, row: number): void {
+    const order = displayOrder()
+    if (order.length === 0) return
+    selectionAnchor.value = { row: Math.min(anchorRow, row), column: order[0] }
+    extendSelection({ row: Math.max(anchorRow, row), column: order[order.length - 1] })
+  }
+
+  /** A press on the row gutter: the whole visible row becomes the
+   *  selection — a rectangle spanning the display order, so the row
+   *  rides the cell selection's own machinery (copy, clear, fill, the
+   *  menu scope) with no third state to govern. Ctrl toggles the row
+   *  into the accumulated base; Shift spans rows from the anchor (the
+   *  anchor projects to its row — the gutter speaks rows, not cells).
+   *  A plain press also arms a drag: moving down the gutter extends
+   *  the span. The focus moves onto the row so the keyboard stays
+   *  live. */
+  function pressRowHeader(event: MouseEvent, row: number): void {
+    if (event.button !== 0) return
+    event.preventDefault()
+    const order = displayOrder()
+    if (order.length === 0) return
+    const first = order[0]
+    const last = order[order.length - 1]
+    if (event.ctrlKey || event.metaKey) {
+      // Row-level toggle: fold the live rectangle into the base first,
+      // then the row's keys go in or out as one unit.
+      const anchor = selectionAnchor.value
+      const extent = selectionExtent.value
+      const base = new Set(selectionBase.value)
+      if (anchor && extent) {
+        for (const key of rectangleCells(anchor, extent)) base.add(key)
+      }
+      const rowKeys = order.map((column) => `${row},${column}`)
+      const allIn = rowKeys.every((key) => base.has(key))
+      for (const key of rowKeys) {
+        if (allIn) base.delete(key)
+        else base.add(key)
+      }
+      selectionBase.value = base
+      selectionAnchor.value = { row, column: first }
+      selectionExtent.value = { row, column: last }
+      selectedCells.value = base
+    } else if (event.shiftKey) {
+      spanRows(selectionAnchor.value?.row ?? focusedCell.value?.row ?? row, row)
+    } else {
+      setSelection({ row, column: first })
+      extendSelection({ row, column: last })
+      // Unlike the cell drag, a row press is already a selection — a
+      // no-drag release keeps it; the arm only serves the span drag.
+      rowDragAnchor.value = row
+      rowDragArmed.value = true
+      rowDragStarted.value = false
+      rowDragStart.x = event.clientX
+      rowDragStart.y = event.clientY
+      rowDragStart.t = event.timeStamp
+      dragPointer.x = event.clientX
+      dragPointer.y = event.clientY
+    }
+    const column = focusedCell.value?.column
+    setFocus(row, column !== undefined && order.includes(column) ? column : first)
+  }
+
+  /** Hover over a gutter row while the row drag runs — the row-shaped
+   *  sibling of hoverCell: same dead zone, delay window and wide
+   *  swipe, so a click's twitch never spans a second row. */
+  function hoverRowHeader(event: MouseEvent, row: number): void {
+    if (!rowDragArmed.value || !(event.buttons & 1)) return
+    if (!rowDragStarted.value) {
+      const dx = event.clientX - rowDragStart.x
+      const dy = event.clientY - rowDragStart.y
+      const distSq = dx * dx + dy * dy
+      if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
+      if (
+        distSq < DRAG_SWIPE_PX * DRAG_SWIPE_PX &&
+        event.timeStamp - rowDragStart.t < DRAG_DELAY_MS
+      ) {
+        return
+      }
+      rowDragStarted.value = true
+      startRowDragScroll()
+    }
+    spanRows(rowDragAnchor.value ?? row, row)
+  }
+
+  /** One auto-scroll frame for the gutter drag: the vertical ramp only
+   *  (the row selection has no horizontal axis), then the row under
+   *  the pointer extends the span. The span follows the pointer
+   *  wherever it goes over the grid — the gutter is where the drag
+   *  starts, not where it must stay: the cell drag's own clamped
+   *  hit-test reads the row from any column (a fling past the rim
+   *  reads as its edge row), hit-tested per frame because the scroll
+   *  moves rows under a still pointer. */
+  function rowDragStep(): void {
+    const container = host.viewport.value
+    if (!rowDragStarted.value || !container) {
+      rowDragRaf = 0
+      return
+    }
+    const rect = container.getBoundingClientRect()
+    const speed = (full: number, depth: number) =>
+      full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
+    const yDepth = dragPointer.y - rect.top
+    const yFromBottom = rect.bottom - dragPointer.y
+    if (yDepth < yFromBottom) container.scrollTop -= speed(DRAG_SPEED_Y_PX, yDepth)
+    else container.scrollTop += speed(DRAG_SPEED_Y_PX, yFromBottom)
+    const cell = cellUnderPointer(container)
+    if (cell) spanRows(rowDragAnchor.value ?? cell.row, cell.row)
+    rowDragRaf = requestAnimationFrame(rowDragStep)
+  }
+
+  function startRowDragScroll(): void {
+    document.addEventListener('mousemove', trackDragPointer)
+    if (!rowDragRaf) rowDragRaf = requestAnimationFrame(rowDragStep)
+  }
+
+  function stopRowDragScroll(): void {
+    document.removeEventListener('mousemove', trackDragPointer)
+    if (rowDragRaf) {
+      cancelAnimationFrame(rowDragRaf)
+      rowDragRaf = 0
+    }
+  }
+
+  /** Any release ends the gutter drag — mounted on the document by the
+   *  host, like endDrag: the release may land outside the gutter. The
+   *  standing selection stays (the press already made it). */
+  function endRowDrag(): void {
+    rowDragArmed.value = false
+    rowDragStarted.value = false
+    stopRowDragScroll()
   }
 
   // --- keyboard ---
@@ -887,16 +1038,36 @@ export function useCellInteraction(host: CellInteractionHost) {
         moveFocus(0, columnDelta)
       }
     }
-    // Delete on a focused cell (not editing — the caret owns it there)
-    // stages the row's delete; a spanning selection rides along so the
-    // host can stage the batch. The host owns the state machine.
-    if (event.key === 'Delete' && !editing.value) {
-      if (!props.editable || event.ctrlKey || event.metaKey || event.altKey) return
+    // Delete (and Backspace under a spanning selection — the
+    // spreadsheet treats the pair as one clear verb) clears every
+    // scope cell: the cell-sized verb for the selection's own
+    // granularity. On a BARE focus Backspace is not this verb — it
+    // falls past to the typing entry (trim the focused original's
+    // last char; a whole-value clear is Ctrl+A + Delete territory).
+    // Ctrl/Cmd+Delete stages the row delete, one modifier heavier
+    // than the verb it outweighs; Ctrl/Cmd+Backspace stays native
+    // (the editor's word-delete muscle memory, not a row verb).
+    // Shift/Alt variants have no cell meaning; the host owns both
+    // state machines.
+    if (
+      !editing.value &&
+      (event.key === 'Delete' || (event.key === 'Backspace' && selectionScope() !== null))
+    ) {
+      if (!props.editable || event.altKey || event.shiftKey) return
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Delete') {
+        event.preventDefault()
+        const focus = focusedCell.value
+        if (focus) host.events.rowDelete({ row: focus.row, selection: selectionScope() })
+        return
+      }
+      if (event.ctrlKey || event.metaKey) return
       event.preventDefault()
-      host.events.rowDelete({
-        row: focusedCell.value.row,
-        selection: selectionScope(),
-      })
+      const focus = focusedCell.value
+      // A bare focus (no spanning selection, no pick) is the single-cell
+      // scope — the selection degrades to the focus, same as copy does.
+      const scope = selectionScope() ?? (focus ? { rows: [focus.row], cells: [focus] } : null)
+      if (!scope || !focus) return
+      host.events.selectionClear({ selection: scope })
       return
     }
     // Printable keys, Backspace, and the Windows IME's Process keydown
@@ -975,6 +1146,33 @@ export function useCellInteraction(host: CellInteractionHost) {
       }
       return
     }
+    // Delete (or Backspace — same clear verb) clears the picked
+    // columns' cells; the Ctrl/Cmd modifier deletes the rows they
+    // touch — the same verb pair the cell selection's keyboard
+    // speaks, so one model serves every selection shape. The PK
+    // column drops out (read-only by contract), as the typing entry
+    // already does.
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (!props.editable || event.altKey || event.shiftKey) return
+      event.preventDefault()
+      const picks = displayOrder().filter(
+        (index) =>
+          selectedColumns.value.has(index) &&
+          props.columns[index]?.name !== props.primaryKey,
+      )
+      if (picks.length === 0 || props.rows.length === 0) return
+      const rows = props.rows.map((_, row) => row)
+      const scope = {
+        rows,
+        cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))),
+      }
+      if (event.ctrlKey || event.metaKey) {
+        host.events.rowDelete({ row: rows[0], selection: scope })
+      } else {
+        host.events.selectionClear({ selection: scope })
+      }
+      return
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key.length !== 1 && event.key !== 'Backspace' && event.key !== 'Process') return
     if (!props.editable) return
@@ -1000,6 +1198,15 @@ export function useCellInteraction(host: CellInteractionHost) {
     const scope = { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
     setFocus(anchor, anchorColumn)
     beginEdit(true, scope)
+    // The opening stroke cannot land through the default path — its
+    // target is the viewport, not the input this session just mounted
+    // — so a printable key is carried into the draft by hand. The
+    // IME's Process is left to its own devices: a composition is
+    // bound to the element it started in and cannot be moved.
+    if (event.key.length === 1) {
+      editDraft.value = event.key
+      editDiverged.value = true
+    }
   }
 
   /** The topmost rendered, non-deleted row of a column — the anchor a
@@ -1138,6 +1345,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     resetDrag,
     selectColumn,
     toggleColumn,
+    pressRowHeader,
+    hoverRowHeader,
+    endRowDrag,
     cellKeydown,
     columnKeydown,
     selectionText,

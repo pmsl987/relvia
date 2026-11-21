@@ -178,6 +178,19 @@ function onRowDelete(payload: { row: number; selection: { rows: number[] } | nul
   removeRows(rows)
 }
 
+/** The bare Delete key on a selection: every selected insert cell
+ *  clears — the empty-text rule runs per column, same as a committed
+ *  empty edit ('' on strings, back to untouched elsewhere). */
+function onSelectionClear(payload: {
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  for (const { row, column } of payload.selection.cells) {
+    const id = props.edit.inserts.value[row]?.id
+    const name = displayColumns.value.find((entry) => entry.index === column)?.column.name
+    if (id && name) stageTyped(id, name, '')
+  }
+}
+
 // --- the insert menu: the editor's own cell verbs ----------------------
 
 const menu = ref<{
@@ -309,6 +322,7 @@ function onPaste(event: ClipboardEvent): void {
       @reorder="(name, before) => emit('reorder', name, before)"
       @cell-edit="onCellEdit"
       @selection-fill="onSelectionFill"
+      @selection-clear="onSelectionClear"
       @row-delete="onRowDelete"
       @cell-menu="onCellMenu"
     />

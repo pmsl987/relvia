@@ -176,6 +176,26 @@ function onSelectionFill(payload: { text: string; selection: { cells: Array<{ ro
   )
 }
 
+/** The bare Delete key on a selection: every scope cell clears to its
+ *  column's empty value — the same rule a committed empty edit runs
+ *  ('' on strings, NULL elsewhere, where '' is not representable). The
+ *  primary key drops out (read-only by contract, and a whole-row
+ *  selection always spans it); the row delete rides Ctrl/Cmd+Delete,
+ *  one modifier heavier. */
+function onSelectionClear(payload: {
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  const names = result.value?.columns ?? []
+  edit.stageCells(
+    payload.selection.cells.flatMap(({ row, column }) => {
+      const name = names[column]?.name
+      return name && name !== primaryKey.value
+        ? [{ row, column: name, value: emptyValue('', name) }]
+        : []
+    }),
+  )
+}
+
 // --- paste into the data grid: a TSV block stages cell edits --------
 
 /** The grid's display order (the pinned pane leads) with each column's
@@ -1029,6 +1049,7 @@ onMounted(async () => {
           @cell-focus="onCellFocus"
           @cell-edit="onCellEdit"
           @selection-fill="onSelectionFill"
+          @selection-clear="onSelectionClear"
           @row-delete="onRowDelete"
         />
         <!-- user aborted: quiet state, not the red error panel -->

@@ -122,6 +122,10 @@ export default {
     run: '导出',
     cancel: '取消',
   },
+  gridMenu: {
+    settings: '网格选项',
+    rowNumbers: '行号',
+  },
   toolbar: {
     columns: '列',
     searchColumns: '搜索列',
