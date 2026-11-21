@@ -109,8 +109,25 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 					map[string]any{"reason": "cursor values must not be null"}, "")
 			}
 		}
-		// The comparison direction follows the first ORDER BY term; a
-		// mixed-direction prefix is the caller's contract, not checked here.
+		// The keyset contract (spec-api §3): cursor columns are the
+		// order prefix. A row constructor carries one comparison for
+		// every column, so an order mixing directions over the cursor
+		// prefix has no correct single comparison — it must fail loudly
+		// instead of paginating wrong.
+		for index, column := range spec.Cursor.Columns {
+			if index >= len(spec.Order) || spec.Order[index].Column != column {
+				return "", nil, domain.NewError(domain.ErrCodeRpcBadParams,
+					map[string]any{"reason": "cursor columns must be the order prefix"}, "")
+			}
+		}
+		for _, term := range spec.Order[:len(spec.Cursor.Columns)] {
+			if term.Dir != spec.Order[0].Dir {
+				return "", nil, domain.NewError(domain.ErrCodeRpcBadParams,
+					map[string]any{"reason": "cursor requires a single-direction order"}, "")
+			}
+		}
+		// The comparison direction follows the ORDER BY terms — all one
+		// direction, per the checks above.
 		comparison := ">"
 		if spec.Order[0].Dir == domain.SortDesc {
 			comparison = "<"

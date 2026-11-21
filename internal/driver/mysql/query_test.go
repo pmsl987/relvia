@@ -110,6 +110,34 @@ func TestBuildSelectCursor(t *testing.T) {
 	}
 }
 
+func TestBuildSelectCursorRejectsNonPrefixColumns(t *testing.T) {
+	spec := domain.QuerySpec{
+		Schema: "app", Table: "users",
+		Order:  []domain.OrderTerm{{Column: "a", Dir: domain.SortAsc}, {Column: "b", Dir: domain.SortAsc}},
+		Cursor: &domain.Cursor{Columns: []string{"b", "a"}, Values: []any{1, 2}},
+	}
+	if _, _, err := buildSelect(spec, "", nil, 10, 0); !isBadParams(t, err) {
+		t.Fatal("a cursor not matching the order prefix must be rejected")
+	}
+}
+
+func TestBuildSelectCursorRejectsMixedDirectionOrder(t *testing.T) {
+	spec := domain.QuerySpec{
+		Schema: "app", Table: "users",
+		Order:  []domain.OrderTerm{{Column: "a", Dir: domain.SortAsc}, {Column: "b", Dir: domain.SortDesc}},
+		Cursor: &domain.Cursor{Columns: []string{"a", "b"}, Values: []any{1, 2}},
+	}
+	if _, _, err := buildSelect(spec, "", nil, 10, 0); !isBadParams(t, err) {
+		t.Fatal("a mixed-direction order must be rejected for cursor paging")
+	}
+}
+
+func isBadParams(t *testing.T, err error) bool {
+	t.Helper()
+	var coded *domain.Error
+	return errors.As(err, &coded) && coded.Code == domain.ErrCodeRpcBadParams
+}
+
 // Without a cursor the statement is unchanged: OFFSET windows keep
 // working for callers that page by position (FK dialogs, small lists).
 func TestBuildSelectOffsetWindow(t *testing.T) {
