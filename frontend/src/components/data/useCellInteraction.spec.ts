@@ -78,6 +78,7 @@ function harness(
   })
   const events = {
     cellEdit: vi.fn(),
+    selectionFill: vi.fn(),
     cellFocus: vi.fn(),
     cellMenu: vi.fn(),
     rowDelete: vi.fn(),
@@ -499,6 +500,82 @@ describe('column pick', () => {
     h.props.hiddenColumns = ['id']
     await nextTick()
     expect(h.grid.selectedColumn.value).toBeNull()
+  })
+
+  it('the pick is a selection: the menu payload carries the whole column and its TSV', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.contextMenuCell(mouse(50, 60, 1000), 'name', 1, 'b', 0)
+    expect(grid.selectedColumn.value).toBe(1) // the pick survives the menu
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: {
+          rows: [0, 1, 2],
+          cells: [
+            { row: 0, column: 1 },
+            { row: 1, column: 1 },
+            { row: 2, column: 1 },
+          ],
+        },
+        selectionText: 'a\nb\nc',
+      }),
+    )
+  })
+
+  it('a right-click outside the picked column re-anchors', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.contextMenuCell(mouse(50, 60, 1000), 'id', 0, 1, 0)
+    expect(grid.selectedColumn.value).toBeNull()
+    expect(events.cellMenu).toHaveBeenCalledWith(expect.objectContaining({ selection: null }))
+  })
+
+  it('the pick parks DOM focus on the viewport', () => {
+    const h = harness()
+    const focus = vi.fn()
+    h.viewport.value = { focus } as unknown as HTMLElement
+    h.grid.selectColumn(1)
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+  })
+})
+
+describe('selection fill (typing on a spanning selection)', () => {
+  it('a commit fills the captured selection, one value', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true })) // span to the row above
+    grid.cellKeydown(key('x')) // typing opens the edit on the selection
+    grid.editInput({ target: { value: 'x' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(events.selectionFill).toHaveBeenCalledWith({
+      text: 'x',
+      selection: {
+        rows: [0, 1],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 1, column: 1 },
+        ],
+      },
+    })
+    expect(events.cellEdit).not.toHaveBeenCalled()
+  })
+
+  it('escape aborts without filling', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('x'))
+    grid.editInput({ target: { value: 'x' } } as unknown as Event)
+    grid.cellKeydown(key('Escape'))
+    expect(events.selectionFill).not.toHaveBeenCalled()
+    expect(events.cellEdit).not.toHaveBeenCalled()
+  })
+
+  it('an edit opened without a selection stays single-cell', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'z' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(events.selectionFill).not.toHaveBeenCalled()
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'z' })
   })
 })
 

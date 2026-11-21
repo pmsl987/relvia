@@ -157,6 +157,19 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   if (id) stageTyped(id, payload.column, payload.text)
 }
 
+/** A committed edit that began on a spanning selection: the value
+ *  lands in every selected insert cell, staged like typing it. */
+function onSelectionFill(payload: {
+  text: string
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  for (const { row, column } of payload.selection.cells) {
+    const id = props.edit.inserts.value[row]?.id
+    const name = displayColumns.value.find((entry) => entry.index === column)?.column.name
+    if (id && name) stageTyped(id, name, payload.text)
+  }
+}
+
 function onRowDelete(payload: { row: number; selection: { rows: number[] } | null }): void {
   const rows = payload.selection?.rows?.length ? payload.selection.rows : [payload.row]
   removeRows(rows)
@@ -237,16 +250,16 @@ function onPaste(event: ClipboardEvent): void {
   event.preventDefault()
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
   while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  // The anchor: the focused cell, or the grid's top-left when nothing
-  // has focus yet.
+  // The anchor: the focused cell, the picked column's first row, or
+  // the grid's top-left when neither stands.
   const focused = gridEl.value?.focusedCell ?? null
+  const picked = gridEl.value?.selectedColumn ?? null
   const anchorRow = focused?.row ?? 0
-  const anchorSlot = focused
-    ? Math.max(
-        0,
-        displayColumns.value.findIndex((column) => column.index === focused.column),
-      )
-    : 0
+  const anchorColumn = focused?.column ?? picked ?? 0
+  const anchorSlot = Math.max(
+    0,
+    displayColumns.value.findIndex((column) => column.index === anchorColumn),
+  )
   for (const [rowOffset, line] of lines.entries()) {
     const id = props.edit.inserts.value[anchorRow + rowOffset]?.id ?? props.edit.addInsert()
     const fields = line.split('\t')
@@ -264,7 +277,7 @@ function onPaste(event: ClipboardEvent): void {
 </script>
 
 <template>
-  <div class="relative flex min-h-0 flex-1 flex-col" @paste="onPaste">
+  <div class="relative flex min-h-0 flex-1 flex-col" @paste.stop="onPaste">
     <!-- the grip strip: a thin drag handle for the host's height
          resize. The grid below keeps its own header (field names
          where the rows are) and the pair's only visible scrollbar —
@@ -291,6 +304,7 @@ function onPaste(event: ClipboardEvent): void {
       :editable="!edit.applying.value"
       @update-width-overrides="emit('updateWidthOverrides', $event)"
       @cell-edit="onCellEdit"
+      @selection-fill="onSelectionFill"
       @row-delete="onRowDelete"
       @cell-menu="onCellMenu"
     />

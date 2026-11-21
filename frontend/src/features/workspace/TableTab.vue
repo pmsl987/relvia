@@ -36,7 +36,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
-import { reconcileOrder } from '@/components/data/columnSizing'
+import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
 import { insertSeed } from '@/lib/insertColumn'
 import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
@@ -163,6 +163,74 @@ const changedCells = computed(() => {
 
 function onCellEdit(payload: { row: number; column: string; text: string }): void {
   edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
+}
+
+/** A committed edit that began on a spanning selection: one value
+ *  staged into every selected cell — the batch entry typing already
+ *  knows (the spreadsheet fill rule). */
+function onSelectionFill(payload: { text: string; selection: { cells: Array<{ row: number; column: number }> } }): void {
+  const names = result.value?.columns ?? []
+  edit.stageCells(
+    payload.selection.cells.flatMap(({ row, column }) => {
+      const name = names[column]?.name
+      return name ? [{ row, column: name, value: emptyValue(payload.text, name) }] : []
+    }),
+  )
+}
+
+// --- paste into the data grid: a TSV block stages cell edits --------
+
+/** The grid's display order (the pinned pane leads) with each column's
+ *  raw index — the paste anchor resolves against what the eye sees. */
+const displayColumns = computed(() => {
+  const all = result.value?.columns ?? []
+  const ordered = pinnedFirst(applyOrder(all, columnOrder.value), hiddenColumns.value, pinnedColumns.value)
+  const indexByName = new Map(all.map((column, index) => [column.name, index]))
+  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
+})
+
+/** A paste with structure (tab or newline) stages cell by cell from
+ *  the anchor — the focused cell, the picked column's first row, or
+ *  the grid's top-left — clamped to the loaded rows and the visible
+ *  columns (updates cannot grow the table). A plain single value
+ *  stays with the input's native paste. The insert editor below has
+ *  its own paste handler (row-growing) and stops the bubble. */
+function onGridPaste(event: ClipboardEvent): void {
+  if (edit.applying.value) return
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (!text.includes('\n') && !text.includes('\t')) return
+  event.preventDefault()
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const grid = dataTableEl.value
+  const focused = grid?.focusedCell ?? null
+  const picked = grid?.selectedColumn ?? null
+  const anchorRow = focused?.row ?? 0
+  const anchorColumn = focused?.column ?? picked ?? 0
+  const anchorSlot = Math.max(
+    0,
+    displayColumns.value.findIndex((column) => column.index === anchorColumn),
+  )
+  const rows = displayRows.value
+  const edits: Array<{ row: number; column: string; value: string | null }> = []
+  for (const [rowOffset, line] of lines.entries()) {
+    const row = anchorRow + rowOffset
+    if (row >= rows.length) break
+    const fields = line.split('\t')
+    for (let field = 0; field < fields.length; field++) {
+      const slot = anchorSlot + field
+      if (slot >= displayColumns.value.length) break
+      edits.push({
+        row,
+        column: displayColumns.value[slot].column.name,
+        value: emptyValue(fields[field], displayColumns.value[slot].column.name),
+      })
+    }
+  }
+  if (edits.length > 0) edit.stageCells(edits)
+  // The paste replaced the focused cell's content; its edit session
+  // would clobber the staged values on blur — the draft is dead text.
+  grid?.cancelEdit()
 }
 
 // --- insert editor: a second, real grid below the data (same
@@ -951,7 +1019,7 @@ onMounted(async () => {
         @menu="onPanelMenu"
       />
 
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col" @paste="onGridPaste">
         <DataTable
           v-if="result"
           ref="dataTableEl"
@@ -977,6 +1045,7 @@ onMounted(async () => {
           @header-menu="onHeaderMenu"
           @cell-focus="onCellFocus"
           @cell-edit="onCellEdit"
+          @selection-fill="onSelectionFill"
           @column-fill="onColumnFill"
           @row-delete="onRowDelete"
           @load-more="onLoadMore"

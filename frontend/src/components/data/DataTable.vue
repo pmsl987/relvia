@@ -117,6 +117,10 @@ const emit = defineEmits<{
   /** A committed cell edit; the host maps empty text to '' or NULL by
    *  the column's type. */
   cellEdit: [payload: { row: number; column: string; text: string }]
+  /** A committed edit that began on a spanning selection: the typed
+   *  text fills every cell of the selection captured at edit entry —
+   *  the host stages the batch. */
+  selectionFill: [payload: { text: string; selection: SelectionScope }]
   /** Typing with a column selected (Navicat-style fill entry): the
    *  host opens its fill flow anchored under the column header. */
   columnFill: [payload: { key: string; column: string; x: number; y: number }]
@@ -237,6 +241,7 @@ const {
   props,
   events: {
     cellEdit: (payload) => emit('cellEdit', payload),
+    selectionFill: (payload) => emit('selectionFill', payload),
     cellFocus: (cell) => emit('cellFocus', cell),
     cellMenu: (payload) => emit('cellMenu', payload),
     rowDelete: (payload) => emit('rowDelete', payload),
@@ -1065,10 +1070,12 @@ defineExpose({
       </div>
     </div>
 
-    <!-- body -->
+    <!-- body: focusable so a column pick can park DOM focus inside
+         the grid (clipboard and key events keep bubbling from it) -->
     <div
       ref="viewport"
-      class="flex-1 overflow-auto select-text [scrollbar-gutter:stable]"
+      tabindex="-1"
+      class="flex-1 overflow-auto select-text [scrollbar-gutter:stable] focus:outline-none"
       :class="ghostScrollbar ? 'scrollbar-ghost' : ''"
       @scroll.passive="onScroll(); onHoverScroll()"
       @mousemove="onHoverMove"

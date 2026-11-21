@@ -58,6 +58,10 @@ export interface SelectionScope {
 /** Outbound events; the component wraps its emit. */
 export interface CellInteractionEvents {
   cellEdit: (payload: { row: number; column: string; text: string }) => void
+  /** A committed edit that began on a spanning selection: the typed
+   *  text fills every cell of the selection captured at edit entry
+   *  (the spreadsheet rule) — the host stages them as one batch. */
+  selectionFill: (payload: { text: string; selection: SelectionScope }) => void
   cellFocus: (cell: FocusedProjection | null) => void
   cellMenu: (payload: {
     x: number
@@ -113,7 +117,7 @@ const DRAG_DELAY_MS = 120
  *  edge to full speed at the viewport rim — deep enough to reach,
  *  narrow enough not to fire on edge-adjacent work. */
 const DRAG_EDGE_PX = 48
-const DRAG_SPEED_PX = 12
+const DRAG_SPEED_PX = 24
 
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
@@ -149,6 +153,10 @@ export function useCellInteraction(host: CellInteractionHost) {
   const editDraft = ref('')
   const editBaseline = ref('')
   const editDiverged = ref(false)
+  /** The selection the edit session was opened on, captured before
+   *  the visual spend (the tint would fight the editor ring): a
+   *  commit fills every cell of it, an abort drops it. */
+  const editFill = ref<SelectionScope | null>(null)
 
   const dragStart = { x: 0, y: 0, t: 0 }
   const dragArmed = ref(false)
@@ -208,10 +216,18 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   /** The set as the host consumes it: every touched row plus the
    *  cells as row + data-column pairs, rows ascending, columns in
-   *  display order within each row. */
+   *  display order within each row. A picked column IS a selection —
+   *  every loaded row of it — derived here rather than materialized
+   *  into the set: the paint stays the pick's own wash, and the scope
+   *  can never go stale against the rows. */
   function selectionScope(): SelectionScope | null {
     const cells = selectedCells.value
-    if (cells.size === 0) return null
+    const pick = selectedColumn.value
+    if (cells.size === 0) {
+      if (pick === null || props.rows.length === 0) return null
+      const rows = props.rows.map((_, row) => row)
+      return { rows, cells: rows.map((row) => ({ row, column: pick })) }
+    }
     const order = displayOrder()
     const slotOfData = new Map(order.map((index, slot) => [index, slot]))
     const rows = new Set<number>()
@@ -307,6 +323,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (cell && props.deletedRows?.has(cell.row)) return
     // Entering edit is a focus act — focus outranks the selection, so
     // the selection is spent (its tint would fight the editor ring).
+    // A spanning selection is captured first: committing the edit
+    // fills every selected cell, one value.
+    editFill.value = selectedCells.value.size > 0 ? selectionScope() : null
     clearSelection()
     const input = editingInput()
     const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
@@ -340,13 +359,17 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Entering edit without a keystroke changes nothing (a NULL cell's
     // empty draft would otherwise stage '' on a plain F2 + Enter).
     if (column && editDraft.value !== editBaseline.value) {
-      host.events.cellEdit({ row: cell.row, column: column.name, text: editDraft.value })
+      const fill = editFill.value
+      if (fill) host.events.selectionFill({ text: editDraft.value, selection: fill })
+      else host.events.cellEdit({ row: cell.row, column: column.name, text: editDraft.value })
     }
+    editFill.value = null
   }
 
   function cancelEdit(): void {
     editing.value = false
     editDiverged.value = false
+    editFill.value = null
   }
 
   // --- focus checkpoint: the only writers of the focused cell ---
@@ -607,9 +630,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Windows rule: a right-click inside the spanning selection keeps
     // it — the menu then acts on the selection, whose bounds and TSV
     // ride the payload. The containment test is a set lookup (the
-    // set's own basis). An inspection click must not tax finished
-    // work; outside the set the click re-anchors as before.
-    if (selectedCells.value.has(`${rowIndex},${columnIndex}`)) {
+    // set's own basis); a picked column counts too — every cell of it
+    // is inside the pick. An inspection click must not tax finished
+    // work; outside the selection the click re-anchors as before.
+    if (selectedCells.value.has(`${rowIndex},${columnIndex}`) || selectedColumn.value === columnIndex) {
       host.events.cellMenu({
         x: event.clientX,
         y: event.clientY,
@@ -637,11 +661,15 @@ export function useCellInteraction(host: CellInteractionHost) {
   /** Clicking a header selects the whole column — the editing
    *  vocabulary (select, then act) that batch column edits build on.
    *  Clearing the cell focus on column select is what routes typing
-   *  to the column (the fill entry) instead of the cell editor. */
+   *  to the column (the fill entry) instead of the cell editor. The
+   *  pick also strands DOM focus on the body (the focused cell's
+   *  input unmounts) — parking it on the viewport keeps clipboard and
+   *  key events bubbling from inside the grid. */
   function selectColumn(columnIndex: number): void {
     selectedColumn.value = columnIndex
     clearFocus()
     clearSelection()
+    host.viewport.value?.focus({ preventScroll: true })
   }
 
   // --- keyboard ---
@@ -671,6 +699,12 @@ export function useCellInteraction(host: CellInteractionHost) {
     const clean = (value: unknown): string =>
       value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' ')
     if (cells.size === 0) {
+      // A picked column copies as its own column of values — the pick
+      // is a selection for every clipboard consumer.
+      const pick = selectedColumn.value
+      if (pick !== null && props.rows.length > 0) {
+        return props.rows.map((row) => clean(row?.[pick])).join('\n')
+      }
       const focus = focusedCell.value
       return focus ? clean(props.rows[focus.row]?.[focus.column]) : null
     }
