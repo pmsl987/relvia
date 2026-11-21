@@ -25,7 +25,10 @@
   --primary-foreground: #ffffff;
   --muted: #e9edf3;
   --muted-foreground: #64748b;
-  --accent: #e2e8f0;
+  /* One scale step past the surface family: accent marks selection on
+     background surfaces too (the tree, the settings nav), not only on
+     cards — at the surface family's own value it read as nothing. */
+  --accent: #cbd5e1;
   --accent-foreground: #0f172a;
   --border: #e7ebf1;
   --input: #e7ebf1;
