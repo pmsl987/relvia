@@ -279,3 +279,27 @@ describe('newQuery', () => {
     })
   })
 })
+
+describe('the reset notice (unreadable persisted state)', () => {
+  beforeEach(() => {
+    memory.clear()
+    setActivePinia(createPinia())
+  })
+
+  it('flags a corrupt workspace and clears the blob on acknowledge', () => {
+    memory.set('kingfisher.workspace', '{not json')
+    const workspace = useWorkspaceStore()
+    expect(workspace.tabs).toHaveLength(0)
+    expect(workspace.workspaceReset).toBe(true)
+
+    workspace.acknowledgeWorkspaceReset()
+    expect(workspace.workspaceReset).toBe(false)
+    // the unreadable blob is gone — the next reload starts quiet
+    expect(JSON.parse(memory.get('kingfisher.workspace') ?? '""')).toHaveProperty('tabs')
+  })
+
+  it('a healthy workspace stays quiet', () => {
+    const workspace = useWorkspaceStore()
+    expect(workspace.workspaceReset).toBe(false)
+  })
+})

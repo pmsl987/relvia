@@ -49,6 +49,7 @@ export default {
     newQuery: 'New Query',
     preview: 'Preview',
     valueTab: 'Value',
+    resetNotice: 'The saved workspace could not be read and was reset (tabs and history are gone)',
     previewHint: 'Click a cell to inspect its full value',
     previewCollapse: 'Collapse preview',
     previewExpand: 'Expand preview',

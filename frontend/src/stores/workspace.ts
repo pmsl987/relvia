@@ -114,55 +114,64 @@ interface PersistedState {
   queryHistory: QueryHistoryEntry[]
 }
 
+/** Set when the last loadPersisted() found saved state it could not
+ *  read — the store turns it into the reset notice. */
+let loadPersistedCorrupted = false
+
 function loadPersisted(): PersistedState {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) throw new Error('empty')
-    const parsed = JSON.parse(raw) as Partial<PersistedState>
-    // Tabs saved before the query kind existed carry no `kind`.
-    const tabs = (parsed.tabs ?? []).map((tab) =>
-      tab.kind === 'query' || tab.kind === 'canvas'
-        ? tab
-        : ({ ...tab, kind: 'table' } as TableTab),
-    )
-    return {
-      tabs,
-      activeTabId: parsed.activeTabId ?? '',
-      sidebarWidth: parsed.sidebarWidth ?? 240,
-      dockOpen: false,
-      dockWidth: parsed.dockWidth ?? 280,
-      dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
-      bottomOpen: false,
-      bottomHeight: parsed.bottomHeight ?? 120,
-      recentTables: (parsed.recentTables ?? [])
-        .filter(
-          (entry) =>
-            typeof entry.connectionId === 'string' &&
-            typeof entry.schema === 'string' &&
-            typeof entry.table === 'string',
-        )
-        .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
-        .slice(0, 8),
-      queryHistory: (parsed.queryHistory ?? [])
-        .filter(
-          (entry) => typeof entry.sql === 'string' && typeof entry.connectionId === 'string',
-        )
-        .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
-        .slice(0, 50),
+  loadPersistedCorrupted = false
+  // Absent storage is a first launch, not a reset — quiet defaults. Only
+  // a blob that exists and fails to parse counts as lost work.
+  const raw = localStorage.getItem(STORAGE_KEY)
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Partial<PersistedState>
+      // Tabs saved before the query kind existed carry no `kind`.
+      const tabs = (parsed.tabs ?? []).map((tab) =>
+        tab.kind === 'query' || tab.kind === 'canvas'
+          ? tab
+          : ({ ...tab, kind: 'table' } as TableTab),
+      )
+      return {
+        tabs,
+        activeTabId: parsed.activeTabId ?? '',
+        sidebarWidth: parsed.sidebarWidth ?? 240,
+        dockOpen: false,
+        dockWidth: parsed.dockWidth ?? 280,
+        dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
+        bottomOpen: false,
+        bottomHeight: parsed.bottomHeight ?? 120,
+        recentTables: (parsed.recentTables ?? [])
+          .filter(
+            (entry) =>
+              typeof entry.connectionId === 'string' &&
+              typeof entry.schema === 'string' &&
+              typeof entry.table === 'string',
+          )
+          .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
+          .slice(0, 8),
+        queryHistory: (parsed.queryHistory ?? [])
+          .filter(
+            (entry) => typeof entry.sql === 'string' && typeof entry.connectionId === 'string',
+          )
+          .map((entry) => ({ ...entry, at: entry.at ?? 0 }))
+          .slice(0, 50),
+      }
+    } catch {
+      loadPersistedCorrupted = true
     }
-  } catch {
-    return {
-      tabs: [],
-      activeTabId: '',
-      sidebarWidth: 240,
-      dockOpen: false,
-      dockWidth: 280,
-      dockView: 'ddl',
-      bottomOpen: false,
-      bottomHeight: 120,
-      recentTables: [],
-      queryHistory: [],
-    }
+  }
+  return {
+    tabs: [],
+    activeTabId: '',
+    sidebarWidth: 240,
+    dockOpen: false,
+    dockWidth: 280,
+    dockView: 'ddl',
+    bottomOpen: false,
+    bottomHeight: 120,
+    recentTables: [],
+    queryHistory: [],
   }
 }
 
@@ -176,6 +185,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     dockContext: DockContext | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
     closeWindowRequested: boolean
+    workspaceReset: boolean
   } => ({
     ...loadPersisted(),
     navigationStack: [], // tab back-history for the mouse back button
@@ -186,6 +196,9 @@ export const useWorkspaceStore = defineStore('workspace', {
     dockContext: null, // inspected object, captured at summon (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
+    // The persisted state was unreadable and the session started from
+    // scratch — the notice owes the user that fact (never persisted).
+    workspaceReset: loadPersistedCorrupted,
   }),
 
   getters: {
@@ -236,6 +249,13 @@ export const useWorkspaceStore = defineStore('workspace', {
       } catch {
         // storage unavailable — the session state stands in
       }
+    },
+
+    /** The reset notice was seen: clear the flag and overwrite the
+     *  unreadable blob with valid storage, so reloads stop noticing. */
+    acknowledgeWorkspaceReset(): void {
+      this.workspaceReset = false
+      this.persist()
     },
 
     /** Activate a tab, recording the previous one for back navigation. */

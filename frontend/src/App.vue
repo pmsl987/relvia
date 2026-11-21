@@ -5,6 +5,7 @@ import { ScanEye, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
 import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
+import UiToast from '@/components/ui/UiToast.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
 import ConnectionDialog from '@/features/connections/ConnectionDialog.vue'
@@ -324,6 +325,14 @@ onMounted(() => void relationsStore.loadEdges())
         {{ plannedNoticeText }}
       </div>
     </Transition>
+
+    <!-- the persisted workspace was unreadable and the session started
+         from scratch — the reset must announce itself, not pass silently -->
+    <UiToast
+      v-if="workspace.workspaceReset"
+      :message="t('workspace.resetNotice')"
+      @close="workspace.acknowledgeWorkspaceReset()"
+    />
 
     <!-- status bar: version/memory readouts only — no contextual text
          and no action buttons by design; revisit when a real need lands -->

@@ -49,6 +49,7 @@ export default {
     newQuery: '新建查询',
     preview: '预览',
     valueTab: '值',
+    resetNotice: '已保存的工作区无法读取，已重置为空工作区（标签页与历史已丢失）',
     previewHint: '点击单元格查看完整值',
     previewCollapse: '收起预览',
     previewExpand: '展开预览',
