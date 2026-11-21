@@ -157,7 +157,6 @@ const state = computed(() => [
         @cell-edit="onCellEdit"
         @cell-focus="(cell) => log(`cellFocus ${cell ? cell.row + ',' + cell.column : 'null'}`)"
         @row-delete="({ row }) => log(`rowDelete ${row}`)"
-        @column-fill="({ column }) => log(`columnFill ${column}`)"
       />
     </div>
     <aside class="flex w-72 shrink-0 flex-col border-l border-border">

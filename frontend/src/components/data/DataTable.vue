@@ -62,8 +62,6 @@ const props = defineProps<{
   changedCells?: Set<string>
   /** Rows staged for delete, rendered dimmed; the host owns the set. */
   deletedRows?: Set<number>
-  /** Columns with a pending batch fill — header badge + frozen range. */
-  filledColumns?: string[]
   /** Column comments (name → text) for the header's comment line — the
    *  metadata side channel; query-result grids have none. */
   columnComments?: Record<string, string>
@@ -121,9 +119,6 @@ const emit = defineEmits<{
    *  text fills every cell of the selection captured at edit entry —
    *  the host stages the batch. */
   selectionFill: [payload: { text: string; selection: SelectionScope }]
-  /** Typing with a column selected (Navicat-style fill entry): the
-   *  host opens its fill flow anchored under the column header. */
-  columnFill: [payload: { key: string; column: string; x: number; y: number }]
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
@@ -245,10 +240,8 @@ const {
     cellFocus: (cell) => emit('cellFocus', cell),
     cellMenu: (payload) => emit('cellMenu', payload),
     rowDelete: (payload) => emit('rowDelete', payload),
-    columnFill: (payload) => emit('columnFill', payload),
   },
   viewport,
-  header,
   paneInset: () => paneWidth.value,
   displayOrder: () => shownColumns.value.map(({ index }) => index),
   // A slot the eye can see: the pane's own columns, plus scrolled
@@ -1042,12 +1035,6 @@ defineExpose({
             >
               PK
             </span>
-            <!-- fill marker: the whole loaded range of this column is
-                 staged with one value -->
-            <span
-              v-if="filledColumns?.includes(view.column.name)"
-              class="ml-0.5 inline-block size-1 rounded-full bg-success"
-            />
             <!-- active sort indicator (the menu segment shows the full state) -->
             <ArrowUp
               v-if="sort && sort.column === view.column.name && sort.dir === 'asc'"

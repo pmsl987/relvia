@@ -17,7 +17,6 @@ import {
   EyeOff,
   Filter,
   Loader2,
-  PenLine,
   Pin,
   PinOff,
   Play,
@@ -34,7 +33,6 @@ import UiToast from '@/components/ui/UiToast.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
-import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
 import { insertSeed } from '@/lib/insertColumn'
@@ -50,12 +48,10 @@ import { showPlannedNotice } from '@/lib/plannedNotice'
 import type { ExportFormat } from '@/lib/exportData'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
-import UiInput from '@/components/ui/UiInput.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
 import { useCellMenu } from './useCellMenu'
 import { useHeaderMenu } from './useHeaderMenu'
-import { useColumnFill } from './useColumnFill'
 import { useTableExport } from './useTableExport'
 
 const props = defineProps<{ tab: TableTabInfo }>()
@@ -785,48 +781,12 @@ const {
   openDialog,
 }))
 
-// --- column fill: the editor state, the two entries, and the
-// loaded-range freeze live in useColumnFill. ---
-const loadedCount = computed(() => result.value?.rows.length ?? 0)
-
-const {
-  fillMenu,
-  fillValue,
-  fillInput,
-  fillEditMenu,
-  filledColumns,
-  openMenuEntry,
-  openKeystroke,
-  applyFill,
-} = useColumnFill(() => ({
-  loadedCount: loadedCount.value,
-  edit,
-  toCellValue: emptyValue,
-}))
-
-/** The header menu's fill entry hands its anchor to the fill editor:
- *  open there, close here. */
-function onEditColumn(column: string): void {
-  const anchor = headerMenu.value
-  headerMenu.value = null
-  if (anchor) openMenuEntry(anchor.x, anchor.y, column)
-}
-
-/** Typed entry (column selected, keystroke). Open menus mean the
- *  user's keyboard belongs elsewhere; the PK column is unfillable. */
-function onColumnFill(payload: { key: string; column: string; x: number; y: number }): void {
-  if (headerMenu.value || cellMenu.value || exportMenu.value || fillMenu.value) return
-  if (payload.column === primaryKey.value) return
-  openKeystroke(payload)
-}
-
 // Rows dropped by a replacing load, for the footer notice; a fresh
 // stage clears it (the watch below).
 const droppedRows = ref(0)
 
 // Pending rows, not buffer size: a staged delete must also clear the
-// dropped-rows notice. (The fill-freeze half of this watch lives in
-// useColumnFill.)
+// dropped-rows notice.
 watch(
   () => edit.pending.value.rows,
   (rows) => {
@@ -1038,7 +998,6 @@ onMounted(async () => {
           :editable="editable && !edit.applying.value"
           :changed-cells="changedCells"
           :deleted-rows="edit.deletedRows.value"
-          :filled-columns="[...filledColumns]"
           :column-comments="columnComments"
           :width-overrides="widthOverrides"
           :ghost-scrollbar="insertPanelShown"
@@ -1048,7 +1007,6 @@ onMounted(async () => {
           @cell-focus="onCellFocus"
           @cell-edit="onCellEdit"
           @selection-fill="onSelectionFill"
-          @column-fill="onColumnFill"
           @row-delete="onRowDelete"
         />
         <!-- user aborted: quiet state, not the red error panel -->
@@ -1356,67 +1314,7 @@ onMounted(async () => {
           {{ t('editorMenu.planned') }}
         </span>
       </UiPopoverItem>
-      <UiPopoverItem
-        v-if="editable && !headerMenu?.fromPanel && headerMenu?.column !== primaryKey"
-        @click="onEditColumn(headerMenu?.column ?? '')"
-      >
-        <PenLine class="size-3 shrink-0" />
-        {{ t('headerMenu.editColumn') }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('headerMenu.fillLoaded', { count: loadedCount.toLocaleString() }) }}
-        </span>
-      </UiPopoverItem>
-      <UiPopoverItem
-        v-else
-        class="cursor-default text-muted-foreground/60"
-        :title="
-          headerMenu?.column === primaryKey
-            ? t('headerMenu.fillBlockedPk')
-            : t('headerMenu.fillBlockedNoPk')
-        "
-      >
-        <PenLine class="size-3 shrink-0" />
-        {{ t('headerMenu.editColumn') }}
-      </UiPopoverItem>
     </UiPopoverMenu>
-
-    <!-- column fill: one value staged into every loaded row — a buffer
-         batch, the database still knows nothing -->
-    <UiPopoverMenu
-      :open="!!fillMenu"
-      :x="fillMenu?.x ?? 0"
-      :y="fillMenu?.y ?? 0"
-      @close="fillMenu = null"
-    >
-      <div class="w-72 p-2">
-        <div class="mb-1.5 text-2xs text-muted-foreground">
-          {{ t('headerMenu.fillTitle', { column: fillMenu?.column, count: loadedCount.toLocaleString() }) }}
-        </div>
-        <UiInput
-          ref="fillInput"
-          v-model="fillValue"
-          mono
-          spellcheck="false"
-          :placeholder="t('headerMenu.fillPlaceholder')"
-          @keydown.enter.prevent="applyFill"
-          @keydown.esc="fillMenu = null"
-          @contextmenu.prevent.stop="fillEditMenu = { x: $event.clientX, y: $event.clientY }"
-        />
-        <div class="mt-2 flex justify-end gap-1">
-          <UiButton variant="ghost" size="sm" @click="fillMenu = null">
-            {{ t('headerMenu.fillCancel') }}
-          </UiButton>
-          <UiButton size="sm" @click="applyFill">{{ t('headerMenu.fillWrite') }}</UiButton>
-        </div>
-      </div>
-    </UiPopoverMenu>
-    <UiEditMenu
-      :input="fillInput?.inputEl ?? null"
-      :open="!!fillEditMenu"
-      :x="fillEditMenu?.x ?? 0"
-      :y="fillEditMenu?.y ?? 0"
-      @close="fillEditMenu = null"
-    />
 
     <!-- relation cell preview: target table filtered to the cell value -->
     <FKCellDialog

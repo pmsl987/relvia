@@ -94,14 +94,20 @@ describe('useTableEdit columnPending', () => {
   })
 })
 
-describe('useTableEdit stageColumn', () => {
+describe('useTableEdit stageCells column batch', () => {
+  /** The staging call a pick's committed fill makes: one value across
+   *  the loaded rows of a column, one batch. */
+  function fillColumn(edit: ReturnType<typeof useTableEdit>, value: unknown, rows: number): void {
+    edit.stageCells(Array.from({ length: rows }, (_, row) => ({ row, column: 'name', value })))
+  }
+
   it('stages every row of the range in one batch', () => {
     const edit = harness([
       [1, 'a'],
       [2, 'b'],
       [3, 'c'],
     ])
-    edit.stageColumn('name', 'x', 3)
+    fillColumn(edit, 'x', 3)
     expect(edit.pending.value).toEqual({ rows: 3, cells: 3, deleted: 0, inserted: 0 })
     expect(edit.changeSet.value).toEqual({
       updates: [
@@ -117,7 +123,7 @@ describe('useTableEdit stageColumn', () => {
       [1, 'a'],
       [2, 'x'],
     ])
-    edit.stageColumn('name', 'x', 2)
+    fillColumn(edit, 'x', 2)
     expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
     expect(edit.changeSet.value).toEqual({
       updates: [{ key_values: [1], sets: [{ column: 'name', value: 'x' }] }],
@@ -130,7 +136,7 @@ describe('useTableEdit stageColumn', () => {
       [2, 'b'],
     ])
     edit.stageCell(0, 'name', 'edited')
-    edit.stageColumn('name', 'x', 2)
+    fillColumn(edit, 'x', 2)
     expect(edit.changeSet.value).toEqual({
       updates: [
         { key_values: [1], sets: [{ column: 'name', value: 'x' }] },
@@ -145,7 +151,7 @@ describe('useTableEdit stageColumn', () => {
       [2, 'b'],
     ])
     edit.stageCell(0, 'name', 'edited')
-    edit.stageColumn('name', 'a', 2)
+    fillColumn(edit, 'a', 2)
     // row 0 unwinds to its original; row 1 (original 'b') stages the fill
     expect(edit.changeSet.value).toEqual({
       updates: [{ key_values: [2], sets: [{ column: 'name', value: 'a' }] }],
@@ -162,7 +168,7 @@ describe('useTableEdit stageColumn', () => {
         row === 0 ? (column === 'id' ? 1 : column === 'name' ? 'a' : 'note-1') : null,
     }))
     wide.stageCell(0, 'note', 'changed')
-    wide.stageColumn('name', 'x', 1)
+    fillColumn(wide, 'x', 1)
     expect(wide.changeSet.value).toEqual({
       updates: [
         { key_values: [1], sets: [{ column: 'note', value: 'changed' }, { column: 'name', value: 'x' }] },
@@ -291,7 +297,7 @@ describe('useTableEdit row delete', () => {
       [3, 'c'],
     ])
     edit.stageDelete(1)
-    edit.stageColumn('name', 'x', 3)
+    edit.stageCells([0, 1, 2].map((row) => ({ row, column: 'name', value: 'x' })))
     expect(edit.changeSet.value).toEqual({
       updates: [
         { key_values: [1], sets: [{ column: 'name', value: 'x' }] },
@@ -406,7 +412,7 @@ describe('useTableEdit apply lifecycle', () => {
     // The transaction owns the buffer: mid-apply stages must not land
     // (the success-path reset would drop them silently).
     edit.stageCell(0, 'name', 'mid-apply')
-    edit.stageColumn('name', 'fill', 2)
+    edit.stageCells([{ row: 1, column: 'name', value: 'fill' }])
     expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
 
     slow.resolve()

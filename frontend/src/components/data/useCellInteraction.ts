@@ -73,7 +73,6 @@ export interface CellInteractionEvents {
     selection: SelectionScope | null
   }) => void
   rowDelete: (payload: { row: number; selection: SelectionScope | null }) => void
-  columnFill: (payload: { key: string; column: string; x: number; y: number }) => void
 }
 
 export interface CellInteractionHost {
@@ -83,8 +82,6 @@ export interface CellInteractionHost {
    *  cell's input (container query, not a per-item ref — virtual rows
    *  remount and would null it). */
   viewport: Ref<HTMLElement | null>
-  /** The header row: the column-fill entry anchors under its cells. */
-  header: Ref<HTMLElement | null>
   /** Width of the frozen pane, when the host pins columns —
    *  scrollIntoView cannot see sticky siblings, so keyboard navigation
    *  corrects the landing itself. */
@@ -319,7 +316,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     )
   }
 
-  function beginEdit(replace = false): void {
+  function beginEdit(replace = false, fill?: SelectionScope | null): void {
     if (!props.editable) return
     const cell = focusedCell.value
     if (cell && props.deletedRows?.has(cell.row)) return
@@ -327,16 +324,21 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Entering edit is a focus act — focus outranks the selection, so
     // the selection is spent (its tint would fight the editor ring).
     // A spanning selection is captured first: committing the edit
-    // fills every selected cell, one value. The typing entry replaces
-    // (the spreadsheet convention — one value for the whole selection, not the
-    // focused cell's original plus keystrokes); the caret entries
-    // (F2, Enter, double-click) edit the focused original, and their
-    // commit broadcasts it — edit one, apply to all.
-    editFill.value = selectedCells.value.size > 0 ? selectionScope() : null
+    // fills every selected cell, one value — a picked column is the
+    // same contract (its scope is every loaded row of the column).
+    // The typing entry replaces (the spreadsheet convention — one
+    // value for the whole selection, not the focused cell's original
+    // plus keystrokes); the caret entries (F2, Enter, double-click)
+    // edit the focused original, and their commit broadcasts it —
+    // edit one, apply to all. An explicit fill (the pick's typing
+    // entry) wins: setFocus spends the pick before this runs, so the
+    // scope cannot be re-derived here.
+    editFill.value = fill !== undefined ? fill : selectionScope()
     // A NULL cell edits from empty: appending to the 'NULL' placeholder
     // would stage its literal text.
     const initial = replace && editFill.value ? '' : host.focusDisplay(raw)
     clearSelection()
+    selectedColumn.value = null
     const input = editingInput()
     editing.value = true
     editDraft.value = initial
@@ -909,9 +911,10 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   /** Document-level keys while a column is picked — the pick cleared
    *  the cell focus, so nothing else owns the keyboard: Escape drops
-   *  the pick (its only keyboard exit); a printable stroke or
-   *  Backspace opens the Navicat-style fill entry anchored under the
-   *  column header, with the stroke as the first character. Strokes
+   *  the pick (its only keyboard exit); a typing stroke (printable,
+   *  Backspace, the IME's Process) opens the fill session IN the grid,
+   *  the pick itself as the captured scope — the same session a cell
+   *  selection's typing gets, mirrored live down the column. Strokes
    *  aimed at some control's own input — filter bar, menus, dialogs —
    *  are that control's. */
   function columnKeydown(event: KeyboardEvent): void {
@@ -946,19 +949,39 @@ export function useCellInteraction(host: CellInteractionHost) {
       return
     }
     if (event.ctrlKey || event.metaKey || event.altKey) return
-    if (event.key.length !== 1 && event.key !== 'Backspace') return
+    if (event.key.length !== 1 && event.key !== 'Backspace' && event.key !== 'Process') return
     if (!props.editable) return
     const index = selectedColumn.value
     const column = props.columns[index]
     if (!column || column.name === props.primaryKey) return
     event.preventDefault()
-    const rect = host.header.value?.querySelector(`[data-col="${index}"]`)?.getBoundingClientRect()
-    host.events.columnFill({
-      key: event.key === 'Backspace' ? '' : event.key,
-      column: column.name,
-      x: rect?.left ?? 0,
-      y: (rect?.bottom ?? 0) + 6,
-    })
+    // The session needs a rendered host cell for its input — a
+    // virtualized offscreen row cannot mount one. The topmost rendered
+    // cell of the picked column anchors it. The pick's scope is
+    // captured before setFocus spends the pick (focus outranks it) and
+    // rides into beginEdit as the explicit fill.
+    const scope = selectionScope()
+    const anchor = topRenderedRow(index)
+    if (!scope || anchor === null) return
+    setFocus(anchor, index)
+    beginEdit(true, scope)
+  }
+
+  /** The topmost rendered, non-deleted row of a column — the anchor a
+   *  pick's typing entry borrows to host the editor. Rendered cells
+   *  carry identity keys, so a viewport query reads the virtualizer's
+   *  own window without reaching into it. */
+  function topRenderedRow(column: number): number | null {
+    const nodes = host.viewport.value?.querySelectorAll(`[data-cell$=",${column}"]`)
+    if (!nodes?.length) return null
+    let top: number | null = null
+    for (const node of nodes) {
+      const key = (node as HTMLElement).dataset.cell ?? ''
+      const row = Number(key.slice(0, key.indexOf(',')))
+      if (Number.isNaN(row) || props.deletedRows?.has(row)) continue
+      if (top === null || row < top) top = row
+    }
+    return top
   }
 
   // --- projections and environment rules ---

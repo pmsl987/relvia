@@ -181,14 +181,6 @@ export function useTableEdit(context: () => {
     unstageDeletes([row])
   }
 
-  /** Column fill: one value staged into every loaded row of a column
-   *  (the header menu's edit entry). */
-  function stageColumn(column: string, value: unknown, rows: number): void {
-    const edits: Array<{ row: number; column: string; value: unknown }> = []
-    for (let row = 0; row < rows; row++) edits.push({ row, column, value })
-    stageCells(edits)
-  }
-
   /** Staged cell count for one column — the hide guard's signal. */
   function columnPending(column: string): number {
     let count = 0
@@ -410,7 +402,6 @@ export function useTableEdit(context: () => {
     unstageDelete,
     stageDeletes,
     unstageDeletes,
-    stageColumn,
     columnPending,
     unstageColumn,
     addInsert,

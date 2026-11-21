@@ -82,19 +82,27 @@ function harness(
     cellFocus: vi.fn(),
     cellMenu: vi.fn(),
     rowDelete: vi.fn(),
-    columnFill: vi.fn(),
   }
   const viewport = ref<HTMLElement | null>(null)
-  const header = ref<HTMLElement | null>(null)
   const grid = useCellInteraction({
     props,
     events,
     viewport,
-    header,
     focusDisplay: (value) => (value === null || value === undefined ? '' : String(value)),
     ...hostExtra,
   })
   return { props, events, viewport, grid }
+}
+
+/** Fake a viewport rendering the given identity keys ("row,col") —
+ *  the pick typing entry reads the virtualizer's window through a
+ *  query, and headless has no real rows to find. */
+function renderCells(h: ReturnType<typeof harness>, keys: string[]): void {
+  h.viewport.value = {
+    querySelectorAll: () => keys.map((cell) => ({ dataset: { cell } })),
+    querySelector: () => null,
+    focus: () => {},
+  } as unknown as HTMLElement
 }
 
 /** A focused cell at (row, column) with no selection left over. */
@@ -685,26 +693,47 @@ describe('column typing', () => {
     expect(grid.selectedColumn.value).toBeNull()
   })
 
-  it('a keystroke with a column picked opens the fill entry', () => {
-    const { grid, events } = harness()
-    grid.selectColumn(1)
-    grid.columnKeydown(key('x'))
-    expect(events.columnFill).toHaveBeenCalledWith({ key: 'x', column: 'name', x: 0, y: 6 })
+  it('a keystroke with a column picked opens the fill session on the column scope', () => {
+    const h = harness()
+    renderCells(h, ['2,1', '0,1', '1,1'])
+    h.grid.selectColumn(1)
+    h.grid.columnKeydown(key('x'))
+    expect(h.grid.editing.value).toBe(true)
+    expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // topmost rendered row
+    expect(h.grid.editDraft.value).toBe('') // the typing entry replaces
+    expect([...h.grid.fillPendingKeys.value]).toEqual(['0,1', '1,1', '2,1'])
+    expect(h.grid.selectedColumn.value).toBeNull() // spent at entry, like a cell selection
+    h.grid.editInput({ target: { value: 'xx' } } as unknown as Event)
+    h.grid.cellKeydown(key('Enter'))
+    expect(h.events.selectionFill).toHaveBeenCalledWith({
+      text: 'xx',
+      selection: { rows: [0, 1, 2], cells: [{ row: 0, column: 1 }, { row: 1, column: 1 }, { row: 2, column: 1 }] },
+    })
   })
 
-  it('Backspace opens the fill entry empty', () => {
-    const { grid, events } = harness()
-    grid.selectColumn(1)
-    grid.columnKeydown(key('Backspace'))
-    expect(events.columnFill).toHaveBeenCalledWith({ key: '', column: 'name', x: 0, y: 6 })
+  it('Backspace and the IME Process key open the session too; a deleted top row yields the anchor', () => {
+    const h = harness()
+    h.props.deletedRows = new Set([0])
+    renderCells(h, ['0,1', '1,1'])
+    h.grid.selectColumn(1)
+    h.grid.columnKeydown(key('Backspace'))
+    expect(h.grid.editing.value).toBe(true)
+    expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    h.grid.cellKeydown(key('Escape'))
+    const ime = harness()
+    renderCells(ime, ['0,1'])
+    ime.grid.selectColumn(1)
+    ime.grid.columnKeydown(key('Process'))
+    expect(ime.grid.editing.value).toBe(true)
   })
 
   it('modifier combos and non-printables stay native', () => {
-    const { grid, events } = harness()
-    grid.selectColumn(1)
-    grid.columnKeydown(key('x', { ctrlKey: true }))
-    grid.columnKeydown(key('Enter'))
-    expect(events.columnFill).not.toHaveBeenCalled()
+    const h = harness()
+    renderCells(h, ['0,1'])
+    h.grid.selectColumn(1)
+    h.grid.columnKeydown(key('x', { ctrlKey: true }))
+    h.grid.columnKeydown(key('Enter'))
+    expect(h.grid.editing.value).toBe(false)
   })
 
   it('ctrl+c copies the picked column — the cell input is unmounted under a pick', () => {
@@ -728,14 +757,16 @@ describe('column typing', () => {
 
   it('the primary key column and the uneditable grid never fill', () => {
     const h = harness()
+    renderCells(h, ['0,0'])
     h.grid.selectColumn(0)
     h.grid.columnKeydown(key('x'))
-    expect(h.events.columnFill).not.toHaveBeenCalled()
+    expect(h.grid.editing.value).toBe(false)
     const bare = harness()
+    renderCells(bare, ['0,1'])
     bare.grid.selectColumn(1)
     bare.props.editable = false
     bare.grid.columnKeydown(key('x'))
-    expect(bare.events.columnFill).not.toHaveBeenCalled()
+    expect(bare.grid.editing.value).toBe(false)
   })
 })
 
