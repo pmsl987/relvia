@@ -17,7 +17,7 @@
  * state). Rides the table's left edge at its full height, so
  * changes are seen live; search narrows wide tables.
  */
-import { computed, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -125,6 +125,34 @@ const { draggingName, insertBeforeIndex, placeholderHeight, onRowPointerDown } =
         : (shown[shown.length - 1]?.name ?? null)
     if (before !== name) emit('reorder', name, before)
   })
+
+// A reorder landing from outside the panel (the grid's header drag)
+// slides the rows into their new slots — the same FLIP vocabulary the
+// panel's own drag speaks for its siblings, one 150ms step on both
+// surfaces. Skipped while the panel's own drag runs: its settle owns
+// that transition, and the fixed ghost must not ease.
+watch(
+  () => props.columnOrder,
+  async () => {
+    if (draggingName.value) return
+    const container = listEl.value
+    if (!container) return
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-col-name]')]
+    const was = new Map(rows.map((row) => [row, row.getBoundingClientRect().top]))
+    await nextTick()
+    for (const row of rows) {
+      const top = was.get(row)
+      if (top === undefined) continue
+      const dy = top - row.getBoundingClientRect().top
+      if (dy) {
+        row.animate(
+          [{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+          { duration: 150, easing: 'ease' },
+        )
+      }
+    }
+  },
+)
 
 // The system edit menu on the search input, same as every other field.
 const searchField = useTemplateRef<InstanceType<typeof UiInput>>('searchField')
