@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /**
  * Tab reference: two levels of tab grammar. The primary strip navigates
- * workspace objects — card tabs that lift off the strip. Inline
- * selectors switch snapshots inside a panel — flat pills that stay
- * visibly lighter. Sub-grammar shared by both: mono labels, hover
- * foreground/5, close reveals in place (opacity, never reflow).
+ * workspace objects — cards fused with the content card below (the
+ * droplet feet bridge strip and card). Inline selectors switch
+ * snapshots inside a panel — flat pills that stay visibly lighter.
+ * Sub-grammar shared by both: mono labels, hover foreground/5, close
+ * reveals in place (opacity, never reflow).
  */
 import { ref } from 'vue'
 import { Network, SquareCode, X } from 'lucide-vue-next'
@@ -13,9 +14,9 @@ import DocShell from '../DocShell.vue'
 
 const activePrimary = ref('users')
 const primary = [
-  { id: 'users', kind: 'table', label: 'shop.users' },
-  { id: 'q1', kind: 'query', label: 'Query 1' },
-  { id: 'er', kind: 'canvas', label: 'Relations' },
+  { id: 'users', kind: 'table', label: 'shop.users', dirty: false, busy: false },
+  { id: 'q1', kind: 'query', label: 'Query 1', dirty: true, busy: false },
+  { id: 'er', kind: 'canvas', label: 'Relations', dirty: false, busy: true },
 ] as const
 
 const activeInline = ref('r2')
@@ -27,25 +28,27 @@ const runs = [
 </script>
 
 <template>
-  <DocShell name="Tab" purpose="Two levels of tab grammar: object navigation (card tabs) vs panel-internal switching (flat pills).">
+  <DocShell name="Tab" purpose="Two levels of tab grammar: object navigation (fused card tabs) vs panel-internal switching (flat pills).">
     <DocSection title="Primary strip (object tabs)">
       <div class="max-w-2xl overflow-hidden rounded border border-border">
-        <div class="scrollbar-none flex h-7 items-center gap-0.5 border-b border-border bg-muted/40 px-1">
+        <div class="scrollbar-none relative flex h-7 items-center gap-0.5 border-b border-border bg-muted/40 px-1">
           <button
             v-for="tab in primary"
             :key="tab.id"
-            class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded border px-2 py-1 font-mono text-2xs"
-            :class="
+            class="group relative flex shrink-0 cursor-pointer items-center gap-1 rounded-t px-2 py-1 font-mono text-2xs"
+            :class="[
               tab.id === activePrimary
-                ? 'border-border bg-card text-foreground shadow-1'
-                : 'border-transparent text-muted-foreground hover:bg-foreground/5'
-            "
+                ? 'z-10 bg-card text-foreground shadow-1 tab-feet'
+                : 'text-muted-foreground hover:bg-foreground/5',
+              tab.busy ? 'tab-busy' : '',
+            ]"
             @click="activePrimary = tab.id"
           >
-            <span v-if="tab.id === activePrimary" class="absolute inset-x-1 top-0 h-0.5 rounded-full bg-primary" />
             <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
             <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
             {{ tab.label }}
+            <!-- dirty dot: staged edits live in this tab's buffer -->
+            <span v-if="tab.dirty" class="size-1 shrink-0 rounded-full bg-primary" />
             <span class="rounded p-0.5 opacity-0 hover:bg-foreground/5 group-hover:opacity-100">
               <X class="size-2.5" />
             </span>
@@ -54,10 +57,13 @@ const runs = [
         <div class="h-20 bg-card/50" />
       </div>
       <template #notes>
-        Active tabs are cards lifting off the strip: bg-card + border +
-        shadow-1, with a primary indicator line on top. Inactive tabs are
-        transparent text. Strip: h-7 on bg-muted/40, overflow scrolls on
-        wheel. The strip reorders by drag in the workspace.
+        The active tab fuses with the content card: bg-card + shadow-1,
+        no border, no indicator line — the 4px concave droplet feet
+        (tab-feet) bridge strip and card. Inactive tabs are transparent
+        text. Strip: h-7 on bg-muted/40, wheel scrolls, drag reorders
+        (the workspace wires those). The dirty dot marks staged edits;
+        a running tab takes tab-busy. Mirrors WorkspaceView's strip —
+        keep the two in step when the grammar changes.
       </template>
     </DocSection>
 
