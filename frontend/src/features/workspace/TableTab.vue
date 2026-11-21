@@ -1376,7 +1376,9 @@ onMounted(async () => {
     </UiDialog>
 
     <!-- apply guard: a bulk commit restates its scale once — the only
-         irreversible step -->
+         irreversible step. The confirm keeps the apply verb's own
+         color: red is the discard family, and the guard warns through
+         its copy, not by painting the goal. -->
     <UiDialog
       v-if="applyGuard"
       :title="t('edit.applyConfirmTitle')"
@@ -1391,7 +1393,7 @@ onMounted(async () => {
           <UiButton variant="default" @click="applyGuard = false">
             {{ t('edit.cancel') }}
           </UiButton>
-          <UiButton variant="danger" @click="confirmApply">
+          <UiButton variant="primary" @click="confirmApply">
             {{ t('edit.applyConfirmGo') }}
           </UiButton>
         </div>
