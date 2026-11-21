@@ -974,6 +974,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     // selection checkpoint (batch consumers; the actions below cover
     // the interactive entries)
     clearSelection,
+    // abort the open edit without committing — for hosts that
+    // programmatically replace the focused cell's content (the staged
+    // paste); the draft is stale the moment the buffer is written
+    // under it.
+    cancelEdit,
     // pointer / keyboard actions (template bindings)
     pressCell,
     hoverCell,

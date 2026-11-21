@@ -67,6 +67,25 @@ const props = defineProps<{
   /** Column comments (name → text) for the header's comment line — the
    *  metadata side channel; query-result grids have none. */
   columnComments?: Record<string, string>
+  /** Manual width overrides per column name — controlled: absent means
+   *  the grid keeps its own map (single-grid consumers); a host that
+   *  runs two grids over one table passes one map so the geometries
+   *  stay identical. */
+  widthOverrides?: Record<string, number>
+  /** Column names an INSERT may not omit — the header carries the
+   *  required flag (a quiet mark over the name, the cells stay
+   *  clean); undefined = no marking. */
+  requiredColumns?: string[]
+  /** A class on every row body — the uncommitted marker for a second
+   *  grid's rows. Hosts pass an edge accent (a left border): it must
+   *  not fight the row tints' backgrounds, both live on the row. */
+  rowWash?: string
+  /** Ghost the viewport's scrollbar: the lane stays (exact width
+   *  parity with a lockstep sibling), the thumb paints nothing.
+   *  Scrolling itself is untouched — wheel, touch, and programmatic
+   *  lockstep all keep working; the sibling's visible bar scrolls
+   *  the pair. */
+  ghostScrollbar?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -106,6 +125,10 @@ const emit = defineEmits<{
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
   /** Scrolled near the bottom — the host appends the next page. */
   loadMore: []
+  /** The width-override map changed (drag resize, autofit) — the
+   *  complete replacement, not a delta; hosts that passed
+   *  `widthOverrides` write it back. */
+  updateWidthOverrides: [widths: Record<string, number>]
 }>()
 
 const fkSet = computed(() => new Set(props.fkColumns ?? []))
@@ -185,6 +208,7 @@ function onHoverScroll(): void {
 const {
   focusedCell,
   editing,
+  cancelEdit,
   composing,
   editDraft,
   editBaseline,
@@ -276,11 +300,28 @@ onDeactivated(() => {
   hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
 
-/** Manual width overrides per column name, set by header-edge drags. */
-const widthOverrides = ref<Record<string, number>>({})
+/** Manual width overrides per column name, set by header-edge drags
+ *  and autofit. Controlled when the host passes its own map (two
+ *  grids sharing one geometry); this fallback serves single-grid
+ *  consumers. */
+const internalWidths = ref<Record<string, number>>({})
+
+function currentWidths(): Record<string, number> {
+  return props.widthOverrides ?? internalWidths.value
+}
+
+/** One write path for both modes: controlled hosts receive the whole
+ *  replacement map, the internal mode mutates in place. */
+function setColumnWidth(name: string, width: number): void {
+  if (props.widthOverrides) {
+    emit('updateWidthOverrides', { ...props.widthOverrides, [name]: width })
+    return
+  }
+  internalWidths.value = { ...internalWidths.value, [name]: width }
+}
 
 function effectiveWidth(column: ResultColumn): number {
-  return widthOverrides.value[column.name] ?? columnWidth(column)
+  return currentWidths()[column.name] ?? columnWidth(column)
 }
 
 // --- column virtualization: only the viewport's slice of columns is in
@@ -399,9 +440,9 @@ function beginResize(column: ResultColumn, event: MouseEvent): void {
 
 function onResizeMove(event: MouseEvent): void {
   if (!resizeColumnName) return
-  widthOverrides.value[resizeColumnName] = Math.max(
-    MIN_COLUMN_WIDTH,
-    resizeStartWidth + event.clientX - resizeStartX,
+  setColumnWidth(
+    resizeColumnName,
+    Math.max(MIN_COLUMN_WIDTH, resizeStartWidth + event.clientX - resizeStartX),
   )
 }
 
@@ -454,10 +495,13 @@ function autofitColumn(column: ResultColumn): void {
   // allowance for the row's trailing marks (PK badge, pin, sort arrow).
   const head = header.value ? getComputedStyle(header.value).font : ''
   const headWidth = (head ? textWidth(column.name, head) : 0) + 24
-  widthOverrides.value[column.name] = Math.round(
-    Math.min(
-      AUTOFIT_MAX_WIDTH,
-      Math.max(MIN_COLUMN_WIDTH, Math.max(widest, headWidth) + 20),
+  setColumnWidth(
+    column.name,
+    Math.round(
+      Math.min(
+        AUTOFIT_MAX_WIDTH,
+        Math.max(MIN_COLUMN_WIDTH, Math.max(widest, headWidth) + 20),
+      ),
     ),
   )
 }
@@ -635,6 +679,20 @@ function rowTint(row: number): string {
   if (hoveredRow.value === row) return 'bg-muted/40'
   if (settings.rowStripe && row % 2 === 1) return 'bg-muted/30'
   return ''
+}
+
+/** Reveal one data row after an apply: scroll it to mid-viewport and
+ *  breathe the row once (the column reveal's language). */
+const flashedRow = ref(-1)
+let rowFlashTimer = 0
+
+function revealRow(row: number): void {
+  const el = viewport.value
+  if (!el) return
+  el.scrollTop = Math.max(0, row * ROW_HEIGHT - el.clientHeight / 2 + ROW_HEIGHT / 2)
+  flashedRow.value = row
+  clearTimeout(rowFlashTimer)
+  rowFlashTimer = window.setTimeout(() => (flashedRow.value = -1), 900)
 }
 
 /** A frozen cell is the only opaque cell in the grid — the pane must
@@ -881,8 +939,22 @@ watch(
 // The dev grid probe (#/dev/grid) mounts this component against mock
 // data and mirrors these live; product code never touches them.
 defineExpose({
+  /** The scrolling viewport — hosts running a second grid over the
+   *  same table use it for scroll lockstep (read/write scrollLeft,
+   *  listen for scroll). */
+  viewport,
+  /** The header's height (rem string) — overlaid affordances start
+   *  below it. */
+  headerHeight,
+  /** Scroll one row to mid-viewport and breathe it (post-apply
+   *  reveal). */
+  revealRow,
   focusedCell,
   editing,
+  /** Abort the open edit without committing — for hosts that replace
+   *  the focused cell's content programmatically (the staged paste);
+   *  a live draft would otherwise clobber the new value on blur. */
+  cancelEdit,
   composing,
   editDraft,
   editBaseline,
@@ -929,6 +1001,15 @@ defineExpose({
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
             {{ view.column.name }}
+            <!-- required mark (insert hosts only): the header carries the
+                 constraint so the cells stay quiet -->
+            <span
+              v-if="requiredColumns?.includes(view.column.name)"
+              class="ml-0.5 font-bold text-error-text"
+              :title="t('edit.bandRequired')"
+            >
+              *
+            </span>
             <!-- pinned marker: state the eye can find without scrolling —
                  the pane's shadow only draws while the grid scrolls -->
             <Pin
@@ -987,7 +1068,8 @@ defineExpose({
     <!-- body -->
     <div
       ref="viewport"
-      class="flex-1 overflow-auto select-text"
+      class="flex-1 overflow-auto select-text [scrollbar-gutter:stable]"
+      :class="ghostScrollbar ? 'scrollbar-ghost' : ''"
       @scroll.passive="onScroll(); onHoverScroll()"
       @mousemove="onHoverMove"
       @mouseleave="hoveredRow = -1"
@@ -1013,7 +1095,11 @@ defineExpose({
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
           class="absolute left-0 top-0 flex w-full border-b border-(--grid-line) font-mono text-data"
-          :class="rowTint(virtualRow.index)"
+          :class="[
+            rowTint(virtualRow.index),
+            rowWash ?? '',
+            virtualRow.index === flashedRow ? 'row-flash' : '',
+          ]"
           :style="{
             top: virtualRow.start + 'px',
             height: ROW_HEIGHT + 'px',
