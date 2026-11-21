@@ -642,6 +642,25 @@ describe('column typing', () => {
     expect(events.columnFill).not.toHaveBeenCalled()
   })
 
+  it('ctrl+c copies the picked column — the cell input is unmounted under a pick', () => {
+    const { grid } = harness()
+    grid.selectColumn(1)
+    const event = key('c', { ctrlKey: true })
+    grid.columnKeydown(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+  })
+
+  it('ctrl+shift+c and strokes aimed at another control stay native', () => {
+    const { grid } = harness()
+    grid.selectColumn(1)
+    const shifted = key('c', { ctrlKey: true, shiftKey: true })
+    grid.columnKeydown(shifted)
+    expect(shifted.preventDefault).not.toHaveBeenCalled()
+    const inInput = key('c', { ctrlKey: true, target: { tagName: 'INPUT' } })
+    grid.columnKeydown(inInput)
+    expect(inInput.preventDefault).not.toHaveBeenCalled()
+  })
+
   it('the primary key column and the uneditable grid never fill', () => {
     const h = harness()
     h.grid.selectColumn(0)

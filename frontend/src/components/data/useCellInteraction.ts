@@ -895,6 +895,23 @@ export function useCellInteraction(host: CellInteractionHost) {
       selectedColumn.value = null
       return
     }
+    // Ctrl/Cmd+C copies the picked column — the same selectionText the
+    // cell grid's copy speaks (the pick is a selection). Under a pick
+    // the focused cell's input is unmounted, so cellKeydown cannot
+    // serve this stroke; Shift/Alt variants stay native.
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (event.key === 'c' || event.key === 'C')
+    ) {
+      const text = selectionText()
+      if (text !== null) {
+        event.preventDefault()
+        copyText(text)
+      }
+      return
+    }
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key.length !== 1 && event.key !== 'Backspace') return
     if (!props.editable) return
