@@ -369,7 +369,28 @@ function emptyValue(text: string, column: string): string | null {
   return type.toUpperCase().includes('CHAR') || type.toUpperCase().includes('TEXT') ? '' : null
 }
 
+/** Past this scale an apply stops being glance-verifiable — the staged
+ *  washes turn one homogeneous tint and the counts beside the verbs
+ *  become abstract numbers. The commit is the one irreversible step,
+ *  so past the threshold it restates the scale once, as a guard
+ *  dialog. Below it, zero friction: the washes ARE the review. */
+const APPLY_CONFIRM_SCALE = 100
+const applyGuard = ref(false)
+
 async function onApply(): Promise<void> {
+  if (edit.bulkScale.value > APPLY_CONFIRM_SCALE) {
+    applyGuard.value = true
+    return
+  }
+  await doApply()
+}
+
+function confirmApply(): void {
+  applyGuard.value = false
+  void doApply()
+}
+
+async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
   // commit together. A refetch in place afterwards — the rows around
   // the applied edits stay in view, the inserted ones land where the
@@ -1349,6 +1370,29 @@ onMounted(async () => {
           </UiButton>
           <UiButton variant="danger" @click="proceedReload">
             {{ t('edit.reloadConfirmDiscard') }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
+
+    <!-- apply guard: a bulk commit restates its scale once — the only
+         irreversible step -->
+    <UiDialog
+      v-if="applyGuard"
+      :title="t('edit.applyConfirmTitle')"
+      :dismissable="false"
+      @close="applyGuard = false"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{ t('edit.applyConfirmBody', { count: edit.bulkScale.value.toLocaleString() }) }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="applyGuard = false">
+            {{ t('edit.cancel') }}
+          </UiButton>
+          <UiButton variant="danger" @click="confirmApply">
+            {{ t('edit.applyConfirmGo') }}
           </UiButton>
         </div>
       </div>

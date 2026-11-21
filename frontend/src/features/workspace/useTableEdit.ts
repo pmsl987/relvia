@@ -96,6 +96,14 @@ export function useTableEdit(context: () => {
     }
   })
 
+  /** The apply guard's scale: every unit is one cell written (modified
+   *  or inserted) or one row destroyed — the measure of how much a
+   *  mistake at this size costs, and past a threshold of how far it
+   *  outruns a glance at the washes. */
+  const bulkScale = computed(
+    () => pending.value.cells + pending.value.inserted + pending.value.deleted,
+  )
+
   /** The one staging engine: per cell, staging the original unstages
    *  (equality drop), staged-deleted rows are untouchable, and the
    *  whole batch lands in a single buffer swap. Every staging entry —
@@ -389,6 +397,7 @@ export function useTableEdit(context: () => {
     deletedRows,
     inserts,
     pending,
+    bulkScale,
     changeSet,
     applying,
     applyError,

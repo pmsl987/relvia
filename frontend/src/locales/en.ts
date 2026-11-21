@@ -156,6 +156,10 @@ export default {
     reloadConfirmTitle: 'Reload Data?',
     reloadConfirmBody: '{rows} modified row(s) are not applied yet; reloading discards them.',
     reloadConfirmDiscard: 'Discard and Reload',
+    applyConfirmTitle: 'Commit Bulk Changes?',
+    applyConfirmBody:
+      'This commit carries {count} changes in total (modified, inserted, and deleted). There is no undo once it lands.',
+    applyConfirmGo: 'Commit Anyway',
     hideConfirmTitle: 'Hide This Column?',
     hideConfirmBody:
       'Column "{column}" has {n} uncommitted edit(s); hiding discards them.',

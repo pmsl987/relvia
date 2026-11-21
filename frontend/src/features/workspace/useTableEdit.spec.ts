@@ -226,6 +226,25 @@ describe('useTableEdit selection batches', () => {
     })
   })
 
+  it('bulkScale sums written cells, inserted rows, and deleted rows', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+      [3, 'c'],
+    ])
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'new')
+    edit.stageDelete(2)
+    // 1 insert row + 1 deleted row, no cells yet
+    expect(edit.bulkScale.value).toBe(2)
+    edit.stageCells([
+      { row: 0, column: 'name', value: 'x' },
+      { row: 1, column: 'name', value: 'y' },
+    ])
+    // 2 modified cells + 1 insert row + 1 deleted row
+    expect(edit.bulkScale.value).toBe(4)
+  })
+
   it('stageDeletes stages the batch and discards their staged cells', () => {
     const edit = harness([
       [1, 'a'],
