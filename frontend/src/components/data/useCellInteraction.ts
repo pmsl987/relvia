@@ -21,7 +21,7 @@
  * the grid is the only focus authority.
  */
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
-import type { ResultColumn } from '@/api/query'
+import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { copyText } from '@/lib/clipboard'
 
 /** Live projection of the focused cell for the preview dock: emitted
@@ -905,7 +905,11 @@ export function useCellInteraction(host: CellInteractionHost) {
   function selectionText(): string | null {
     const cells = selectedCells.value
     const clean = (value: unknown): string =>
-      value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' ')
+      value === null || value === undefined
+        ? ''
+        : isBinaryValue(value)
+          ? binaryLabel(value)
+          : String(value).replace(/[\t\r\n]/g, ' ')
     if (cells.size === 0) {
       // Picked columns copy as their own TSV block, display-ordered —
       // the pick is a selection for every clipboard consumer.

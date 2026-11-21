@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { rpc } from '@/api/rpc'
-import { applyChanges } from './query'
+import { applyChanges, binaryLabel, isBinaryValue } from './query'
 
 vi.mock('@/api/rpc', () => ({
   rpc: vi.fn(),
@@ -37,5 +37,20 @@ describe('applyChanges wire call', () => {
 
     const [, , options] = mockedRpc.mock.calls[0]
     expect(options).toBeUndefined()
+  })
+})
+
+describe('binary cell marker (spec-api §3)', () => {
+  it('labels byte lengths in readable units', () => {
+    expect(binaryLabel({ binary: 45 })).toBe('(binary 45 B)')
+    expect(binaryLabel({ binary: 1500 })).toBe('(binary 1.5 KB)')
+    expect(binaryLabel({ binary: 45 * 1024 * 1024 })).toBe('(binary 45 MB)')
+  })
+
+  it('recognizes only the marker shape', () => {
+    expect(isBinaryValue({ binary: 3 })).toBe(true)
+    expect(isBinaryValue(null)).toBe(false)
+    expect(isBinaryValue('binary')).toBe(false)
+    expect(isBinaryValue({ binary: '3' })).toBe(false)
   })
 })

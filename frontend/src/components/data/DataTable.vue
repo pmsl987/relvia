@@ -18,7 +18,7 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
-import type { ResultColumn } from '@/api/query'
+import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import {
   applyOrder,
   columnOffsets,
@@ -167,6 +167,7 @@ function isNullish(value: unknown): boolean {
 function display(value: unknown): string {
   if (isNullish(value)) return settings.nullStyle === 'empty' ? '' : 'NULL'
   if (value === '') return ''
+  if (isBinaryValue(value)) return binaryLabel(value)
   return String(value)
 }
 
@@ -1316,7 +1317,11 @@ function isNumericColumn(type: string): boolean {
  *  treatment and PK/FK decoration must read identically in both. */
 function cellClasses(column: string, value: unknown): string[] {
   return [
-    isNullish(value) && settings.nullStyle === 'italic-gray' ? 'text-muted-foreground/60 italic' : '',
+    // The binary placeholder is a marker, not data — always the muted
+    // italic, whatever the NULL style says.
+    isBinaryValue(value) || (isNullish(value) && settings.nullStyle === 'italic-gray')
+      ? 'text-muted-foreground/60 italic'
+      : '',
     // Bold only: the primary key has no navigation, so an underline
     // would read as a link (or worse, strikethrough) — FK keeps its
     // dashed underline because that click jumps.

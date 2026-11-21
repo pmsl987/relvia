@@ -211,3 +211,32 @@ export interface ExportResult {
 export function exportRows(params: ExportParams, options?: RpcOptions): Promise<ExportResult> {
   return rpc<ExportResult>('query.export', params, options)
 }
+
+// ---- binary cell marker (spec-api §3) ----
+
+/** A binary cell crosses the wire as a length marker, never the bytes:
+ *  it keeps "has data" visibly apart from NULL in every grid. */
+export interface BinaryValue {
+  binary: number
+}
+
+export function isBinaryValue(value: unknown): value is BinaryValue {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { binary?: unknown }).binary === 'number'
+  )
+}
+
+/** The read-only placeholder a binary cell renders — and copies — as. */
+export function binaryLabel(value: BinaryValue): string {
+  const units = ['B', 'KB', 'MB', 'GB']
+  let size = value.binary
+  let unit = 0
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024
+    unit++
+  }
+  const rounded = unit === 0 || size >= 10 ? Math.round(size) : Math.round(size * 10) / 10
+  return `(binary ${rounded} ${units[unit]})`
+}

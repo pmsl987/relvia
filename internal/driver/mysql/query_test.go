@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,8 +13,8 @@ import (
 
 // The wire cell-encoding contract (spec-api §3): the integration suite
 // covers the mainstream types on a live table; this pins the branches
-// only reachable here — blob suppression, parse-failure fallbacks, and
-// the unsigned variants.
+// only reachable here — blob length markers, parse-failure fallbacks,
+// and the unsigned variants.
 func TestEncodeCell(t *testing.T) {
 	cases := []struct {
 		name string
@@ -35,9 +36,9 @@ func TestEncodeCell(t *testing.T) {
 		{"float fallback on garbage", "-", "FLOAT", "-"},
 		{"date keeps display format", "2026-10-30", "DATE", "2026-10-30"},
 		{"datetime keeps display format", "2026-10-30 12:00:00", "DATETIME", "2026-10-30 12:00:00"},
-		{"blob suppressed", "deadbeef", "BLOB", nil},
-		{"varbinary suppressed", "x", "VARBINARY", nil},
-		{"bit suppressed", "1", "BIT", nil},
+		{"blob length marker", "deadbeef", "BLOB", map[string]any{"binary": 8}},
+		{"varbinary length marker", "x", "VARBINARY", map[string]any{"binary": 1}},
+		{"bit length marker", "1", "BIT", map[string]any{"binary": 1}},
 		{"unknown type passes through as string", "anything", "GEOMETRY", "anything"},
 	}
 	for _, test := range cases {
@@ -45,7 +46,7 @@ func TestEncodeCell(t *testing.T) {
 		if test.want != nil {
 			raw = sql.RawBytes(test.raw)
 		}
-		if got := encodeCell(raw, test.typ); got != test.want {
+		if got := encodeCell(raw, test.typ); !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s: encodeCell(%q, %q) = %#v, want %#v", test.name, test.raw, test.typ, got, test.want)
 		}
 	}

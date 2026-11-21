@@ -1046,6 +1046,13 @@ describe('copy (ctrl+c)', () => {
     expect(grid.selectionText()).toBe('b')
   })
 
+  it('copies a binary cell as its placeholder, not [object Object]', () => {
+    const rows = defaultRows()
+    rows[2][2] = { binary: 45 } // the wire marker a BLOB cell arrives as
+    const { grid } = focused(harness(rows), 2, 2)
+    expect(grid.selectionText()).toBe('(binary 45 B)')
+  })
+
   it('returns null with nothing selected to copy', () => {
     const { grid } = harness()
     expect(grid.selectionText()).toBeNull()

@@ -356,9 +356,11 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	// Date/time arrives in MySQL display format via RawBytes; pass through.
 	case "DATE", "DATETIME", "TIMESTAMP", "TIME":
 		return string(raw)
-	// Binary payload preview encoding is not defined yet (spec-api §3).
+	// Binary payload preview (spec-api §3): a length marker, never the
+	// bytes — keeps "has data" visibly apart from NULL without moving
+	// the payload across the wire.
 	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
-		return nil
+		return map[string]any{"binary": len(raw)}
 	default:
 		return string(raw)
 	}
