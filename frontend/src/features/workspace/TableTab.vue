@@ -1025,6 +1025,7 @@ onMounted(async () => {
           @update-width-overrides="widthOverrides = $event"
           @cell-menu="onPlainCellMenu"
           @header-menu="onHeaderMenu"
+          @reorder="onPanelReorder"
           @cell-focus="onCellFocus"
           @cell-edit="onCellEdit"
           @selection-fill="onSelectionFill"
@@ -1070,6 +1071,7 @@ onMounted(async () => {
             :column-comments="columnComments"
             :width-overrides="widthOverrides"
             @update-width-overrides="widthOverrides = $event"
+            @reorder="onPanelReorder"
             @resize-begin="onPanelResizeBegin"
           />
         </div>

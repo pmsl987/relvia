@@ -79,6 +79,17 @@ export function reconcileOrder(
   return kept
 }
 
+/** The insertion slot a header drop lands on within one region (the
+ *  pane or the scrolled band — a drag never crosses regions): the
+ *  first slot whose midpoint the pointer crossed, the region's end
+ *  when it crossed none. `offsets` are the shared prefix-sum edges. */
+export function insertionSlot(offsets: number[], x: number, start: number, end: number): number {
+  for (let slot = start; slot < end; slot++) {
+    if (x < (offsets[slot] + offsets[slot + 1]) / 2) return slot
+  }
+  return end
+}
+
 /** The column window [start, end) covering the viewport at a scroll
  *  position, padded by `overscan` columns on each side. With column
  *  virtualization the render cost is bound to this window, not to the

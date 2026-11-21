@@ -21,12 +21,18 @@ import {
   applyOrder,
   columnOffsets,
   columnWidth,
+  insertionSlot,
   MIN_COLUMN_WIDTH,
   pinnedFirst,
   ROW_HEIGHT,
   scrolledColumnRange,
 } from './columnSizing'
-import { useCellInteraction, type SelectionScope } from './useCellInteraction'
+import {
+  DRAG_EDGE_PX,
+  DRAG_SPEED_X_PX,
+  useCellInteraction,
+  type SelectionScope,
+} from './useCellInteraction'
 
 const { t } = useI18n()
 
@@ -122,6 +128,10 @@ const emit = defineEmits<{
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
+  /** A header drag landed: the column moves before `before` (null =
+   *  the tail) — the same contract the column panel's drag speaks, so
+   *  one host handler serves both entries. */
+  reorder: [name: string, before: string | null]
   /** The width-override map changed (drag resize, autofit) — the
    *  complete replacement, not a delta; hosts that passed
    *  `widthOverrides` write it back. */
@@ -214,6 +224,7 @@ const {
   selectionExtent,
   selectedCells,
   selectedColumn,
+  selectedColumns,
   fillPendingKeys,
   pendingFillText,
   dragArmed,
@@ -226,6 +237,7 @@ const {
   endDrag,
   resetDrag,
   selectColumn,
+  toggleColumn,
   cellKeydown,
   editInput,
   editBlur,
@@ -333,10 +345,11 @@ const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
 const shownColumns = computed(() => {
-  // User order first, pins partition on top of it — the pane leads,
-  // keeping the user's relative order inside it.
+  // User order first (a header drag's live preview stands in for it),
+  // pins partition on top of it — the pane leads, keeping the user's
+  // relative order inside it.
   const ordered = pinnedFirst(
-    applyOrder(props.columns, props.columnOrder ?? null),
+    applyOrder(props.columns, headerPreviewOrder.value ?? props.columnOrder ?? null),
     new Set(props.hiddenColumns ?? []),
     pinnedSet.value,
   )
@@ -427,6 +440,7 @@ let resizeStartWidth = 0
 
 function beginResize(column: ResultColumn, event: MouseEvent): void {
   event.preventDefault()
+  event.stopPropagation() // the handle's press is a resize, not a header drag
   resizeColumnName = column.name
   resizeStartX = event.clientX
   resizeStartWidth = effectiveWidth(column)
@@ -506,13 +520,205 @@ function autofitColumn(column: ResultColumn): void {
 
 onBeforeUnmount(endResize)
 
+// --- header drag: reorder columns by dragging the header, the tab
+// strip's own model. The press reuses the cell drag's thresholds
+// (dead zone + press delay, or a wide swipe) — a sloppy click must
+// not jumble columns. Past the threshold the dragged header floats
+// under the pointer (a ghost), and each midpoint the pointer crosses
+// splices a PREVIEW order: the other columns FLIP aside live — body
+// cells included — and the release commits the preview through the
+// panel's own reorder contract (a seamless landing: the layout
+// already shows it). A drag never crosses the pane boundary: pinning
+// is membership, not position, and dragging into the pane must not
+// read as pinning. ---
+const HEADER_DRAG_DEAD_PX = 4
+const HEADER_DRAG_SWIPE_PX = 16
+const HEADER_DRAG_DELAY_MS = 120
+
+let headerPress: { name: string; x: number; y: number; t: number } | null = null
+/** The dragged column's name, null while no drag runs. */
+const headerDragged = ref<string | null>(null)
+/** The live preview order while the drag runs (null = no splice yet) —
+ *  shownColumns renders through it and the FLIP watcher animates every
+ *  change, so the yield is the ordinary reorder path wearing a
+ *  preview. */
+const headerPreviewOrder = ref<string[] | null>(null)
+/** The ghost's drift off its frozen base (see headerGrabLeft): the
+ *  pointer's travel since the grab, plus the scroll since then on the
+ *  scrolled band — auto-scroll moves the slot under the pointer, and
+ *  the ghost must not lag it. A pinned header never scrolls, so its
+ *  drift carries no scroll term (the sticky element does not move
+ *  with the content). */
+const headerGhostDx = ref(0)
+/** The dragged header's frozen base — its content-space left at the
+ *  grab. The preview order moves the column's slot on every crossing
+ *  and the body cells slide with it, but the floating header must not
+ *  jump: it renders here and drifts only by the ghost transform, the
+ *  tab-strip model (the dragged one holds still, the others make
+ *  way). */
+const headerGrabLeft = ref(0)
+// A finished drag swallows the click that follows its release — reset
+// on a timeout, not in the click handler: released off the header, no
+// click ever arrives and a flag reset there would swallow the next
+// real one.
+let headerSwallowed = false
+let headerScrollRaf = 0
+let headerPointerX = 0
+let headerGrabX = 0
+let headerGrabScroll = 0
+let headerGrabPinned = false
+
+function pressHeader(event: MouseEvent, slot: number): void {
+  if (event.button !== 0) return
+  event.preventDefault() // the press may become a drag — no text selection starts
+  headerPress = {
+    name: shownColumns.value[slot]?.column.name ?? '',
+    x: event.clientX,
+    y: event.clientY,
+    t: event.timeStamp,
+  }
+  document.addEventListener('mousemove', trackHeaderDrag)
+  document.addEventListener('mouseup', releaseHeaderDrag)
+}
+
+function trackHeaderDrag(event: MouseEvent): void {
+  const press = headerPress
+  if (!press) return
+  const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y)
+  if (headerDragged.value === null) {
+    const held = event.timeStamp - press.t >= HEADER_DRAG_DELAY_MS
+    if (!((moved > HEADER_DRAG_DEAD_PX && held) || moved > HEADER_DRAG_SWIPE_PX)) return
+    headerDragged.value = press.name
+    headerGrabX = event.clientX
+    headerGrabScroll = viewport.value?.scrollLeft ?? 0
+    headerGrabPinned = pinnedSet.value.has(press.name)
+    const slot = shownColumns.value.findIndex(({ column }) => column.name === press.name)
+    headerGrabLeft.value = slot >= 0 ? offsets.value[slot] : 0
+  }
+  event.preventDefault() // no text selection mid-drag
+  headerPointerX = event.clientX
+  if (!headerScrollRaf) headerScrollRaf = requestAnimationFrame(headerScrollStep)
+  dragHeaderStep()
+}
+
+/** One drag frame's work, shared by the pointer move and the
+ *  auto-scroll loop — scrolling alone moves the geometry under the
+ *  pointer, so both must re-derive the drop. */
+function dragHeaderStep(): void {
+  const container = viewport.value
+  const dragged = headerDragged.value
+  if (dragged == null || dragged === '' || !container) return
+  const scroll = headerGrabPinned ? 0 : container.scrollLeft - headerGrabScroll
+  headerGhostDx.value = headerPointerX - headerGrabX + scroll
+  const names = shownColumns.value.map(({ column }) => column.name)
+  const slot = names.indexOf(dragged)
+  if (slot < 0) return
+  const start = slot < pinnedCount.value ? 0 : pinnedCount.value
+  const end = slot < pinnedCount.value ? pinnedCount.value : names.length
+  // The drop follows the GHOST COLUMN's center, not the raw pointer:
+  // the pointer holds the header wherever it grabbed it, and the swap
+  // must read as the column itself passing halfway over its neighbor
+  // (the classic drag-reorder rule) — judged by the pointer, the swap
+  // lands a grab-offset off and the data reads a slot behind the
+  // floating header.
+  const width = offsets.value[slot + 1] - offsets.value[slot]
+  const ghostCenter = headerGrabLeft.value + headerGhostDx.value + width / 2
+  const drop = insertionSlot(offsets.value, ghostCenter, start, end)
+  // Hovering the column's own position is a hold, not a move — the
+  // preview stays as it is.
+  if (drop === slot || drop === slot + 1) return
+  const next = [...names]
+  const [moved] = next.splice(slot, 1)
+  next.splice(drop > slot ? drop - 1 : drop, 0, moved)
+  headerPreviewOrder.value = next
+}
+
+/** The same edge band the cell drag's auto-scroll uses, horizontal
+ * only — the header cannot scroll vertically. Scrolling the body
+ * carries the header along through the standing scroll sync. */
+function headerScrollStep(): void {
+  headerScrollRaf = 0
+  const container = viewport.value
+  if (headerDragged.value === null || !container) return
+  const rect = container.getBoundingClientRect()
+  const depth = Math.min(headerPointerX - rect.left, rect.right - headerPointerX)
+  const speed = Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX)) * DRAG_SPEED_X_PX
+  container.scrollLeft += headerPointerX - rect.left < rect.right - headerPointerX ? -speed : speed
+  dragHeaderStep()
+  headerScrollRaf = requestAnimationFrame(headerScrollStep)
+}
+
+function endHeaderDrag(): void {
+  document.removeEventListener('mousemove', trackHeaderDrag)
+  document.removeEventListener('mouseup', releaseHeaderDrag)
+  headerPress = null
+  headerDragged.value = null
+  headerPreviewOrder.value = null
+  headerGhostDx.value = 0
+  if (headerScrollRaf) {
+    cancelAnimationFrame(headerScrollRaf)
+    headerScrollRaf = 0
+  }
+}
+
+function releaseHeaderDrag(): void {
+  const dragged = headerDragged.value
+  if (dragged == null || dragged === '') {
+    endHeaderDrag()
+    return
+  }
+  // The preview already shows the landing; the emit commits it through
+  // the panel's contract. Both land in one tick — and the floating
+  // column eases into its slot with the same FLIP the yield used
+  // (capture where it floats, then flip from there).
+  const order = headerPreviewOrder.value ?? shownColumns.value.map(({ column }) => column.name)
+  const slot = order.indexOf(dragged)
+  const before = slot >= 0 ? (order[slot + 1] ?? null) : null
+  const draggedIndex = props.columns.findIndex((column) => column.name === dragged)
+  const settleKey = draggedIndex >= 0 ? String(draggedIndex) : null
+  const settle =
+    settleKey != null
+      ? [
+          header.value?.querySelector<HTMLElement>(`[data-col="${settleKey}"]`),
+          ...(viewport.value?.querySelectorAll<HTMLElement>(`[data-cell$=",${settleKey}"]`) ?? []),
+        ].filter((el): el is HTMLElement => !!el)
+      : []
+  const floated = new Map(settle.map((el) => [el, el.getBoundingClientRect().left]))
+  headerSwallowed = true
+  setTimeout(() => (headerSwallowed = false), 0)
+  endHeaderDrag()
+  if (slot >= 0 && before !== dragged) emit('reorder', dragged, before)
+  void nextTick(() => {
+    for (const el of settle) {
+      const was = floated.get(el)
+      if (was === undefined) continue
+      const dx = was - el.getBoundingClientRect().left
+      if (dx) flipElement(el, dx)
+    }
+  })
+}
+
+onDeactivated(endHeaderDrag)
+onBeforeUnmount(endHeaderDrag)
+
+/** One element's FLIP step: arrive from where the eye last saw it. */
+function flipElement(el: HTMLElement, dx: number): void {
+  el.animate(
+    [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
+    { duration: COLUMN_FLIP_MS, easing: 'ease' },
+  )
+}
+
 /** The grid's answer to a column reorder: a FLIP — the columns slide
  *  from where the eye last saw them. The header element is its
  *  column's position probe (raw-index keyed, stable across the
  *  permutation); every visible cell then shares its column's dx, one
- *  compositor transform each. */
+ *  compositor transform each. A header drag's preview changes ride
+ *  the same watcher (the yield IS the FLIP); the floating column
+ *  sits out — it rides the ghost transform 1:1 with the pointer, and
+ *  an easing under it would fight the hand. */
 watch(
-  () => props.columnOrder,
+  () => headerPreviewOrder.value ?? props.columnOrder,
   async () => {
     const headerEl = header.value
     if (!headerEl) return
@@ -522,6 +728,10 @@ watch(
       if (el.dataset.col != null) was.set(el.dataset.col, el.getBoundingClientRect().left)
     }
     await nextTick()
+    const draggedIndex = headerDragged.value
+      ? props.columns.findIndex((column) => column.name === headerDragged.value)
+      : -1
+    const draggedKey = draggedIndex >= 0 ? String(draggedIndex) : null
     const dxByIndex = new Map<string, number>()
     for (const el of headers) {
       const key = el.dataset.col
@@ -530,21 +740,17 @@ watch(
       if (dx) dxByIndex.set(key, dx)
     }
     if (!dxByIndex.size) return
-    const animate = (el: HTMLElement, dx: number): void => {
-      el.animate(
-        [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
-        { duration: COLUMN_FLIP_MS, easing: 'ease' },
-      )
-    }
     for (const el of headers) {
+      if (el.dataset.col === draggedKey) continue // the ghost rides its own transform
       const dx = el.dataset.col != null ? dxByIndex.get(el.dataset.col) : undefined
-      if (dx !== undefined) animate(el, dx)
+      if (dx !== undefined) flipElement(el, dx)
     }
     const cells = viewport.value?.querySelectorAll<HTMLElement>('[data-cell]') ?? []
     for (const el of cells) {
       const index = el.dataset.cell?.split(',')[1]
+      if (index === draggedKey) continue // the floating column rides the ghost
       const dx = index != null ? dxByIndex.get(index) : undefined
-      if (dx !== undefined) animate(el, dx)
+      if (dx !== undefined) flipElement(el, dx)
     }
   },
 )
@@ -583,6 +789,7 @@ function onScroll(): void {
 function onHeaderContext(event: MouseEvent, column: string): void {
   emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
+
 
 // The column panel's locate: bring one column fully into view and
 // flash its header, so the eye lands on it after the jump.
@@ -750,11 +957,24 @@ const SELECTION_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%
 // the selection wash and frameless — it is a promise, not a selection.
 // The commit hands the paint over to the staged wash (success).
 const PENDING_FILL_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 7%, transparent)'
+// The floating column during a header drag: the same wash family one
+// step lighter still — a held thing, not a selected one.
+const GHOST_COLUMN_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 5%, transparent)'
 const PANE_EDGE_SHADOW =
   '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
 
 function isSelected(row: number, index: number): boolean {
-  return selectedCells.value.has(`${row},${index}`) || selectedColumn.value === index
+  return selectedCells.value.has(`${row},${index}`) || selectedColumns.value.has(index)
+}
+
+/** A plain header click picks the column alone; Ctrl/Cmd+click toggles
+ *  it into the pick — multi-column selection for the batch verbs. A
+ *  finished header drag swallows its own release click (the drag was
+ *  the gesture, not a pick). */
+function headerClick(event: MouseEvent, index: number): void {
+  if (headerSwallowed) return
+  if (event.ctrlKey || event.metaKey) toggleColumn(index)
+  else selectColumn(index)
 }
 
 /** One cell's shadow stack: the pane edge (the last pinned cell) plus
@@ -774,6 +994,9 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
     if (!isSelected(row, index + 1)) parts.push('inset -1px 0 0 0 var(--primary)')
   }
   if (fillPendingKeys.value.has(`${row},${index}`)) parts.push(PENDING_FILL_WASH)
+  if (headerDragged.value != null && props.columns[index]?.name === headerDragged.value) {
+    parts.push(GHOST_COLUMN_WASH)
+  }
   return parts.length > 0 ? parts.join(', ') : undefined
 }
 
@@ -802,14 +1025,21 @@ const selectionBox = computed(() => {
     s2 = Math.max(s2, slot)
     count++
   }
-  if (count === 0 && selectedColumn.value !== null && props.rows.length > 0) {
-    const slot = slotOfData.get(selectedColumn.value)
-    if (slot === undefined || slot < pinnedCount.value) return null // pane column: per-cell
-    r1 = 0
-    r2 = props.rows.length - 1
-    s1 = slot
-    s2 = slot
-    count = r2 - r1 + 1
+  if (count === 0 && selectedColumns.value.size > 0 && props.rows.length > 0) {
+    // Every scrolled-band pick contributes its full column; the
+    // full-rectangle guard below falls back to per-cell painting when
+    // the picks leave gaps a single box cannot be. Pane picks render
+    // per-cell from here on out (their paint crosses the pane
+    // natively).
+    for (const pick of selectedColumns.value) {
+      const slot = slotOfData.get(pick)
+      if (slot === undefined || slot < pinnedCount.value) continue
+      r1 = 0
+      r2 = props.rows.length - 1
+      s1 = Math.min(s1, slot)
+      s2 = Math.max(s2, slot)
+      count += props.rows.length
+    }
   }
   if (count === 0 || count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
   const left = offsets.value[s1]
@@ -974,6 +1204,7 @@ defineExpose({
   selectionExtent,
   selectedCells,
   selectedColumn,
+  selectedColumns,
   dragArmed,
   dragStarted,
   revealColumn,
@@ -989,6 +1220,7 @@ defineExpose({
       <div
         ref="header"
         class="relative flex font-mono text-xs text-foreground"
+        :class="headerDragged !== null ? 'select-none' : ''"
         :style="{ width: totalWidth + 'px', height: headerHeight }"
       >
         <div
@@ -997,18 +1229,25 @@ defineExpose({
           class="flex cursor-pointer flex-col px-2 font-semibold transition-colors"
           :class="[
             view.pinned ? 'sticky z-10 shrink-0' : 'absolute top-0',
-            view.index === selectedColumn ? 'text-primary' : '',
+            selectedColumns.has(view.index) ? 'text-primary' : '',
             view.column.name === revealedColumn ? 'column-flash' : '',
             view.pinned && view.slot === pinnedCount - 1 && paneScrolls ? 'pane-edge' : '',
+            headerDragged === view.column.name
+              ? 'cursor-grabbing z-20 bg-muted shadow-2'
+              : '',
           ]"
           :style="{
-            left: view.left + 'px',
+            left: (headerDragged === view.column.name ? headerGrabLeft : view.left) + 'px',
             width: view.width + 'px',
             height: headerHeight,
+            ...(headerDragged === view.column.name
+              ? { transform: `translateX(${headerGhostDx}px)` }
+              : {}),
             ...(view.pinned ? { background: FROZEN_HEADER_BG } : {}),
           }"
           :data-col="view.index"
-          @click="selectColumn(view.index)"
+          @mousedown="pressHeader($event, view.slot)"
+          @click="headerClick($event, view.index)"
           @contextmenu.prevent.stop="onHeaderContext($event, view.column.name)"
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
@@ -1126,6 +1365,7 @@ defineExpose({
                 ? 'bg-success/15'
                 : '',
               view.column.name === revealedColumn ? 'column-flash' : '',
+              headerDragged === view.column.name ? 'z-10' : '',
               ...cellClasses(
                 view.column.name,
                 previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index]),
@@ -1134,7 +1374,12 @@ defineExpose({
             :style="
               view.pinned
                 ? {
-                    left: view.left + 'px',
+                    // A header drag floats the whole column — cells ride
+                    // the ghost's base with the header, one body.
+                    left:
+                      (headerDragged === view.column.name
+                        ? headerGrabLeft + headerGhostDx
+                        : view.left) + 'px',
                     width: view.width + 'px',
                     background: frozenCellBg(virtualRow.index, view.index),
                     boxShadow: cellShadow(
@@ -1145,7 +1390,10 @@ defineExpose({
                     ),
                   }
                 : {
-                    left: view.left + 'px',
+                    left:
+                      (headerDragged === view.column.name
+                        ? headerGrabLeft + headerGhostDx
+                        : view.left) + 'px',
                     width: view.width + 'px',
                     boxShadow: cellShadow(
                       virtualRow.index,

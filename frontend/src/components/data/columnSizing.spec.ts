@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyOrder,
   columnOffsets,
+  insertionSlot,
   pinnedFirst,
   reconcileOrder,
   scrolledColumnRange,
@@ -116,5 +117,27 @@ describe('reconcileOrder', () => {
     const order = ['c', 'gone', 'a']
     const cols = ['a', 'c', 'd'].map((name) => ({ name }))
     expect(reconcileOrder(order, cols)).toEqual(['c', 'a', 'd'])
+  })
+})
+
+// A header drop's landing slot: the first midpoint the pointer crossed
+// within the dragged column's own region (pane or scrolled band).
+describe('insertionSlot', () => {
+  // widths 100/200/300 → edges 0, 100, 300, 600; midpoints 50, 200, 450
+  const offsets = columnOffsets([100, 200, 300])
+
+  it('lands before the slot whose midpoint the pointer crossed', () => {
+    expect(insertionSlot(offsets, 10, 0, 3)).toBe(0)
+    expect(insertionSlot(offsets, 199, 0, 3)).toBe(1)
+    expect(insertionSlot(offsets, 320, 0, 3)).toBe(2)
+  })
+
+  it('past the last midpoint the region ends — the tail drop', () => {
+    expect(insertionSlot(offsets, 999, 0, 3)).toBe(3)
+  })
+
+  it('never leaves its region: pane drags stop at the pane edge', () => {
+    // region [0, 1): the pointer far right still lands the pane's end
+    expect(insertionSlot(offsets, 999, 0, 1)).toBe(1)
   })
 })

@@ -547,6 +547,102 @@ describe('column pick', () => {
   })
 })
 
+describe('multi-column pick (ctrl+click)', () => {
+  it('ctrl+click toggles columns into the pick; a plain click replaces it', () => {
+    const { grid } = focused()
+    grid.selectColumn(1)
+    grid.toggleColumn(2)
+    expect([...grid.selectedColumns.value]).toEqual([1, 2])
+    grid.toggleColumn(1)
+    expect([...grid.selectedColumns.value]).toEqual([2])
+    grid.selectColumn(0)
+    expect([...grid.selectedColumns.value]).toEqual([0])
+  })
+
+  it('toggling clears the focus and the cell selection like any pick', () => {
+    const { grid } = focused()
+    grid.toggleColumn(1)
+    expect(grid.focusedCell.value).toBeNull()
+    expect(grid.selectionAnchor.value).toBeNull()
+    expect(grid.selectedColumn.value).toBe(1) // the first-pick projection
+  })
+
+  it('the multi-pick payload carries both columns in display order as TSV', () => {
+    const { grid, events } = harness()
+    grid.selectColumn(1)
+    grid.toggleColumn(2)
+    grid.contextMenuCell(mouse(50, 60, 1000), 'note', 2, 'x', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: {
+          rows: [0, 1, 2],
+          cells: [
+            { row: 0, column: 1 },
+            { row: 0, column: 2 },
+            { row: 1, column: 1 },
+            { row: 1, column: 2 },
+            { row: 2, column: 1 },
+            { row: 2, column: 2 },
+          ],
+        },
+        selectionText: 'a\t\nb\tx\nc\ty',
+      }),
+    )
+  })
+
+  it('typing fills every writable picked column; the PK pick drops out', () => {
+    const h = harness()
+    renderCells(h, ['0,0', '0,1', '0,2'])
+    h.grid.selectColumn(1)
+    h.grid.toggleColumn(0) // the PK column joins the pick but not the fill
+    h.grid.toggleColumn(2)
+    h.grid.columnKeydown(key('7'))
+    expect(h.grid.editing.value).toBe(true)
+    expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // first writable pick
+    expect([...h.grid.fillPendingKeys.value].sort()).toEqual([
+      '0,1',
+      '0,2',
+      '1,1',
+      '1,2',
+      '2,1',
+      '2,2',
+    ])
+    h.grid.editInput({ target: { value: '77' } } as unknown as Event)
+    h.grid.cellKeydown(key('Enter'))
+    expect(h.events.selectionFill).toHaveBeenCalledWith({
+      text: '77',
+      selection: {
+        rows: [0, 1, 2],
+        cells: [
+          { row: 0, column: 1 },
+          { row: 0, column: 2 },
+          { row: 1, column: 1 },
+          { row: 1, column: 2 },
+          { row: 2, column: 1 },
+          { row: 2, column: 2 },
+        ],
+      },
+    })
+  })
+
+  it('a pick of only the PK column never fills', () => {
+    const h = harness()
+    renderCells(h, ['0,0'])
+    h.grid.selectColumn(0)
+    h.grid.columnKeydown(key('x'))
+    expect(h.grid.editing.value).toBe(false)
+  })
+
+  it('hiding one picked column prunes it; the rest survive', async () => {
+    const h = harness()
+    h.grid.selectColumn(1)
+    h.grid.toggleColumn(2)
+    h.props.hiddenColumns = ['name']
+    await nextTick()
+    expect([...h.grid.selectedColumns.value]).toEqual([2])
+  })
+})
+
 describe('selection fill (typing on a spanning selection)', () => {
   it('a commit fills the captured selection, one value', () => {
     const { grid, events } = focused()

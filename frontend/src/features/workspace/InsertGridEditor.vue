@@ -45,6 +45,9 @@ const emit = defineEmits<{
   /** The grip strip started a drag — the host owns the editor's
    *  height. */
   resizeBegin: [event: PointerEvent]
+  /** A header drag reordered the columns — the shared order is the
+   *  host's; the editor rides along in lockstep. */
+  reorder: [name: string, before: string | null]
 }>()
 
 const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
@@ -303,6 +306,7 @@ function onPaste(event: ClipboardEvent): void {
       :row-wash="'border-l-2 border-l-primary/30'"
       :editable="!edit.applying.value"
       @update-width-overrides="emit('updateWidthOverrides', $event)"
+      @reorder="(name, before) => emit('reorder', name, before)"
       @cell-edit="onCellEdit"
       @selection-fill="onSelectionFill"
       @row-delete="onRowDelete"

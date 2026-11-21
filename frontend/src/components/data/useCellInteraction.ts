@@ -113,8 +113,13 @@ const DRAG_DELAY_MS = 120
  *  (every grid since Excel), ramping from rest at the band's inner
  *  edge to full speed at the viewport rim — deep enough to reach,
  *  narrow enough not to fire on edge-adjacent work. */
-const DRAG_EDGE_PX = 48
-const DRAG_SPEED_PX = 24
+export const DRAG_EDGE_PX = 48
+/** Full-speed auto-scroll per frame, per axis: horizontal chases wide
+ *  tables (a sweep covers dozens of columns), vertical only 28px rows
+ *  — the axes earned different speeds, the horizontal one user-tuned
+ *  twice. The horizontal pair serves the header drag's scroll too. */
+export const DRAG_SPEED_X_PX = 36
+const DRAG_SPEED_Y_PX = 24
 /** Shared frozen empty — the pending-paint set when no session runs. */
 const EMPTY_PENDING_KEYS = new Set<string>()
 
@@ -138,7 +143,13 @@ export function useCellInteraction(host: CellInteractionHost) {
   const selectedCells = ref<Set<string>>(new Set())
   // Column and cell selection are mutually exclusive (Excel parity):
   // the last pick wins.
-  const selectedColumn = ref<number | null>(null)
+  const selectedColumns = ref<Set<number>>(new Set())
+  /** The first pick (insertion order) — the single-column projection
+   *  paste anchors and the dev probe still speak. */
+  const selectedColumn = computed(() => {
+    const first = selectedColumns.value.values().next().value
+    return first === undefined ? null : first
+  })
 
   const editing = ref(false)
   const composing = ref(false)
@@ -221,11 +232,11 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  can never go stale against the rows. */
   function selectionScope(): SelectionScope | null {
     const cells = selectedCells.value
-    const pick = selectedColumn.value
     if (cells.size === 0) {
-      if (pick === null || props.rows.length === 0) return null
+      const picks = displayOrder().filter((index) => selectedColumns.value.has(index))
+      if (picks.length === 0 || props.rows.length === 0) return null
       const rows = props.rows.map((_, row) => row)
-      return { rows, cells: rows.map((row) => ({ row, column: pick })) }
+      return { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
     }
     const order = displayOrder()
     const slotOfData = new Map(order.map((index, slot) => [index, slot]))
@@ -338,7 +349,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // would stage its literal text.
     const initial = replace && editFill.value ? '' : host.focusDisplay(raw)
     clearSelection()
-    selectedColumn.value = null
+    selectedColumns.value = new Set()
     const input = editingInput()
     editing.value = true
     editDraft.value = initial
@@ -405,9 +416,9 @@ export function useCellInteraction(host: CellInteractionHost) {
   // --- focus checkpoint: the only writers of the focused cell ---
 
   function setFocus(row: number, column: number): void {
-    // A cell focus supersedes the column selection: the finer-grained
-    // pick wins, same as Excel.
-    selectedColumn.value = null
+    // A cell focus supersedes the column pick: the finer-grained pick
+    // wins, same as the spreadsheet convention.
+    selectedColumns.value = new Set()
     const current = focusedCell.value
     // Re-pressing the focused cell keeps the user's caret/selection —
     // the swap-in would otherwise re-select and wipe it. Deliberately
@@ -576,16 +587,16 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Clamped ramp: rest at the band's inner rim, full speed at the
     // viewport rim and beyond it — a flung pointer leaves the viewport,
     // and distance past the rim must not outrun full speed.
-    const speed = (depth: number) =>
-      DRAG_SPEED_PX * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
+    const speed = (full: number, depth: number) =>
+      full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const xDepth = dragPointer.x - rect.left
     const xFromRight = rect.right - dragPointer.x
-    if (xDepth < xFromRight) container.scrollLeft -= speed(xDepth)
-    else container.scrollLeft += speed(xFromRight)
+    if (xDepth < xFromRight) container.scrollLeft -= speed(DRAG_SPEED_X_PX, xDepth)
+    else container.scrollLeft += speed(DRAG_SPEED_X_PX, xFromRight)
     const yDepth = dragPointer.y - rect.top
     const yFromBottom = rect.bottom - dragPointer.y
-    if (yDepth < yFromBottom) container.scrollTop -= speed(yDepth)
-    else container.scrollTop += speed(yFromBottom)
+    if (yDepth < yFromBottom) container.scrollTop -= speed(DRAG_SPEED_Y_PX, yDepth)
+    else container.scrollTop += speed(DRAG_SPEED_Y_PX, yFromBottom)
     const cell = cellUnderPointer(container)
     if (cell) extendSelection(cell)
     dragScrollRaf = requestAnimationFrame(dragScrollStep)
@@ -663,7 +674,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     // set's own basis); a picked column counts too — every cell of it
     // is inside the pick. An inspection click must not tax finished
     // work; outside the selection the click re-anchors as before.
-    if (selectedCells.value.has(`${rowIndex},${columnIndex}`) || selectedColumn.value === columnIndex) {
+    if (
+      selectedCells.value.has(`${rowIndex},${columnIndex}`) ||
+      selectedColumns.value.has(columnIndex)
+    ) {
       host.events.cellMenu({
         x: event.clientX,
         y: event.clientY,
@@ -688,18 +702,31 @@ export function useCellInteraction(host: CellInteractionHost) {
     })
   }
 
-  /** Clicking a header selects the whole column — the editing
-   *  vocabulary (select, then act) that batch column edits build on.
-   *  Clearing the cell focus on column select is what routes typing
-   *  to the column (the fill entry) instead of the cell editor. The
-   *  pick also strands DOM focus on the body (the focused cell's
-   *  input unmounts) — parking it on the viewport keeps clipboard and
-   *  key events bubbling from inside the grid. */
-  function selectColumn(columnIndex: number): void {
-    selectedColumn.value = columnIndex
+  /** Clicking a header picks the whole column — the editing vocabulary
+   *  (select, then act) that batch column edits build on. A plain
+   *  click replaces the pick; Ctrl/Cmd+click toggles the column into
+   *  it (multi-column selection — same vocabulary as Ctrl+click in the
+   *  cell grid). Clearing the cell focus on pick is what routes typing
+   *  to the column channel instead of the cell editor. The pick also
+   *  strands DOM focus on the body (the focused cell's input unmounts)
+   *  — parking it on the viewport keeps clipboard and key events
+   *  bubbling from inside the grid. */
+  function pickColumn(columnIndex: number, toggle: boolean): void {
+    const next = new Set<number>(toggle ? selectedColumns.value : [])
+    if (next.has(columnIndex)) next.delete(columnIndex)
+    else next.add(columnIndex)
+    selectedColumns.value = next
     clearFocus()
     clearSelection()
     host.viewport.value?.focus({ preventScroll: true })
+  }
+
+  function selectColumn(columnIndex: number): void {
+    pickColumn(columnIndex, false)
+  }
+
+  function toggleColumn(columnIndex: number): void {
+    pickColumn(columnIndex, true)
   }
 
   // --- keyboard ---
@@ -729,11 +756,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     const clean = (value: unknown): string =>
       value === null || value === undefined ? '' : String(value).replace(/[\t\r\n]/g, ' ')
     if (cells.size === 0) {
-      // A picked column copies as its own column of values — the pick
-      // is a selection for every clipboard consumer.
-      const pick = selectedColumn.value
-      if (pick !== null && props.rows.length > 0) {
-        return props.rows.map((row) => clean(row?.[pick])).join('\n')
+      // Picked columns copy as their own TSV block, display-ordered —
+      // the pick is a selection for every clipboard consumer.
+      const picks = displayOrder().filter((index) => selectedColumns.value.has(index))
+      if (picks.length > 0 && props.rows.length > 0) {
+        return props.rows.map((row) => picks.map((column) => clean(row?.[column])).join('\t')).join('\n')
       }
       const focus = focusedCell.value
       return focus ? clean(props.rows[focus.row]?.[focus.column]) : null
@@ -914,11 +941,11 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  the pick (its only keyboard exit); a typing stroke (printable,
    *  Backspace, the IME's Process) opens the fill session IN the grid,
    *  the pick itself as the captured scope — the same session a cell
-   *  selection's typing gets, mirrored live down the column. Strokes
-   *  aimed at some control's own input — filter bar, menus, dialogs —
-   *  are that control's. */
+   *  selection's typing gets, mirrored live down the picked columns.
+   *  Strokes aimed at some control's own input — filter bar, menus,
+   *  dialogs — are that control's. */
   function columnKeydown(event: KeyboardEvent): void {
-    if (selectedColumn.value === null || editing.value) return
+    if (selectedColumns.value.size === 0 || editing.value) return
     const target = event.target as HTMLElement | null
     if (
       target &&
@@ -928,7 +955,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     if (event.key === 'Escape') {
       event.preventDefault()
-      selectedColumn.value = null
+      selectedColumns.value = new Set()
       return
     }
     // Ctrl/Cmd+C copies the picked column — the same selectionText the
@@ -951,19 +978,27 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key.length !== 1 && event.key !== 'Backspace' && event.key !== 'Process') return
     if (!props.editable) return
-    const index = selectedColumn.value
-    const column = props.columns[index]
-    if (!column || column.name === props.primaryKey) return
+    // The fill covers every picked, writable column (the PK column is
+    // read-only by contract and drops out); the editor anchors in the
+    // first of them, display order.
+    const picks = displayOrder().filter(
+      (index) =>
+        selectedColumns.value.has(index) &&
+        props.columns[index]?.name !== props.primaryKey,
+    )
+    if (picks.length === 0) return
     event.preventDefault()
     // The session needs a rendered host cell for its input — a
     // virtualized offscreen row cannot mount one. The topmost rendered
-    // cell of the picked column anchors it. The pick's scope is
-    // captured before setFocus spends the pick (focus outranks it) and
-    // rides into beginEdit as the explicit fill.
-    const scope = selectionScope()
-    const anchor = topRenderedRow(index)
-    if (!scope || anchor === null) return
-    setFocus(anchor, index)
+    // cell of the anchor column hosts it; the scope is captured before
+    // setFocus spends the pick (focus outranks it) and rides into
+    // beginEdit as the explicit fill.
+    const anchorColumn = picks[0]
+    const anchor = topRenderedRow(anchorColumn)
+    if (anchor === null) return
+    const rows = props.rows.map((_, row) => row)
+    const scope = { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
+    setFocus(anchor, anchorColumn)
     beginEdit(true, scope)
   }
 
@@ -1032,22 +1067,26 @@ export function useCellInteraction(host: CellInteractionHost) {
     () => {
       cancelEdit()
       focusedCell.value = null
-      selectedColumn.value = null
+      selectedColumns.value = new Set()
       clearSelection()
       resetDrag()
     },
   )
 
-  // Hiding a column clears the picked column (the highlight would
-  // point at nothing) and prunes its cells from the set — a selected
-  // cell that no longer renders must not ride along in copies and
-  // batch actions unseen.
+  // Hiding a column prunes it from the pick (the highlight would point
+  // at nothing) and from the set — a selected cell that no longer
+  // renders must not ride along in copies and batch actions unseen.
   watch(
     () => props.hiddenColumns,
     (hidden) => {
-      if (selectedColumn.value !== null) {
-        if (hidden && hidden.includes(props.columns[selectedColumn.value]?.name)) {
-          selectedColumn.value = null
+      if (hidden && selectedColumns.value.size > 0) {
+        const hiddenPicks = [...selectedColumns.value].filter((pick) =>
+          hidden.includes(props.columns[pick]?.name),
+        )
+        if (hiddenPicks.length > 0) {
+          const next = new Set(selectedColumns.value)
+          for (const pick of hiddenPicks) next.delete(pick)
+          selectedColumns.value = next
         }
       }
       if (hidden && selectedCells.value.size > 0) {
@@ -1076,6 +1115,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionExtent,
     selectedCells,
     selectedColumn,
+    selectedColumns,
     fillPendingKeys,
     pendingFillText,
     dragArmed,
@@ -1097,6 +1137,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     endDrag,
     resetDrag,
     selectColumn,
+    toggleColumn,
     cellKeydown,
     columnKeydown,
     selectionText,
