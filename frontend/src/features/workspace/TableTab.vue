@@ -574,7 +574,7 @@ function onPanelLocate(name: string): void {
 }
 
 // The header's type and comment lines are grid-wide view preferences;
-// their entry lives in the column panel's set-level buttons.
+// their entry lives in the grid's corner menu.
 
 // --- toolbar action group (placement grammar: panel-level actions
 // live at the row's end — refresh, export, column visibility). ---

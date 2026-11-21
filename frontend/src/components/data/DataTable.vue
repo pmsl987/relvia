@@ -13,7 +13,16 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowDown, ArrowUp, Eye, EyeOff, MoreHorizontal, Pin } from 'lucide-vue-next'
+import {
+  ArrowDown,
+  ArrowUp,
+  Braces,
+  Check,
+  ListOrdered,
+  MessageSquare,
+  MoreHorizontal,
+  Pin,
+} from 'lucide-vue-next'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
@@ -972,12 +981,19 @@ const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
 const gutterWidth = computed(() => (settings.rowNumbers ? 40 : 24))
 const gutterInner = ref<HTMLElement | null>(null)
 /** The corner menu (top-left slot, beside the header): the table's own
- *  display options live on the table, not in a settings page. */
+ *  display options live on the table, not in a settings page. The
+ *  corner button toggles it; the items keep it open — several flips in
+ *  one visit, checkmarks updating in place. */
 const tableMenu = ref<{ x: number; y: number } | null>(null)
 
 function toggleRowNumbers(): void {
   settings.setRowNumbers(!settings.rowNumbers)
-  tableMenu.value = null
+}
+function toggleHeaderTypes(): void {
+  settings.setHeaderTypes(!settings.headerTypes)
+}
+function toggleHeaderComments(): void {
+  settings.setHeaderComments(!settings.headerComments)
 }
 /** A wheel over the gutter must not die there — the viewport is a
  *  sibling, not an ancestor, so the delta is forwarded by hand (line
@@ -1393,7 +1409,8 @@ defineExpose({
           type="button"
           class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('gridMenu.settings')"
-          @click="tableMenu = { x: $event.clientX, y: $event.clientY }"
+          @mousedown.stop
+          @click="tableMenu = tableMenu ? null : { x: $event.clientX, y: $event.clientY }"
         >
           <MoreHorizontal class="size-3.5" />
         </button>
@@ -1722,7 +1739,9 @@ defineExpose({
         </div>
       </div>
     </div>
-    <!-- the corner menu: the table's own display options -->
+    <!-- the corner menu: the table's own display options — toggles
+         keep the menu open; every check's slot stays reserved so flips
+         never resize the card -->
     <UiPopoverMenu
       :open="!!tableMenu"
       :x="tableMenu?.x ?? 0"
@@ -1730,8 +1749,28 @@ defineExpose({
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="toggleRowNumbers">
-        <component :is="settings.rowNumbers ? Eye : EyeOff" class="size-3 shrink-0" />
+        <ListOrdered class="size-3 shrink-0 text-muted-foreground" />
         {{ t('gridMenu.rowNumbers') }}
+        <Check
+          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          :class="settings.rowNumbers ? '' : 'invisible'"
+        />
+      </UiPopoverItem>
+      <UiPopoverItem @click="toggleHeaderTypes">
+        <Braces class="size-3 shrink-0 text-muted-foreground" />
+        {{ t('headerMenu.showTypes') }}
+        <Check
+          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          :class="settings.headerTypes ? '' : 'invisible'"
+        />
+      </UiPopoverItem>
+      <UiPopoverItem @click="toggleHeaderComments">
+        <MessageSquare class="size-3 shrink-0 text-muted-foreground" />
+        {{ t('headerMenu.showComments') }}
+        <Check
+          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          :class="settings.headerComments ? '' : 'invisible'"
+        />
       </UiPopoverItem>
     </UiPopoverMenu>
   </div>

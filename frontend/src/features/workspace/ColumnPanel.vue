@@ -11,11 +11,10 @@
  * drag to reorder the grid's columns themselves (the tab strip's
  * lift-and-reflow: the grabbed row follows the pointer, siblings
  * make way around the slot; the reset button, shown only while an
- * arrangement exists, returns the table's own); beside the search, the set-level
- * buttons — hide/show everything, and the grid-wide type/comment
- * header lines (global view preferences, the settings store's own
- * state). Rides the table's left edge at its full height, so
- * changes are seen live; search narrows wide tables.
+ * arrangement exists, returns the table's own); beside the search,
+ * the set-level hide/show-everything button. Rides the table's left
+ * edge at its full height, so changes are seen live; search narrows
+ * wide tables.
  */
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -23,12 +22,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
-  Braces,
   Eye,
   EyeOff,
   KeyRound,
   Link2,
-  MessageSquare,
   Pin,
   PinOff,
   RotateCcw,
@@ -37,7 +34,6 @@ import {
 import type { ColumnMeta } from '@/api/metadata'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
-import { useSettingsStore } from '@/stores/settings'
 import { applyOrder } from '@/components/data/columnSizing'
 import { usePanelRowDrag } from './usePanelRowDrag'
 
@@ -81,7 +77,6 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
-const settings = useSettingsStore()
 
 const search = ref('')
 const matches = computed(() => {
@@ -188,26 +183,6 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
       >
         <EyeOff v-if="!allHidden" class="size-3" />
         <Eye v-else class="size-3" />
-      </button>
-      <!-- grid-wide header lines: view preferences, not column verbs —
-           the settings store is their single state source -->
-      <button
-        type="button"
-        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-        :class="settings.headerTypes ? 'text-foreground' : 'text-muted-foreground/40'"
-        :title="t('headerMenu.showTypes')"
-        @click="settings.setHeaderTypes(!settings.headerTypes)"
-      >
-        <Braces class="size-3" />
-      </button>
-      <button
-        type="button"
-        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-        :class="settings.headerComments ? 'text-foreground' : 'text-muted-foreground/40'"
-        :title="t('headerMenu.showComments')"
-        @click="settings.setHeaderComments(!settings.headerComments)"
-      >
-        <MessageSquare class="size-3" />
       </button>
       <!-- the arrangement's way back: appears only once the user has
            dragged one, returns the table's own order -->
