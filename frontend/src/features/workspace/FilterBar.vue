@@ -87,7 +87,7 @@ const columnSet = computed(() => new Set(props.columns.map((column) => column.na
  *  squiggle — but only on text we fully parsed (idents inside a
  *  subquery are not ours to judge). */
 function spanClass(span: HighlightSpan): string {
-  if (span.kind === 'keyword') return 'text-primary'
+  if (span.kind === 'keyword') return 'text-[var(--syntax-keyword)]'
   if (span.kind === 'string') return 'text-success-text'
   if (span.kind === 'number') return 'text-warning-text'
   if (span.kind === 'op') return 'text-muted-foreground'
@@ -121,7 +121,7 @@ function onInputContext(event: MouseEvent): void {
   <div class="flex min-h-7 items-center gap-2 px-2 py-1">
     <div class="min-w-0 flex-1">
       <div class="relative">
-        <div class="relative flex min-h-7 min-w-0 flex-1 items-center rounded border border-border bg-card px-1.5 py-0.5 focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/25">
+        <div class="relative flex min-h-7 min-w-0 flex-1 items-center rounded border border-border bg-card px-1.5 py-0.5 focus-within:border-ring">
           <input
             ref="inputEl"
             v-model="draft"
