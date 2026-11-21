@@ -1,0 +1,358 @@
+<script setup lang="ts">
+/**
+ * The staged-insert editor: a real second grid (the same DataTable)
+ * over the tab's insert buffer. Editing stages exactly like the data
+ * grid — typing is the staging event, one Apply covers everything —
+ * so the muscle memory carries over whole. This component owns what
+ * is insert-specific: the row verbs (grow with the temporal seed,
+ * remove), the multi-row TSV paste, and the constraint guidance the
+ * header carries (required marks). The host owns the buffer and the
+ * panel's open/collapse state.
+ */
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { CircleOff, Copy, GripHorizontal, Plus, Trash2, X } from 'lucide-vue-next'
+import DataTable from '@/components/data/DataTable.vue'
+import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
+import type { ColumnMeta } from '@/api/metadata'
+import type { ResultColumn } from '@/api/query'
+import { insertSeed } from '@/lib/insertColumn'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import type { useTableEdit } from './useTableEdit'
+
+const { t } = useI18n()
+
+const props = defineProps<{
+  /** The tab's edit buffer — inserts live in it with the cell edits
+   *  and deletes; apply is the host's verb. */
+  edit: ReturnType<typeof useTableEdit>
+  /** The same projection the main grid renders (identical set ⇒
+   *  shareable geometry). */
+  columns: ResultColumn[]
+  /** Table-column metadata: required/default facts and the seed
+   *  rules; may be empty when the load failed. */
+  columnsMeta: ColumnMeta[]
+  columnOrder: string[] | null
+  hiddenColumns: string[]
+  pinnedColumns: string[]
+  columnComments: Record<string, string>
+  widthOverrides: Record<string, number>
+}>()
+
+const emit = defineEmits<{
+  updateWidthOverrides: [widths: Record<string, number>]
+  /** The grip strip started a drag — the host owns the editor's
+   *  height. */
+  resizeBegin: [event: PointerEvent]
+}>()
+
+const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
+
+defineExpose({
+  /** The inner grid's scrolling viewport — the host mirrors its
+   *  scrollLeft with the main grid's (one shared geometry above and
+   *  below, one column window). */
+  viewport: computed(() => gridEl.value?.viewport ?? null),
+  /** The inner grid's focused cell — the host scopes selection-scoped
+   *  verbs by which grid the user is working in. */
+  focusedCell: computed(() => gridEl.value?.focusedCell ?? null),
+})
+
+// --- per-row remove: a narrow column floating over the grid's left
+// edge (the eye lands there), following the grid's vertical scroll.
+// It borrows the leftmost pinned cell's padding strip — 16px that is
+// almost always blank. ---
+const rowScrollTop = ref(0)
+
+watch(
+  () => gridEl.value?.viewport,
+  (el, _, onCleanup) => {
+    if (!el) return
+    const sync = (): void => {
+      rowScrollTop.value = el.scrollTop
+    }
+    el.addEventListener('scroll', sync, { passive: true })
+    onCleanup(() => el.removeEventListener('scroll', sync))
+  },
+  { immediate: true },
+)
+
+// --- projections for the second grid ---------------------------------
+
+/** The buffer's rows as the grid eats them: values projected onto the
+ *  column array (undefined = untouched cell; a staged explicit NULL
+ *  renders as the grid's NULL, like data). */
+const rows = computed(() =>
+  props.edit.inserts.value.map((row) =>
+    props.columns.map((column) =>
+      row.values.has(column.name) ? row.values.get(column.name) ?? null : undefined,
+    ),
+  ),
+)
+
+/** Every typed cell carries the unsaved marker, like staged edits in
+ *  the data grid (keys are "insertRow,columnIndex"). */
+const changedCells = computed(() => {
+  const changed = new Set<string>()
+  const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
+  props.edit.inserts.value.forEach((row, rowIndex) => {
+    for (const name of row.values.keys()) {
+      const index = indexByName.get(name)
+      if (index !== undefined) changed.add(`${rowIndex},${index}`)
+    }
+  })
+  return changed
+})
+
+const requiredColumns = computed(() =>
+  props.columnsMeta.filter((column) => column.insert_required).map((column) => column.name),
+)
+
+// --- row verbs ---------------------------------------------------------
+
+/** Grow one row with the temporal seed; an in-flight apply returns ''. */
+function growRow(): string {
+  const seed = insertSeed(props.columnsMeta)
+  return props.edit.addInsert(seed.length > 0 ? seed : undefined)
+}
+
+/** The handle's own press: capture the pointer here (the release then
+ *  arrives even outside the window — a stray cursor lock is the bug
+ *  this prevents), then hand the drag to the host's height logic. */
+function onHandleDown(event: PointerEvent): void {
+  if (event.target instanceof HTMLElement) event.target.setPointerCapture(event.pointerId)
+  emit('resizeBegin', event)
+}
+
+/** Remove rows by index, highest first — each removal shifts the
+ *  rows below it, so an ascending list would resolve its later
+ *  indices against the already-shrinking array. */
+function removeRows(indices: number[]): void {
+  for (const index of [...indices].sort((a, b) => b - a)) {
+    const row = props.edit.inserts.value[index]
+    if (row) props.edit.removeInsert(row.id)
+  }
+}
+
+// --- cell wiring -------------------------------------------------------
+
+/** The empty-text rule both grids share: a cleared string column
+ *  stages a real '' (the NOT NULL DEFAULT '' table convention), a
+ *  cleared anything-else returns the cell to untouched — the column
+ *  then takes the server default. */
+function stageTyped(id: string, column: string, text: string): void {
+  if (text !== '') {
+    props.edit.stageInsertCell(id, column, text)
+    return
+  }
+  const type = props.columns.find((c) => c.name === column)?.type ?? ''
+  const upper = type.toUpperCase()
+  if (upper.includes('CHAR') || upper.includes('TEXT')) props.edit.stageInsertCell(id, column, '')
+  else props.edit.unstageInsertCell(id, column)
+}
+
+function onCellEdit(payload: { row: number; column: string; text: string }): void {
+  const id = props.edit.inserts.value[payload.row]?.id
+  if (id) stageTyped(id, payload.column, payload.text)
+}
+
+function onRowDelete(payload: { row: number; selection: { rows: number[] } | null }): void {
+  const rows = payload.selection?.rows?.length ? payload.selection.rows : [payload.row]
+  removeRows(rows)
+}
+
+// --- the insert menu: the editor's own cell verbs ----------------------
+
+const menu = ref<{
+  x: number
+  y: number
+  row: number
+  column: string
+  text: string
+  rows: number[]
+} | null>(null)
+
+function onCellMenu(payload: {
+  x: number
+  y: number
+  row: number
+  column: string
+  value: unknown
+  selectionText: string | null
+  selection: { rows: number[] } | null
+}): void {
+  const rows = payload.selection?.rows?.length ? payload.selection.rows : [payload.row]
+  menu.value = {
+    x: payload.x,
+    y: payload.y,
+    row: payload.row,
+    column: payload.column,
+    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
+    rows,
+  }
+}
+
+function menuCopy(): void {
+  void navigator.clipboard.writeText(menu.value?.text ?? '')
+  menu.value = null
+}
+
+function menuNull(): void {
+  if (!menu.value) return
+  const id = props.edit.inserts.value[menu.value.row]?.id
+  if (id) props.edit.stageInsertCell(id, menu.value.column, null)
+  menu.value = null
+}
+
+function menuRemove(): void {
+  if (menu.value) removeRows(menu.value.rows)
+  menu.value = null
+}
+
+// --- paste: the batch entry -------------------------------------------
+
+/** The display order the grid shows (pinned pane leads), with each
+ *  column's raw index — a pasted TSV block lands where the eye sees
+ *  its columns, and the anchor resolves against this order. */
+const displayColumns = computed(() => {
+  const ordered = pinnedFirst(
+    applyOrder(props.columns, props.columnOrder ?? null),
+    new Set(props.hiddenColumns),
+    new Set(props.pinnedColumns),
+  )
+  const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
+  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
+})
+
+/** A paste with structure (tab or newline) writes cell by cell from
+ *  the focused cell as the block's top-left — the Excel/Navicat
+ *  model, what the hands already know: rows beyond the buffer grow,
+ *  columns beyond the display clamp. A plain single value stays with
+ *  the input's native paste. */
+function onPaste(event: ClipboardEvent): void {
+  if (props.edit.applying.value) return
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (!text.includes('\n') && !text.includes('\t')) return
+  event.preventDefault()
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  // The anchor: the focused cell, or the grid's top-left when nothing
+  // has focus yet.
+  const focused = gridEl.value?.focusedCell ?? null
+  const anchorRow = focused?.row ?? 0
+  const anchorSlot = focused
+    ? Math.max(
+        0,
+        displayColumns.value.findIndex((column) => column.index === focused.column),
+      )
+    : 0
+  for (const [rowOffset, line] of lines.entries()) {
+    const id = props.edit.inserts.value[anchorRow + rowOffset]?.id ?? props.edit.addInsert()
+    const fields = line.split('\t')
+    for (let field = 0; field < fields.length; field++) {
+      const slot = anchorSlot + field
+      if (slot >= displayColumns.value.length) break
+      if (id) stageTyped(id, displayColumns.value[slot].column.name, fields[field])
+    }
+  }
+  // The paste replaced the focused cell, but that cell's edit session
+  // is still holding its old draft — it would both hide the pasted
+  // value and clobber it on blur. The draft is dead text now: abort.
+  gridEl.value?.cancelEdit()
+}
+</script>
+
+<template>
+  <div class="relative flex min-h-0 flex-1 flex-col" @paste="onPaste">
+    <!-- the grip strip: a thin drag handle for the host's height
+         resize. The grid below keeps its own header (field names
+         where the rows are) and the pair's only visible scrollbar —
+         the main grid's bar ghosts away (same lane, no thumb) and
+         this one scrolls both through lockstep. -->
+    <div
+      class="flex h-3 shrink-0 cursor-row-resize items-center justify-center border-b border-dashed border-border/60"
+      @pointerdown="onHandleDown"
+    >
+      <GripHorizontal class="size-2.5 text-muted-foreground/40" />
+    </div>
+    <DataTable
+      ref="gridEl"
+      :columns="columns"
+      :rows="rows"
+      :column-order="columnOrder"
+      :hidden-columns="hiddenColumns"
+      :pinned-columns="pinnedColumns"
+      :column-comments="columnComments"
+      :width-overrides="widthOverrides"
+      :required-columns="requiredColumns"
+      :changed-cells="changedCells"
+      :row-wash="'border-l-2 border-l-primary/30'"
+      :editable="!edit.applying.value"
+      @update-width-overrides="emit('updateWidthOverrides', $event)"
+      @cell-edit="onCellEdit"
+      @row-delete="onRowDelete"
+      @cell-menu="onCellMenu"
+    />
+    <!-- the left edge strip: one remove per row, the grow verb riding
+         the tail — the edge is the row-verbs strip. The outer box is
+         a fixed clip window over the grid's viewport area (below the
+         grip strip and the header; rows must not paint past the
+         editor onto the verb bar), the inner column translates with
+         the grid's vertical scroll. Pointer events pass through to
+         the grid except on the buttons. -->
+    <div
+      class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-4 overflow-hidden border-r border-border"
+      :style="{ marginTop: `calc(0.75rem + ${gridEl?.headerHeight ?? '1.75rem'})` }"
+    >
+      <div class="flex flex-col bg-card" :style="{ transform: `translateY(${-rowScrollTop}px)` }">
+        <div
+          v-for="(row, index) in edit.inserts.value"
+          :key="row.id"
+          class="flex items-center justify-center"
+          :style="{ height: ROW_HEIGHT + 'px' }"
+        >
+          <button
+            class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+            :title="t('edit.removeRow')"
+            @click="removeRows([index])"
+          >
+            <X class="size-2.5" />
+          </button>
+        </div>
+        <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
+          <button
+            class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+            :title="t('edit.addRow')"
+            @click="growRow"
+          >
+            <Plus class="size-2.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- the editor's own cell verbs; the data grid's filter/jump verbs
+         have no meaning over rows that do not exist yet -->
+    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
+      <template v-if="menu">
+        <UiPopoverItem @click="menuCopy">
+          <Copy class="size-3 shrink-0" />
+          {{ t('cellMenu.copy') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="menuNull">
+          <CircleOff class="size-3 shrink-0" />
+          {{ t('cellMenu.setNull') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="menuRemove">
+          <Trash2 class="size-3 shrink-0" />
+          {{
+            menu.rows.length > 1
+              ? t('edit.removeRows', { count: menu.rows.length })
+              : t('edit.removeRow')
+          }}
+        </UiPopoverItem>
+      </template>
+    </UiPopoverMenu>
+  </div>
+</template>

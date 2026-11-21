@@ -2,9 +2,9 @@
 /**
  * Status footer of a table tab: executed-SQL readout (click to copy)
  * and the loading progress — rows accumulate as the user scrolls, so
- * the readout is loaded-of-total, not page numbers. Staged edits add
- * a modified-rows count to the stats and surface the last apply
- * failure; the commit buttons themselves live in the toolbar.
+ * the readout is loaded-of-total, not page numbers. Read-only by
+ * design: the staged counts and their verbs live on the data verb
+ * bar above; this line mirrors results.
  */
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
@@ -14,10 +14,6 @@ defineProps<{
   result: QueryResult
   /** The next page is arriving (scrolling continues meanwhile). */
   appending: boolean
-  /** Rows with staged edits; 0 when clean. */
-  pendingRows?: number
-  /** Rows staged for deletion; shown beside the modified count. */
-  pendingDeletes?: number
   /** Last apply failure (shown inline until the next attempt). */
   applyError?: string
   /** The last apply was stopped by the user; the buffer survives. */
@@ -50,15 +46,6 @@ const { t } = useI18n()
       {{ result.sql }}
     </span>
     <div class="flex shrink-0 items-center gap-3">
-      <span v-if="pendingRows || pendingDeletes" class="shrink-0 font-medium text-foreground">
-        <template v-if="pendingRows">
-          {{ t('edit.modified', { rows: pendingRows.toLocaleString() }) }}
-        </template>
-        <template v-if="pendingRows && pendingDeletes"> · </template>
-        <template v-if="pendingDeletes">
-          {{ t('edit.deleted', { rows: pendingDeletes.toLocaleString() }) }}
-        </template>
-      </span>
       <span class="shrink-0">
         {{ t('workspace.loaded', { count: result.rows.length.toLocaleString() }) }}
         <template v-if="result.total !== undefined">

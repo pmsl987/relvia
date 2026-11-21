@@ -203,6 +203,18 @@ html,
   background: transparent;
 }
 
+/* A scrollbar that keeps its lane but paints nothing: for one of two
+   lockstep grids — the other one's bar (the pair's only visible one)
+   scrolls both, and the ghost lane keeps the two viewports exactly
+   as wide, so the column windows cannot drift. */
+.scrollbar-ghost {
+  scrollbar-color: transparent transparent;
+}
+
+.scrollbar-ghost::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
 /* Wheel-driven scroll containers (tab strip): hide the bar entirely. */
 .scrollbar-none {
   scrollbar-width: none;
@@ -398,7 +410,8 @@ body {
   }
 }
 
-.column-flash {
+.column-flash,
+.row-flash {
   animation: column-flash 900ms ease-out;
 }
 

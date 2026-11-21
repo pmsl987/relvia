@@ -21,6 +21,7 @@ import {
   Pin,
   PinOff,
   Play,
+  Plus,
   Table2,
   Trash2,
   TriangleAlert,
@@ -36,6 +37,8 @@ import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { reconcileOrder } from '@/components/data/columnSizing'
+import { insertSeed } from '@/lib/insertColumn'
+import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
@@ -162,6 +165,135 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
 }
 
+// --- insert editor: a second, real grid below the data (same
+// component, so the interactions are the grid's own), over the same
+// edit buffer — typing stages, one Apply covers everything. The
+// panel's open state is view-only: collapsing keeps the rows staged
+// (the footer count reminds), only Discard drops them. ---
+const insertPanelOpen = ref(false)
+
+/** One width map for both grids — the geometries stay identical, the
+ *  columns line up row-for-row above and below. */
+const widthOverrides = ref<Record<string, number>>({})
+
+// The insert-landing announcement: the rows may not be visible (the
+// active WHERE filters them out), so the count needs a channel that
+// does not depend on the grid.
+const insertNotice = ref('')
+
+function showInsertNotice(message: string): void {
+  insertNotice.value = message
+}
+
+
+// --- the panel's height: drag the handle row. Session state (not
+// persisted — the dock's height is a standing tool, this panel is a
+// task). ---
+const insertPanelHeight = ref(192)
+
+function onPanelResizeBegin(event: PointerEvent): void {
+  event.preventDefault()
+  const startY = event.clientY
+  const startHeight = insertPanelHeight.value
+  // The panel grows into the data grid's space; the cap measured once
+  // at the start (the whole column — grid + panel — minus a
+  // kept-alive 120px grid) holds for the whole drag.
+  const gridEl = dataTableEl.value?.$el as HTMLElement | undefined
+  const total = gridEl?.parentElement?.clientHeight ?? 720
+  const move = (moveEvent: PointerEvent): void => {
+    const grow = startY - moveEvent.clientY
+    insertPanelHeight.value = Math.min(Math.max(120, startHeight + grow), Math.max(240, total - 120))
+  }
+  const release = (): void => {
+    document.removeEventListener('pointermove', move)
+    document.removeEventListener('pointerup', release)
+    document.removeEventListener('pointercancel', release)
+    delete document.body.dataset.cursorLock
+    document.body.style.cursor = ''
+  }
+  document.body.dataset.cursorLock = '1'
+  document.body.style.cursor = 'row-resize'
+  document.addEventListener('pointermove', move)
+  document.addEventListener('pointerup', release)
+  document.addEventListener('pointercancel', release)
+}
+
+/** The editor's visible state. Purely the toggle's flag: view state
+ *  is not content state — a Revert (or removing every row) empties
+ *  the grid but never collapses the panel; closing is the toggle's
+ *  verb alone. */
+const insertPanelShown = computed(() => insertPanelOpen.value && !!result.value)
+
+/** The verb bar's insert toggle: opens the editor — growing the
+ *  first row when nothing is staged, the label promises a row — and
+ *  collapses it back; staged rows survive the collapse. Growing a
+ *  row inside the open editor is the remove-strip's tail +. */
+function onInsertToggle(): void {
+  if (insertPanelOpen.value) {
+    insertPanelOpen.value = false
+    return
+  }
+  if (edit.inserts.value.length === 0) {
+    const seed = insertSeed(columnsMeta.value)
+    edit.addInsert(seed.length > 0 ? seed : undefined)
+  }
+  insertPanelOpen.value = true
+}
+
+/** The data rows the grid holds selected (or the focused row alone) —
+ *  the − verb's targets. */
+const selectedDataRows = computed(() => {
+  const grid = dataTableEl.value
+  if (!grid) return []
+  const rows = new Set<number>()
+  for (const key of grid.selectedCells ?? []) rows.add(Number(key.split(',')[0]))
+  if (rows.size === 0 && grid.focusedCell) rows.add(grid.focusedCell.row)
+  return [...rows]
+})
+
+function onDeleteSelectedRows(): void {
+  if (selectedDataRows.value.length > 0) edit.stageDeletes(selectedDataRows.value)
+}
+
+const pendingModified = computed(
+  () => edit.pending.value.rows - edit.pending.value.deleted - edit.pending.value.inserted,
+)
+
+/** Revert drops everything staged — and, with the editor open, hands
+ *  back its opening state: one fresh seeded row (an open editor with
+ *  nothing in it reads as broken; manually removing every row is the
+ *  user's call and stays empty). */
+function onDiscard(): void {
+  edit.reset()
+  if (insertPanelShown.value && edit.inserts.value.length === 0) {
+    const seed = insertSeed(columnsMeta.value)
+    edit.addInsert(seed.length > 0 ? seed : undefined)
+  }
+}
+
+/** After a successful apply, the inserted rows land where the
+ * server's order puts them — reveal the first one found in the
+ * reloaded page (scroll + breathe, the column reveal's language).
+ * The watcher is component-scoped (a once-watch registered inside
+ * the async handler would leak past unmount and could fire on the
+ * wrong page); arming is the flag, the next loaded page spends it. */
+const revealArmed = ref<unknown[] | null>(null)
+
+watch(result, (page) => {
+  const keys = revealArmed.value
+  if (!keys?.length || !page) return
+  revealArmed.value = null
+  const keyIndex = primaryKey.value ? columnIndexOf(primaryKey.value) : -1
+  if (keyIndex === -1) return
+  const wanted = new Set(keys.map(String))
+  const row = page.rows.findIndex((cells) => wanted.has(String(cells[keyIndex])))
+  if (row >= 0) dataTableEl.value?.revealRow(row)
+})
+
+function revealInserted(keys: unknown[] | undefined): void {
+  revealArmed.value = keys?.length ? keys : null
+}
+
 /** Clearing a cell means '' on string columns (the NOT NULL DEFAULT ''
  *  table convention makes NULL a constraint violation there) and NULL
  *  everywhere else, where '' is not representable. */
@@ -172,8 +304,17 @@ function emptyValue(text: string, column: string): string | null {
 }
 
 async function onApply(): Promise<void> {
-  // A refetch in place: the rows around the applied edits stay in view.
-  if (await edit.apply()) load(false)
+  // One batch, one transaction: updates, deletes, and insert rows
+  // commit together. A refetch in place afterwards — the rows around
+  // the applied edits stay in view, the inserted ones land where the
+  // server's order puts them and get revealed.
+  const applied = await edit.apply()
+  if (!applied) return
+  load(false)
+  if (applied.inserted_rows > 0) {
+    showInsertNotice(t('edit.insertedToast', { rows: applied.inserted_rows }))
+    revealInserted(applied.inserted_keys)
+  }
 }
 
 // The toast announces an apply failure; the footer keeps the durable
@@ -186,14 +327,17 @@ watch(
   },
 )
 
-// A reload replaces the rows and drops staged edits (their row indices
-// would point into the new set). User-initiated reloads confirm the
+// A reload replaces the rows and drops the row-indexed edits channel
+// (cell edits and deletes would point into the new set); insert rows
+// are id-addressed and survive it. User-initiated reloads confirm the
 // loss first; the jump-injection path reloads directly — its intent is
 // explicit — and the epoch watcher below still drops and notices.
 const reloadGuard = ref<(() => void) | null>(null)
 
 function guardReload(action: () => void): void {
-  if (edit.pending.value.rows === 0) {
+  // Only the edits channel loses work on a reload (insert rows are
+  // id-addressed and survive) — a lone staged insert needs no guard.
+  if (edit.pending.value.rows - edit.pending.value.inserted === 0) {
     action()
     return
   }
@@ -203,7 +347,9 @@ function guardReload(action: () => void): void {
 function proceedReload(): void {
   const action = reloadGuard.value
   reloadGuard.value = null
-  edit.reset()
+  // The same drop the epoch watcher performs: insert rows survive the
+  // reload, the row-numbered edits channel does not.
+  droppedRows.value = edit.dropEdits()
   action?.()
 }
 
@@ -427,6 +573,63 @@ const {
 const columnsPanel = ref(false)
 const dataTableEl = useTemplateRef<InstanceType<typeof DataTable>>('dataTableEl')
 
+// --- the two grids share one geometry, so they share one column
+// window: each viewport mirrors the other's horizontal scroll. The
+// mirror compares values instead of arming flags — a written-back
+// scroll event finds both sides equal and no-ops, so there is no
+// loop to guard and a drift self-heals on the next event. ---
+const insertGridEl = ref<InstanceType<typeof InsertGridEditor> | null>(null)
+
+/** Which grid the user's hands are in — the last grid whose focus
+ *  moved owns the selection. The data-delete verb must not fire on
+ *  the main grid's stale focus while the user is working in the
+ *  insert editor below: its trash reads as "remove what I selected"
+ *  and the wrong target is a destructive surprise. */
+const selectionOwner = ref<'data' | 'insert'>('data')
+watch(
+  () => dataTableEl.value?.focusedCell,
+  (cell) => {
+    if (cell) selectionOwner.value = 'data'
+  },
+)
+watch(
+  () => insertGridEl.value?.focusedCell,
+  (cell) => {
+    if (cell) selectionOwner.value = 'insert'
+  },
+)
+
+function bindGridLockstep(): (() => void) | undefined {
+  const main = dataTableEl.value?.viewport
+  const insert = insertGridEl.value?.viewport
+  if (!main || !insert) return undefined
+  const mirror = (from: HTMLElement, to: HTMLElement) => () => {
+    if (Math.abs(to.scrollLeft - from.scrollLeft) >= 0.5) to.scrollLeft = from.scrollLeft
+  }
+  const mainToInsert = mirror(main, insert)
+  const insertToMain = mirror(insert, main)
+  main.addEventListener('scroll', mainToInsert)
+  insert.addEventListener('scroll', insertToMain)
+  return () => {
+    main.removeEventListener('scroll', mainToInsert)
+    insert.removeEventListener('scroll', insertToMain)
+  }
+}
+
+// The editor mounts with the panel (v-if), so the bind follows the
+// element pair's availability; a collapse detaches the insert side
+// and the cleanup drops the stale mirror.
+let unbindLockstep: (() => void) | undefined
+watch(
+  () => [dataTableEl.value, insertGridEl.value],
+  () => {
+    unbindLockstep?.()
+    unbindLockstep = bindGridLockstep()
+  },
+)
+
+onBeforeUnmount(() => unbindLockstep?.())
+
 function onColumnsClick(): void {
   columnsPanel.value = !columnsPanel.value
 }
@@ -564,16 +767,13 @@ watch(
 
 // A replacing load swaps the row array under row-index-keyed edits:
 // staged indices would merge onto (and apply against) the new rows,
-// so the buffer drops — with the notice above when something was lost.
-// Appends never bump the epoch, and apply() empties the buffer before
-// its reload, so neither path shows the notice.
+// so the edits channel drops — with the notice above when something
+// was lost. Insert rows are id-addressed and survive the swap (one
+// channel's reload must not eat the other's staged work). Appends
+// never bump the epoch, and a channel's apply empties it before the
+// reload, so neither path shows the notice.
 watch(pageEpoch, () => {
-  if (edit.pending.value.rows > 0) {
-    droppedRows.value = edit.pending.value.rows
-    edit.reset()
-  } else {
-    droppedRows.value = 0
-  }
+  droppedRows.value = edit.dropEdits()
 })
 
 // The grid's infinite scroll is gated behind the fill freeze here —
@@ -685,34 +885,6 @@ onMounted(async () => {
 
       <div class="h-4 w-px shrink-0 bg-border" />
 
-      <!-- edit group: always present, disabled while clean — appearing
-           on demand would shift the row -->
-      <div class="flex items-center gap-0.5">
-        <UiButton
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          :disabled="loading || edit.pending.value.rows === 0 || edit.applying.value"
-          @click="edit.reset()"
-        >
-          <Undo2 class="size-3" />
-          {{ t('edit.discard') }}
-        </UiButton>
-        <UiButton
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          :disabled="loading || edit.pending.value.rows === 0 || edit.applying.value"
-          @click="onApply"
-        >
-          <Loader2 v-if="edit.applying.value" class="size-3 animate-spin" />
-          <Check v-else class="size-3" />
-          {{ t('edit.apply') }}
-        </UiButton>
-      </div>
-
-      <div class="h-4 w-px shrink-0 bg-border" />
-
       <!-- export: data leaving the app, not a view toggle on the
            result set -->
       <div class="flex items-center gap-0.5">
@@ -798,6 +970,9 @@ onMounted(async () => {
           :deleted-rows="edit.deletedRows.value"
           :filled-columns="[...filledColumns]"
           :column-comments="columnComments"
+          :width-overrides="widthOverrides"
+          :ghost-scrollbar="insertPanelShown"
+          @update-width-overrides="widthOverrides = $event"
           @cell-menu="onPlainCellMenu"
           @header-menu="onHeaderMenu"
           @cell-focus="onCellFocus"
@@ -823,17 +998,129 @@ onMounted(async () => {
           :action-label="t('workspace.retry')"
           @action="guardReload(refresh)"
         />
+
+        <!-- insert editor: a second grid below the data — its own
+             header (field names where the rows are, required stars),
+             rows faintly different, one shared verb set. The main
+             grid's scrollbar ghosts away; the editor's bar is the
+             pair's one visible scrollbar and scrolls both through
+             lockstep. The dashed hairline is the only seam. -->
+        <div
+          v-if="insertPanelShown && result"
+          class="flex shrink-0 flex-col border-t border-dashed border-border/70"
+          :style="{ height: insertPanelHeight + 'px' }"
+        >
+          <InsertGridEditor
+            ref="insertGridEl"
+            :edit="edit"
+            :columns="result.columns"
+            :columns-meta="columnsMeta"
+            :column-order="columnOrder"
+            :hidden-columns="[...hiddenColumns]"
+            :pinned-columns="[...pinnedColumns]"
+            :column-comments="columnComments"
+            :width-overrides="widthOverrides"
+            @update-width-overrides="widthOverrides = $event"
+            @resize-begin="onPanelResizeBegin"
+          />
+        </div>
       </div>
     </div>
 
-    <!-- status footer: stats + SQL; dirty bottom line + apply-failure
-         readout while edits are staged -->
+    <!-- the data verb bar: every verb that acts on this table's data,
+         one place, at the grid's foot — add and remove rows, commit
+         the edits channel, drop everything staged. Styled after the
+         action row above (same container rhythm, same button form,
+         same grouping: row verbs | commit verbs); the insert editor
+         sits directly above (its own commit stays in its handle
+         row); the staged counts ride beside their verbs. The footer
+         below stays a pure readout. -->
+    <div
+      v-if="result && editable"
+      class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5"
+    >
+      <div class="flex items-center gap-0.5">
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :class="insertPanelShown ? 'bg-foreground/5 text-foreground' : ''"
+          :disabled="loading || edit.applying.value"
+          @click="onInsertToggle"
+        >
+          <Plus class="size-3" />
+          {{ t('edit.addRow') }}
+        </UiButton>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :title="selectionOwner === 'insert' ? t('edit.deleteSelectedBlocked') : t('edit.deleteSelected')"
+          :disabled="
+            !editable ||
+            loading ||
+            edit.applying.value ||
+            selectionOwner === 'insert' ||
+            selectedDataRows.length === 0
+          "
+          @click="onDeleteSelectedRows"
+        >
+          <Trash2 class="size-3" />
+          {{ t('cellMenu.deleteRow') }}
+        </UiButton>
+      </div>
+
+      <div class="h-4 w-px shrink-0 bg-border" />
+
+      <div class="flex items-center gap-0.5">
+        <UiButton
+          :variant="edit.pending.value.rows > 0 ? 'primary' : 'ghost'"
+          size="sm"
+          class="h-6"
+          :disabled="loading || edit.applying.value || edit.pending.value.rows === 0"
+          @click="onApply"
+        >
+          <Check class="size-3" />
+          {{ t('edit.apply') }}
+        </UiButton>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :class="edit.pending.value.rows > 0 ? 'text-error-text' : ''"
+          :disabled="loading || edit.applying.value || edit.pending.value.rows === 0"
+          @click="onDiscard"
+        >
+          <Undo2 class="size-3" />
+          {{ t('edit.discard') }}
+        </UiButton>
+      </div>
+      <span
+        v-if="edit.pending.value.rows > 0"
+        class="flex items-center gap-1.5 font-mono text-2xs text-foreground"
+      >
+        <template v-if="pendingModified > 0">
+          {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
+        </template>
+        <template v-if="pendingModified > 0 && edit.pending.value.deleted > 0"> · </template>
+        <template v-if="edit.pending.value.deleted > 0">
+          {{ t('edit.deleted', { rows: edit.pending.value.deleted.toLocaleString() }) }}
+        </template>
+        <template v-if="edit.pending.value.inserted > 0 && (pendingModified > 0 || edit.pending.value.deleted > 0)">
+          ·
+        </template>
+        <template v-if="edit.pending.value.inserted > 0">
+          {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
+        </template>
+      </span>
+    </div>
+
+    <!-- status footer: stats + SQL; apply-failure readout while edits
+         are staged -->
     <TableFooter
       v-if="result"
       :result="result"
       :appending="appending"
-      :pending-rows="edit.pending.value.rows - edit.pending.value.deleted"
-      :pending-deletes="edit.pending.value.deleted"
       :apply-error="edit.applyError.value"
       :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
@@ -1078,7 +1365,11 @@ onMounted(async () => {
     >
       <div class="space-y-3">
         <p class="text-xs">
-          {{ t('edit.reloadConfirmBody', { rows: edit.pending.value.rows }) }}
+          {{
+            t('edit.reloadConfirmBody', {
+              rows: edit.pending.value.rows - edit.pending.value.inserted,
+            })
+          }}
         </p>
         <div class="flex justify-end gap-2 pt-1">
           <UiButton variant="default" @click="reloadGuard = null">
@@ -1115,6 +1406,7 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
+    <UiToast v-if="insertNotice" :message="insertNotice" @close="insertNotice = ''" />
     <!-- export completion / failure: the file's landing spot is its own
          durable record; this only announces the row count -->
     <UiToast
