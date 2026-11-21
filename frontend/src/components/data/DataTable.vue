@@ -219,6 +219,8 @@ const {
   selectionExtent,
   selectedCells,
   selectedColumn,
+  fillPendingKeys,
+  pendingFillText,
   dragArmed,
   dragStarted,
   pressCell,
@@ -693,6 +695,16 @@ function revealRow(row: number): void {
   rowFlashTimer = window.setTimeout(() => (flashedRow.value = -1), 900)
 }
 
+/** Live preview for a captured fill: while the session runs, a pending
+ *  cell renders the draft itself, and both its text and its NULL
+ *  styling read the draft — an empty original must not paint its
+ *  placeholder classes under incoming text. Every other cell falls
+ *  back to its own value. */
+function previewText(row: number, index: number, value: unknown): unknown {
+  const draft = pendingFillText(row, index)
+  return draft === null ? value : draft
+}
+
 /** A frozen cell is the only opaque cell in the grid — the pane must
  *  not leak the scrolled content behind it. The washes that normally
  *  stack as translucent layers (the row band under the cell, the
@@ -711,6 +723,9 @@ function frozenCellBg(row: number, index: number): string {
     base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'
   } else if (hoveredRow.value === row) {
     base = 'color-mix(in oklab, var(--muted) 40%, var(--card))'
+  }
+  if (fillPendingKeys.value.has(`${row},${index}`)) {
+    base = `color-mix(in oklab, var(--primary) 7%, ${base})`
   }
   if (props.changedCells?.has(`${row},${index}`)) {
     base = `color-mix(in oklab, var(--success) 15%, ${base})`
@@ -737,6 +752,11 @@ const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
 // those paints large — one crossing animates dozens of cells and the
 // frame budget dies. Excel and Navicat snap per cell too. ---
 const SELECTION_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%, transparent)'
+// A captured fill's queued cells while the edit session runs: the same
+// hue family as the editor ring (one operation), one step lighter than
+// the selection wash and frameless — it is a promise, not a selection.
+// The commit hands the paint over to the staged wash (success).
+const PENDING_FILL_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 7%, transparent)'
 const PANE_EDGE_SHADOW =
   '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
 
@@ -760,6 +780,7 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
     if (!isSelected(row, index - 1)) parts.push('inset 1px 0 0 0 var(--primary)')
     if (!isSelected(row, index + 1)) parts.push('inset -1px 0 0 0 var(--primary)')
   }
+  if (fillPendingKeys.value.has(`${row},${index}`)) parts.push(PENDING_FILL_WASH)
   return parts.length > 0 ? parts.join(', ') : undefined
 }
 
@@ -1118,7 +1139,10 @@ defineExpose({
                 ? 'bg-success/15'
                 : '',
               view.column.name === revealedColumn ? 'column-flash' : '',
-              ...cellClasses(view.column.name, rows[virtualRow.index][view.index]),
+              ...cellClasses(
+                view.column.name,
+                previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index]),
+              ),
             ]"
             :style="
               view.pinned
@@ -1206,7 +1230,9 @@ defineExpose({
               @compositionstart="compositionStart"
               @compositionend="compositionEnd"
             />
-            <template v-else>{{ display(rows[virtualRow.index][view.index]) }}</template>
+            <template v-else>
+              {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
+            </template>
           </div>
         </div>
         <!-- The scrolled band's selection: ONE box object (fill and

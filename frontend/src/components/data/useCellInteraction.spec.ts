@@ -559,6 +559,71 @@ describe('selection fill (typing on a spanning selection)', () => {
     expect(events.cellEdit).not.toHaveBeenCalled()
   })
 
+  it('the typing entry replaces: the draft starts empty over a span', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('5'))
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('') // not the focused cell's 'a' + '5'
+  })
+
+  it('the F2 entry edits the focused original; its commit broadcasts it', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('F2'))
+    expect(grid.editDraft.value).toBe('a') // the focused cell's original (the span moved focus up)
+    grid.editInput({ target: { value: 'a5' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(events.selectionFill).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'a5' }),
+    )
+  })
+
+  it("a Windows IME stroke (key='Process') opens the edit session", () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('Process'))
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('') // typing entry: replace
+  })
+
+  it('the captured span paints as pending while typing, gone at commit', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('5'))
+    expect([...grid.fillPendingKeys.value]).toEqual(['0,1', '1,1'])
+    grid.editInput({ target: { value: '5' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(grid.fillPendingKeys.value.size).toBe(0) // hands over to the staged wash
+  })
+
+  it('pending cells mirror the draft live, not at commit', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('7'))
+    grid.editInput({ target: { value: '77' } } as unknown as Event)
+    expect(grid.pendingFillText(0, 1)).toBe('77')
+    expect(grid.pendingFillText(1, 1)).toBe('77')
+    expect(grid.pendingFillText(0, 0)).toBe(null) // outside the span
+    grid.cellKeydown(key('Enter'))
+    expect(grid.pendingFillText(0, 1)).toBe(null) // hands over to staged values
+  })
+
+  it('esc drops the pending paint with the draft', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
+    grid.cellKeydown(key('5'))
+    grid.cellKeydown(key('Escape'))
+    expect(grid.fillPendingKeys.value.size).toBe(0)
+  })
+
+  it('a single-cell edit carries no pending paint', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('F2'))
+    expect(grid.editing.value).toBe(true)
+    expect(grid.fillPendingKeys.value.size).toBe(0)
+  })
+
   it('escape aborts without filling', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('ArrowUp', { shiftKey: true }))

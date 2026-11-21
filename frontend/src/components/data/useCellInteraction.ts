@@ -118,6 +118,8 @@ const DRAG_DELAY_MS = 120
  *  narrow enough not to fire on edge-adjacent work. */
 const DRAG_EDGE_PX = 48
 const DRAG_SPEED_PX = 24
+/** Shared frozen empty — the pending-paint set when no session runs. */
+const EMPTY_PENDING_KEYS = new Set<string>()
 
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
@@ -317,21 +319,25 @@ export function useCellInteraction(host: CellInteractionHost) {
     )
   }
 
-  function beginEdit(): void {
+  function beginEdit(replace = false): void {
     if (!props.editable) return
     const cell = focusedCell.value
     if (cell && props.deletedRows?.has(cell.row)) return
+    const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
     // Entering edit is a focus act — focus outranks the selection, so
     // the selection is spent (its tint would fight the editor ring).
     // A spanning selection is captured first: committing the edit
-    // fills every selected cell, one value.
+    // fills every selected cell, one value. The typing entry replaces
+    // (the spreadsheet convention — one value for the whole selection, not the
+    // focused cell's original plus keystrokes); the caret entries
+    // (F2, Enter, double-click) edit the focused original, and their
+    // commit broadcasts it — edit one, apply to all.
     editFill.value = selectedCells.value.size > 0 ? selectionScope() : null
-    clearSelection()
-    const input = editingInput()
-    const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
     // A NULL cell edits from empty: appending to the 'NULL' placeholder
     // would stage its literal text.
-    const initial = host.focusDisplay(raw)
+    const initial = replace && editFill.value ? '' : host.focusDisplay(raw)
+    clearSelection()
+    const input = editingInput()
     editing.value = true
     editDraft.value = initial
     editBaseline.value = initial
@@ -370,6 +376,28 @@ export function useCellInteraction(host: CellInteractionHost) {
     editing.value = false
     editDiverged.value = false
     editFill.value = null
+  }
+
+  /** The captured fill as identity keys, alive only while the session
+   *  runs (commit and cancel both null the capture). The paint's
+   *  "these cells will receive the value" signal during typing — the
+   *  selection itself was spent at entry, and without this the batch
+   *  intent is invisible until the commit lands it. */
+  const fillPendingKeys = computed(() => {
+    const fill = editFill.value
+    if (!fill) return EMPTY_PENDING_KEYS
+    return new Set(fill.cells.map((cell) => `${cell.row},${cell.column}`))
+  })
+
+  /** The draft mirrored into every captured cell while the session runs,
+   *  live keystroke by keystroke — the batch effect is the gesture's whole
+   *  point, and deferring the sibling cells' paint to the commit reads as
+   *  "only the focused cell changed". Null outside a live pending cell
+   *  (the caller falls back to the cell's own value). */
+  function pendingFillText(row: number, column: number): string | null {
+    if (!editing.value) return null
+    if (!fillPendingKeys.value.has(`${row},${column}`)) return null
+    return editDraft.value
   }
 
   // --- focus checkpoint: the only writers of the focused cell ---
@@ -842,15 +870,20 @@ export function useCellInteraction(host: CellInteractionHost) {
       })
       return
     }
-    // Printable keys and Backspace start an edit at the caret, which
-    // navigation left at the tail (append/trim). Clearing a whole
-    // value is Ctrl+A + Delete territory, not one stroke.
+    // Printable keys, Backspace, and the Windows IME's Process keydown
+    // (IMEs report every composed stroke as key='Process' — without
+    // this arm the session never opens and the composition text lands
+    // in a readonly input) start an edit at the caret, which navigation
+    // left at the tail (append/trim; a spanning selection replaces —
+    // see beginEdit). Clearing a whole value is Ctrl+A + Delete
+    // territory, not one stroke.
     if (
       !editing.value &&
       ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
-        event.key === 'Backspace')
+        event.key === 'Backspace' ||
+        event.key === 'Process')
     ) {
-      beginEdit()
+      beginEdit(true)
     }
   }
 
@@ -1020,6 +1053,8 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionExtent,
     selectedCells,
     selectedColumn,
+    fillPendingKeys,
+    pendingFillText,
     dragArmed,
     dragStarted,
     // selection checkpoint (batch consumers; the actions below cover
