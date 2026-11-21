@@ -10,7 +10,7 @@
  */
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useSettingsStore } from '@/stores/settings'
 import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from '@/api/query'
@@ -153,8 +153,9 @@ export function useTableQuery(params: () => TableQueryParams) {
     } catch (e) {
       if (queryId.value !== runId) return
       // User-initiated abort is not a failure — a quiet state, not the
-      // red error panel.
-      if (cancelRequested.value) {
+      // red error panel. The server-confirmed code covers the aborts
+      // the local flag never saw (an external cancel).
+      if (cancelRequested.value || isQueryCancelled(e)) {
         cancelled.value = true
       } else {
         error.value = e instanceof RpcError ? rpcErrorMessage(e) : String(e)

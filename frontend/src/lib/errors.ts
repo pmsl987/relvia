@@ -1,4 +1,4 @@
-import type { RpcError } from '@/api/rpc'
+import { RpcError } from '@/api/rpc'
 import { i18n } from '@/lib/i18n'
 import { applyErrorParts, type StagedChanges } from '@/lib/applyError'
 
@@ -14,6 +14,12 @@ export function rpcErrorMessage(error: RpcError): string {
     return t(key, (error.params ?? {}) as Record<string, unknown>)
   }
   return error.detail || error.code
+}
+
+/** A cancellation the server confirmed carries its own code — true
+ *  even when the local cancel flag missed it (an external cancel). */
+export function isQueryCancelled(error: unknown): boolean {
+  return error instanceof RpcError && error.code === 'query.cancelled'
 }
 
 /**

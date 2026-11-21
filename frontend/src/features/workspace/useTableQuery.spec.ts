@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { RpcError } from '@/api/rpc'
 import { executeQuery, type QueryResult } from '@/api/query'
 import { useTableQuery } from './useTableQuery'
 
@@ -11,6 +12,8 @@ vi.mock('@/api/query', () => ({
 // Keeps the browser-only i18n module out of the node test environment.
 vi.mock('@/lib/errors', () => ({
   rpcErrorMessage: (error: unknown): string => String(error),
+  isQueryCancelled: (error: unknown): boolean =>
+    (error as { code?: string })?.code === 'query.cancelled',
 }))
 
 const mockedExec = vi.mocked(executeQuery)
@@ -249,5 +252,25 @@ describe('useTableQuery continuous loading', () => {
     // Without the bump a staged buffer survives with the page gone; apply
     // would then key every change on null and fail the whole transaction.
     expect(query.pageEpoch.value).toBe(1)
+  })
+
+  it('treats the server-confirmed cancellation code as the quiet state', async () => {
+    // An external cancel (not our Stop button) answers with the
+    // query.cancelled code — it must read as cancelled, not as a failure.
+    mockedExec
+      .mockRejectedValueOnce(new RpcError('query.cancelled')) // data
+      .mockResolvedValue(page([['a', 1]], 2500)) // counts land quietly after
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+
+    expect(query.cancelled.value).toBe(true)
+    expect(query.error.value).toBe('')
   })
 })

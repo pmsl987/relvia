@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -62,6 +63,11 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	started := time.Now()
 	rows, err := conn.db.QueryContext(ctx, query, args...)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			// Cancellation escapes the coding funnels as the context
+			// error itself; the query service maps it to query.cancelled.
+			return domain.Result{}, err
+		}
 		return domain.Result{}, domain.NewError("query.failed",
 			map[string]any{"table": spec.Table}, err.Error())
 	}
@@ -177,6 +183,9 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 	}
 	var total int64
 	if err := conn.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return 0, err // see the query funnel: cancellation stays itself
+		}
 		return 0, domain.NewError("query.failed",
 			map[string]any{"table": spec.Table}, err.Error())
 	}

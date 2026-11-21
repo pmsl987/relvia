@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -143,6 +144,9 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 		}
 		rows, err := db.QueryContext(ctx, query, args...)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return 0, err // see the query funnel: cancellation stays itself
+			}
 			return 0, domain.NewError("query.failed",
 				map[string]any{"table": spec.Table}, err.Error())
 		}

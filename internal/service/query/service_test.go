@@ -123,8 +123,10 @@ func TestCancelAbortsInFlightQuery(t *testing.T) {
 	if _, err := service.Cancel(ctx, CancelRequest{QueryID: "q-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled query must surface context.Canceled, got %v", err)
+	err := <-done
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
+		t.Fatalf("cancelled query must surface query.cancelled, got %v", err)
 	}
 }
 
@@ -150,8 +152,10 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 	if _, err := service.Cancel(ctx, CancelRequest{QueryID: "apply-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled apply must surface context.Canceled, got %v", err)
+	err := <-done
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
+		t.Fatalf("cancelled apply must surface query.cancelled, got %v", err)
 	}
 }
 

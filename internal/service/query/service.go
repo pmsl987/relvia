@@ -5,6 +5,7 @@ package query
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -65,16 +66,29 @@ type SqlRequest struct {
 }
 
 // cancellable runs fn under a cancellable context when a query_id is
-// supplied, registering it for query.cancel.
+// supplied, registering it for query.cancel. Whatever triggered the
+// cancellation — the client's own cancel, a shutdown, a lost parent —
+// the failed call answers with the coded query.cancelled contract
+// error (spec-api §5), not an internal one.
 func (service *Service) cancellable(ctx context.Context, queryID string, fn func(ctx context.Context) error) error {
 	if queryID == "" {
-		return fn(ctx)
+		return cancellationError(fn(ctx))
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	service.register(queryID, cancel)
 	defer service.unregister(queryID)
-	return fn(execCtx)
+	return cancellationError(fn(execCtx))
+}
+
+// cancellationError maps an execution error onto the wire contract: a
+// cancelled context becomes query.cancelled, anything else (including
+// a coded domain error) passes through untouched.
+func cancellationError(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return domain.NewError(domain.ErrCodeQueryCancelled, nil, "")
+	}
+	return err
 }
 
 // Exec runs one structured query. Cancellation: requests carrying a
@@ -147,7 +161,7 @@ func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRe
 				// again and this request executes.
 				continue
 			case <-ctx.Done():
-				return domain.ApplyResult{}, ctx.Err()
+				return domain.ApplyResult{}, cancellationError(ctx.Err())
 			}
 		}
 		done := make(chan struct{})

@@ -142,6 +142,11 @@ func qualifiedTable(changes domain.ChangeSet) string {
 }
 
 func applyError(where string, err error) error {
+	if errors.Is(err, context.Canceled) {
+		// Cancellation escapes the coding funnel as the context error
+		// itself; the query service maps it to query.cancelled.
+		return err
+	}
 	params := map[string]any{"reason": err.Error()}
 	if where != "" {
 		params["where"] = where

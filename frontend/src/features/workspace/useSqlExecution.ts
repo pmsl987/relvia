@@ -7,7 +7,7 @@
  */
 import { ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { cancelQuery, execSql, type QueryResult } from '@/api/query'
 
@@ -65,8 +65,9 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
       entry.state = 'ok'
     } catch (e) {
       if (queryId !== entryId) return
-      // A user-initiated abort is a quiet outcome, not a failure.
-      if (cancelRequested) {
+      // A user-initiated abort is a quiet outcome, not a failure. The
+      // server-confirmed code covers aborts the local flag never saw.
+      if (cancelRequested || isQueryCancelled(e)) {
         entry.state = 'cancelled'
       } else {
         entry.state = 'failed'
