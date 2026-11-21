@@ -58,7 +58,13 @@ export const useSettingsStore = defineStore('settings', {
 
   actions: {
     persist(): void {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...this.$state }))
+      // Same guard as the workspace store: a failed write must not
+      // break the action that lands here.
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...this.$state }))
+      } catch {
+        // storage unavailable — the session state stands in
+      }
     },
 
     setPageSize(size: number): void {

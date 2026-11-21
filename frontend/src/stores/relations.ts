@@ -64,8 +64,14 @@ function loadPersistedCanvas(): { refs: TableRef[] | null; pinned: Record<string
 }
 
 function persistShown(refs: TableRef[] | null, pinned: Record<string, PinnedCard>): void {
-  if (refs === null && Object.keys(pinned).length === 0) localStorage.removeItem(SHOWN_KEY)
-  else localStorage.setItem(SHOWN_KEY, JSON.stringify({ refs, pinned }))
+  // Same guard as the workspace store: a failed write must not break
+  // the caller's action; the in-memory canvas stands in.
+  try {
+    if (refs === null && Object.keys(pinned).length === 0) localStorage.removeItem(SHOWN_KEY)
+    else localStorage.setItem(SHOWN_KEY, JSON.stringify({ refs, pinned }))
+  } catch {
+    // storage unavailable — the session state stands in
+  }
 }
 
 /** Read once per store creation. */

@@ -214,21 +214,28 @@ export const useWorkspaceStore = defineStore('workspace', {
 
   actions: {
     persist(): void {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({
-          tabs: this.tabs,
-          activeTabId: this.activeTabId,
-          sidebarWidth: this.sidebarWidth,
-          dockOpen: this.dockOpen,
-          dockWidth: this.dockWidth,
-          dockView: this.dockView,
-          bottomOpen: this.bottomOpen,
-          bottomHeight: this.bottomHeight,
-          recentTables: this.recentTables,
-          queryHistory: this.queryHistory,
-        }),
-      )
+      // A full quota or blocked storage must not break the action that
+      // lands here — the session keeps its in-memory state; only the
+      // cross-session restore degrades.
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            tabs: this.tabs,
+            activeTabId: this.activeTabId,
+            sidebarWidth: this.sidebarWidth,
+            dockOpen: this.dockOpen,
+            dockWidth: this.dockWidth,
+            dockView: this.dockView,
+            bottomOpen: this.bottomOpen,
+            bottomHeight: this.bottomHeight,
+            recentTables: this.recentTables,
+            queryHistory: this.queryHistory,
+          }),
+        )
+      } catch {
+        // storage unavailable — the session state stands in
+      }
     },
 
     /** Activate a tab, recording the previous one for back navigation. */
