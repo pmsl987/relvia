@@ -1,14 +1,13 @@
 /**
  * Query lifecycle for one table tab: loading, cancellation, the elapsed
  * clock, and the runId guard that keeps a superseded load from writing
- * state owned by a newer one. Rows accumulate across loadMore calls —
- * the first load counts the total, continued loads position by keyset
- * cursor (deep pages cost the same as the first) and fall back to
- * offset windows when no stable cursor exists. The params getter is
+ * state owned by a newer one. Pages are position windows (offset ×
+ * page size); the effective order keeps the PK tiebreaker so window
+ * boundaries stay stable across fetches. The params getter is
  * evaluated per load, so the host's reactive WHERE/order flow in
  * without wiring.
  */
-import { onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
@@ -35,15 +34,28 @@ export function useTableQuery(params: () => TableQueryParams) {
   // rendering — deep reactivity would proxy every cell (1000 rows × N
   // columns of interception overhead and GC pressure).
   const result = shallowRef<QueryResult | null>(null)
-  // Two loading kinds with different UI contracts: `loading` replaces
-  // the rows (block-and-overlay), `appending` extends them (silent —
-  // scrolling must not be interrupted by the next page arriving).
   const loading = ref(false)
-  const appending = ref(false)
   const error = ref('')
   const cancelled = ref(false)
   const elapsedMs = ref(0)
-  const hasMore = ref(false)
+  /** The current page, 1-based. A page is a position window: page N
+   *  addresses rows [(N−1)·size, N·size) under the effective order —
+   *  that stability is why the PK tiebreaker stays. */
+  const page = ref(1)
+  /** Pages known from the total; 0 while the count has not landed. */
+  const totalPages = computed(() => {
+    const total = result.value?.total
+    return total === undefined ? 0 : Math.max(1, Math.ceil(total / settings.pageSize))
+  })
+  /** Forward is possible while a full page arrived without a total yet
+   *  (walk on until a short page), or the known total reaches past
+   *  the current page. */
+  const hasNext = computed(() => {
+    const current = result.value
+    if (!current) return false
+    if (totalPages.value === 0) return current.rows.length >= settings.pageSize
+    return page.value < totalPages.value
+  })
   /** Bumped when a replace completes — coordinates into the old rows
    *  (focus, selection) are stale from there on; appends keep them. */
   const pageEpoch = ref(0)
@@ -102,33 +114,15 @@ export function useTableQuery(params: () => TableQueryParams) {
     return terms
   }
 
-  /** Keyset position after the last delivered row; null when any key
-   *  column holds NULL (the row constructor would drop rows) — the
-   *  caller falls back to an offset window. */
-  function cursorAfterLastPage(order: { column: string; dir: 'asc' | 'desc' }[]): {
-    columns: string[]
-    values: unknown[]
-  } | null {
-    const page = result.value
-    if (!page || page.rows.length === 0) return null
-    const values: unknown[] = order.map((term) => {
-      const index = page.columns.findIndex((column) => column.name === term.column)
-      return index === -1 ? undefined : page.rows[page.rows.length - 1][index]
-    })
-    if (values.some((value) => value === null || value === undefined)) return null
-    return { columns: order.map((term) => term.column), values }
-  }
-
   // runId guards the state against out-of-order completion: a slow
   // load superseded by a newer one must not write results, errors, or
   // tear down the loading state the newer load owns.
-  // `requery` tells a replace apart: a new filter/sort snaps the view
-  // back to the top (scrollEpoch); a refetch of the same query keeps
-  // the scroll and only swaps the values.
-  async function run(request: QueryParams, mode: 'replace' | 'append', requery = true): Promise<void> {
+  // `requery` tells a window change apart: another page or a new
+  // filter/sort snaps the view back to the top (scrollEpoch); a
+  // refetch of the same window keeps the scroll and swaps values.
+  async function run(request: QueryParams, requery: boolean): Promise<void> {
     const runId = uuid()
-    const busy = mode === 'replace' ? loading : appending
-    busy.value = true
+    loading.value = true
     error.value = ''
     cancelled.value = false
     cancelRequested.value = false
@@ -137,19 +131,9 @@ export function useTableQuery(params: () => TableQueryParams) {
     try {
       const data = await executeQuery({ ...request, query_id: runId })
       if (queryId.value !== runId) return
-      if (mode === 'append' && result.value) {
-        // The append page carries no count (no include_total) — the
-        // first load's total stays the readout for the accumulated set.
-        result.value = { ...data, total: result.value.total, rows: [...result.value.rows, ...data.rows] }
-      } else {
-        result.value = data
-        pageEpoch.value++
-        if (requery) scrollEpoch.value++
-      }
-      const total = result.value.total
-      hasMore.value = total !== undefined
-        ? result.value.rows.length < total
-        : data.rows.length === settings.pageSize
+      result.value = data
+      pageEpoch.value++
+      if (requery) scrollEpoch.value++
     } catch (e) {
       if (queryId.value !== runId) return
       // User-initiated abort is not a failure — a quiet state, not the
@@ -160,41 +144,32 @@ export function useTableQuery(params: () => TableQueryParams) {
       } else {
         error.value = e instanceof RpcError ? rpcErrorMessage(e) : String(e)
       }
-      // A failed replace clears the stale page: keeping old rows/stats
-      // while the query failed reads as "current data". A failed append
-      // keeps them — the loaded prefix is still complete and valid.
-      if (mode === 'replace') {
-        result.value = null
-        // The rows the edit buffer staged against are gone with the
-        // page; bumping the epoch routes the buffer through the same
-        // drop-with-notice path a successful replace takes. Otherwise
-        // the buffer outlives its rows and apply would key on null.
-        pageEpoch.value++
-      }
+      // A failed load clears the stale page: keeping old rows/stats
+      // while the query failed reads as "current data". The rows the
+      // edit buffer staged against are gone with the page; bumping the
+      // epoch routes the buffer through the same drop-with-notice path
+      // a successful load takes. Otherwise the buffer outlives its
+      // rows and apply would key on null.
+      result.value = null
+      pageEpoch.value++
     } finally {
       if (queryId.value === runId) {
         stopElapsed()
         queryId.value = ''
-        busy.value = false
-      } else if (mode === 'append') {
-        // A superseded append still clears its own flag: the newer load
-        // owns `loading`, but nothing else will ever clear `appending`
-        // — left set, loadMore would be blocked for the tab's life.
-        busy.value = false
+        loading.value = false
       }
     }
   }
 
-  /** First (or reset) load. `requery` (the default) snaps the view back
-   *  to the top — new filters/sorts read from their first row; a
-   *  refetch of the same query passes false and keeps the scroll.
-   *  The rows arrive without
-   *  the total — COUNT(*) on a big table costs seconds and must not
-   *  hold the first screen hostage; the count runs alongside and fills
-   *  in when it lands. */
-  function load(requery = true): void {
+  /** Load one page: a requery (another page, a new filter/sort) reads
+   *  from its first row; a refetch of the same window keeps the
+   *  scroll. The rows arrive without the total — COUNT(*) on a big
+   *  table costs seconds and must not hold the first screen hostage;
+   *  the count runs alongside page one and fills in when it lands. */
+  function fetchPage(target: number, requery: boolean): void {
     const spec = params()
     const serial = ++loadSerial
+    page.value = target
     void run(
       {
         conn_id: spec.connectionId,
@@ -202,12 +177,27 @@ export function useTableQuery(params: () => TableQueryParams) {
         table: spec.table,
         where: spec.where,
         order: effectiveOrder(),
-        page: { offset: 0, limit: settings.pageSize },
+        page: { offset: (target - 1) * settings.pageSize, limit: settings.pageSize },
       },
-      'replace',
       requery,
     )
-    void countTotal(serial)
+    // First loads and refreshes recount (apply changed the row count);
+    // a page flip does not — the total belongs to the query, not the
+    // window.
+    if (target === 1 || !requery) void countTotal(serial)
+  }
+
+  /** First (or reset) load — always page one, always from the top. */
+  function load(): void {
+    fetchPage(1, true)
+  }
+
+  /** Jump to another page (a position window under the current
+   *  order); no-op while busy, out of range, or already there. */
+  function gotoPage(target: number): void {
+    const bounded = Math.max(1, totalPages.value > 0 ? Math.min(target, totalPages.value) : target)
+    if (loading.value || bounded === page.value) return
+    fetchPage(bounded, true)
   }
 
   /** Fetch the total on its own (limit-1 data query carries only the
@@ -232,7 +222,6 @@ export function useTableQuery(params: () => TableQueryParams) {
       if (serial !== loadSerial || !result.value) return
       if (counted.total !== undefined) {
         result.value = { ...result.value, total: counted.total }
-        hasMore.value = result.value.rows.length < counted.total
       }
     } catch {
       // The count is a bonus readout, not a result — stay quiet.
@@ -241,48 +230,27 @@ export function useTableQuery(params: () => TableQueryParams) {
     }
   }
 
-  /** Continue after the loaded rows; no-op while busy or exhausted. */
-  function loadMore(): void {
-    if (loading.value || appending.value || !hasMore.value || !result.value) return
-    const spec = params()
-    const order = effectiveOrder()
-    const cursor = order ? cursorAfterLastPage(order) : null
-    void run(
-      {
-        conn_id: spec.connectionId,
-        schema: spec.schema,
-        table: spec.table,
-        where: spec.where,
-        order,
-        // No stable cursor (no PK, or a NULL in the key columns): page
-        // by position instead.
-        cursor: cursor ?? undefined,
-        page: { offset: cursor ? 0 : result.value.rows.length, limit: settings.pageSize },
-      },
-      'append',
-    )
-  }
-
-  /** Re-run the current filter/sort in place: same query, fresh values,
+  /** Re-run the current page in place: same window, fresh values,
    *  scroll kept (cached tabs have no implicit refresh — this is the
    *  explicit one). */
   function refresh(): void {
-    load(false)
+    fetchPage(page.value, false)
   }
 
   return {
     result,
     loading,
-    appending,
     error,
     cancelled,
     elapsedMs,
-    hasMore,
+    page,
+    totalPages,
+    hasNext,
     pageEpoch,
     scrollEpoch,
     effectiveOrder,
     load,
-    loadMore,
+    gotoPage,
     cancelLoad,
     refresh,
   }

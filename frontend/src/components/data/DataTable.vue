@@ -127,8 +127,6 @@ const emit = defineEmits<{
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
-  /** Scrolled near the bottom — the host appends the next page. */
-  loadMore: []
   /** The width-override map changed (drag resize, autofit) — the
    *  complete replacement, not a delta; hosts that passed
    *  `widthOverrides` write it back. */
@@ -581,11 +579,6 @@ function onScroll(): void {
   // The header mirrors the body's horizontal scroll by scrolling its
   // own (clipped) box — same write count as the old transform sync.
   if (headerScroll.value) headerScroll.value.scrollLeft = element.scrollLeft
-  // Near-bottom sentinel: the host's loadMore is idempotent while a
-  // load is in flight, so firing on every scroll event is safe.
-  if (element.scrollHeight - element.scrollTop - element.clientHeight < ROW_HEIGHT * 15) {
-    emit('loadMore')
-  }
 }
 
 /** Right-click on a header: select the column and hand the menu to

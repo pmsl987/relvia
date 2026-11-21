@@ -71,7 +71,6 @@ const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 const {
   result,
   loading,
-  appending,
   error,
   cancelled,
   elapsedMs,
@@ -79,9 +78,12 @@ const {
   scrollEpoch,
   effectiveOrder,
   load,
-  loadMore,
+  gotoPage,
   cancelLoad,
   refresh,
+  page,
+  totalPages,
+  hasNext,
 } = useTableQuery(() => ({
   connectionId: props.tab.connectionId,
   schema: props.tab.schema,
@@ -378,7 +380,7 @@ async function onApply(): Promise<void> {
   // server's order puts them and get revealed.
   const applied = await edit.apply()
   if (!applied) return
-  load(false)
+  refresh()
   if (applied.inserted_rows > 0) {
     showInsertNotice(t('edit.insertedToast', { rows: applied.inserted_rows }))
     revealInserted(applied.inserted_keys)
@@ -793,7 +795,6 @@ const {
   fillInput,
   fillEditMenu,
   filledColumns,
-  loadFrozen,
   openMenuEntry,
   openKeystroke,
   applyFill,
@@ -837,17 +838,18 @@ watch(
 // staged indices would merge onto (and apply against) the new rows,
 // so the edits channel drops — with the notice above when something
 // was lost. Insert rows are id-addressed and survive the swap (one
-// channel's reload must not eat the other's staged work). Appends
-// never bump the epoch, and a channel's apply empties it before the
-// reload, so neither path shows the notice.
+// channel's reload must not eat the other's staged work), and a
+// channel's apply empties it before the reload lands, so neither
+// path shows the notice.
 watch(pageEpoch, () => {
   droppedRows.value = edit.dropEdits()
 })
 
-// The grid's infinite scroll is gated behind the fill freeze here —
-// the query hook itself knows nothing about fills.
-function onLoadMore(): void {
-  if (!loadFrozen.value) loadMore()
+// A page flip replaces the rows under the edits channel — the same
+// confirm the reload path uses. The query hook knows nothing about
+// the buffer.
+function goPage(target: number): void {
+  guardReload(() => gotoPage(target))
 }
 
 // The bottom dock overlays the shell's lower edge. Query tabs honor it
@@ -1048,7 +1050,6 @@ onMounted(async () => {
           @selection-fill="onSelectionFill"
           @column-fill="onColumnFill"
           @row-delete="onRowDelete"
-          @load-more="onLoadMore"
         />
         <!-- user aborted: quiet state, not the red error panel -->
         <UiStatePanel
@@ -1189,10 +1190,14 @@ onMounted(async () => {
     <TableFooter
       v-if="result"
       :result="result"
-      :appending="appending"
+      :page="page"
+      :total-pages="totalPages"
+      :can-next="hasNext"
+      :loading="loading"
       :apply-error="edit.applyError.value"
       :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
+      @page="goPage"
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no

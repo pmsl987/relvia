@@ -1,19 +1,25 @@
 <script setup lang="ts">
 /**
- * Status footer of a table tab: executed-SQL readout (click to copy)
- * and the loading progress — rows accumulate as the user scrolls, so
- * the readout is loaded-of-total, not page numbers. Read-only by
- * design: the staged counts and their verbs live on the data verb
- * bar above; this line mirrors results.
+ * Status footer of a table tab: executed-SQL readout (click to copy),
+ * the page stats, and the pager. Pages are position windows — the
+ * verbs are first / previous / next / last. Read-only by design: the
+ * staged counts and their verbs live on the data verb bar above;
+ * this line mirrors results.
  */
 import { useI18n } from 'vue-i18n'
-import { Loader2 } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2 } from 'lucide-vue-next'
 import type { QueryResult } from '@/api/query'
 
 defineProps<{
   result: QueryResult
-  /** The next page is arriving (scrolling continues meanwhile). */
-  appending: boolean
+  page: number
+  /** Pages known from the total; 0 while the count has not landed —
+   *  forward stays open, the last-page verb waits. */
+  totalPages: number
+  /** Forward is possible (a full page without a total yet, or a known
+   *  page beyond this one). */
+  canNext: boolean
+  loading?: boolean
   /** Last apply failure (shown inline until the next attempt). */
   applyError?: string
   /** The last apply was stopped by the user; the buffer survives. */
@@ -21,6 +27,8 @@ defineProps<{
   /** A replacing load dropped this many staged rows. */
   droppedRows?: number
 }>()
+
+const emit = defineEmits<{ page: [target: number] }>()
 
 const { t } = useI18n()
 </script>
@@ -53,10 +61,52 @@ const { t } = useI18n()
         </template>
         · {{ result.elapsed_ms }}ms
       </span>
-      <span v-if="appending" class="flex shrink-0 items-center gap-1">
-        <Loader2 class="size-3 animate-spin" />
-        {{ t('workspace.loadingMore') }}
-      </span>
+      <Loader2 v-if="loading" class="size-3 shrink-0 animate-spin" />
+      <nav class="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          class="rounded p-0.5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          :disabled="loading || page <= 1"
+          :title="t('workspace.firstPage')"
+          @click="emit('page', 1)"
+        >
+          <ChevronsLeft class="size-3" />
+        </button>
+        <button
+          type="button"
+          class="rounded p-0.5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          :disabled="loading || page <= 1"
+          :title="t('workspace.prevPage')"
+          @click="emit('page', page - 1)"
+        >
+          <ChevronLeft class="size-3" />
+        </button>
+        <span class="min-w-14 text-center tabular-nums">
+          {{
+            totalPages > 0
+              ? t('workspace.pageOf', { page, totalPages })
+              : t('workspace.pageSingle', { page })
+          }}
+        </span>
+        <button
+          type="button"
+          class="rounded p-0.5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          :disabled="loading || !canNext"
+          :title="t('workspace.nextPage')"
+          @click="emit('page', page + 1)"
+        >
+          <ChevronRight class="size-3" />
+        </button>
+        <button
+          type="button"
+          class="rounded p-0.5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+          :disabled="loading || totalPages === 0 || page >= totalPages"
+          :title="t('workspace.lastPage')"
+          @click="emit('page', totalPages)"
+        >
+          <ChevronsRight class="size-3" />
+        </button>
+      </nav>
     </div>
   </div>
 </template>

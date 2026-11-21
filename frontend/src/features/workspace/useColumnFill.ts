@@ -1,14 +1,11 @@
 /**
  * Column fill: one value staged into every loaded row of a column —
- * a buffer batch, the database still knows nothing. While a fill is
- * pending the loaded range is frozen (appending rows would mix
- * filled and unfilled rows under one column); the host gates its
- * infinite scroll on that. Two entries open the editor: the header
- * menu's item (empty field, value selected — typing replaces it
- * wholesale) and a typed keystroke on a selected column (the stroke
- * as the first character, caret at its end).
+ * a buffer batch, the database still knows nothing. Two entries open
+ * the editor: the header menu's item (empty field, value selected —
+ * typing replaces it wholesale) and a typed keystroke on a selected
+ * column (the stroke as the first character, caret at its end).
  */
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { nextTick, ref, useTemplateRef, watch } from 'vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import { useTableEdit } from './useTableEdit'
 
@@ -67,9 +64,9 @@ export function useColumnFill(
     fillMenu.value = null
   }
 
-  // The buffer emptying (revert, successful apply) ends the freeze
-  // and the header badges. Pending rows, not buffer size: a staged
-  // delete must also end the freeze honestly.
+  // The buffer emptying (revert, successful apply) ends the header
+  // badges. Pending rows, not buffer size: a staged delete must also
+  // end them honestly.
   watch(
     () => context().edit.pending.value.rows,
     (rows) => {
@@ -77,16 +74,12 @@ export function useColumnFill(
     },
   )
 
-  /** While a fill is pending, the loaded range stays frozen. */
-  const loadFrozen = computed(() => filledColumns.value.size > 0)
-
   return {
     fillMenu,
     fillValue,
     fillInput,
     fillEditMenu,
     filledColumns,
-    loadFrozen,
     openMenuEntry,
     openKeystroke,
     applyFill,

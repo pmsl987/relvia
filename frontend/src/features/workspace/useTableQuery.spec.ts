@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { RpcError } from '@/api/rpc'
 import { executeQuery, type QueryResult } from '@/api/query'
+import { useSettingsStore } from '@/stores/settings'
 import { useTableQuery } from './useTableQuery'
 
 vi.mock('@/api/query', () => ({
@@ -37,10 +38,10 @@ function page(rows: unknown[][], total?: number): QueryResult {
   }
 }
 
-// The continuous-scroll contract: the first load replaces and counts
-// the total; continued loads append, positioned by a keyset cursor when
-// the order is total (PK tiebreaker) and by offset when it is not.
-describe('useTableQuery continuous loading', () => {
+// The paging contract: a page is a position window under the
+// effective order (the PK tiebreaker keeps window boundaries stable);
+// flips replace, refreshes refetch the same window.
+describe('useTableQuery paging', () => {
   beforeEach(() => {
     mockedExec.mockReset()
     setActivePinia(createPinia()) // useTableQuery reads the settings store
@@ -74,8 +75,9 @@ describe('useTableQuery continuous loading', () => {
     expect(dataRequest.order).toEqual([{ column: 'id', dir: 'asc' }])
     expect(dataRequest.include_total).toBeUndefined()
     expect(query.result.value?.rows).toHaveLength(2)
-    // a partial page reads as "no more" until the count lands
-    expect(query.hasMore.value).toBe(false)
+    // a partial page reads as "the end" until the count lands
+    expect(query.hasNext.value).toBe(false)
+    expect(query.totalPages.value).toBe(0)
 
     const countRequest = mockedExec.mock.calls[1][0]
     expect(countRequest.page.limit).toBe(1)
@@ -84,20 +86,14 @@ describe('useTableQuery continuous loading', () => {
     releaseCount(page([['a', 1]], 2500))
     await settled()
     expect(query.result.value?.total).toBe(2500)
-    expect(query.hasMore.value).toBe(true)
+    expect(query.totalPages.value).toBe(3) // default page size 1000
+    expect(query.hasNext.value).toBe(true)
   })
 
-  it('appends the next page with a cursor after the last row', async () => {
-    mockedExec.mockResolvedValueOnce(
-      page([
-        ['a', 1],
-        ['b', 2],
-      ], 2500),
-    )
+  it('a page flip requests the next offset window and replaces', async () => {
+    mockedExec.mockResolvedValueOnce(page([['a', 1], ['b', 2]], 2500))
     mockedExec.mockResolvedValueOnce(page([['a', 1]], 2500)) // count
-    // append — the real append request carries no include_total, so its
-    // response carries no count; the first load's total must survive
-    mockedExec.mockResolvedValueOnce(page([['c', 3]]))
+    mockedExec.mockResolvedValueOnce(page([['c', 3]], 2500))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -108,51 +104,18 @@ describe('useTableQuery continuous loading', () => {
     }))
     query.load()
     await settled()
-    query.loadMore()
+    query.gotoPage(2)
     await settled()
 
-    const request = mockedExec.mock.calls[2][0]
-    // cursor columns follow the effective order (user sort + PK
-    // tiebreaker) and values come from the last delivered row
-    expect(request.cursor).toEqual({ columns: ['name', 'id'], values: ['b', 2] })
-    expect(request.page.offset).toBe(0)
-    expect(query.result.value?.rows).toHaveLength(3)
-    expect(query.result.value?.total).toBe(2500)
-    expect(query.hasMore.value).toBe(true)
-  })
-
-  it('falls back to an offset window when no PK or a NULL key value exists', async () => {
-    mockedExec.mockResolvedValueOnce(
-      page([
-        ['a', 1],
-        [null, 2],
-      ]),
-    )
-    mockedExec.mockResolvedValueOnce(page([['a', 1]], 2500)) // count
-    mockedExec.mockResolvedValueOnce(page([['c', 3]])) // append
-    const query = useTableQuery(() => ({
-      connectionId: 'c',
-      schema: 's',
-      table: 't',
-      where: '',
-      order: [{ column: 'name', dir: 'asc' }],
-      primaryKey: 'id',
-    }))
-    query.load()
-    await settled()
-    query.loadMore()
-    await settled()
-
-    // 'name' is NULL in the last row — the row constructor would drop
-    // rows, so the request pages by offset instead. The loadMore call
-    // is the one after the data+count pair of the first load.
     const request = mockedExec.mock.calls[2][0]
     expect(request.cursor).toBeUndefined()
-    expect(request.page.offset).toBe(2)
+    expect(request.page.offset).toBe(1000)
+    expect(query.page.value).toBe(2)
+    expect(query.result.value?.rows).toEqual([['c', 3]]) // replaced, not concatenated
   })
 
-  it('stops appending once the total is loaded', async () => {
-    mockedExec.mockResolvedValueOnce(page([['a', 1]], 1))
+  it('a jump clamps to the known pages; the current page is a no-op', async () => {
+    mockedExec.mockResolvedValue(page([['a', 1]], 2500))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -162,23 +125,26 @@ describe('useTableQuery continuous loading', () => {
     }))
     query.load()
     await settled()
-    expect(query.hasMore.value).toBe(false)
 
-    query.loadMore()
+    query.gotoPage(99)
     await settled()
-    // exactly the data request and its count — no append attempt
-    expect(mockedExec).toHaveBeenCalledTimes(2)
+    // 2500 rows over 1000-per-page = 3 pages — the jump lands on page 3
+    expect(mockedExec.mock.calls[2][0].page.offset).toBe(2000)
+    expect(query.page.value).toBe(3)
+
+    const calls = mockedExec.mock.calls.length
+    query.gotoPage(3)
+    await settled()
+    expect(mockedExec.mock.calls.length).toBe(calls) // already there
   })
 
-  it('a superseded append clears its flag — scroll loading survives a refresh mid-append', async () => {
-    let releaseAppend!: (value: QueryResult) => void
-    const appendHeld = new Promise<QueryResult>((resolve) => (releaseAppend = resolve))
+  it('without a total, forward stays open until a short page arrives', async () => {
+    useSettingsStore().setPageSize(200)
+    const full = page(Array.from({ length: 200 }, (_, index) => [`r${index}`, index]))
     mockedExec
-      .mockResolvedValueOnce(page([['a', 1], ['b', 2]], 2500)) // load #1 data
-      .mockResolvedValueOnce(page([['a', 1]], 2500)) // load #1 count
-      .mockImplementationOnce(() => appendHeld) // append, held in flight
-      .mockResolvedValueOnce(page([['x', 9]], 2500)) // refresh data
-      .mockResolvedValue(page([['a', 1]], 2500)) // refresh count + later calls
+      .mockResolvedValueOnce(full)
+      .mockResolvedValueOnce(page([['a', 1]])) // count lands without a total
+      .mockResolvedValueOnce(page([['c', 3]])) // page 2: short
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -188,24 +154,36 @@ describe('useTableQuery continuous loading', () => {
     }))
     query.load()
     await settled()
-    query.loadMore()
-    await settled()
-    expect(query.appending.value).toBe(true)
+    expect(query.hasNext.value).toBe(true) // a full page, total unknown
 
-    query.refresh() // supersedes the in-flight append
+    query.gotoPage(2)
+    await settled()
+    expect(query.hasNext.value).toBe(false) // a short page is the end
+  })
+
+  it('a superseded load discards its rows — the newer window wins', async () => {
+    let releaseSlow!: (value: QueryResult) => void
+    const slowHeld = new Promise<QueryResult>((resolve) => (releaseSlow = resolve))
+    mockedExec
+      .mockImplementationOnce(() => slowHeld) // page 1, held in flight
+      .mockResolvedValueOnce(page([['a', 1]], 2500)) // count
+      .mockResolvedValue(page([['x', 9]], 2500)) // page 2 + later
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+    query.load() // a new filter re-runs from page one, superseding the slow load
     await settled()
 
-    releaseAppend(page([['c', 3]], 2500)) // the stale append finally lands
+    releaseSlow(page([['stale', 0]], 2500))
     await settled()
-    // the regression: the superseded run used to leave appending set,
-    // silently blocking every later loadMore for the tab's life
-    expect(query.appending.value).toBe(false)
     expect(query.result.value?.rows).toEqual([['x', 9]]) // stale rows discarded
-
-    const callsBefore = mockedExec.mock.calls.length
-    query.loadMore()
-    await settled()
-    expect(mockedExec.mock.calls.length).toBeGreaterThan(callsBefore)
+    expect(query.loading.value).toBe(false)
   })
 
   it('bumps the scroll reset on a requery, not on a refetch', async () => {
