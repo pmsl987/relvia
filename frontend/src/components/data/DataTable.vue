@@ -1178,16 +1178,40 @@ const selectionPaneBox = computed(() => {
 /** Same handoff for the pane's cells. */
 const boxPaintsPane = computed(() => selectionPaneBox.value !== null)
 
-/** The gutter's own segment: the selection's row span as a box in the
- *  gutter slab — the third projection of the one chase, so the row
- *  handle lights up in step with the columns it stands for (the row
- *  numbers used to flip their class instantly beside gliding boxes).
- *  Unguarded on purpose: the box means "rows touched", a span a split
- *  selection still has. */
+/** The gutter's own segment: the selection's touched rows, one box
+ *  while they run contiguous — the third projection of the one chase,
+ *  so the row handle lights up in step with the columns it stands for
+ *  (the row numbers used to flip their class instantly beside gliding
+ *  boxes). A split selection (Ctrl) falls to static per-run segments:
+ *  the span covers rows nobody picked. */
+const gutterRuns = computed(() => {
+  const touched = new Set<number>()
+  for (const key of selectedCells.value) {
+    touched.add(Number(key.slice(0, key.indexOf(','))))
+  }
+  if (selectedColumns.value.size > 0 && props.rows.length > 0) {
+    for (let row = 0; row < props.rows.length; row++) touched.add(row)
+  }
+  if (touched.size === 0) return []
+  const sorted = [...touched].sort((a, b) => a - b)
+  const runs: Array<[number, number]> = []
+  let start = sorted[0]
+  let prev = sorted[0]
+  for (const row of sorted.slice(1)) {
+    if (row === prev + 1) {
+      prev = row
+      continue
+    }
+    runs.push([start, prev])
+    start = prev = row
+  }
+  runs.push([start, prev])
+  return runs
+})
+
 const selectionGutterBox = computed(() => {
-  const bounds = selectionBounds(() => true, false)
-  if (!bounds) return null
-  const [r1, r2] = bounds.rows
+  if (gutterRuns.value.length !== 1) return null
+  const [r1, r2] = gutterRuns.value[0]
   return {
     left: 0,
     top: r1 * ROW_HEIGHT,
@@ -1195,6 +1219,18 @@ const selectionGutterBox = computed(() => {
     height: (r2 - r1 + 1) * ROW_HEIGHT,
   }
 })
+
+/** The split selection's gutter segments — static siblings of the
+ *  chased box, painted instantly like the body's per-cell fallback for
+ *  the shapes a box cannot be. */
+const splitGutterRuns = computed(() =>
+  gutterRuns.value.length > 1
+    ? gutterRuns.value.map(([r1, r2]) => ({
+        top: r1 * ROW_HEIGHT,
+        height: (r2 - r1 + 1) * ROW_HEIGHT,
+      }))
+    : [],
+)
 
 /** The box chases its target every frame instead of via a CSS
  *  transition. A transition retarget mid-flight restarts its curve —
@@ -1562,6 +1598,14 @@ defineExpose({
             ref="gutterBoxEl"
             class="pointer-events-none absolute border border-primary bg-primary/10"
           ></div>
+          <!-- split selections: the touched rows' own segments, the
+               contiguous case riding the chased box above -->
+          <div
+            v-for="(run, index) in splitGutterRuns"
+            :key="index"
+            class="pointer-events-none absolute border border-primary bg-primary/10"
+            :style="{ top: run.top + 'px', width: gutterWidth + 'px', height: run.height + 'px' }"
+          ></div>
         </div>
       </div>
       <!-- body: focusable so a column pick can park DOM focus inside
@@ -1763,6 +1807,8 @@ defineExpose({
         </span>
       </UiPopoverItem>
       <div class="mx-2 my-1 h-px bg-border" />
+      <!-- every check's slot stays reserved — a popping check would
+           resize the card mid-visit -->
       <UiPopoverItem @click="toggleRowNumbers">
         <ListOrdered class="size-3 shrink-0 text-muted-foreground" />
         {{ t('gridMenu.rowNumbers') }}
