@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { rpc } from '@/api/rpc'
-import { applyChanges, binaryLabel, isBinaryValue } from './query'
+import { RpcError, rpc } from '@/api/rpc'
+import { applyChanges, binaryLabel, execSql, isBinaryValue } from './query'
 
-vi.mock('@/api/rpc', () => ({
+vi.mock('@/api/rpc', async (importOriginal) => ({
+  // RpcError stays real — the timeout branch checks instanceof it.
+  ...(await importOriginal<typeof import('@/api/rpc')>()),
   rpc: vi.fn(),
 }))
 
@@ -37,6 +39,35 @@ describe('applyChanges wire call', () => {
 
     const [, , options] = mockedRpc.mock.calls[0]
     expect(options).toBeUndefined()
+  })
+})
+
+describe('a timeout cancels the orphaned query', () => {
+  beforeEach(() => {
+    mockedRpc.mockReset()
+  })
+
+  it('fires query.cancel after rpc.timeout on a query_id call', async () => {
+    mockedRpc.mockRejectedValueOnce(new RpcError('rpc.timeout'))
+    mockedRpc.mockResolvedValueOnce({})
+    await expect(execSql({ conn_id: 'c', sql: 'select 1', query_id: 'q9' })).rejects.toMatchObject(
+      { code: 'rpc.timeout' },
+    )
+    expect(mockedRpc).toHaveBeenLastCalledWith('query.cancel', { query_id: 'q9' })
+  })
+
+  it('leaves other errors and id-less calls alone', async () => {
+    mockedRpc.mockRejectedValueOnce(new RpcError('query.failed'))
+    await expect(
+      execSql({ conn_id: 'c', sql: 'select 1', query_id: 'q9' }),
+    ).rejects.toMatchObject({ code: 'query.failed' })
+    expect(mockedRpc).toHaveBeenCalledTimes(1)
+
+    mockedRpc.mockRejectedValueOnce(new RpcError('rpc.timeout'))
+    await expect(execSql({ conn_id: 'c', sql: 'select 1' })).rejects.toMatchObject({
+      code: 'rpc.timeout',
+    })
+    expect(mockedRpc).toHaveBeenCalledTimes(2)
   })
 })
 

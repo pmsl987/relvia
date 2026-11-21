@@ -1,7 +1,7 @@
 /** Query API and shared wire types (mirror of the Go query service,
  *  spec-api shapes). */
 
-import { rpc, type RpcOptions } from '@/api/rpc'
+import { RpcError, rpc, type RpcOptions } from '@/api/rpc'
 
 export interface ResultColumn {
   name: string
@@ -149,7 +149,7 @@ export interface ApplyChangesParams {
 }
 
 export function executeQuery(params: QueryParams): Promise<QueryResult> {
-  return rpc<QueryResult>('query.exec', params)
+  return cancelOnTimeout(params.query_id, () => rpc<QueryResult>('query.exec', params))
 }
 
 /** Commit one edit-buffer change set as a single transaction. */
@@ -157,7 +157,9 @@ export function applyChanges(
   params: ApplyChangesParams,
   options?: RpcOptions,
 ): Promise<ApplyResult> {
-  return rpc<ApplyResult>('query.apply_changes', params, options)
+  return cancelOnTimeout(params.query_id, () =>
+    rpc<ApplyResult>('query.apply_changes', params, options),
+  )
 }
 
 /** Run one free-form read-only statement (the SQL editor channel); the
@@ -168,12 +170,31 @@ export function execSql(params: {
   sql: string
   query_id?: string
 }): Promise<QueryResult> {
-  return rpc<QueryResult>('query.exec_sql', params)
+  return cancelOnTimeout(params.query_id, () => rpc<QueryResult>('query.exec_sql', params))
 }
 
 /** Abort an in-flight query (no-op when it already finished). */
 export function cancelQuery(queryId: string): Promise<unknown> {
   return rpc('query.cancel', { query_id: queryId })
+}
+
+/** A timed-out call abandons the client, not the query — the server
+ *  keeps running it, holding its connection. Calls carrying a query_id
+ *  cancel it best-effort on the way out, so the orphan cannot pile up
+ *  behind retries. */
+async function cancelOnTimeout<T>(
+  queryId: string | undefined,
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call()
+  } catch (error) {
+    if (queryId && error instanceof RpcError && error.code === 'rpc.timeout') {
+      // best-effort: it may have finished between the timeout and here
+      void cancelQuery(queryId).catch(() => {})
+    }
+    throw error
+  }
 }
 
 // ---- File export (spec-api: query.export streams the full match set) ----
@@ -209,7 +230,7 @@ export interface ExportResult {
 /** Stream every matching row into a file server-side; the partial file
  *  is removed when the run fails or is cancelled. */
 export function exportRows(params: ExportParams, options?: RpcOptions): Promise<ExportResult> {
-  return rpc<ExportResult>('query.export', params, options)
+  return cancelOnTimeout(params.query_id, () => rpc<ExportResult>('query.export', params, options))
 }
 
 // ---- binary cell marker (spec-api §3) ----
