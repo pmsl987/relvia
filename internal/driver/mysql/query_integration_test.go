@@ -179,3 +179,49 @@ func TestReadOnlyIntegration(t *testing.T) {
 		t.Fatal("write on a read-only session must fail at the server")
 	}
 }
+
+// TestExecSqlSchemaSessionIntegration pins the session isolation of the
+// SQL editor channel: a schema-scoped statement must not leave its
+// default database on a pooled connection a later no-schema statement
+// could borrow — unqualified names would resolve against the previous
+// schema.
+func TestExecSqlSchemaSessionIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	schema := fmt.Sprintf("kingfisher_ses_%d", time.Now().UnixNano())
+	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
+		t.Fatalf("create schema: %v", err)
+	}
+	t.Cleanup(func() { _, _ = control.ExecContext(ctx, "DROP DATABASE `"+schema+"`") })
+	if _, err := control.ExecContext(ctx, "CREATE TABLE `"+schema+"`.t (id INT PRIMARY KEY)"); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	if _, err := control.ExecContext(ctx, "INSERT INTO `"+schema+"`.t VALUES (1)"); err != nil {
+		t.Fatalf("seed table: %v", err)
+	}
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecSql(ctx, "SELECT COUNT(*) FROM t", schema, 0); err != nil {
+		t.Fatalf("schema-scoped exec: %v", err)
+	}
+	if _, err := conn.ExecSql(ctx, "SELECT COUNT(*) FROM `"+schema+"`.t", "", 0); err != nil {
+		t.Fatalf("qualified no-schema exec: %v", err)
+	}
+	if _, err := conn.ExecSql(ctx, "SELECT COUNT(*) FROM t", "", 0); err == nil {
+		t.Fatal("a no-schema statement must not resolve tables from a previous schema-scoped run")
+	}
+}

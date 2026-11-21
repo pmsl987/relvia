@@ -263,39 +263,56 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	}, nil
 }
 
+// poolFor returns the pool whose connections open with schema as the
+// default database. The default cannot travel on the shared pool: a
+// `USE` would hand the next borrower a session whose unqualified names
+// resolve against the previous schema — the default is baked into a
+// per-schema DSN instead, and the shared pool keeps the configured
+// one, untouched.
+func (conn *Conn) poolFor(schema string) (*sql.DB, error) {
+	if schema == "" {
+		return conn.db, nil
+	}
+	conn.schemaMutex.Lock()
+	defer conn.schemaMutex.Unlock()
+	if conn.closed {
+		// Close already drained the pools — a fresh one here would
+		// outlive the connection with nothing left to release it.
+		return nil, fmt.Errorf("mysql: connection closed")
+	}
+	if pool, ok := conn.schemaPools[schema]; ok {
+		return pool, nil
+	}
+	cfg := *conn.dsn
+	cfg.DBName = schema
+	pool, err := sql.Open("mysql", cfg.FormatDSN())
+	if err != nil {
+		return nil, domain.NewError(domain.ErrCodeDriverDial,
+			map[string]any{"schema": schema}, err.Error())
+	}
+	conn.schemaPools[schema] = pool
+	return pool, nil
+}
+
 // ExecSql runs one free-form statement (the SQL editor channel); the
-// server's own privileges are the only gate. When schema is set it
-// becomes the statement's current database (USE + statement run on one
-// pinned pool connection: separate calls could land on different
-// sessions and race the USE).
+// server's own privileges are the only gate. A schema runs the
+// statement with that database as the session default (a per-schema
+// pool, see poolFor); no schema keeps the connection's configured
+// default.
 func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
 	if rowCap <= 0 || rowCap > domain.MaxPageLimit {
 		rowCap = domain.MaxPageLimit
 	}
-
-	var rows *sql.Rows
-	if schema != "" {
-		pinned, err := conn.db.Conn(ctx)
-		if err != nil {
-			return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
-		}
-		defer pinned.Close()
-		if _, err := pinned.ExecContext(ctx, "USE "+quoteIdent(schema)); err != nil {
-			return domain.Result{}, domain.NewError("query.failed",
-				map[string]any{"schema": schema}, err.Error())
-		}
-		started := time.Now()
-		rows, err = pinned.QueryContext(ctx, statement)
-		if err != nil {
-			return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
-		}
-		defer rows.Close()
-		return collectResult(rows, statement, rowCap, started)
-	}
-
-	started := time.Now()
-	rows, err := conn.db.QueryContext(ctx, statement)
+	pool, err := conn.poolFor(schema)
 	if err != nil {
+		return domain.Result{}, err
+	}
+	started := time.Now()
+	rows, err := pool.QueryContext(ctx, statement)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return domain.Result{}, err // see the query funnel: cancellation stays itself
+		}
 		return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
 	}
 	defer rows.Close()

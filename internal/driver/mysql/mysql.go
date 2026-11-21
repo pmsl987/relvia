@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -32,7 +33,13 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 		return nil, domain.NewError(domain.ErrCodeDriverDial,
 			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
 	}
-	return &Conn{db: db, host: config.Host, port: config.Port}, nil
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, domain.NewError(domain.ErrCodeDriverDial,
+			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
+	}
+	return &Conn{db: db, dsn: cfg, host: config.Host, port: config.Port,
+		schemaPools: map[string]*sql.DB{}}, nil
 }
 
 // openPool builds a Conn from a raw DSN (shared with integration tests).
@@ -41,16 +48,26 @@ func openPool(dsn string) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Conn{db: db}, nil
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return &Conn{db: db, dsn: cfg, schemaPools: map[string]*sql.DB{}}, nil
 }
 
 // Conn wraps the database/sql pool. host/port are kept for error params
 // — the pool is lazy, so a failed dial surfaces on the first query,
-// long after the config is out of scope.
+// long after the config is out of scope. dsn is the parsed config the
+// per-schema pools (see poolFor) clone.
 type Conn struct {
-	db   *sql.DB
-	host string
-	port int
+	db     *sql.DB
+	dsn    *mysql.Config
+	host   string
+	port   int
+
+	schemaMutex sync.Mutex
+	schemaPools map[string]*sql.DB
+	closed      bool // under schemaMutex: no pool may appear after Close
 }
 
 // Ping performs the dial (on a fresh pool) or verifies liveness.
@@ -61,8 +78,22 @@ func (conn *Conn) Ping(ctx context.Context) error {
 	return nil
 }
 
-// Close releases the pool.
-func (conn *Conn) Close() error { return conn.db.Close() }
+// Close releases the pools — the schema pools outside the lock, so a
+// pool still serving a statement never blocks the others.
+func (conn *Conn) Close() error {
+	conn.schemaMutex.Lock()
+	conn.closed = true
+	pools := make([]*sql.DB, 0, len(conn.schemaPools))
+	for key, pool := range conn.schemaPools {
+		pools = append(pools, pool)
+		delete(conn.schemaPools, key)
+	}
+	conn.schemaMutex.Unlock()
+	for _, pool := range pools {
+		_ = pool.Close()
+	}
+	return conn.db.Close()
+}
 
 func buildDSN(config domain.ConnConfig) (string, error) {
 	if config.Host == "" || config.Port <= 0 {
