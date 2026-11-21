@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"reflect"
 	"strings"
 	"unicode"
@@ -44,15 +45,20 @@ func NewAppDispatcher(application *app.App) *Dispatcher {
 //	func (ctx context.Context) (Resp, error)
 //
 // becomes "<prefix>.<lower-cased method name>". Methods deviating from
-// this shape (pointer requests, extra arguments, ...) are silently not
-// part of the wire contract — by design, but know it when debugging
-// an rpc.unknown_method.
+// this shape (pointer requests, extra arguments, ...) stay off the wire
+// contract by design — and say so at startup, so a signature typo
+// surfaces in the log instead of as a runtime rpc.unknown_method.
 func (dispatcher *Dispatcher) Register(prefix string, service any) {
 	serviceType := reflect.TypeOf(service)
 	for index := 0; index < serviceType.NumMethod(); index++ {
 		method := serviceType.Method(index)
 		handler, ok := buildMethodHandler(reflect.ValueOf(service).Method(index))
 		if !ok {
+			// An exported method that misses the handler shape reads as
+			// "method missing" at runtime — name it at startup instead,
+			// where the fix is a one-line signature change.
+			slog.Warn("rpc: exported method not on the wire (handler shape mismatch)",
+				"service", prefix, "method", method.Name)
 			continue
 		}
 		dispatcher.methods[prefix+"."+wireName(method.Name)] = handler
