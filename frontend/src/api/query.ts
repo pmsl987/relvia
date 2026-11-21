@@ -119,6 +119,9 @@ export interface ChangeSet {
   schema: string
   table: string
   key_columns: string[]
+  /** Client-generated idempotency key: a retry of the same committed
+   *  batch replays its stored result instead of executing again. */
+  batch_id?: string
   updates?: RowUpdate[]
   deletes?: RowDelete[]
   inserts?: RowInsert[]
@@ -128,6 +131,9 @@ export interface ApplyResult {
   updated_rows: number
   deleted_rows: number
   inserted_rows: number
+  /** Server-assigned key per insert (auto-increment); 0/absent when
+   *  the driver could not read one (natural-key inserts). */
+  inserted_keys?: unknown[]
 }
 
 export interface ApplyChangesParams {
@@ -136,6 +142,7 @@ export interface ApplyChangesParams {
   schema: string
   table: string
   key_columns: string[]
+  batch_id?: string
   updates?: RowUpdate[]
   deletes?: RowDelete[]
   inserts?: RowInsert[]

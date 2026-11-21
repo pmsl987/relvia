@@ -8,6 +8,65 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
+func TestColumnInsertRequired(t *testing.T) {
+	ptr := func(value string) *string { return &value }
+
+	cases := []struct {
+		name         string
+		nullable     bool
+		defaultValue *string
+		extra        string
+		want         bool
+	}{
+		{
+			name:     "NOT NULL with no default blocks the insert",
+			nullable: false, want: true,
+		},
+		{
+			name: "nullable columns fall back to NULL",
+			nullable: true, want: false,
+		},
+		{
+			name:         "a declared default fills the omission",
+			nullable:     false,
+			defaultValue: ptr("user"), want: false,
+		},
+		{
+			name:         "an explicit DEFAULT NULL is still a default",
+			nullable:     false,
+			defaultValue: ptr("NULL"), want: false,
+		},
+		{
+			name:     "auto_increment fills its own value",
+			nullable: false, extra: "auto_increment", want: false,
+		},
+		{
+			name:     "an expression default is a default",
+			nullable: false, extra: "DEFAULT_GENERATED", want: false,
+		},
+		{
+			name:     "on update implies an implicit timestamp default",
+			nullable: false, extra: "on update CURRENT_TIMESTAMP", want: false,
+		},
+		{
+			name:     "a generated column computes its own value",
+			nullable: false, extra: "STORED GENERATED", want: false,
+		},
+		{
+			name:     "an unrecognized extra marker keeps the column required",
+			nullable: false, extra: "ST_UNKNOWN", want: true,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := columnInsertRequired(testCase.nullable, testCase.defaultValue, testCase.extra)
+			if got != testCase.want {
+				t.Fatalf("want %t, got %t", testCase.want, got)
+			}
+		})
+	}
+}
+
 func TestWrapQueryErrorClassifiesDialFailures(t *testing.T) {
 	conn := &Conn{host: "10.255.255.1", port: 3306}
 

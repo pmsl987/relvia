@@ -52,16 +52,26 @@ type ChangeSet struct {
 	Schema     string      `json:"schema"`
 	Table      string      `json:"table"`
 	KeyColumns []string    `json:"key_columns"`
-	Updates    []RowUpdate `json:"updates,omitempty"`
-	Deletes    []RowDelete `json:"deletes,omitempty"`
-	Inserts    []RowInsert `json:"inserts,omitempty"`
+	// BatchID is the client-generated idempotency key: a committed
+	// batch replays its stored result instead of executing again (the
+	// commit-then-timeout window would otherwise double-apply INSERTs,
+	// which carry no natural dedup key the way UPDATE/DELETE do).
+	BatchID string      `json:"batch_id,omitempty"`
+	Updates []RowUpdate `json:"updates,omitempty"`
+	Deletes []RowDelete `json:"deletes,omitempty"`
+	Inserts []RowInsert `json:"inserts,omitempty"`
 }
 
 // ApplyResult reports a committed change set.
 type ApplyResult struct {
-	UpdatedRows  int `json:"updated_rows"`
-	DeletedRows  int `json:"deleted_rows"`
-	InsertedRows int `json:"inserted_rows"`
+	UpdatedRows  int   `json:"updated_rows"`
+	DeletedRows  int   `json:"deleted_rows"`
+	InsertedRows int   `json:"inserted_rows"`
+	// InsertedKeys carries one entry per insert — the server-assigned
+	// key where the driver can read it (MySQL auto-increment;
+	// JSON-number typed). Zero means the driver could not read a key
+	// (a natural-key insert); the client refreshes by query instead.
+	InsertedKeys []any `json:"inserted_keys,omitempty"`
 }
 
 // ExportResult reports one completed file export.
@@ -132,6 +142,17 @@ type ColumnMeta struct {
 	Nullable  bool   `json:"nullable"`
 	IsPrimary bool   `json:"is_primary"`
 	Comment   string `json:"comment"`
+	// Default is the column's declared DEFAULT value or expression
+	// verbatim ("5", "user", "CURRENT_TIMESTAMP"); nil = none. A
+	// nullable column then falls back to NULL, a NOT NULL one becomes
+	// insert-required. Older servers (5.7) report an explicit DEFAULT
+	// NULL as the literal string "NULL" — either spelling means the
+	// same clause to callers.
+	Default *string `json:"default,omitempty"`
+	// InsertRequired marks a column an INSERT may not omit — NOT NULL,
+	// no default, and none of the server's implicit escapes. The
+	// insert band flags these before the server rejects the apply.
+	InsertRequired bool `json:"insert_required,omitempty"`
 }
 
 // IndexMeta describes one index of a table: its columns in key order.

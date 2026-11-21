@@ -45,8 +45,10 @@ func TestMetadataIntegration(t *testing.T) {
 	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
 	exec("CREATE TABLE `" + schema + "`.users (id INT PRIMARY KEY, " +
 		"name VARCHAR(50) NOT NULL COMMENT 'display name', created_at DATETIME NULL, " +
+		"nick VARCHAR(20) DEFAULT NULL, role VARCHAR(20) NOT NULL DEFAULT 'user', " +
 		"UNIQUE KEY uq_users_name (name, created_at))")
 	exec("CREATE TABLE `" + schema + "`.orders (id INT PRIMARY KEY, user_id INT NOT NULL, " +
+		"seq BIGINT NOT NULL AUTO_INCREMENT, KEY idx_orders_seq (seq), " +
 		"CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES `" + schema + "`.users(id))")
 	exec("CREATE VIEW `" + schema + "`.v_users AS SELECT id, name FROM `" + schema + "`.users")
 
@@ -91,18 +93,51 @@ func TestMetadataIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(columns) != 3 {
-			t.Fatalf("want 3 columns, got %d", len(columns))
+		if len(columns) != 5 {
+			t.Fatalf("want 5 columns, got %d", len(columns))
 		}
-		id, name, createdAt := columns[0], columns[1], columns[2]
+		id, name, createdAt, nick, role := columns[0], columns[1], columns[2], columns[3], columns[4]
 		if id.Name != "id" || !id.IsPrimary || id.Nullable || id.Comment != "" {
 			t.Fatalf("id column wrong: %+v", id)
+		}
+		// A bare NOT NULL PK with no default: the insert band's
+		// required flag.
+		if id.Default != nil || !id.InsertRequired {
+			t.Fatalf("id must be insert-required without a default: %+v", id)
 		}
 		if name.Name != "name" || name.Nullable || name.Comment != "display name" {
 			t.Fatalf("name column wrong: %+v", name)
 		}
+		if name.Default != nil || !name.InsertRequired {
+			t.Fatalf("name must be insert-required without a default: %+v", name)
+		}
 		if createdAt.Name != "created_at" || !createdAt.Nullable || createdAt.Type != "datetime" {
 			t.Fatalf("created_at column wrong: %+v", createdAt)
+		}
+		if createdAt.Default != nil || createdAt.InsertRequired {
+			t.Fatalf("nullable created_at must not be required: %+v", createdAt)
+		}
+		// 8.x reports an explicit DEFAULT NULL as database NULL (5.7
+		// spelled it "NULL"); either way the column is not required.
+		if nick.Name != "nick" || (nick.Default != nil && *nick.Default != "NULL") || nick.InsertRequired {
+			t.Fatalf("DEFAULT NULL column must not be required: %+v", nick)
+		}
+		if role.Name != "role" || role.Default == nil || *role.Default != "user" || role.InsertRequired {
+			t.Fatalf("declared default must surface verbatim: %+v", role)
+		}
+
+		orders, err := conn.Columns(ctx, schema, "orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var seq *domain.ColumnMeta
+		for i := range orders {
+			if orders[i].Name == "seq" {
+				seq = &orders[i]
+			}
+		}
+		if seq == nil || seq.Default != nil || seq.InsertRequired {
+			t.Fatalf("auto_increment must be exempt from insert-required: %+v", seq)
 		}
 	})
 

@@ -108,6 +108,23 @@ func TestApplyChangesIntegration(t *testing.T) {
 		t.Fatalf("no-op rewrite should succeed: %v", err)
 	}
 
+	// Auto-increment keys surface per insert in InsertedKeys: the
+	// client re-locates inserted rows without a refresh-by-query.
+	exec("CREATE TABLE `" + schema + "`.auto (id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(50))")
+	autoResult, err := conn.ApplyChanges(ctx, domain.ChangeSet{
+		Schema: schema, Table: "auto", KeyColumns: []string{"id"},
+		Inserts: []domain.RowInsert{
+			{Values: []domain.CellChange{{Column: "name", Value: "one"}}},
+			{Values: []domain.CellChange{{Column: "name", Value: "two"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("auto-increment apply: %v", err)
+	}
+	if len(autoResult.InsertedKeys) != 2 || autoResult.InsertedKeys[0].(int64) != 1 || autoResult.InsertedKeys[1].(int64) != 2 {
+		t.Fatalf("inserted keys must mirror auto-increment ids: %+v", autoResult.InsertedKeys)
+	}
+
 	// A vanished row is a no-op, not a failure: the second update
 	// targets a row nobody re-inserted — the first update still
 	// commits.

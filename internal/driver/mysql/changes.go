@@ -51,10 +51,12 @@ func (conn *Conn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (d
 		result.DeletedRows++
 	}
 	for index, insert := range changes.Inserts {
-		if err := applyRowInsert(ctx, tx, changes, insert); err != nil {
+		key, err := applyRowInsert(ctx, tx, changes, insert)
+		if err != nil {
 			return domain.ApplyResult{}, applyError(fmt.Sprintf("insert[%d]", index), err)
 		}
 		result.InsertedRows++
+		result.InsertedKeys = append(result.InsertedKeys, key)
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -94,9 +96,13 @@ func applyRowDelete(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, d
 	return err
 }
 
-func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, insert domain.RowInsert) error {
+// applyRowInsert inserts one row and reports the server-assigned key
+// where MySQL offers one: auto-increment columns surface through
+// LastInsertId; natural-key inserts (the value came in the change set)
+// report nil — the caller refreshes by query when it cares.
+func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, insert domain.RowInsert) (any, error) {
 	if len(insert.Values) == 0 {
-		return fmt.Errorf("row has no values")
+		return nil, fmt.Errorf("row has no values")
 	}
 	columns := make([]string, len(insert.Values))
 	placeholders := make([]string, len(insert.Values))
@@ -109,8 +115,15 @@ func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, i
 	table := qualifiedTable(changes)
 	query := "INSERT INTO " + table + " (" + strings.Join(columns, ", ") +
 		") VALUES (" + strings.Join(placeholders, ", ") + ")"
-	_, err := tx.ExecContext(ctx, query, args...)
-	return err
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil || id == 0 {
+		return nil, nil
+	}
+	return id, nil
 }
 
 func keyedTable(changes domain.ChangeSet, keyValues []any) (string, []any, error) {

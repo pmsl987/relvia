@@ -25,6 +25,14 @@ export interface ColumnMeta {
   nullable: boolean
   is_primary: boolean
   comment: string
+  /** Declared DEFAULT value/expression verbatim; absent = none (a
+   *  nullable column then falls back to NULL, 5.7 spells an explicit
+   *  DEFAULT NULL as the string "NULL"). */
+  default?: string | null
+  /** An INSERT omitting this column would fail (NOT NULL, no
+   *  default, no auto-increment escape) — the driver judges, the
+   *  band flags it before the server rejects the apply. */
+  insert_required?: boolean
 }
 
 export interface FK {

@@ -17,11 +17,32 @@ type Service struct {
 
 	mutex    sync.Mutex
 	inFlight map[string]context.CancelFunc
+
+	// Committed apply batches by id (idempotency replay): bounded FIFO,
+	// one entry per committed batch. The replay window only needs to
+	// outlive a client's retry of the same batch — a bound of a few
+	// dozen recent batches covers any realistic retry. applyInFlight
+	// holds the batches currently executing: a same-id retry arriving
+	// before the first commits must wait, not execute — the
+	// commit-succeeded-but-response-lost window includes "still
+	// running".
+	applyMutex    sync.Mutex
+	applyBatches  map[string]domain.ApplyResult
+	applyOrder    []string
+	applyInFlight map[string]chan struct{}
 }
+
+// applyBatchLimit bounds the idempotency replay window.
+const applyBatchLimit = 128
 
 // New builds the query service.
 func New(resolver *connector.Resolver) *Service {
-	return &Service{resolver: resolver, inFlight: map[string]context.CancelFunc{}}
+	return &Service{
+		resolver:      resolver,
+		inFlight:      map[string]context.CancelFunc{},
+		applyBatches:  map[string]domain.ApplyResult{},
+		applyInFlight: map[string]chan struct{}{},
+	}
 }
 
 // ExecRequest is the wire form of one query execution: the spec plus
@@ -100,9 +121,66 @@ type ApplyChangesRequest struct {
 }
 
 // ApplyChanges commits buffered grid edits as one transaction.
+// Idempotency: a change set carrying a batch_id replays the stored
+// result of an already-committed batch instead of executing again —
+// the commit-succeeded-but-response-lost window would otherwise
+// double-apply INSERTs on retry. A same-id request arriving while the
+// first is still executing waits for it and replays its outcome; a
+// rolled-back first attempt frees the id, and the retry executes.
 // Cancellation: a request carrying a query_id can be aborted with
 // query.cancel — the open transaction rolls back whole.
 func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRequest) (domain.ApplyResult, error) {
+	if request.BatchID == "" {
+		return service.applyOnce(ctx, request)
+	}
+	for {
+		service.applyMutex.Lock()
+		if result, replayed := service.applyBatches[request.BatchID]; replayed {
+			service.applyMutex.Unlock()
+			return result, nil
+		}
+		if done, running := service.applyInFlight[request.BatchID]; running {
+			service.applyMutex.Unlock()
+			select {
+			case <-done:
+				// Committed → replay above; failed → the slot is free
+				// again and this request executes.
+				continue
+			case <-ctx.Done():
+				return domain.ApplyResult{}, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		service.applyInFlight[request.BatchID] = done
+		service.applyMutex.Unlock()
+
+		result, err := service.applyOnce(ctx, request)
+
+		service.applyMutex.Lock()
+		// Only committed batches enter the replay window: a failed
+		// batch rolled back server-side, so retrying the same id must
+		// execute again. The in-flight slot leaves before the done
+		// channel closes, so a woken waiter cannot re-observe it.
+		if err == nil {
+			if _, exists := service.applyBatches[request.BatchID]; !exists {
+				service.applyBatches[request.BatchID] = result
+				service.applyOrder = append(service.applyOrder, request.BatchID)
+				if len(service.applyOrder) > applyBatchLimit {
+					delete(service.applyBatches, service.applyOrder[0])
+					service.applyOrder = service.applyOrder[1:]
+				}
+			}
+		}
+		delete(service.applyInFlight, request.BatchID)
+		service.applyMutex.Unlock()
+		close(done)
+		return result, err
+	}
+}
+
+// applyOnce runs one change set through a connection as one
+// cancellable transaction.
+func (service *Service) applyOnce(ctx context.Context, request ApplyChangesRequest) (domain.ApplyResult, error) {
 	conn, err := service.resolver.Connect(ctx, request.ConnID)
 	if err != nil {
 		return domain.ApplyResult{}, err

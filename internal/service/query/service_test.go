@@ -140,7 +140,7 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 			QueryID: "apply-1",
 			ChangeSet: domain.ChangeSet{
 				KeyColumns: []string{"id"},
-				Updates:   []domain.RowUpdate{{KeyValues: []any{1}, Sets: []domain.CellChange{{Column: "name", Value: "x"}}}},
+				Updates:    []domain.RowUpdate{{KeyValues: []any{1}, Sets: []domain.CellChange{{Column: "name", Value: "x"}}}},
 			},
 		})
 		done <- err
@@ -152,6 +152,212 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 	}
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled apply must surface context.Canceled, got %v", err)
+	}
+}
+
+// countingConn commits every apply instantly and counts executions —
+// the fake for idempotency replay, where the interesting property is
+// how often the connection was reached at all.
+type countingConn struct {
+	calls       int
+	applyResult domain.ApplyResult
+}
+
+func (conn *countingConn) Ping(ctx context.Context) error { return nil }
+func (conn *countingConn) Close() error                   { return nil }
+func (conn *countingConn) Schemas(ctx context.Context) ([]domain.Schema, error) {
+	return nil, nil
+}
+func (conn *countingConn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
+	return nil, nil
+}
+func (conn *countingConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
+	return nil, nil
+}
+func (conn *countingConn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	return domain.TableInfo{}, nil
+}
+func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
+	return nil, nil
+}
+func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return nil, nil
+}
+func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+	return domain.ExportResult{}, nil
+}
+func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
+	return domain.Result{}, nil
+}
+func (conn *countingConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	return domain.Result{}, nil
+}
+func (conn *countingConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
+	conn.calls++
+	return conn.applyResult, nil
+}
+
+func TestApplyBatchIDReplaysCommittedResult(t *testing.T) {
+	conn := &countingConn{applyResult: domain.ApplyResult{
+		InsertedRows: 2, InsertedKeys: []any{float64(7), float64(8)},
+	}}
+	service := newTestService(t, conn)
+	ctx := context.Background()
+
+	request := ApplyChangesRequest{
+		ConnID: "conn-q",
+		ChangeSet: domain.ChangeSet{
+			Schema: "s", Table: "t", KeyColumns: []string{"id"}, BatchID: "batch-1",
+			Inserts: []domain.RowInsert{{
+				Values: []domain.CellChange{{Column: "name", Value: "x"}},
+			}},
+		},
+	}
+
+	first, err := service.ApplyChanges(ctx, request)
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if conn.calls != 1 || first.InsertedRows != 2 {
+		t.Fatalf("first apply must execute once: calls=%d result=%+v", conn.calls, first)
+	}
+
+	// The retry after a lost response replays the stored result — the
+	// INSERT batch must not execute a second time.
+	second, err := service.ApplyChanges(ctx, request)
+	if err != nil {
+		t.Fatalf("replay: %v", err)
+	}
+	if conn.calls != 1 {
+		t.Fatalf("same batch id must not re-execute: calls=%d", conn.calls)
+	}
+	if second.InsertedRows != first.InsertedRows || len(second.InsertedKeys) != len(first.InsertedKeys) {
+		t.Fatalf("replay must return the committed result: %+v vs %+v", second, first)
+	}
+
+	// A new batch id is a new batch — it executes.
+	request.BatchID = "batch-2"
+	if _, err := service.ApplyChanges(ctx, request); err != nil {
+		t.Fatalf("second batch: %v", err)
+	}
+	if conn.calls != 2 {
+		t.Fatalf("a distinct batch id must execute: calls=%d", conn.calls)
+	}
+}
+
+// gatedConn parks inside ApplyChanges until released — the fake for
+// the in-flight replay window, where a same-id retry arrives while
+// the first transaction still runs. fail makes every attempt roll
+// back.
+type gatedConn struct {
+	entered chan struct{}
+	release chan struct{}
+	fail    bool
+	calls   int
+}
+
+func (conn *gatedConn) Ping(ctx context.Context) error { return nil }
+func (conn *gatedConn) Close() error                   { return nil }
+func (conn *gatedConn) Schemas(ctx context.Context) ([]domain.Schema, error) {
+	return nil, nil
+}
+func (conn *gatedConn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
+	return nil, nil
+}
+func (conn *gatedConn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
+	return nil, nil
+}
+func (conn *gatedConn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
+	return domain.TableInfo{}, nil
+}
+func (conn *gatedConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
+	return nil, nil
+}
+func (conn *gatedConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return nil, nil
+}
+func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+	return domain.ExportResult{}, nil
+}
+func (conn *gatedConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
+	return domain.Result{}, nil
+}
+func (conn *gatedConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
+	return domain.Result{}, nil
+}
+func (conn *gatedConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
+	conn.calls++
+	conn.entered <- struct{}{}
+	<-conn.release
+	if conn.fail {
+		return domain.ApplyResult{}, errors.New("rolled back")
+	}
+	return domain.ApplyResult{InsertedRows: 2}, nil
+}
+
+func TestApplyBatchIDRetryInFlightWaitsAndReplays(t *testing.T) {
+	conn := &gatedConn{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	service := newTestService(t, conn)
+	ctx := context.Background()
+	request := ApplyChangesRequest{
+		ConnID: "conn-q",
+		ChangeSet: domain.ChangeSet{
+			Schema: "s", Table: "t", KeyColumns: []string{"id"}, BatchID: "batch-1",
+			Inserts: []domain.RowInsert{{
+				Values: []domain.CellChange{{Column: "name", Value: "x"}},
+			}},
+		},
+	}
+
+	outcomes := make(chan domain.ApplyResult, 2)
+	for range []int{0, 1} {
+		go func() {
+			result, err := service.ApplyChanges(ctx, request)
+			if err != nil {
+				t.Errorf("apply: %v", err)
+			}
+			outcomes <- result
+		}()
+	}
+
+	<-conn.entered // the first transaction holds the connection; the retry parks on the in-flight slot
+	close(conn.release)
+
+	for i := 0; i < 2; i++ {
+		if result := <-outcomes; result.InsertedRows != 2 {
+			t.Fatalf("both requests must see the committed result: %+v", result)
+		}
+	}
+	if conn.calls != 1 {
+		t.Fatalf("a same-id retry arriving mid-flight must wait, not execute: calls=%d", conn.calls)
+	}
+}
+
+func TestApplyBatchIDRetryAfterRollbackExecutes(t *testing.T) {
+	conn := &gatedConn{entered: make(chan struct{}, 4), release: make(chan struct{}), fail: true}
+	// Sequential attempts: release up front — a closed channel unblocks
+	// every park, so both calls run to their rollback immediately.
+	close(conn.release)
+	service := newTestService(t, conn)
+	ctx := context.Background()
+	request := ApplyChangesRequest{
+		ConnID: "conn-q",
+		ChangeSet: domain.ChangeSet{
+			Schema: "s", Table: "t", KeyColumns: []string{"id"}, BatchID: "batch-1",
+			Updates: []domain.RowUpdate{{
+				KeyValues: []any{1}, Sets: []domain.CellChange{{Column: "name", Value: "x"}},
+			}},
+		},
+	}
+
+	if _, err := service.ApplyChanges(ctx, request); err == nil {
+		t.Fatal("first attempt must fail")
+	}
+	if _, err := service.ApplyChanges(ctx, request); err == nil {
+		t.Fatal("second attempt must fail too (the fake always rolls back)")
+	}
+	if conn.calls != 2 {
+		t.Fatalf("a rolled-back batch must free its id for a real retry: calls=%d", conn.calls)
 	}
 }
 
