@@ -1242,3 +1242,38 @@ describe('ctrl+click split selection', () => {
     )
   })
 })
+
+describe('select all', () => {
+  it('replaces a standing selection with the whole table', () => {
+    const { grid } = focused()
+    grid.selectTable()
+    expect(grid.selectionAnchor.value).toEqual({ row: 0, column: 0 })
+    expect(grid.selectionExtent.value).toEqual({ row: 2, column: 2 })
+    expect(grid.selectedCells.value.size).toBe(9)
+    expect(grid.isAllSelected.value).toBe(true)
+  })
+
+  it('toggles back to nothing from a whole-table selection', () => {
+    const { grid } = focused()
+    grid.toggleSelectAll()
+    expect(grid.isAllSelected.value).toBe(true)
+    grid.toggleSelectAll()
+    expect(grid.selectedCells.value.size).toBe(0)
+    expect(grid.isAllSelected.value).toBe(false)
+  })
+
+  it('is a no-op on an empty table', () => {
+    const { grid } = harness([])
+    grid.selectTable()
+    expect(grid.selectedCells.value.size).toBe(0)
+    expect(grid.selectionAnchor.value).toBeNull()
+  })
+
+  it('ctrl+a spans the whole table, consumed like copy', () => {
+    const { grid } = focused()
+    const event = key('a', { ctrlKey: true })
+    grid.cellKeydown(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(grid.selectedCells.value.size).toBe(9)
+  })
+})

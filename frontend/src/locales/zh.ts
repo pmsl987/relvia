@@ -124,6 +124,8 @@ export default {
     cancel: '取消',
   },
   gridMenu: {
+    selectAll: '全选',
+    deselectAll: '取消全选',
     settings: '网格选项',
     rowNumbers: '行号',
   },

@@ -810,6 +810,36 @@ export function useCellInteraction(host: CellInteractionHost) {
     setFocus(row, column !== undefined && order.includes(column) ? column : first)
   }
 
+  /** The whole table as one rectangle — the corner menu's item and
+   *  Ctrl+A's verb, completing the span grammar (a header press picks
+   *  a column, the gutter a row, this everything). */
+  function selectTable(): void {
+    const order = displayOrder()
+    if (order.length === 0 || props.rows.length === 0) return
+    setSelection({ row: 0, column: order[0] })
+    extendSelection({ row: props.rows.length - 1, column: order[order.length - 1] })
+  }
+
+  /** Whether every displayed cell is selected — the toggle's read
+   *  side, so the corner menu can name its next step. */
+  const isAllSelected = computed(() => {
+    const order = displayOrder()
+    if (order.length === 0 || props.rows.length === 0) return false
+    for (let row = 0; row < props.rows.length; row++) {
+      for (const column of order) {
+        if (!selectedCells.value.has(`${row},${column}`)) return false
+      }
+    }
+    return true
+  })
+
+  /** The toggle's other half: a whole-table selection collapses to
+   *  nothing. */
+  function toggleSelectAll(): void {
+    if (isAllSelected.value) clearSelection()
+    else selectTable()
+  }
+
   /** Hover over a gutter row while the row drag runs — the row-shaped
    *  sibling of hoverCell: same dead zone, delay window and wide
    *  swipe, so a click's twitch never spans a second row. */
@@ -1000,6 +1030,21 @@ export function useCellInteraction(host: CellInteractionHost) {
         event.preventDefault()
         copyText(text)
       }
+      return
+    }
+    // Ctrl/Cmd+A selects the whole table — the corner menu's item on
+    // the keyboard. While editing the caret owns the stroke (native
+    // select-text), the same rule copy follows.
+    if (
+      !editing.value &&
+      !composing.value &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      (event.key === 'a' || event.key === 'A')
+    ) {
+      event.preventDefault()
+      selectTable()
       return
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -1325,6 +1370,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionAnchor,
     selectionExtent,
     selectedCells,
+    isAllSelected,
     selectedColumn,
     selectedColumns,
     fillPendingKeys,
@@ -1350,6 +1396,8 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectColumn,
     toggleColumn,
     pressRowHeader,
+    selectTable,
+    toggleSelectAll,
     hoverRowHeader,
     endRowDrag,
     cellKeydown,

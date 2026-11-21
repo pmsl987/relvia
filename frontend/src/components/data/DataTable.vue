@@ -18,6 +18,7 @@ import {
   ArrowUp,
   Braces,
   Check,
+  Grid2x2,
   ListOrdered,
   MessageSquare,
   MoreHorizontal,
@@ -239,6 +240,7 @@ const {
   selectionAnchor,
   selectionExtent,
   selectedCells,
+  isAllSelected,
   selectedColumn,
   selectedColumns,
   fillPendingKeys,
@@ -253,6 +255,7 @@ const {
   endDrag,
   resetDrag,
   selectColumn,
+  toggleSelectAll,
   toggleColumn,
   pressRowHeader,
   hoverRowHeader,
@@ -981,9 +984,10 @@ const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
 const gutterWidth = computed(() => (settings.rowNumbers ? 40 : 24))
 const gutterInner = ref<HTMLElement | null>(null)
 /** The corner menu (top-left slot, beside the header): the table's own
- *  display options live on the table, not in a settings page. The
- *  corner button toggles it; the items keep it open — several flips in
- *  one visit, checkmarks updating in place. */
+ *  controls — select all (its own toggle: whole table, then nothing),
+ *  and display options that live on the table, not in a settings
+ *  page. The corner button toggles it; every item keeps it open —
+ *  several flips in one visit, states updating in place. */
 const tableMenu = ref<{ x: number; y: number } | null>(null)
 
 function toggleRowNumbers(): void {
@@ -1739,15 +1743,26 @@ defineExpose({
         </div>
       </div>
     </div>
-    <!-- the corner menu: the table's own display options — toggles
-         keep the menu open; every check's slot stays reserved so flips
-         never resize the card -->
+    <!-- the corner menu: select all's own toggle, then the table's own
+         display options — every item keeps the menu open -->
     <UiPopoverMenu
       :open="!!tableMenu"
       :x="tableMenu?.x ?? 0"
       :y="tableMenu?.y ?? 0"
       @close="tableMenu = null"
     >
+      <UiPopoverItem @click="toggleSelectAll">
+        <Grid2x2 class="size-3 shrink-0 text-muted-foreground" />
+        <!-- both labels stacked, one invisible: the slot holds the wider
+             of the two, so the flip never resizes the card -->
+        <span class="relative">
+          <span :class="isAllSelected ? 'invisible' : ''">{{ t('gridMenu.selectAll') }}</span>
+          <span class="absolute left-0 top-0" :class="isAllSelected ? '' : 'invisible'">{{
+            t('gridMenu.deselectAll')
+          }}</span>
+        </span>
+      </UiPopoverItem>
+      <div class="mx-2 my-1 h-px bg-border" />
       <UiPopoverItem @click="toggleRowNumbers">
         <ListOrdered class="size-3 shrink-0 text-muted-foreground" />
         {{ t('gridMenu.rowNumbers') }}

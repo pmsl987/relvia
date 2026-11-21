@@ -125,6 +125,8 @@ export default {
     cancel: 'Cancel',
   },
   gridMenu: {
+    selectAll: 'Select all',
+    deselectAll: 'Deselect all',
     settings: 'Grid options',
     rowNumbers: 'Row numbers',
   },
