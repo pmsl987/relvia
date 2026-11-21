@@ -60,9 +60,18 @@ describe('applyErrorParts', () => {
     expect(parts.params.reason).toBe('connection refused')
   })
 
-  it('a keyless op (insert) renders a dash instead of a pk', () => {
-    const parts = applyErrorParts(applyError({ where: 'insert[0]', reason: 'oops' }), {}, 'id')
+  it('a keyless op (insert) names the row by its ordinal in the batch', () => {
+    const parts = applyErrorParts(applyError({ where: 'insert[2]', reason: 'oops' }), {}, 'id')
     expect(parts.key).toBe('errors.query.apply_insert_failed')
-    expect(parts.params.pk).toBe('id=—')
+    expect(parts.params.row).toBe(3)
+  })
+
+  it('insert ordinals map through the editor rows (empty rows skip the wire)', () => {
+    const parts = applyErrorParts(
+      applyError({ where: 'insert[0]', reason: 'oops' }),
+      { insertOrdinals: [2, 3] },
+      'id',
+    )
+    expect(parts.params.row).toBe(2)
   })
 })

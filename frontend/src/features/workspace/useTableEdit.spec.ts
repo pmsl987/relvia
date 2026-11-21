@@ -102,7 +102,7 @@ describe('useTableEdit stageColumn', () => {
       [3, 'c'],
     ])
     edit.stageColumn('name', 'x', 3)
-    expect(edit.pending.value).toEqual({ rows: 3, cells: 3, deleted: 0 })
+    expect(edit.pending.value).toEqual({ rows: 3, cells: 3, deleted: 0, inserted: 0 })
     expect(edit.changeSet.value).toEqual({
       updates: [
         { key_values: [1], sets: [{ column: 'name', value: 'x' }] },
@@ -118,7 +118,7 @@ describe('useTableEdit stageColumn', () => {
       [2, 'x'],
     ])
     edit.stageColumn('name', 'x', 2)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
     expect(edit.changeSet.value).toEqual({
       updates: [{ key_values: [1], sets: [{ column: 'name', value: 'x' }] }],
     })
@@ -230,7 +230,7 @@ describe('useTableEdit selection batches', () => {
     edit.stageDeletes([0, 2])
     // already-deleted rows and repeats stay consistent
     edit.stageDeletes([1, 2])
-    expect(edit.pending.value).toEqual({ rows: 3, cells: 0, deleted: 3 })
+    expect(edit.pending.value).toEqual({ rows: 3, cells: 0, deleted: 3, inserted: 0 })
   })
 
   it('unstageDeletes returns the listed rows only', () => {
@@ -251,15 +251,28 @@ describe('useTableEdit row delete', () => {
       [2, 'b'],
     ])
     edit.stageDelete(1)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1, inserted: 0 })
     expect(edit.changeSet.value).toEqual({ deletes: [{ key_values: [2] }] })
+  })
+
+  it('dropEdits keeps insert rows alive across a replacing load', () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'edited')
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'typed')
+    const dropped = edit.dropEdits()
+    expect(dropped).toBe(1)
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 0, inserted: 1 })
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: 'typed' }] }],
+    })
   })
 
   it('discards the row’s staged cells when deleted', () => {
     const edit = harness([[1, 'a']])
     edit.stageCell(0, 'name', 'edited')
     edit.stageDelete(0)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1, inserted: 0 })
     expect(edit.changeSet.value).toEqual({ deletes: [{ key_values: [1] }] })
   })
 
@@ -268,7 +281,7 @@ describe('useTableEdit row delete', () => {
     edit.stageDelete(0)
     edit.stageCell(0, 'name', 'edited')
     edit.unstageCell(0, 'name')
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1, inserted: 0 })
   })
 
   it('skips deleted rows in a column fill', () => {
@@ -294,7 +307,7 @@ describe('useTableEdit row delete', () => {
     edit.stageDelete(0)
     edit.unstageDelete(0)
     expect(edit.changeSet.value).toBeNull()
-    expect(edit.pending.value).toEqual({ rows: 0, cells: 0, deleted: 0 })
+    expect(edit.pending.value).toEqual({ rows: 0, cells: 0, deleted: 0, inserted: 0 })
   })
 
   it('survives a delete → un-delete → delete cycle', () => {
@@ -325,6 +338,7 @@ describe('useTableEdit row delete', () => {
     expect(mockedApply.mock.calls.at(-1)?.[0]).toEqual({
       conn_id: 'c',
       query_id: expect.any(String),
+      batch_id: expect.any(String),
       schema: 's',
       table: 't',
       key_columns: ['id'],
@@ -346,7 +360,7 @@ describe('useTableEdit row delete', () => {
   it('does not call the server with nothing staged', async () => {
     const edit = harness([[1, 'a']])
     mockedApply.mockClear()
-    expect(await edit.apply()).toBe(false)
+    expect(await edit.apply()).toBeNull()
     expect(mockedApply).not.toHaveBeenCalled()
   })
 
@@ -362,19 +376,19 @@ describe('useTableEdit row delete', () => {
 
     edit.stageDelete(1)
     edit.unstageDelete(0)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1, inserted: 0 })
 
     slow.resolve()
-    expect(await running).toBe(true)
+    expect(await running).not.toBeNull()
   })
 
   it('keeps staged deletes when the apply fails', async () => {
     const edit = harness([[1, 'a']])
     edit.stageDelete(0)
     mockedApply.mockRejectedValue(new Error("fk"))
-    expect(await edit.apply()).toBe(false)
+    expect(await edit.apply()).toBeNull()
     expect(edit.applyError.value).toBe('Error: fk')
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 1, inserted: 0 })
   })
 })
 
@@ -393,11 +407,11 @@ describe('useTableEdit apply lifecycle', () => {
     // (the success-path reset would drop them silently).
     edit.stageCell(0, 'name', 'mid-apply')
     edit.stageColumn('name', 'fill', 2)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
 
     slow.resolve()
-    expect(await running).toBe(true)
-    expect(edit.pending.value).toEqual({ rows: 0, cells: 0, deleted: 0 })
+    expect(await running).not.toBeNull()
+    expect(edit.pending.value).toEqual({ rows: 0, cells: 0, deleted: 0, inserted: 0 })
   })
 
   it('cancelApply aborts the run server-side and keeps the buffer', async () => {
@@ -414,10 +428,140 @@ describe('useTableEdit apply lifecycle', () => {
     expect(mockedCancel).toHaveBeenCalledWith(requestId)
 
     slow.reject(new Error('context canceled'))
-    expect(await running).toBe(false)
+    expect(await running).toBeNull()
     expect(edit.applying.value).toBe(false)
     expect(edit.applyError.value).toBe('')
     expect(edit.applyCancelled.value).toBe(true)
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0 })
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
+  })
+})
+
+describe('useTableEdit insert rows', () => {
+  it('an empty insert row never enters the change set; typing stages cell by cell', () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    expect(edit.changeSet.value).toBeNull()
+    edit.stageInsertCell(id, 'name', 'new')
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: 'new' }] }],
+    })
+    edit.stageInsertCell(id, 'qty', 'x') // no such column in originals — ids are opaque strings
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: 'new' }, { column: 'qty', value: 'x' }] }],
+    })
+  })
+
+  it('an empty string stages a real empty value; only unstageInsertCell reverts', () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', '')
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: '' }] }],
+    })
+    edit.unstageInsertCell(id, 'name')
+    expect(edit.changeSet.value).toBeNull()
+    edit.stageInsertCell(id, 'name', null)
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: null }] }],
+    })
+  })
+
+  it('columnPending counts insert cells too, and unstageColumn clears both channels', () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'edited')
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'new')
+    expect(edit.columnPending('name')).toBe(2)
+    edit.unstageColumn('name')
+    expect(edit.columnPending('name')).toBe(0)
+    expect(edit.buffer.value.size).toBe(0)
+    expect(edit.changeSet.value).toBeNull()
+  })
+
+  it('removeInsert drops the row and its cells; unstageInsertCell reverts one cell', () => {
+    const edit = harness([[1, 'a']])
+    const first = edit.addInsert()
+    const second = edit.addInsert()
+    edit.stageInsertCell(first, 'name', 'one')
+    edit.stageInsertCell(second, 'name', 'two')
+    edit.unstageInsertCell(second, 'name')
+    expect(edit.pending.value.inserted).toBe(1)
+    edit.removeInsert(first)
+    expect(edit.changeSet.value).toBeNull()
+  })
+
+  it('a seeded row starts with the seed cells staged', () => {
+    const edit = harness([[1, 'a']])
+    edit.addInsert([{ column: 'created_at', value: '2026-11-21 10:00:00' }])
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'created_at', value: '2026-11-21 10:00:00' }] }],
+    })
+  })
+
+  it('the buffer grows without a row cap — a big paste stages whole, one atomic apply', () => {
+    const edit = harness([[1, 'a']])
+    for (let i = 0; i < 100; i++) expect(edit.addInsert()).not.toBe('')
+    expect(edit.inserts.value).toHaveLength(100)
+  })
+
+  it('pending counts only rows with typed cells, and apply carries the batch id', async () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'typed')
+    edit.addInsert() // an empty row — invisible to pending
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 0, inserted: 1 })
+    mockedApply.mockResolvedValue(appliedNothing)
+    await edit.apply()
+    expect(mockedApply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        batch_id: expect.any(String),
+        inserts: [{ values: [{ column: 'name', value: 'typed' }] }],
+      }),
+      expect.anything(),
+    )
+    expect(edit.inserts.value).toHaveLength(0)
+  })
+
+  it('one batch: updates and insert rows commit together', async () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'edited')
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'typed')
+    mockedApply.mockResolvedValue(appliedNothing)
+    await edit.apply()
+    const payload = mockedApply.mock.calls.at(-1)?.[0]
+    expect(payload?.updates).toBeDefined()
+    expect(payload?.inserts).toBeDefined()
+    expect(edit.inserts.value).toHaveLength(0)
+    expect(edit.pending.value.rows).toBe(0)
+  })
+})
+
+describe('useTableEdit idempotency batch id', () => {
+  it('a retry of unchanged content reuses the batch id; editing the buffer rotates it', async () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'x')
+    mockedApply.mockRejectedValueOnce(new Error('boom'))
+    await edit.apply()
+
+    // Same content retried: the batch id (query_id) survives the failure.
+    const first = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    mockedApply.mockResolvedValue(appliedNothing)
+    await edit.apply()
+    const retry = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    expect(retry.batch_id).toBe(first.batch_id)
+
+    // Content changed: the next apply is a different batch.
+    edit.stageCell(0, 'name', 'y')
+    await edit.apply()
+    const next = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    expect(next.batch_id).not.toBe(first.batch_id)
+
+    // A fresh stage after a committed apply starts from a new id too.
+    const committed = next.batch_id
+    edit.stageCell(0, 'name', 'z')
+    await edit.apply()
+    const after = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    expect(after.batch_id).not.toBe(committed)
   })
 })
