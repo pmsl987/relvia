@@ -29,7 +29,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
       @click="dismissable && emit('close')"
     />
     <div
-      class="relative rounded-lg border border-border bg-card p-6 shadow-2"
+      class="relative rounded-lg border border-border bg-card p-6 shadow-3"
       :class="
         size === 'lg'
           ? 'max-w-[min(56rem,92vw)]'

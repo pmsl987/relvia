@@ -82,16 +82,16 @@ function run(action: MenuAction): void {
               @mouseenter="openSub = action.key"
             >
               {{ t(`menuItems.${menu.key}.${action.key}.label`) }}
-              <ChevronRight class="ml-auto size-3 shrink-0 text-muted-foreground/60" />
+              <ChevronRight class="ml-auto size-2.5 shrink-0 text-muted-foreground/60" />
             </UiPopoverItem>
             <div
               v-if="openSub === action.key"
-              class="absolute left-full top-0 z-10 ml-1 w-36 rounded-md border border-border bg-popover/90 p-1 text-2xs text-foreground shadow-3 backdrop-blur-md"
+              class="absolute left-full top-0 z-10 ml-1 w-36 rounded-md border border-border bg-popover/90 p-1 text-3xs text-foreground shadow-2 backdrop-blur-md"
             >
               <UiPopoverItem v-for="child in action.children" :key="child.key" @click="run(child)">
                 <!-- the check column keeps every row's label aligned -->
                 <span class="w-3 shrink-0 text-foreground">
-                  <Check v-if="child.checked?.()" class="size-3" />
+                  <Check v-if="child.checked?.()" class="size-2.5" />
                 </span>
                 {{ t(`menuItems.${menu.key}.${action.key}.${child.key}`) }}
               </UiPopoverItem>

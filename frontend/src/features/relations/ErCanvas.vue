@@ -833,11 +833,11 @@ onBeforeUnmount(() => {
     >
       <template v-if="contextMenu?.kind === 'table'">
         <UiPopoverItem v-if="contextMenu.direct.length > 0" @click="addRelated(false)">
-          <Plus class="size-3 shrink-0" />
+          <Plus class="size-2.5 shrink-0" />
           {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
         </UiPopoverItem>
         <UiPopoverItem v-if="contextMenu.whole.length > 0" @click="addRelated(true)">
-          <Network class="size-3 shrink-0" />
+          <Network class="size-2.5 shrink-0" />
           {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
         </UiPopoverItem>
         <div
@@ -845,12 +845,12 @@ onBeforeUnmount(() => {
           class="mx-1.5 my-0.5 border-t border-border"
         />
         <UiPopoverItem danger @click="hideFromCanvas">
-          <EyeOff class="size-3 shrink-0" />
+          <EyeOff class="size-2.5 shrink-0" />
           {{ t('relations.hideTable') }}
         </UiPopoverItem>
       </template>
       <UiPopoverItem v-else danger @click="removeEdgeFromMenu">
-        <Trash2 class="size-3 shrink-0" />
+        <Trash2 class="size-2.5 shrink-0" />
         {{ t('relations.removeEdge') }}
       </UiPopoverItem>
     </UiPopoverMenu>

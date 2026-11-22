@@ -232,8 +232,8 @@ function togglePin(): void {
         @close="rowMenuFor = null"
       >
         <UiPopoverItem @click="togglePin">
-          <PinOff v-if="menuColumnPinned" class="size-3 shrink-0" />
-          <Pin v-else class="size-3 shrink-0" />
+          <PinOff v-if="menuColumnPinned" class="size-2.5 shrink-0" />
+          <Pin v-else class="size-2.5 shrink-0" />
           {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
         </UiPopoverItem>
       </UiPopoverMenu>

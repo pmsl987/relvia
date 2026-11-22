@@ -1052,10 +1052,10 @@ function frozenCellBg(row: number, index: number): string {
   return base
 }
 
-/** The frozen header cell's backdrop: the header wash (bg-muted/50)
+/** The frozen header cell's backdrop: the header wash (bg-muted/75)
  *  pre-composited over the card, one opaque value instead of a
  *  translucent class over scrolled cells sliding underneath. */
-const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 50%, var(--card))'
+const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 75%, var(--card))'
 
 /** The row-number gutter: the whole-row selection's entry — a press
  *  materializes the row as a cell rectangle inside the existing
@@ -1536,7 +1536,7 @@ defineExpose({
          the body's. -->
     <div class="flex">
       <div
-        class="flex shrink-0 items-center justify-center border-b border-r border-border bg-muted/50"
+        class="flex shrink-0 items-center justify-center border-b border-r border-border bg-muted/75"
         :style="{ width: gutterWidth + 'px' }"
       >
         <button
@@ -1552,7 +1552,7 @@ defineExpose({
       </div>
       <div
         ref="headerScroll"
-        class="min-w-0 flex-1 overflow-hidden border-b border-border bg-muted/50"
+        class="min-w-0 flex-1 overflow-hidden border-b border-border bg-muted/75"
       >
       <div
         ref="header"
@@ -1893,7 +1893,7 @@ defineExpose({
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="toggleSelectAll">
-        <Grid2x2 class="size-3 shrink-0 text-muted-foreground" />
+        <Grid2x2 class="size-2.5 shrink-0 text-muted-foreground" />
         <!-- both labels stacked, one invisible: the slot holds the wider
              of the two, so the flip never resizes the card -->
         <span class="relative">
@@ -1907,26 +1907,26 @@ defineExpose({
       <!-- every check's slot stays reserved — a popping check would
            resize the card mid-visit -->
       <UiPopoverItem @click="toggleRowNumbers">
-        <ListOrdered class="size-3 shrink-0 text-muted-foreground" />
+        <ListOrdered class="size-2.5 shrink-0 text-muted-foreground" />
         {{ t('gridMenu.rowNumbers') }}
         <Check
-          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
           :class="settings.rowNumbers ? '' : 'invisible'"
         />
       </UiPopoverItem>
       <UiPopoverItem @click="toggleHeaderTypes">
-        <Braces class="size-3 shrink-0 text-muted-foreground" />
+        <Braces class="size-2.5 shrink-0 text-muted-foreground" />
         {{ t('headerMenu.showTypes') }}
         <Check
-          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
           :class="settings.headerTypes ? '' : 'invisible'"
         />
       </UiPopoverItem>
       <UiPopoverItem @click="toggleHeaderComments">
-        <MessageSquare class="size-3 shrink-0 text-muted-foreground" />
+        <MessageSquare class="size-2.5 shrink-0 text-muted-foreground" />
         {{ t('headerMenu.showComments') }}
         <Check
-          class="ml-auto size-3 shrink-0 text-muted-foreground"
+          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
           :class="settings.headerComments ? '' : 'invisible'"
         />
       </UiPopoverItem>

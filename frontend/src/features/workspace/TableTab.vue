@@ -1366,7 +1366,7 @@ onMounted(async () => {
       @close="cellMenu = null"
     >
       <UiPopoverItem v-if="cellMenu?.selectionText" @click="copySelection">
-        <Copy class="size-3 shrink-0" />
+        <Copy class="size-2.5 shrink-0" />
         {{ t('cellMenu.copySelection') }}
       </UiPopoverItem>
       <div
@@ -1374,7 +1374,7 @@ onMounted(async () => {
         class="mx-1.5 my-0.5 border-t border-border"
       />
       <UiSubmenuItem v-if="cellJumpTargets.length">
-        <Table2 class="size-3 shrink-0" />
+        <Table2 class="size-2.5 shrink-0" />
         {{ t('cellMenu.related') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
           {{ cellJumpTargets.length }}
@@ -1386,7 +1386,7 @@ onMounted(async () => {
             mono
             @click="jumpToTarget(target)"
           >
-            <Table2 class="size-3 shrink-0" />
+            <Table2 class="size-2.5 shrink-0" />
             {{ target.label }}
           </UiPopoverItem>
         </template>
@@ -1395,27 +1395,27 @@ onMounted(async () => {
       <!-- each staging action lists only where it applies; a mixed
            selection can offer delete and undo-delete side by side -->
       <UiPopoverItem v-if="editable && menuScope.stagedCells.length" @click="undoCellEdit">
-        <Undo2 class="size-3 shrink-0" />
+        <Undo2 class="size-2.5 shrink-0" />
         {{ scopeLabel(menuScope.stagedCells.length, 'cellMenu.undo', 'cellMenu.undoChanges') }}
       </UiPopoverItem>
       <!-- set-NULL hides where no eligible cell exists (PK columns are
            uneditable, staged-deleted rows are owned by their delete);
            offering a doomed action is worse than omitting it -->
       <UiPopoverItem v-if="editable && menuScope.nullCells.length" @click="setCellNull">
-        <CircleOff class="size-3 shrink-0" />
+        <CircleOff class="size-2.5 shrink-0" />
         {{ scopeLabel(menuScope.nullCells.length, 'cellMenu.setNull', 'cellMenu.setNulls') }}
       </UiPopoverItem>
       <UiPopoverItem v-if="editable && menuScope.stagedRows.length" @click="undeleteMenuRows">
-        <Undo2 class="size-3 shrink-0" />
+        <Undo2 class="size-2.5 shrink-0" />
         {{ scopeLabel(menuScope.stagedRows.length, 'cellMenu.undeleteRow', 'cellMenu.undeleteRows') }}
       </UiPopoverItem>
       <UiPopoverItem v-if="editable && menuScope.deletableRows.length" @click="deleteMenuRows">
-        <Trash2 class="size-3 shrink-0" />
+        <Trash2 class="size-2.5 shrink-0" />
         {{ scopeLabel(menuScope.deletableRows.length, 'cellMenu.deleteRow', 'cellMenu.deleteRows') }}
       </UiPopoverItem>
       <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
       <UiSubmenuItem v-for="group in cellMenuGroups" :key="group.key">
-        <component :is="group.icons[group.items[0]]" class="size-3 shrink-0" />
+        <component :is="group.icons[group.items[0]]" class="size-2.5 shrink-0" />
         {{ t(`cellMenu.${group.key}`) }}
         <template #submenu>
           <UiPopoverItem
@@ -1424,7 +1424,7 @@ onMounted(async () => {
             class="cursor-default text-muted-foreground/60"
             @click="showPlannedNotice()"
           >
-            <component :is="group.icons[item]" class="size-3 shrink-0" />
+            <component :is="group.icons[item]" class="size-2.5 shrink-0" />
             {{ t(`cellMenu.${item}`) }}
             <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
               {{ t('editorMenu.planned') }}
@@ -1457,17 +1457,17 @@ onMounted(async () => {
       </div>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="copyColumnName(headerMenu?.column ?? '')">
-        <Copy class="size-3 shrink-0" />
+        <Copy class="size-2.5 shrink-0" />
         {{ t('headerMenu.copyName') }}
       </UiPopoverItem>
       <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
-        <EyeOff class="size-3 shrink-0" />
+        <EyeOff class="size-2.5 shrink-0" />
         {{ t('headerMenu.hide') }}
       </UiPopoverItem>
       <UiPopoverItem
         @click="togglePin(headerMenu?.column ?? ''); headerMenu = null"
       >
-        <component :is="menuColumnPinned ? PinOff : Pin" class="size-3 shrink-0" />
+        <component :is="menuColumnPinned ? PinOff : Pin" class="size-2.5 shrink-0" />
         {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
@@ -1476,7 +1476,7 @@ onMounted(async () => {
         class="cursor-default text-muted-foreground/60"
         @click="showPlannedNotice()"
       >
-        <Filter class="size-3 shrink-0" />
+        <Filter class="size-2.5 shrink-0" />
         {{ t('headerMenu.filter') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
           {{ t('editorMenu.planned') }}

@@ -881,27 +881,27 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
     <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
       <template v-if="menu">
         <UiPopoverItem @click="menuCopy">
-          <Copy class="size-3 shrink-0" />
+          <Copy class="size-2.5 shrink-0" />
           {{ t('cellMenu.copy') }}
         </UiPopoverItem>
         <UiPopoverItem @click="menuPaste">
-          <ClipboardPaste class="size-3 shrink-0" />
+          <ClipboardPaste class="size-2.5 shrink-0" />
           {{ t('structure.menu.paste') }}
         </UiPopoverItem>
         <UiPopoverItem v-if="menu.canRevert" @click="menuRevert">
-          <Undo2 class="size-3 shrink-0" />
+          <Undo2 class="size-2.5 shrink-0" />
           {{ menu.rowDeleted ? t('structure.undeleteField') : t('structure.revertRow') }}
         </UiPopoverItem>
         <UiPopoverItem @click="menuAdd">
-          <Plus class="size-3 shrink-0" />
+          <Plus class="size-2.5 shrink-0" />
           {{ t('structure.menu.addField') }}
         </UiPopoverItem>
         <UiPopoverItem v-if="!menu.rowDeleted" @click="menuInsert">
-          <CornerDownRight class="size-3 shrink-0" />
+          <CornerDownRight class="size-2.5 shrink-0" />
           {{ t('structure.menu.insertField') }}
         </UiPopoverItem>
         <UiPopoverItem v-if="!menu.rowDeleted" @click="menuRemove">
-          <Trash2 class="size-3 shrink-0" />
+          <Trash2 class="size-2.5 shrink-0" />
           {{
             menu.removeBatchIds
               ? t('structure.menu.removeFields', { count: menu.removeBatchIds.length })
@@ -909,15 +909,15 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           }}
         </UiPopoverItem>
         <UiPopoverItem v-if="menu.restoreBatchIds" @click="menuRestoreBatch">
-          <Undo2 class="size-3 shrink-0" />
+          <Undo2 class="size-2.5 shrink-0" />
           {{ t('structure.menu.restoreFields', { count: menu.restoreBatchIds.length }) }}
         </UiPopoverItem>
         <UiPopoverItem :disabled="!menu.canMoveUp" @click="menuMove(-1)">
-          <ArrowUp class="size-3 shrink-0" />
+          <ArrowUp class="size-2.5 shrink-0" />
           {{ t('structure.menu.moveUp') }}
         </UiPopoverItem>
         <UiPopoverItem :disabled="!menu.canMoveDown" @click="menuMove(1)">
-          <ArrowDown class="size-3 shrink-0" />
+          <ArrowDown class="size-2.5 shrink-0" />
           {{ t('structure.menu.moveDown') }}
         </UiPopoverItem>
       </template>

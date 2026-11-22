@@ -157,7 +157,7 @@ function onInputContext(event: MouseEvent): void {
            this popup is already closed -->
       <div
         v-if="active"
-        class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-3 backdrop-blur-md"
+        class="absolute left-0 top-full z-40 mt-1 w-72 rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-2 backdrop-blur-md"
       >
           <div class="border-b border-border px-2 py-1 text-3xs text-muted-foreground">
             {{ t(session.afterColumn ? 'filter.operatorHeader' : 'filter.fieldHeader') }}

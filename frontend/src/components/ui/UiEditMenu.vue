@@ -84,23 +84,23 @@ function selectAll(): void {
 <template>
   <UiPopoverMenu :open="open" :x="x" :y="y" @close="close">
     <UiPopoverItem :class="hasSelection ? '' : 'pointer-events-none text-muted-foreground/60'" @click="cut">
-      <Scissors class="size-3 shrink-0" />
+      <Scissors class="size-2.5 shrink-0" />
       {{ t('editMenu.cut') }}
       <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+X</span>
     </UiPopoverItem>
     <UiPopoverItem :class="hasSelection ? '' : 'pointer-events-none text-muted-foreground/60'" @click="copy">
-      <Copy class="size-3 shrink-0" />
+      <Copy class="size-2.5 shrink-0" />
       {{ t('editMenu.copy') }}
       <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+C</span>
     </UiPopoverItem>
     <UiPopoverItem @click="paste">
-      <ClipboardPaste class="size-3 shrink-0" />
+      <ClipboardPaste class="size-2.5 shrink-0" />
       {{ t('editMenu.paste') }}
       <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+V</span>
     </UiPopoverItem>
     <div class="mx-1.5 my-0.5 border-t border-border" />
     <UiPopoverItem :class="hasText ? '' : 'pointer-events-none text-muted-foreground/60'" @click="selectAll">
-      <TextSelect class="size-3 shrink-0" />
+      <TextSelect class="size-2.5 shrink-0" />
       {{ t('editMenu.selectAll') }}
       <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+A</span>
     </UiPopoverItem>

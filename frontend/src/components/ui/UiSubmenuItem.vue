@@ -56,17 +56,17 @@ function close(event: MouseEvent): void {
 <template>
   <button
     ref="root"
-    class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left hover:bg-foreground/5"
+    class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-left hover:bg-foreground/5"
     @mouseenter="open"
     @mouseleave="close"
     @focus="open"
   >
     <slot />
-    <ChevronRight class="ml-auto size-3 shrink-0" />
+    <ChevronRight class="ml-auto size-2.5 shrink-0" />
     <div
       v-if="active"
       ref="panel"
-      class="absolute rounded-md border border-border bg-popover/90 p-1 text-2xs text-foreground shadow-3 backdrop-blur-md"
+      class="absolute rounded-md border border-border bg-popover/90 p-1 text-3xs text-foreground shadow-2 backdrop-blur-md"
       :class="pos ? 'visible' : 'invisible'"
       :style="pos ?? undefined"
     >

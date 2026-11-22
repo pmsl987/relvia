@@ -101,7 +101,7 @@ onBeforeUnmount(() => {
     <div
       v-if="open"
       ref="card"
-      class="invisible fixed z-50 rounded-md border border-border bg-popover/90 p-1 text-2xs text-foreground shadow-3 backdrop-blur-md"
+      class="invisible fixed z-50 rounded-md border border-border bg-popover/90 p-1 text-3xs text-foreground shadow-2 backdrop-blur-md"
       :class="pos ? 'visible' : ''"
       :style="pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined"
     >

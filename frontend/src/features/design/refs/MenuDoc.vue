@@ -29,16 +29,16 @@ function toggle(event: MouseEvent): void {
       <UiButton variant="default" size="sm" @click="toggle">open menu</UiButton>
       <UiPopoverMenu :open="open" :x="x" :y="y" @close="open = false">
         <UiPopoverItem>
-          <SquareCode class="size-3 text-muted-foreground" />
+          <SquareCode class="size-2.5 text-muted-foreground" />
           New Query
           <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+T</span>
         </UiPopoverItem>
         <UiPopoverItem mono>
-          <TableIcon class="size-3 text-muted-foreground" />
+          <TableIcon class="size-2.5 text-muted-foreground" />
           shop.orders
         </UiPopoverItem>
         <UiSubmenuItem>
-          <Copy class="size-3 text-muted-foreground" />
+          <Copy class="size-2.5 text-muted-foreground" />
           Copy
           <template #submenu>
             <UiPopoverItem>Value</UiPopoverItem>
@@ -51,12 +51,12 @@ function toggle(event: MouseEvent): void {
           <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">planned</span>
         </UiPopoverItem>
         <UiPopoverItem danger>
-          <Trash2 class="size-3 text-error-text" />
+          <Trash2 class="size-2.5 text-error-text" />
           Delete
         </UiPopoverItem>
       </UiPopoverMenu>
       <template #notes>
-        Escape and backdrop click dismiss. Rows: icon (optional, size-3),
+        Escape and backdrop click dismiss. Rows: icon (optional, size-2.5),
         label, shortcut right-aligned in 3xs muted. mono rows for database
         identifiers. danger rows mark destructive entries in the error
         tone. A SubmenuItem expands its submenu slot on hover —

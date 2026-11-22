@@ -916,7 +916,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
       @close="schemaMenu = null"
     >
       <UiPopoverItem @click="newQueryFromSchemaMenu">
-        <SquareCode class="size-3 shrink-0" />
+        <SquareCode class="size-2.5 shrink-0" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
     </UiPopoverMenu>
@@ -929,37 +929,37 @@ async function exportTable(format: ExportFormat): Promise<void> {
       @close="connectionMenu = null"
     >
       <UiPopoverItem @click="createConnectionFromMenu">
-        <Plus class="size-3 shrink-0" />
+        <Plus class="size-2.5 shrink-0" />
         {{ t('connections.new') }}
       </UiPopoverItem>
       <UiPopoverItem @click="newQueryFromConnectionMenu">
-        <SquareCode class="size-3 shrink-0" />
+        <SquareCode class="size-2.5 shrink-0" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="editConnectionFromMenu">
-        <Pencil class="size-3 shrink-0" />
+        <Pencil class="size-2.5 shrink-0" />
         {{ t('connections.edit') }}
       </UiPopoverItem>
       <UiPopoverItem @click="testConnectionFromMenu">
-        <Plug class="size-3 shrink-0" />
+        <Plug class="size-2.5 shrink-0" />
         {{ t('connections.test') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="refreshConnectionFromMenu">
-        <RefreshCw class="size-3 shrink-0" />
+        <RefreshCw class="size-2.5 shrink-0" />
         {{ t('connections.refresh') }}
       </UiPopoverItem>
       <UiPopoverItem
         v-if="connectionMenu && expandedConnections.has(connectionMenu.connection.id)"
         @click="collapseConnectionFromMenu"
       >
-        <ChevronsDownUp class="size-3 shrink-0" />
+        <ChevronsDownUp class="size-2.5 shrink-0" />
         {{ t('connections.collapse') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem danger @click="askDeleteConnection">
-        <Trash2 class="size-3 shrink-0" />
+        <Trash2 class="size-2.5 shrink-0" />
         {{ t('connections.remove') }}
       </UiPopoverItem>
     </UiPopoverMenu>
@@ -989,19 +989,19 @@ async function exportTable(format: ExportFormat): Promise<void> {
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="openTableFromMenu">
-        <TableIcon class="size-3 shrink-0" />
+        <TableIcon class="size-2.5 shrink-0" />
         {{ t('tableMenu.openData') }}
       </UiPopoverItem>
       <UiPopoverItem @click="designTableFromMenu">
-        <PencilRuler class="size-3 shrink-0" />
+        <PencilRuler class="size-2.5 shrink-0" />
         {{ t('tableMenu.designTable') }}
       </UiPopoverItem>
       <UiPopoverItem @click="inspectTableFromMenu">
-        <FileText class="size-3 shrink-0" />
+        <FileText class="size-2.5 shrink-0" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
       <UiSubmenuItem>
-        <FileOutput class="size-3 shrink-0" />
+        <FileOutput class="size-2.5 shrink-0" />
         {{ t('tableMenu.export') }}
         <template #submenu>
           <UiPopoverItem

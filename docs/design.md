@@ -60,7 +60,7 @@ Rules:
 |---|---|---|
 | `text-4xs` | 9 | Badges |
 | `text-3xs` | 10 | Status bars, stats, menu rows |
-| `text-2xs` | 11 | Data rows, tree rows, dense panels |
+| `text-2xs` | 12 | Data rows, tree rows, dense panels |
 | `text-xs` | 12 | Editor, compact form controls |
 | `text-sm` | 14 | Form inputs, body text |
 
@@ -76,15 +76,17 @@ bodies, placeholders); format identifiers stay lowercase (`csv`,
 ## Sizing and vertical rhythm
 
 - One row heartbeat: **28px** — tab bars, menu bar, dock and section
-  headers, filter bars, footers (`h-7`), popover menu rows, and data
-  rows all share it.
+  headers, filter bars, footers (`h-7`), and data rows all share it.
+  Popover menu rows ride one step down (`py-1` with their `text-3xs`
+  label ≈ 23px): they carry 10px text, and a full 28px row under it
+  reads as padding, not rhythm.
 - Controls inside a row may drop one notch to 24px (`h-6`) — one
   control family shares one tier. Window headers sit one step up at
   36px (`h-9`); nothing else between the steps.
 - Icons match the text they accompany, never chosen independently:
-  `size-3` with `text-xs` (the toolbar and menu tier), `size-2.5`
-  inside dense rows and badges, `size-4` / `size-5` for state panels
-  and headline marks.
+  `size-3` with `text-xs` (the toolbar tier), `size-2.5` with the
+  `text-3xs` menu rows, dense rows, and badges, `size-4` / `size-5`
+  for state panels and headline marks.
 - Density zones: the data grid is px-locked (row height and data font
   do not follow the UI zoom) while chrome is rem-based — do not mix
   units within a zone.
@@ -108,7 +110,7 @@ never chosen independently:
 
 | Tier | Scenes | Card | Background | Shadow | Items |
 |---|---|---|---|---|---|
-| L1 light float | menus, dropdowns, completion, tooltips | `rounded-lg` | `bg-popover/90` + `backdrop-blur-md` (translucency) | `shadow-2` | full-width rows at `rounded` (4px); the card's `p-1` provides the inset |
+| L1 light float | menus, dropdowns, completion, tooltips | `rounded-md` | `bg-popover/90` + `backdrop-blur-md` (translucency) | `shadow-2` | full-width rows at `rounded` (4px); the card's `p-1` provides the inset |
 | L2 dialog | modal dialogs | `rounded-lg` | solid `bg-card` | `shadow-3` | free |
 | Overlay dock | edge-attached overlay panels (value preview) | square | solid `bg-card` | `shadow-overlay` toward the content | — |
 | Content sheet | the main content column above the chrome | square | solid | `shadow-sheet` toward the sidebar | — |

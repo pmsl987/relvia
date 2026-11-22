@@ -296,7 +296,7 @@ function copyTabName(): void {
             tabMenu = null
           "
         >
-          <LocateFixed class="size-3 shrink-0" />
+          <LocateFixed class="size-2.5 shrink-0" />
           {{ t('workspace.tabMenu.revealInTree') }}
         </UiPopoverItem>
         <UiPopoverItem @click="copyTabName(); tabMenu = null">

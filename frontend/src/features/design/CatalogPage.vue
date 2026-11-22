@@ -141,15 +141,15 @@ const successToastOpen = ref(false)
       <UiButton variant="default" size="sm" @click="menuOpen = !menuOpen">toggle menu</UiButton>
       <UiPopoverMenu :open="menuOpen" :x="320" :y="420" @close="menuOpen = false">
         <UiPopoverItem>
-          <SquareCode class="size-3 text-primary" />
+          <SquareCode class="size-2.5 text-primary" />
           new query
         </UiPopoverItem>
         <UiPopoverItem mono>
-          <TableIcon class="size-3 text-primary" />
+          <TableIcon class="size-2.5 text-primary" />
           shop.orders
         </UiPopoverItem>
         <UiSubmenuItem>
-          <Copy class="size-3 text-muted-foreground" />
+          <Copy class="size-2.5 text-muted-foreground" />
           copy
           <template #submenu>
             <UiPopoverItem>value</UiPopoverItem>

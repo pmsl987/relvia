@@ -15,7 +15,7 @@ withDefaults(defineProps<{ mono?: boolean; danger?: boolean; disabled?: boolean 
 <template>
   <button
     :disabled="disabled"
-    class="flex w-full items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-left"
+    class="flex w-full items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-left"
     :class="[
       disabled
         ? 'cursor-default text-muted-foreground/60'

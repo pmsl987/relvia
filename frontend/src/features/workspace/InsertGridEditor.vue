@@ -384,15 +384,15 @@ function onPaste(event: ClipboardEvent): void {
     <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
       <template v-if="menu">
         <UiPopoverItem @click="menuCopy">
-          <Copy class="size-3 shrink-0" />
+          <Copy class="size-2.5 shrink-0" />
           {{ t('cellMenu.copy') }}
         </UiPopoverItem>
         <UiPopoverItem @click="menuNull">
-          <CircleOff class="size-3 shrink-0" />
+          <CircleOff class="size-2.5 shrink-0" />
           {{ t('cellMenu.setNull') }}
         </UiPopoverItem>
         <UiPopoverItem @click="menuRemove">
-          <Trash2 class="size-3 shrink-0" />
+          <Trash2 class="size-2.5 shrink-0" />
           {{
             menu.rows.length > 1
               ? t('edit.removeRows', { count: menu.rows.length })

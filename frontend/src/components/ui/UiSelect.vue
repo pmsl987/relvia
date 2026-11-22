@@ -166,7 +166,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
 
     <div
       v-if="open"
-      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-3 backdrop-blur-md"
+      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-2 backdrop-blur-md"
     >
       <button
         v-for="(option, index) in options"
