@@ -107,7 +107,10 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 		settings[key] = value
 	}
 	settings["charset"] = "utf8mb4"
-	settings["parseTime"] = "true"
+	// No parseTime: every read scans RawBytes (which sees MySQL's own
+	// display text regardless), and no path scans time.Time — the flag
+	// was dead weight, and dropping it keeps a future time.Time reader
+	// from silently pulling UTC into the wire.
 	settings["interpolateParams"] = "true"
 	// Stacked statements stay off no matter what user params carry:
 	// the raw WHERE channel feeds user text into single-statement
