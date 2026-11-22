@@ -131,6 +131,20 @@ belongs to L1 only — dialogs are content surfaces and stay solid.
 - Icons: Lucide; tiers under "Sizing and vertical rhythm".
 - Hover is always an inset block, never a full-width bar.
 
+## Motion
+
+Drag-to-reorder has two models, chosen by one question: does the host
+render its own row DOM?
+
+| Model | Scenes | Behavior |
+|---|---|---|
+| Ghost + placeholder + FLIP | Hosts that render their own rows (tab strips, panel row lists) | The grabbed row follows the pointer as a fixed ghost; the vacated slot holds a placeholder; siblings yield by flex order and slide via FLIP (WAAPI, 150ms ease — a mid-flight animation is replaced on each slot swap); release settles the ghost into its slot with a 150ms slide. |
+| Grip highlight + row flash | Hosts reordering rows inside a virtual grid (rows render by slot: content swaps, the elements never move) | The grip stays highlighted through the drag and keeps a standing mark on rows whose seat moved; on release the landed row breathes once (the reveal flash). FLIP is not promised here. |
+
+A new drag surface picks one of the two models — the 150ms/150ms pair
+and the reveal-flash reuse are the standard; a third model needs a
+design note first.
+
 ## Machine-checked invariants
 
 `npm run design:audit` (runs in CI) enforces: zero arbitrary font
