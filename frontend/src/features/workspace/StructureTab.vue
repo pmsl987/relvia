@@ -411,6 +411,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   if (!row || row.deleted) return
   edit.selectedRowId.value = rowId
   dragRowId.value = rowId
+  edit.holdPlan() // the SQL regenerates once on release, not per swap
   const startY = event.clientY
   let travelled = false
   const move = (e: PointerEvent): void => {
@@ -426,8 +427,10 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   const up = (): void => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
+    window.removeEventListener('pointercancel', up)
     dragRowId.value = null
     endGripDrag = null
+    edit.releasePlan() // the gesture's one replan
     // The settle cue on top of the slide: the landed row breathes once
     // (the reveal language, viewport untouched) while its siblings
     // finished their seat-swap glide via withSeatSlide above.
@@ -438,7 +441,11 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   }
   endGripDrag = up
   window.addEventListener('pointermove', move)
+  // pointercancel (the OS/browser revoking the pointer stream) carries
+  // no pointerup after it — without this arm, a cancelled drag would
+  // leave the plan hold stuck for the tab's lifetime.
   window.addEventListener('pointerup', up)
+  window.addEventListener('pointercancel', up)
 }
 
 // --- the cell menu: the editor's own cell verbs ------------------------

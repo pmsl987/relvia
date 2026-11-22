@@ -192,6 +192,39 @@ describe('useStructureEdit plan', () => {
     expect(edit.planError.value?.code).toBe('structure.plan_conflict')
     vi.useRealTimers()
   })
+
+  it('holds the plan through a drag gesture — one replan on release, none per swap', async () => {
+    vi.useFakeTimers()
+    const edit = await harness()
+    const id = edit.draft.value[2].id
+    edit.holdPlan()
+    // the gesture: several swaps in a row, each a draft mutation —
+    // ending displaced (a gesture that ends where it started empties
+    // the draft again and replans nothing, a different path)
+    edit.moveRowTo(id, 0)
+    edit.moveRowTo(id, 2)
+    edit.moveRowTo(id, 1)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mockedPlan).toHaveBeenCalledTimes(0) // mid-gesture: no server round-trip
+    expect(edit.planning.value).toBe(true) // the band flags the stale plan
+
+    edit.releasePlan()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mockedPlan).toHaveBeenCalledTimes(1) // one replan covers the gesture
+    expect(edit.planning.value).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it('releases a hold that changed nothing without replanning', async () => {
+    vi.useFakeTimers()
+    const edit = await harness()
+    edit.holdPlan()
+    edit.releasePlan() // a bare grip click: no mutation ever fired
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mockedPlan).toHaveBeenCalledTimes(0)
+    expect(edit.planning.value).toBe(false)
+    vi.useRealTimers()
+  })
 })
 
 describe('useStructureEdit apply', () => {

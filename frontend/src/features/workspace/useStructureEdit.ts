@@ -345,6 +345,39 @@ export function useStructureEdit(tab: {
     }
   }
 
+  // --- plan hold: a continuous gesture (the drag reorder) mutates the
+  // draft many times in a row — replanning per swap would fire one
+  // server round-trip (precheck COUNTs included) per swap and churn the
+  // SQL band mid-gesture. Held, the band keeps the pre-gesture plan
+  // marked as updating (the commit button is disabled while planning);
+  // released, one debounced replan covers the whole gesture. ---
+  let planHeld = false
+  let heldDirty = false
+
+  function holdPlan(): void {
+    planHeld = true
+    heldDirty = false
+    planning.value = true // the visible plan no longer matches the draft
+  }
+
+  function releasePlan(): void {
+    if (!planHeld) return
+    planHeld = false
+    if (!heldDirty) {
+      planning.value = false // a click on the grip changed nothing
+      return
+    }
+    if (dirtyCount.value === 0) {
+      plan.value = null
+      planError.value = null
+      planning.value = false
+      planSequence++
+      return
+    }
+    if (planTimer !== undefined) clearTimeout(planTimer)
+    planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
+  }
+
   watch([draft, tableComment], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
@@ -352,6 +385,10 @@ export function useStructureEdit(tab: {
       planning.value = false
       planSequence++
       if (planTimer !== undefined) clearTimeout(planTimer)
+      return
+    }
+    if (planHeld) {
+      heldDirty = true // the release replans once; the gesture owns the timing
       return
     }
     if (planTimer !== undefined) clearTimeout(planTimer)
@@ -426,6 +463,8 @@ export function useStructureEdit(tab: {
     plan,
     planError,
     planning,
+    holdPlan,
+    releasePlan,
     applyPlan,
     applying,
     cancelApply,
