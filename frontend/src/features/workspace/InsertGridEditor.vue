@@ -318,6 +318,7 @@ function onPaste(event: ClipboardEvent): void {
       :changed-cells="changedCells"
       :row-wash="'border-l-2 border-l-primary/30'"
       :editable="!edit.applying.value"
+      :bottom-pad="ROW_HEIGHT"
       @update-width-overrides="emit('updateWidthOverrides', $event)"
       @reorder="(name, before) => emit('reorder', name, before)"
       @cell-edit="onCellEdit"

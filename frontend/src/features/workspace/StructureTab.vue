@@ -1,0 +1,921 @@
+<script setup lang="ts">
+/**
+ * A table's structure tab: the column-level structure editor's host.
+ * The fields facet is the working grid (the draft staged from the live
+ * columns — edits land in the buffer, the changed cells carry the
+ * unsaved mark), the strip below mirrors the selected row (same
+ * buffer, second entry), and the preview band renders the server's
+ * plan for the draft. Commit opens the bill; the bill's apply runs the
+ * reviewed statements and reports how far it reached.
+ */
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ClipboardPaste,
+  Copy,
+  CornerDownRight,
+  GripVertical,
+  Plus,
+  Trash2,
+  Undo2,
+} from 'lucide-vue-next'
+import DataTable from '@/components/data/DataTable.vue'
+import { ROW_HEIGHT } from '@/components/data/columnSizing'
+import type { SelectionScope } from '@/components/data/useCellInteraction'
+import SqlTextView from './SqlTextView.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiIconButton from '@/components/ui/UiIconButton.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
+import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import StructureBillDialog from './StructureBillDialog.vue'
+import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
+import { RpcError } from '@/api/rpc'
+import type { StructureApplyResult, StructurePlan } from '@/api/structure'
+import type { StructureField } from '@/lib/structureDiff'
+import type { ResultColumn } from '@/api/query'
+import type { StructureTab } from '@/stores/workspace'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { useStructureEdit } from './useStructureEdit'
+
+const props = defineProps<{ tab: StructureTab }>()
+
+const { t } = useI18n()
+
+const edit = useStructureEdit(props.tab)
+const workspace = useWorkspaceStore()
+
+onMounted(() => {
+  void edit.load()
+  window.addEventListener('mousemove', onPreviewResizeMove)
+  window.addEventListener('mouseup', onPreviewResizeEnd)
+})
+
+// Tab-strip mirror: the staged count feeds the close confirm, the
+// apply flag rides the busy marker — the data tab's contract.
+watch(
+  [() => edit.applying.value, () => edit.dirtyCount.value],
+  () => {
+    workspace.setTabStatus(props.tab.id, {
+      busy: edit.applying.value,
+      pending: edit.dirtyCount.value,
+    })
+  },
+  { immediate: true },
+)
+// Closing the tab stops its in-flight apply query; statements already
+// executed stay executed (DDL commits implicitly). A drag cannot
+// survive a KeepAlive switch either (the hidden strip measures zero).
+onBeforeUnmount(() => {
+  workspace.clearTabStatus(props.tab.id)
+  if (edit.applying.value) void edit.cancelApply()
+  endGripDrag?.()
+  window.removeEventListener('mousemove', onPreviewResizeMove)
+  window.removeEventListener('mouseup', onPreviewResizeEnd)
+})
+onDeactivated(() => endGripDrag?.())
+
+// --- sections: the sub-tab strip over the editor's facets -----------
+
+const sections = ['fields', 'indexes', 'foreignKeys', 'checks', 'triggers', 'options'] as const
+type Section = (typeof sections)[number]
+
+const activeSection = ref<Section>('fields')
+
+// --- the fields facet: the draft as an editable grid ------------------
+
+/** Server-vocabulary attributes (the structure domain's words, not
+ *  translated — same convention as the inspector's raw values). Key
+ *  sits between Null and Default, the SHOW COLUMNS order; it is a
+ *  read-only projection (the index facets own it). */
+const structureColumns: ResultColumn[] = [
+  { name: 'Field', type: 'text', nullable: true },
+  { name: 'Type', type: 'text', nullable: true },
+  { name: 'Null', type: 'text', nullable: true },
+  { name: 'Key', type: 'text', nullable: true },
+  { name: 'Default', type: 'text', nullable: true },
+  { name: 'Comment', type: 'text', nullable: true },
+]
+
+/** The column index of each editable field (Key is the projection in
+ *  between). Position has no cell — its seat mark lives on the drag
+ *  grip, the verb's own home. */
+const fieldColumnIndex: Partial<Record<StructureField, number>> = {
+  name: 0,
+  type: 1,
+  nullable: 2,
+  default: 4,
+  comment: 5,
+}
+const columnToField: Record<string, StructureField> = {
+  Field: 'name',
+  Type: 'type',
+  Null: 'nullable',
+  Default: 'default',
+  Comment: 'comment',
+}
+
+/** The Key cell's text: the live key projection (PRI/UNI/MUL), a
+ *  read-only mirror the editor never paints over. */
+function keyCellOf(row: typeof edit.draft.value[number]): string {
+  return edit.keyMarkByRow.value.get(row.id) ?? ''
+}
+
+function rowOf(row: typeof edit.draft.value[number]): unknown[] {
+  return [
+    row.name,
+    row.type,
+    row.nullable ? 'YES' : 'NO',
+    keyCellOf(row),
+    row.default,
+    row.comment,
+  ]
+}
+
+const structureRows = computed(() => edit.draft.value.map(rowOf))
+
+/** Rows staged for delete, by grid row index — the data grid's dimmed
+ *  staged-delete paint (reversible until the apply). */
+const deletedRows = computed(
+  () =>
+    new Set(
+      edit.draft.value
+        .map((row, index) => (row.deleted ? index : -1))
+        .filter((index) => index >= 0),
+    ),
+)
+
+/** The unsaved mark on edited cells ("row,col" pairs, the grid's
+ *  contract); a new row marks all five fields. A seat move carries no
+ *  tint — the grip's own standing mark is its one language. Mid-drag
+ *  the set is empty: the live reordering's intermediate states are not
+ *  intent, marks appear where the row lands. */
+const changedCells = computed(() => {
+  if (dragRowId.value !== null) return new Set<string>()
+  const changed = new Set<string>()
+  edit.draft.value.forEach((row, rowIndex) => {
+    const fields = row.origin === null
+      ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
+      : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
+    for (const field of fields) {
+      const column = fieldColumnIndex[field]
+      if (column === undefined) continue // position has no cell — the grip owns its mark
+      changed.add(`${rowIndex},${column}`)
+    }
+  })
+  return changed
+})
+
+/** Fixed widths for the attribute columns whose content shape is known
+ *  (a type word, a yes/no flag, the three-letter key marks, common
+ *  default spellings); Field and Comment are free text and keep the
+ *  grid's text default. Local map, not persisted — dragging a header
+ *  still adjusts it. */
+const widthOverrides = ref<Record<string, number>>({
+  Type: 120,
+  Null: 60,
+  Key: 60,
+  Default: 150,
+})
+
+// --- edits: two grids, one buffer --------------------------------------
+
+function stageText(rowIndex: number, column: string, text: string): void {
+  const field = columnToField[column]
+  if (!field) return // Key is a read-only projection
+  const row = edit.draft.value[rowIndex]
+  if (!row) return
+  if (field === 'nullable') {
+    // YES/NO spellings fold; anything else leaves the row alone.
+    const lowered = text.trim().toLowerCase()
+    if (['yes', 'y', 'true', '1'].includes(lowered)) edit.stageField(row.id, 'nullable', true)
+    else if (['no', 'n', 'false', '0'].includes(lowered)) edit.stageField(row.id, 'nullable', false)
+    return
+  }
+  edit.stageField(row.id, field, text)
+}
+
+function onGridEdit(payload: { row: number; column: string; text: string }): void {
+  const row = edit.draft.value[payload.row]
+  if (row) edit.selectedRowId.value = row.id
+  stageText(payload.row, payload.column, payload.text)
+}
+
+function onGridFocus(cell: { row: number } | null): void {
+  if (cell === null) return
+  const row = edit.draft.value[cell.row]
+  if (row) edit.selectedRowId.value = row.id
+}
+
+/** Ctrl/Cmd+Delete and the menu's delete share this — the keyboard
+ *  batch-stages a spanning selection; on a single row it toggles
+ *  (the data grid's mind: the second press undoes). */
+function onGridRowDelete(payload: { row: number; selection: SelectionScope | null }): void {
+  if (edit.applying.value) return
+  if (payload.selection && payload.selection.rows.length > 1) {
+    edit.stageDeletes(
+      payload.selection.rows
+        .map((rowIndex) => edit.draft.value[rowIndex]?.id)
+        .filter((id): id is number => id !== undefined),
+    )
+    return
+  }
+  const row = edit.draft.value[payload.row]
+  if (!row) return
+  if (row.deleted) edit.unstageDelete(row.id)
+  else edit.stageDelete(row.id)
+}
+
+/** Structured paste — the data grid's contract: text carrying tabs or
+ *  newlines fills cell by cell from the focused cell (top-left when
+ *  nothing holds focus), clamped to the draft's rows and the grid's
+ *  columns; a plain single value stays with the input's native paste.
+ *  The read-only Key column consumes its field without staging, so a
+ *  whole-row copy from a tabular source keeps its column alignment. */
+function onGridPaste(event: ClipboardEvent): void {
+  if (edit.applying.value) return
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (!text.includes('\n') && !text.includes('\t')) return
+  event.preventDefault()
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const anchorRow = gridEl.value?.focusedCell?.row ?? 0
+  const anchorColumn = gridEl.value?.focusedCell?.column ?? 0
+  let staged = false
+  for (const [rowOffset, line] of lines.entries()) {
+    const rowIndex = anchorRow + rowOffset
+    if (rowIndex >= edit.draft.value.length) break
+    const fields = line.split('\t')
+    for (let field = 0; field < fields.length; field++) {
+      const slot = anchorColumn + field
+      if (slot >= structureColumns.length) break
+      const column = structureColumns[slot].name
+      if (!columnToField[column]) continue
+      stageText(rowIndex, column, fields[field])
+      staged = true
+    }
+  }
+  // The paste replaced the focused cell's content; its edit session
+  // would clobber the staged values on blur — the draft is dead text.
+  if (staged) gridEl.value?.cancelEdit()
+}
+
+/** The strip's own unsaved marks ("row 0,col" — its row is the
+ *  selection's; a seat move shows no cell mark, same as the grid). */
+const changedStripCells = computed(() => {
+  const row = edit.selectedRow.value
+  const changed = new Set<string>()
+  if (!row) return changed
+  const fields = row.origin === null
+    ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
+    : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
+  for (const field of fields) {
+    const column = fieldColumnIndex[field]
+    if (column === undefined) continue
+    changed.add(`0,${column}`)
+  }
+  return changed
+})
+
+/** The strip edits the selected row: its row 0 maps to the draft row
+ *  the selection names. */
+function onStripEdit(payload: { column: string; text: string }): void {
+  const row = edit.selectedRow.value
+  if (!row) return
+  const rowIndex = edit.draft.value.findIndex((candidate) => candidate.id === row.id)
+  if (rowIndex >= 0) stageText(rowIndex, payload.column, payload.text)
+}
+
+// --- the SQL preview's resizable band --------------------------------
+
+/** The lower band: the plan as one highlighted reader (one document —
+ *  selection crosses statements like a code editor's) with the risk
+ *  counts riding under it. The drag runs on window listeners (the
+ *  standard split pattern — pointer capture on the handle itself
+ *  breaks when the height change reflows the element under the
+ *  cursor). */
+const previewBand = ref<HTMLElement | null>(null)
+const previewHeight = ref(160)
+let previewDrag: { startY: number; startHeight: number } | null = null
+
+function onPreviewResizeStart(event: MouseEvent): void {
+  previewDrag = { startY: event.clientY, startHeight: previewHeight.value }
+}
+
+function onPreviewResizeMove(event: MouseEvent): void {
+  if (!previewDrag || !previewBand.value) return
+  // The ceiling is the card itself: leave the toolbar, the section
+  // strip, and a working minimum of the facet above; beyond that the
+  // band takes whatever the card has.
+  const card = previewBand.value.parentElement
+  const max = card ? Math.max(96, card.clientHeight - 208) : 320
+  previewHeight.value = Math.max(
+    48,
+    Math.min(max, previewDrag.startHeight + previewDrag.startY - event.clientY),
+  )
+}
+
+function onPreviewResizeEnd(): void {
+  previewDrag = null
+}
+
+/** The whole plan as one runnable script — the reader's document and
+ *  the copy-all payload, same text. */
+const previewSql = computed(() =>
+  (edit.plan.value?.statements ?? []).map((statement) => statement.sql).join('\n'),
+)
+
+function copyPreview(): void {
+  void navigator.clipboard?.writeText(previewSql.value)
+}
+
+/** The preview's left anchor: the grid's first data cell border (the
+ *  gutter's width), so the band's title and verbs line up with the
+ *  table's own left edge. */
+const previewIndent = computed(() => gridEl.value?.gutterWidth ?? 24)
+
+/** A precheck line names its own risk — the two kinds are different
+ *  facts (rows too long for the new width vs rows holding NULL). */
+function precheckText(precheck: { kind: string; count: number }): string {
+  const rows = precheck.count.toLocaleString()
+  return precheck.kind === 'null_rows'
+    ? t('structure.bill.precheckNullRows', { rows })
+    : t('structure.bill.precheckOverWidth', { rows })
+}
+
+const precheckLines = computed(() => {
+  const lines: string[] = []
+  for (const statement of edit.plan.value?.statements ?? []) {
+    for (const precheck of statement.prechecks ?? []) {
+      lines.push(precheckText(precheck))
+    }
+  }
+  return lines
+})
+
+// --- the row-verbs strip: a narrow column floating over the grid's
+// left edge (the insert editor's vocabulary — the eye lands there),
+// following the grid's vertical scroll. ---
+
+const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
+const rowScrollTop = ref(0)
+
+watch(
+  () => gridEl.value?.viewport,
+  (el, _, onCleanup) => {
+    if (!el) return
+    const sync = (): void => {
+      rowScrollTop.value = el.scrollTop
+    }
+    el.addEventListener('scroll', sync, { passive: true })
+    onCleanup(() => el.removeEventListener('scroll', sync))
+  },
+  { immediate: true },
+)
+
+// --- the drag grip: seat the row at the hovered slot. The draft is
+// the live preview — grid and strip reflow together on every move, so
+// the row itself is the drag ghost. A press without travel only
+// selects the row. ---
+
+const dragStripEl = ref<HTMLElement | null>(null)
+const dragRowId = ref<number | null>(null)
+let endGripDrag: (() => void) | null = null
+
+/** A row whose seat moved from the server's ordinal — the grip's
+ *  standing mark: reorder is the grip's verb, so the grip is where
+ *  "this one moved" reads. */
+function rowMoved(rowId: number): boolean {
+  return edit.changedFieldsByRow.value.get(rowId)?.has('position') ?? false
+}
+
+function onGripPointerDown(event: PointerEvent, rowId: number): void {
+  if (event.button !== 0) return
+  const row = edit.draft.value.find((candidate) => candidate.id === rowId)
+  if (!row || row.deleted) return
+  edit.selectedRowId.value = rowId
+  dragRowId.value = rowId
+  const startY = event.clientY
+  let travelled = false
+  const move = (e: PointerEvent): void => {
+    if (!travelled && Math.abs(e.clientY - startY) < 3) return
+    travelled = true
+    const strip = dragStripEl.value
+    if (!strip) return
+    // the strip's top is row zero's top (it translates with scroll)
+    const top = strip.getBoundingClientRect().top
+    edit.moveRowTo(rowId, Math.floor((e.clientY - top) / ROW_HEIGHT))
+  }
+  const up = (): void => {
+    window.removeEventListener('pointermove', move)
+    window.removeEventListener('pointerup', up)
+    dragRowId.value = null
+    endGripDrag = null
+    // The settle cue: the grid cannot FLIP its rows (they render by
+    // slot, content swaps in place), so the landing row breathes once —
+    // the reveal language, viewport untouched.
+    if (travelled) {
+      const index = edit.draft.value.findIndex((row) => row.id === rowId)
+      if (index >= 0) gridEl.value?.breatheRow(index)
+    }
+  }
+  endGripDrag = up
+  window.addEventListener('pointermove', move)
+  window.addEventListener('pointerup', up)
+}
+
+// --- the cell menu: the editor's own cell verbs ------------------------
+
+const menu = ref<{
+  x: number
+  y: number
+  rowIndex: number
+  column: string
+  text: string
+  rowId: number
+  /** Draft row ids under a spanning selection, split by state — the
+   *  batch verbs ride each bucket (the data grid's menu contract:
+   *  Delete Rows over the live ones, Undo Delete over the staged
+   *  ones); null keeps the single-row verbs. */
+  removeBatchIds: number[] | null
+  restoreBatchIds: number[] | null
+  rowDeleted: boolean
+  canRevert: boolean
+  canMoveUp: boolean
+  canMoveDown: boolean
+} | null>(null)
+
+function onGridMenu(payload: {
+  x: number
+  y: number
+  row: number
+  column: string
+  value: unknown
+  selectionText: string | null
+  selection: SelectionScope | null
+}): void {
+  const row = edit.draft.value[payload.row]
+  if (!row) return
+  const selectedRows = payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
+  let removeBatchIds: number[] | null = null
+  let restoreBatchIds: number[] | null = null
+  if (selectedRows) {
+    const toDelete: number[] = []
+    const toRestore: number[] = []
+    for (const rowIndex of selectedRows) {
+      const scoped = edit.draft.value[rowIndex]
+      if (!scoped) continue
+      ;(scoped.deleted ? toRestore : toDelete).push(scoped.id)
+    }
+    removeBatchIds = toDelete.length > 0 ? toDelete : null
+    restoreBatchIds = toRestore.length > 0 ? toRestore : null
+  }
+  menu.value = {
+    x: payload.x,
+    y: payload.y,
+    rowIndex: payload.row,
+    column: payload.column,
+    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
+    rowId: row.id,
+    removeBatchIds,
+    restoreBatchIds,
+    rowDeleted: row.deleted === true,
+    // Undo shows only when there is something to undo — a staged
+    // delete, a changed, moved, or brand-new row.
+    canRevert:
+      row.deleted === true ||
+      row.origin === null ||
+      (edit.changedFieldsByRow.value.get(row.id)?.size ?? 0) > 0,
+    canMoveUp: payload.row > 0 && row.deleted !== true,
+    canMoveDown: payload.row < edit.draft.value.length - 1 && row.deleted !== true,
+  }
+}
+
+function menuCopy(): void {
+  void navigator.clipboard.writeText(menu.value?.text ?? '')
+  menu.value = null
+}
+
+async function menuPaste(): Promise<void> {
+  const target = menu.value
+  menu.value = null
+  if (!target) return
+  try {
+    const text = await navigator.clipboard.readText()
+    stageText(target.rowIndex, target.column, text)
+  } catch {
+    // A refused clipboard read stages nothing; the cell keeps its value.
+  }
+}
+
+function menuRevert(): void {
+  if (menu.value) edit.revertRow(menu.value.rowId)
+  menu.value = null
+}
+
+function menuAdd(): void {
+  edit.addColumn()
+  menu.value = null
+}
+
+function menuInsert(): void {
+  if (menu.value) edit.insertColumnBefore(menu.value.rowId)
+  menu.value = null
+}
+
+function menuRemove(): void {
+  if (menu.value?.removeBatchIds) edit.stageDeletes(menu.value.removeBatchIds)
+  else if (menu.value) edit.stageDelete(menu.value.rowId)
+  menu.value = null
+}
+
+function menuRestoreBatch(): void {
+  if (menu.value?.restoreBatchIds) edit.unstageDeletes(menu.value.restoreBatchIds)
+  menu.value = null
+}
+
+function menuMove(direction: -1 | 1): void {
+  if (menu.value) edit.moveRow(menu.value.rowId, direction)
+  menu.value = null
+}
+
+const planErrorMessage = computed(() =>
+  edit.planError.value ? structurePlanErrorMessage(edit.planError.value) : '',
+)
+
+// --- the bill: apply's guard and report --------------------------------
+
+const billOpen = ref(false)
+const billPlan = ref<StructurePlan | null>(null)
+const billResult = ref<StructureApplyResult | null>(null)
+const billError = ref('')
+
+/** Opening freezes the plan the bill reviews: a replan landing
+ *  mid-review must not swap or vanish the statements under the user's
+ *  eyes, and the apply runs this exact snapshot's hash. A planning
+ *  draft has no current plan to freeze yet. */
+function openBill(): void {
+  if (!edit.plan.value || edit.planning.value) return
+  billPlan.value = edit.plan.value
+  billResult.value = null
+  billError.value = ''
+  billOpen.value = true
+}
+
+async function onBillApply(): Promise<void> {
+  if (!billPlan.value) return
+  try {
+    billResult.value = await edit.applyPlan(billPlan.value)
+  } catch (cause) {
+    // Drift, cancellation, transport — the run never reported; the
+    // bill says so and the user replans.
+    billError.value = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
+  }
+}
+
+function onBillClose(): void {
+  // Any run that left review — reported or errored — may have landed
+  // statements (a stopped run's tail is the live table's record); the
+  // editor always refetches after one.
+  const ran = billResult.value !== null || billError.value !== ''
+  billOpen.value = false
+  billResult.value = null
+  billError.value = ''
+  if (ran) void edit.reload()
+}
+
+/** Loading and error states hold the editing verbs: after a failed
+ *  load the draft is empty, and an add staged against it would plan
+ *  dropping every live column. */
+const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== '')
+</script>
+
+<template>
+  <!-- The canvas/document split is the glance-level difference from
+       the data tab: there the grid fills the whole pane, here the
+       editor is one bordered document card floating on a background
+       canvas — designing a table reads as editing a document, not
+       browsing a data surface. -->
+  <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3">
+    <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
+      <!-- the editor's toolbar: the commit group on the left (apply —
+           which opens the bill — then revert-all, the staged count
+           riding beside). The row verbs (add, remove) live on the
+           grid's left edge strip, where the eye already is -->
+      <div
+        class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border pr-2"
+        :style="{ paddingLeft: previewIndent + 'px' }"
+      >
+        <UiButton
+          class="h-6"
+          :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
+          size="sm"
+          :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value"
+          @click="openBill"
+        >
+          <Check class="size-3" />
+          {{ t('edit.apply') }}
+        </UiButton>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :class="edit.dirtyCount.value > 0 ? 'text-error-text' : ''"
+          :disabled="surfaceLocked || edit.dirtyCount.value === 0"
+          @click="edit.resetAll()"
+        >
+          <Undo2 class="size-3" />
+          {{ t('edit.discard') }}
+        </UiButton>
+        <span
+          v-if="edit.dirtyCount.value > 0"
+          class="ml-1.5 font-mono text-2xs text-foreground"
+        >
+          {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
+        </span>
+      </div>
+
+      <!-- section strip: the inspector's sub-view vocabulary (quiet
+           pills, accent on the active one) -->
+      <div
+        class="flex h-7 shrink-0 items-center gap-1 pr-1"
+        :style="{ paddingLeft: previewIndent + 'px' }"
+      >
+        <button
+          v-for="section in sections"
+          :key="section"
+          class="flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
+          :class="
+            activeSection === section
+              ? 'bg-accent text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+          "
+          @click="activeSection = section"
+        >
+          {{ t(`structure.tabs.${section}`) }}
+        </button>
+      </div>
+
+      <!-- upper band: the facet's main content (the working list) — the
+           body of the tab, always open -->
+      <div class="flex min-h-0 flex-1 flex-col">
+        <UiStatePanel
+          v-if="activeSection === 'fields' && edit.error.value"
+          :message="edit.error.value"
+          tone="error"
+          mono
+          :action-label="t('workspace.refresh')"
+          @action="void edit.load()"
+        />
+        <div
+          v-else-if="activeSection === 'fields' && edit.loading.value"
+          class="flex-1 p-2 text-2xs text-muted-foreground"
+        >
+          {{ t('workspace.loading') }}
+        </div>
+        <div
+          v-else-if="activeSection === 'fields'"
+          class="relative flex min-h-0 flex-1 flex-col"
+          @paste="onGridPaste"
+        >
+          <DataTable
+            ref="gridEl"
+            :columns="structureColumns"
+            :rows="structureRows"
+            editable
+            :corner-menu="false"
+            :changed-cells="changedCells"
+            :deleted-rows="deletedRows"
+            :data-epoch="edit.structureEpoch.value"
+            :width-overrides="widthOverrides"
+            :bottom-pad="ROW_HEIGHT"
+            @update-width-overrides="widthOverrides = $event"
+            @cell-edit="onGridEdit"
+            @cell-focus="onGridFocus"
+            @cell-menu="onGridMenu"
+            @row-delete="onGridRowDelete"
+          />
+          <!-- the left edge strip: one drag grip per row (the seat
+               verb — the draft order is the intended column order),
+               the add verb riding the tail (the insert editor's
+               row-verbs vocabulary); the remove verb lives in the cell
+               menu. The grid carries a one-row bottom pad so the
+               scrolled-to-bottom tail verb row comes into view — the
+               grid's own scroll height ends at its last row. The outer
+               box clips below the grid's header; the inner column
+               translates with the vertical scroll; pointer events pass
+               through except on buttons -->
+          <div
+            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-4 overflow-hidden border-r border-border"
+            :style="{ marginTop: gridEl?.headerHeight ?? '1.75rem' }"
+          >
+            <div
+              ref="dragStripEl"
+              class="flex flex-col bg-card"
+              :class="dragRowId !== null ? 'select-none' : ''"
+              :style="{ transform: `translateY(${-rowScrollTop}px)` }"
+            >
+              <div
+                v-for="row in edit.draft.value"
+                :key="row.id"
+                class="flex items-center justify-center"
+                :style="{ height: ROW_HEIGHT + 'px' }"
+              >
+                <!-- a staged-deleted row's grip goes inert: the row is
+                     leaving, its seat is not part of the plan -->
+                <button
+                  class="pointer-events-auto flex h-full w-full cursor-grab items-center justify-center text-muted-foreground/40 hover:bg-foreground/5 hover:text-foreground"
+                  :class="[
+                    dragRowId === row.id
+                      ? 'bg-foreground/20 text-foreground'
+                      : rowMoved(row.id)
+                        ? 'bg-foreground/15 text-foreground'
+                        : '',
+                    row.deleted ? 'pointer-events-none opacity-30' : '',
+                  ]"
+                  :title="t('structure.dragRow')"
+                  @pointerdown="onGripPointerDown($event, row.id)"
+                >
+                  <GripVertical class="size-2.5" />
+                </button>
+              </div>
+              <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
+                <button
+                  class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+                  :title="t('structure.addColumn')"
+                  @click="edit.addColumn()"
+                >
+                  <Plus class="size-2.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <!-- the options facet: table-level attributes as a vertical
+             form — the table comment's home (a low-frequency edit
+             that doesn't earn a permanent band); the remaining
+             attributes arrive with their batch -->
+        <div
+          v-else-if="activeSection === 'options'"
+          class="flex flex-1 flex-col gap-1.5 overflow-auto p-3"
+        >
+          <span class="text-2xs text-muted-foreground">
+            {{ t('structure.shared.tableComment') }}
+          </span>
+          <div class="flex max-w-lg items-center rounded border border-border bg-card px-2">
+            <input
+              v-model="edit.tableComment.value"
+              class="h-6 w-full bg-transparent font-mono text-data text-foreground outline-none"
+            />
+          </div>
+          <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
+        </div>
+        <!-- the other facets are placeholders until their batches land -->
+        <div v-else class="flex flex-1 items-center justify-center">
+          <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
+        </div>
+      </div>
+
+      <!-- middle band: the selected column's attributes as a one-row
+           grid of its own — the second-grid pattern: its header
+           carries the attribute names, its row is the selection's, and
+           it shares the main grid's column space (one width map). Both
+           grids edit the same buffer. -->
+      <div
+        v-if="activeSection === 'fields' && edit.selectedRow.value"
+        data-structure-strip
+        class="shrink-0 border-t border-border"
+      >
+        <DataTable
+          :columns="structureColumns"
+          :rows="[rowOf(edit.selectedRow.value)]"
+          editable
+          :changed-cells="changedStripCells"
+          :width-overrides="widthOverrides"
+          :corner-menu="false"
+          @update-width-overrides="widthOverrides = $event"
+          @cell-edit="onStripEdit"
+        />
+      </div>
+
+      <!-- lower band: the staged-SQL preview — the plan as one
+           highlighted document (selection crosses statements the way a
+           code editor's does), risk counts riding under it. The panel
+           box is always there; empty is empty, not a caption. Title
+           and verbs align to the grid's first data cell border -->
+      <div ref="previewBand" class="flex shrink-0 flex-col bg-muted/40">
+        <UiResizeHandle
+          direction="row"
+          class="shrink-0"
+          @mousedown.prevent="onPreviewResizeStart"
+        />
+        <div
+          class="flex min-h-0 flex-col overflow-hidden"
+          :style="{ height: previewHeight + 'px' }"
+        >
+          <div
+            class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 pr-1"
+            :style="{ paddingLeft: previewIndent + 'px' }"
+          >
+            <span class="text-2xs font-medium text-muted-foreground">
+              {{ t('structure.shared.sqlPreview') }}
+              <span v-if="edit.planning.value"> · {{ t('structure.updating') }}</span>
+            </span>
+            <UiIconButton
+              :icon="Copy"
+              :title="t('cellMenu.copy')"
+              :disabled="previewSql === ''"
+              @click="copyPreview"
+            />
+          </div>
+          <p
+            v-if="planErrorMessage"
+            class="mx-3 mb-2 min-h-0 flex-1 overflow-auto break-all font-mono text-2xs leading-relaxed text-error-text"
+          >
+            {{ planErrorMessage }}
+          </p>
+          <span
+            v-else-if="edit.plan.value === null && edit.planning.value"
+            class="flex min-h-0 flex-1 items-center justify-center pb-2 text-2xs text-muted-foreground"
+          >
+            {{ t('structure.planning') }}
+          </span>
+          <div v-else class="mx-3 mb-2 min-h-0 flex-1 overflow-hidden rounded border border-border bg-card">
+            <SqlTextView :text="previewSql" size-class="text-2xs font-medium text-foreground" />
+          </div>
+          <div v-if="precheckLines.length > 0" class="flex flex-col px-3 pb-2">
+            <span v-for="(line, i) in precheckLines" :key="i" class="text-2xs text-warning-text">
+              {{ line }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- the editor's own cell verbs: clipboard, the row-level undo,
+         and the row's seat verbs (add above, remove, move) -->
+    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
+      <template v-if="menu">
+        <UiPopoverItem @click="menuCopy">
+          <Copy class="size-3 shrink-0" />
+          {{ t('cellMenu.copy') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="menuPaste">
+          <ClipboardPaste class="size-3 shrink-0" />
+          {{ t('structure.menu.paste') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="menu.canRevert" @click="menuRevert">
+          <Undo2 class="size-3 shrink-0" />
+          {{ menu.rowDeleted ? t('structure.undeleteField') : t('structure.revertRow') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="menuAdd">
+          <Plus class="size-3 shrink-0" />
+          {{ t('structure.menu.addField') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="!menu.rowDeleted" @click="menuInsert">
+          <CornerDownRight class="size-3 shrink-0" />
+          {{ t('structure.menu.insertField') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="!menu.rowDeleted" @click="menuRemove">
+          <Trash2 class="size-3 shrink-0" />
+          {{
+            menu.removeBatchIds
+              ? t('structure.menu.removeFields', { count: menu.removeBatchIds.length })
+              : t('structure.menu.removeField')
+          }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="menu.restoreBatchIds" @click="menuRestoreBatch">
+          <Undo2 class="size-3 shrink-0" />
+          {{ t('structure.menu.restoreFields', { count: menu.restoreBatchIds.length }) }}
+        </UiPopoverItem>
+        <UiPopoverItem :disabled="!menu.canMoveUp" @click="menuMove(-1)">
+          <ArrowUp class="size-3 shrink-0" />
+          {{ t('structure.menu.moveUp') }}
+        </UiPopoverItem>
+        <UiPopoverItem :disabled="!menu.canMoveDown" @click="menuMove(1)">
+          <ArrowDown class="size-3 shrink-0" />
+          {{ t('structure.menu.moveDown') }}
+        </UiPopoverItem>
+      </template>
+    </UiPopoverMenu>
+
+    <!-- the bill: apply's guard dialog — reviews the plan, runs it,
+         reports how far it reached; the host reloads on close after a
+         run -->
+    <StructureBillDialog
+      v-if="billOpen && billPlan"
+      :tab="tab"
+      :plan="billPlan"
+      :applying="edit.applying.value"
+      :result="billResult"
+      :error="billError"
+      @apply="onBillApply"
+      @cancel="edit.cancelApply"
+      @close="onBillClose"
+    />
+  </div>
+</template>

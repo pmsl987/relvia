@@ -18,6 +18,7 @@ import {
   Loader2,
   Network,
   Pencil,
+  PencilRuler,
   Plug,
   Plus,
   RefreshCw,
@@ -608,6 +609,13 @@ function openTableFromMenu(): void {
   tableMenu.value = null
 }
 
+function designTableFromMenu(): void {
+  const menu = tableMenu.value
+  if (!menu) return
+  workspace.openStructure(menu.connectionId, menu.schema, menu.table)
+  tableMenu.value = null
+}
+
 function inspectTableFromMenu(): void {
   const menu = tableMenu.value
   if (!menu) return
@@ -983,6 +991,10 @@ async function exportTable(format: ExportFormat): Promise<void> {
       <UiPopoverItem @click="openTableFromMenu">
         <TableIcon class="size-3 shrink-0" />
         {{ t('tableMenu.openData') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="designTableFromMenu">
+        <PencilRuler class="size-3 shrink-0" />
+        {{ t('tableMenu.designTable') }}
       </UiPopoverItem>
       <UiPopoverItem @click="inspectTableFromMenu">
         <FileText class="size-3 shrink-0" />

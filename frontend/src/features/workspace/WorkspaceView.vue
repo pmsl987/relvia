@@ -5,7 +5,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LocateFixed, Network, SquareCode, X } from 'lucide-vue-next'
+import { LocateFixed, Network, PencilRuler, SquareCode, X } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -14,6 +14,7 @@ import { copyText } from '@/lib/clipboard'
 import { desktopAllowClose } from '@/api/rpc'
 import TableTab from './TableTab.vue'
 import QueryTab from './QueryTab.vue'
+import StructureTab from './StructureTab.vue'
 import RelationsView from '@/features/relations/RelationsView.vue'
 import WorkspaceEmpty from './WorkspaceEmpty.vue'
 import { useTabDrag } from './useTabDrag'
@@ -32,7 +33,7 @@ const emit = defineEmits<{
 }>()
 
 function tabTitle(tab: WorkspaceTab): string {
-  if (tab.kind === 'table') return `${tab.schema}.${tab.table}`
+  if (tab.kind === 'table' || tab.kind === 'structure') return `${tab.schema}.${tab.table}`
   if (tab.kind === 'canvas') return t('relations.title')
   return `${t('workspace.queryTab')} ${tab.sequence}`
 }
@@ -234,6 +235,9 @@ function copyTabName(): void {
       >
         <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
         <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
+        <!-- muted, not primary: the structure tab is a tool view beside
+             its data tab — the icon exists to tell the two apart -->
+        <PencilRuler v-else-if="tab.kind === 'structure'" class="size-2.5 shrink-0 text-muted-foreground" />
         {{ tabTitle(tab) }}
         <!-- dirty dot: staged edits live in this tab's buffer -->
         <span
@@ -363,6 +367,10 @@ function copyTabName(): void {
       <KeepAlive v-for="tab in workspace.tabs" :key="tab.id">
         <TableTab
           v-if="tab.kind === 'table' && tab.id === workspace.activeTabId"
+          :tab="tab"
+        />
+        <StructureTab
+          v-else-if="tab.kind === 'structure' && tab.id === workspace.activeTabId"
           :tab="tab"
         />
         <QueryTab

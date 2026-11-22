@@ -12,7 +12,9 @@ import { EditorState } from '@codemirror/state'
 import { drawSelection, EditorView } from '@codemirror/view'
 import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
 
-const props = defineProps<{ text: string }>()
+const props = withDefaults(defineProps<{ text: string; sizeClass?: string }>(), {
+  sizeClass: 'text-data',
+})
 
 const host = ref<HTMLElement | null>(null)
 let view: EditorView | undefined
@@ -51,5 +53,5 @@ watch(
 </script>
 
 <template>
-  <div ref="host" class="min-h-0 flex-1 font-mono text-data select-text" />
+  <div ref="host" class="min-h-0 flex-1 font-mono select-text" :class="sizeClass" />
 </template>

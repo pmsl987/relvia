@@ -48,7 +48,7 @@ import {
 
 const { t } = useI18n()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   columns: ResultColumn[]
   rows: unknown[][]
   primaryKey?: string
@@ -102,7 +102,22 @@ const props = defineProps<{
    *  lockstep all keep working; the sibling's visible bar scrolls
    *  the pair. */
   ghostScrollbar?: boolean
-}>()
+  /** False hides the corner slot's table-options button — the slot
+   *  itself stays (column alignment above and below depends on it).
+   *  For sub-view grids (a selection strip) whose settings live with
+   *  the main grid. True by default: a Boolean prop absent from the
+   *  host casts to false, which would unship the button everywhere. */
+  cornerMenu?: boolean
+  /** Extra scrollable height below the last row (px). For hosts whose
+   *  row-verbs strip rides the grid's scroll with a trailing verb row
+   *  of its own — the grid's scroll height ends at the last row, so
+   *  scrolled to the bottom the strip's tail stays one row out of
+   *  sight; the pad buys that row back. Zero (absent) keeps the plain
+   *  grid. */
+  bottomPad?: number
+}>(), {
+  cornerMenu: true,
+})
 
 const emit = defineEmits<{
   /** Right-click on a cell — the host renders the cell menu (relation
@@ -924,6 +939,12 @@ function revealRow(row: number): void {
   const el = viewport.value
   if (!el) return
   el.scrollTop = Math.max(0, row * ROW_HEIGHT - el.clientHeight / 2 + ROW_HEIGHT / 2)
+  breatheRow(row)
+}
+
+/** The same breath without the scroll — the settle cue for hosts that
+ *  reorder rows without moving the viewport. */
+function breatheRow(row: number): void {
   flashedRow.value = row
   clearTimeout(rowFlashTimer)
   rowFlashTimer = window.setTimeout(() => (flashedRow.value = -1), 900)
@@ -1409,9 +1430,15 @@ defineExpose({
   /** The header's height (rem string) — overlaid affordances start
    *  below it. */
   headerHeight,
+  /** The row gutter's width (px) — hosts aligning their own chrome to
+   *  the first data column's left edge read it from here. */
+  gutterWidth,
   /** Scroll one row to mid-viewport and breathe it (post-apply
    *  reveal). */
   revealRow,
+  /** The row breath alone, viewport untouched — the settle cue for
+   *  in-place reorders. */
+  breatheRow,
   focusedCell,
   editing,
   /** Abort the open edit without committing — for hosts that replace
@@ -1446,6 +1473,7 @@ defineExpose({
         :style="{ width: gutterWidth + 'px' }"
       >
         <button
+          v-if="cornerMenu !== false"
           type="button"
           class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('gridMenu.settings')"
@@ -1629,7 +1657,7 @@ defineExpose({
       </div>
       <div
         v-else
-        :style="{ height: virtualizer.getTotalSize() + 'px', width: totalWidth + 'px', position: 'relative' }"
+        :style="{ height: virtualizer.getTotalSize() + (bottomPad ?? 0) + 'px', width: totalWidth + 'px', position: 'relative' }"
       >
         <!-- Rows position by `top`, not transform: a transformed row is
              a stacking context, and the frozen cells' z-index (the pane

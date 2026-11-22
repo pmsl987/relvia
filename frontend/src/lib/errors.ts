@@ -23,9 +23,28 @@ export function isQueryCancelled(error: unknown): boolean {
 }
 
 /**
+ * A plan refusal names its cause: the server codes the reason
+ * (reason_code + column/type params) and the cause reads in the
+ * user's language — a generic "the draft disagrees with the live
+ * table" says nothing a person can act on. Unknown reason codes fall
+ * back to the generic message.
+ */
+export function structurePlanErrorMessage(error: RpcError): string {
+  const { t, te } = i18n.global
+  const params = (error.params ?? {}) as Record<string, unknown>
+  const reasonCode = String(params.reason_code ?? '')
+  const scope = error.code === 'structure.plan_failed' ? 'failure' : 'conflict'
+  const key = `errors.structure.${scope}.${reasonCode}`
+  if (reasonCode && te(key)) {
+    return t(key, params)
+  }
+  return rpcErrorMessage(error)
+}
+
+/**
  * An apply failure names its row: the statement index picks the
- * change-set row (by primary key), the MySQL code translates the
- * reason. Same fallback shape as rpcErrorMessage.
+ * change-set row (by primary key); the reason is the driver's own
+ * text, untranslated. Same fallback shape as rpcErrorMessage.
  */
 export function applyErrorMessage(
   error: RpcError,
@@ -34,8 +53,6 @@ export function applyErrorMessage(
 ): string {
   const { t, te } = i18n.global
   const parts = applyErrorParts(error, changes, pkColumn)
-  const reason =
-    parts.reasonKey && te(parts.reasonKey) ? t(parts.reasonKey) : String(parts.params.reason)
-  if (te(parts.key)) return t(parts.key, { ...parts.params, reason })
+  if (te(parts.key)) return t(parts.key, parts.params)
   return error.detail || error.code
 }

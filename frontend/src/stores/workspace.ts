@@ -35,7 +35,17 @@ export interface CanvasTab {
   id: string
 }
 
-export type WorkspaceTab = TableTab | QueryTab | CanvasTab
+/** A table's structure editor tab; one per table (same table reuses the
+ *  open tab), beside its data tab. */
+export interface StructureTab {
+  kind: 'structure'
+  id: string // structure:connectionId:schema.table
+  connectionId: string
+  schema: string
+  table: string
+}
+
+export type WorkspaceTab = TableTab | QueryTab | CanvasTab | StructureTab
 
 /** The inspected object of the right dock: captured at summon, followed
  *  between table tabs, never persisted (a restart starts contextless). */
@@ -128,7 +138,7 @@ function loadPersisted(): PersistedState {
       const parsed = JSON.parse(raw) as Partial<PersistedState>
       // Tabs saved before the query kind existed carry no `kind`.
       const tabs = (parsed.tabs ?? []).map((tab) =>
-        tab.kind === 'query' || tab.kind === 'canvas'
+        tab.kind === 'query' || tab.kind === 'canvas' || tab.kind === 'structure'
           ? tab
           : ({ ...tab, kind: 'table' } as TableTab),
       )
@@ -302,6 +312,16 @@ export const useWorkspaceStore = defineStore('workspace', {
         this.tabs.push({ kind: 'table', id, connectionId, schema, table })
       }
       this.noteRecentTable(connectionId, schema, table)
+      this.activateTab(id)
+      this.persist()
+    },
+
+    /** Open a table's structure tab (or activate it when already open). */
+    openStructure(connectionId: string, schema: string, table: string): void {
+      const id = `structure:${connectionId}:${schema}.${table}`
+      if (!this.tabs.some((tab) => tab.id === id)) {
+        this.tabs.push({ kind: 'structure', id, connectionId, schema, table })
+      }
       this.activateTab(id)
       this.persist()
     },
