@@ -9,15 +9,14 @@ import (
 	"sync"
 
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/service/cancel"
 	"github.com/ykan821/kingfisher/internal/service/connector"
 )
 
 // Service runs queries through pooled driver connections.
 type Service struct {
 	resolver *connector.Resolver
-
-	mutex    sync.Mutex
-	inFlight map[string]context.CancelFunc
+	cancels  *cancel.Registry
 
 	// Committed apply batches by id (idempotency replay): bounded FIFO,
 	// one entry per committed batch. The replay window only needs to
@@ -36,11 +35,11 @@ type Service struct {
 // applyBatchLimit bounds the idempotency replay window.
 const applyBatchLimit = 128
 
-// New builds the query service.
-func New(resolver *connector.Resolver) *Service {
+// New builds the query service over the shared cancel registry.
+func New(resolver *connector.Resolver, cancels *cancel.Registry) *Service {
 	return &Service{
 		resolver:      resolver,
-		inFlight:      map[string]context.CancelFunc{},
+		cancels:       cancels,
 		applyBatches:  map[string]domain.ApplyResult{},
 		applyInFlight: map[string]chan struct{}{},
 	}
@@ -76,8 +75,8 @@ func (service *Service) cancellable(ctx context.Context, queryID string, fn func
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	service.register(queryID, cancel)
-	defer service.unregister(queryID)
+	service.cancels.Register(queryID, cancel)
+	defer service.cancels.Unregister(queryID)
 	return cancellationError(fn(execCtx))
 }
 
@@ -266,23 +265,6 @@ type CancelRequest struct {
 // Cancel aborts an in-flight query. Cancelling an unknown or finished
 // query succeeds as a no-op.
 func (service *Service) Cancel(ctx context.Context, request CancelRequest) (struct{}, error) {
-	service.mutex.Lock()
-	cancel, ok := service.inFlight[request.QueryID]
-	service.mutex.Unlock()
-	if ok {
-		cancel()
-	}
+	service.cancels.Cancel(request.QueryID)
 	return struct{}{}, nil
-}
-
-func (service *Service) register(queryID string, cancel context.CancelFunc) {
-	service.mutex.Lock()
-	defer service.mutex.Unlock()
-	service.inFlight[queryID] = cancel
-}
-
-func (service *Service) unregister(queryID string) {
-	service.mutex.Lock()
-	defer service.mutex.Unlock()
-	delete(service.inFlight, queryID)
 }

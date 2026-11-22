@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/service/cancel"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/connector"
@@ -103,7 +104,7 @@ func newTestService(t *testing.T, conn kingfisherdriver.Conn) *Service {
 	if err != nil {
 		t.Fatalf("open secrets: %v", err)
 	}
-	return New(connector.New(manager, storeInstance, secrets))
+	return New(connector.New(manager, storeInstance, secrets), cancel.New())
 }
 
 func TestCancelAbortsInFlightQuery(t *testing.T) {
@@ -380,4 +381,28 @@ func TestExportRequestDecode(t *testing.T) {
 	if request.Options.Delimiter != ";" || request.Options.NullLiteral != "NULL" {
 		t.Fatalf("options lost: %+v", request.Options)
 	}
+}
+
+func (conn *blockingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *blockingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}
+
+func (conn *countingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *countingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}
+
+func (conn *gatedConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *gatedConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
 }
