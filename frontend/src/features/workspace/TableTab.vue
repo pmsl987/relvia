@@ -36,6 +36,7 @@ import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
 import { findGridMatches } from '@/lib/gridFind'
+import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
 import { insertSeed, stageInsertText } from '@/lib/insertColumn'
 import InsertGridEditor from './InsertGridEditor.vue'
@@ -99,6 +100,10 @@ const {
   closeDialog,
   dialogOpenInTab,
 } = useEndpointJump(() => props.tab)
+
+// The date/time in-cell editor rides column types: the MySQL mapping
+// lives with the host — the grid stays dialect-free and parses.
+const dateCellEditor = (column: { type: string }) => mysqlDateKind(column.type)
 
 // --- edit buffer: staged cells overlay the loaded rows; the grid
 // renders the merged view and never sees the original set. ---
@@ -1142,6 +1147,7 @@ onMounted(async () => {
           :rows="displayRows"
           :primary-key="primaryKey"
           :fk-columns="fkColumns"
+          :cell-editor="dateCellEditor"
           :sort="sort"
           :hidden-columns="[...hiddenColumns]"
           :pinned-columns="[...pinnedColumns]"

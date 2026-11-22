@@ -198,6 +198,11 @@ export default {
     settings: 'Grid options',
     rowNumbers: 'Row numbers',
   },
+  datePanel: {
+    today: 'Today',
+    prevMonth: 'Previous month',
+    nextMonth: 'Next month',
+  },
   toolbar: {
     columns: 'Columns',
     searchColumns: 'Search Columns',

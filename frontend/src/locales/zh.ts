@@ -197,6 +197,11 @@ export default {
     settings: '网格选项',
     rowNumbers: '行号',
   },
+  datePanel: {
+    today: '今天',
+    prevMonth: '上个月',
+    nextMonth: '下个月',
+  },
   toolbar: {
     columns: '列',
     searchColumns: '搜索列',

@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+import { mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
+
+// Fixed clock: 2026-11-22 14:30:05 local.
+const NOW = new Date(2026, 10, 22, 14, 30, 5)
+
+function parse(text: string, kind: DateInputKind): string | null {
+  const result = parseDateInput(text, kind, NOW)
+  return result === null ? null : result.normalized
+}
+
+describe('parseDateInput — date columns', () => {
+  it('normalizes already-canonical and padded input', () => {
+    expect(parse('2026-11-22', 'date')).toBe('2026-11-22')
+    expect(parse('2026/11/2', 'date')).toBe('2026-11-02')
+    expect(parse('2026.11.02', 'date')).toBe('2026-11-02')
+  })
+
+  it('defaults the year on a month-day input', () => {
+    expect(parse('11/22', 'date')).toBe('2026-11-22')
+    expect(parse('2.29', 'date')).toBeNull() // 2026 is not a leap year
+    expect(parse('2/29', 'date')).toBeNull() // separator repeated for clarity
+  })
+
+  it('accepts leap-day on a leap year', () => {
+    expect(parse('2024-02-29', 'date')).toBe('2024-02-29')
+  })
+
+  it('rejects out-of-range and malformed dates', () => {
+    expect(parse('2026-13-01', 'date')).toBeNull()
+    expect(parse('2026-00-10', 'date')).toBeNull()
+    expect(parse('2026-11-31', 'date')).toBeNull()
+    expect(parse('2026-11-00', 'date')).toBeNull()
+    expect(parse('26-11-22', 'date')).toBeNull() // two-digit years are ambiguity
+    expect(parse('2026-11-22 10:00', 'date')).toBeNull() // time does not fit
+    expect(parse('', 'date')).toBeNull()
+    expect(parse('   ', 'date')).toBeNull()
+  })
+
+  it('expands the keywords', () => {
+    expect(parse('now', 'date')).toBe('2026-11-22')
+    expect(parse('TODAY', 'date')).toBe('2026-11-22')
+  })
+})
+
+describe('parseDateInput — datetime columns', () => {
+  it('pads seconds and accepts T as the separator', () => {
+    expect(parse('2026-11-22 14:30', 'datetime')).toBe('2026-11-22 14:30:00')
+    expect(parse('2026-11-22T14:30', 'datetime')).toBe('2026-11-22 14:30:00')
+    expect(parse('2026-11-22 9:5:3', 'datetime')).toBe('2026-11-22 09:05:03')
+  })
+
+  it('date-only rides midnight, time-only rides today', () => {
+    expect(parse('2026-11-22', 'datetime')).toBe('2026-11-22 00:00:00')
+    expect(parse('11/22', 'datetime')).toBe('2026-11-22 00:00:00')
+    expect(parse('14:30', 'datetime')).toBe('2026-11-22 14:30:00')
+  })
+
+  it('keeps fractional seconds untouched', () => {
+    expect(parse('2026-11-22 14:30:00.123', 'datetime')).toBe('2026-11-22 14:30:00.123')
+    expect(parse('14:30:45.5', 'datetime')).toBe('2026-11-22 14:30:45.5')
+  })
+
+  it('expands the keywords', () => {
+    expect(parse('now', 'datetime')).toBe('2026-11-22 14:30:05')
+    expect(parse('today', 'datetime')).toBe('2026-11-22 00:00:00')
+  })
+
+  it('rejects impossible times', () => {
+    expect(parse('2026-11-22 25:00', 'datetime')).toBeNull()
+    expect(parse('2026-11-22 10:61', 'datetime')).toBeNull()
+    expect(parse('2026-11-22 10:00:60', 'datetime')).toBeNull()
+  })
+
+  it('drops a trailing zone designator without converting the clock', () => {
+    expect(parse('2026-11-22T14:30Z', 'datetime')).toBe('2026-11-22 14:30:00')
+    expect(parse('2026-11-22 14:30:00+08:00', 'datetime')).toBe('2026-11-22 14:30:00')
+  })
+})
+
+describe('parseDateInput — time columns', () => {
+  it('pads to full seconds', () => {
+    expect(parse('14:30', 'time')).toBe('14:30:00')
+    expect(parse('9:5', 'time')).toBe('09:05:00')
+    expect(parse('14:30:45', 'time')).toBe('14:30:45')
+  })
+
+  it('now is the clock, today is not a time', () => {
+    expect(parse('now', 'time')).toBe('14:30:05')
+    expect(parse('today', 'time')).toBeNull()
+    expect(parse('2026-11-22 14:30', 'time')).toBeNull() // a date does not fit
+  })
+
+  it('rejects out-of-range values', () => {
+    expect(parse('24:00', 'time')).toBeNull()
+    expect(parse('12:60', 'time')).toBeNull()
+    expect(parse('', 'time')).toBeNull()
+  })
+})
+
+describe('mysqlDateKind', () => {
+  it('maps the MySQL temporal types', () => {
+    expect(mysqlDateKind('date')).toBe('date')
+    expect(mysqlDateKind('datetime')).toBe('datetime')
+    expect(mysqlDateKind('DATETIME(6)')).toBe('datetime')
+    expect(mysqlDateKind('timestamp')).toBe('datetime')
+    expect(mysqlDateKind('time')).toBe('time')
+  })
+
+  it('leaves every other type alone', () => {
+    expect(mysqlDateKind('varchar(50)')).toBeNull()
+    expect(mysqlDateKind('year')).toBeNull()
+    expect(mysqlDateKind('enum')).toBeNull()
+    expect(mysqlDateKind('int')).toBeNull()
+  })
+})

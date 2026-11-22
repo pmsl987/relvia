@@ -103,6 +103,11 @@ export interface CellInteractionHost {
   /** Focus-mode cell text: NULL drops to empty — the caret must not
    *  sit inside a literal 'NULL' (typing would stage it). */
   focusDisplay: (value: unknown) => string
+  /** The per-column editor's commit resolver (e.g. the date input):
+   *  returns the text to commit (possibly normalized) or null to
+   *  reject the draft. Absent — or a plain-text column returning the
+   *  input unchanged — commits verbatim. */
+  resolveEdit?: (column: number, text: string) => string | null
 }
 
 /** True between a press and its release — only a press that started
@@ -383,20 +388,31 @@ export function useCellInteraction(host: CellInteractionHost) {
     // dblclick selects the whole value.
   }
 
-  function commitEdit(): void {
+  /** Commit the session. False = the draft was rejected (an editor's
+   *  red state) and the session SURVIVES — Enter keeps the user in the
+   *  cell to fix the value; the focus-leaving callers cancel instead,
+   *  a rejected draft never rides a blur out of the grid. */
+  function commitEdit(): boolean {
     const cell = focusedCell.value
-    if (!editing.value || !cell) return
+    if (!editing.value || !cell) return true
     const column = props.columns[cell.column]
+    let text = editDraft.value
+    if (column && host.resolveEdit) {
+      const resolved = host.resolveEdit(cell.column, editDraft.value)
+      if (resolved === null) return false
+      text = resolved
+    }
     editing.value = false
     editDiverged.value = false
     // Entering edit without a keystroke changes nothing (a NULL cell's
     // empty draft would otherwise stage '' on a plain F2 + Enter).
     if (column && editDraft.value !== editBaseline.value) {
       const fill = editFill.value
-      if (fill) host.events.selectionFill({ text: editDraft.value, selection: fill })
-      else host.events.cellEdit({ row: cell.row, column: column.name, text: editDraft.value })
+      if (fill) host.events.selectionFill({ text, selection: fill })
+      else host.events.cellEdit({ row: cell.row, column: column.name, text })
     }
     editFill.value = null
+    return true
   }
 
   function cancelEdit(): void {
@@ -444,8 +460,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // on the focus change, and a removed element never fires blur.
     // Mid-IME the draft holds pinyin, so the move aborts instead.
     if (editing.value) {
-      if (composing.value) cancelEdit()
-      else commitEdit()
+      if (composing.value || !commitEdit()) cancelEdit()
     }
     focusedCell.value = { row, column }
   }
@@ -455,8 +470,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  still valid here, unlike a data refresh, which aborts. */
   function clearFocus(): void {
     if (editing.value) {
-      if (composing.value) cancelEdit()
-      else commitEdit()
+      if (composing.value || !commitEdit()) cancelEdit()
     }
     focusedCell.value = null
   }
@@ -1002,14 +1016,16 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     if (event.key === 'Enter' && editing.value) {
       event.preventDefault()
-      commitEdit()
+      // A rejected draft (an editor's red state) keeps the session —
+      // moving down is not a way out of a bad value; Escape is.
+      if (!commitEdit()) return
       clearSelection()
       moveFocus(1, 0)
       return
     }
     if (event.key === 'Tab') {
       event.preventDefault() // grid navigation, not focus-chain walking
-      if (editing.value) commitEdit()
+      if (editing.value && !commitEdit()) cancelEdit()
       clearSelection()
       moveFocus(0, event.shiftKey ? -1 : 1)
       return
@@ -1053,7 +1069,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       // the candidate list. Leaving edit commits first (Tab/Enter rule).
       if (editing.value && (composing.value || hasModifier(event))) return
       event.preventDefault()
-      if (editing.value) commitEdit()
+      if (editing.value && !commitEdit()) cancelEdit()
       if (event.shiftKey) {
         ensureSelectionAnchor()
       } else {
@@ -1145,7 +1161,9 @@ export function useCellInteraction(host: CellInteractionHost) {
   function editBlur(): void {
     // The edit spec's default: leaving the cell commits it. Esc already
     // dropped out of edit mode; IME composition aborts half-typed input.
-    if (editing.value && !composing.value) commitEdit()
+    // A rejected draft cannot survive a blur — the caret is gone — so
+    // it cancels back to the cell's stored value.
+    if (editing.value && !composing.value && !commitEdit()) cancelEdit()
   }
 
   function compositionStart(): void {

@@ -17,6 +17,7 @@ import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSiz
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
 import { insertSeed, stageInsertText } from '@/lib/insertColumn'
+import { mysqlDateKind } from '@/lib/dateInput'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import type { useTableEdit } from './useTableEdit'
@@ -64,6 +65,10 @@ const emit = defineEmits<{
 }>()
 
 const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
+
+// The date/time in-cell editor rides column types (the host owns the
+// dialect mapping; the grid parses, it never inspects types).
+const dateCellEditor = (column: { type: string }) => mysqlDateKind(column.type)
 
 defineExpose({
   /** The inner grid's scrolling viewport — the host mirrors its
@@ -322,6 +327,7 @@ function onPaste(event: ClipboardEvent): void {
       ref="gridEl"
       :columns="columns"
       :rows="rows"
+      :cell-editor="dateCellEditor"
       :column-order="columnOrder"
       :hidden-columns="hiddenColumns"
       :pinned-columns="pinnedColumns"

@@ -65,7 +65,11 @@ function key(name: string, overrides: Record<string, unknown> = {}): KeyboardEve
 
 function harness(
   rows: unknown[][] = defaultRows(),
-  hostExtra: { displayOrder?: () => number[]; slotVisible?: (slot: number) => boolean } = {},
+  hostExtra: {
+    displayOrder?: () => number[]
+    slotVisible?: (slot: number) => boolean
+    resolveEdit?: (column: number, text: string) => string | null
+  } = {},
 ) {
   const props = reactive({
     editable: true,
@@ -282,6 +286,41 @@ describe('edit session', () => {
     second.grid.cellKeydown(key('F2'))
     second.grid.cellKeydown(key('Tab', { shiftKey: true }))
     expect(second.grid.focusedCell.value).toEqual({ row: 1, column: 0 })
+  })
+
+  // The editor resolver (the date input's parse): a rejected draft
+  // must not commit. Enter keeps the session — the cell below is not
+  // a way out of a bad value; the focus-leaving keys cancel instead.
+  it('a rejected draft keeps the session on Enter', () => {
+    const { grid, events } = focused(harness(defaultRows(), { resolveEdit: () => null }))
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(true)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 }) // not stepped down
+  })
+
+  it('a rejected draft cancels, not commits, when the focus leaves', () => {
+    const { grid, events } = focused(harness(defaultRows(), { resolveEdit: () => null }))
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
+    grid.cellKeydown(key('Tab'))
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(false)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 2 }) // the move happened
+  })
+
+  it('the resolver text is what commits, not the raw draft', () => {
+    const { grid, events } = focused(
+      harness(defaultRows(), {
+        resolveEdit: (column, text) => (column === 1 ? text.toUpperCase() : text),
+      }),
+    )
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'now' } } as unknown as Event)
+    grid.cellKeydown(key('Enter'))
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'NOW' })
   })
 
   it('a NULL cell edits from empty and commits nothing untouched', () => {

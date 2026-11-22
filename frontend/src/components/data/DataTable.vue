@@ -12,11 +12,13 @@
  * actions to the DOM and renders its state.
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import type { ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
   ArrowUp,
   Braces,
+  Calendar,
   Check,
   Grid2x2,
   ListOrdered,
@@ -29,6 +31,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
+import { dateYmd, parseDateInput, type DateInputKind } from '@/lib/dateInput'
 import {
   applyOrder,
   columnOffsets,
@@ -40,6 +43,9 @@ import {
   scrolledColumnRange,
 } from './columnSizing'
 import { parseTransformY, seatInView, slideFromOffset } from './rowMotion'
+import DateCellPanel from './DateCellPanel.vue'
+import { overlayPosition } from './overlayAnchor'
+import { applyPanelDatePick } from './calendarGrid'
 import {
   DRAG_EDGE_PX,
   DRAG_SPEED_X_PX,
@@ -55,6 +61,11 @@ const props = withDefaults(defineProps<{
   primaryKey?: string
   /** Columns that are relation endpoints (FK-style cells). */
   fkColumns?: string[]
+  /** The per-column in-cell editor: the host maps a column onto the
+   *  editor kind its dialect supports (the date/time input today);
+   *  null keeps the plain text input. The grid stays dialect-free —
+   *  it parses against the returned kind, never the column type. */
+  cellEditor?: (column: ResultColumn) => DateInputKind | null
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -303,6 +314,145 @@ const {
   slotVisible: (slot) =>
     slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value,
   focusDisplay,
+  resolveEdit: props.cellEditor
+    ? (column, text) => {
+        const kind = props.cellEditor?.(props.columns[column])
+        if (!kind) return text
+        const parsed = parseDateInput(text, kind, new Date())
+        return parsed === null ? null : parsed.normalized
+      }
+    : undefined,
+})
+
+/** The live resolution of the focused cell's draft against its editor
+ *  kind (null on plain-text columns and on an empty draft — nothing is
+ *  wrong yet): the normalized text a commit would send, or 'invalid'
+ *  for the red ring. The commit gate itself rides the interaction
+ *  (resolveEdit above); this computed is only the paint. */
+const editResolution = computed<{ normalized: string } | 'invalid' | null>(() => {
+  if (!editing.value || !focusedCell.value || editDraft.value === '') return null
+  const kind = props.cellEditor?.(props.columns[focusedCell.value.column])
+  if (!kind) return null
+  return parseDateInput(editDraft.value, kind, new Date()) ?? 'invalid'
+})
+
+// The focused column's editor kind (the calendar button shows on the
+// date/datetime kinds while editing; a time column types fast enough
+// that a panel buys nothing).
+const editorKind = computed<DateInputKind | null>(() => {
+  if (!focusedCell.value) return null
+  return props.cellEditor?.(props.columns[focusedCell.value.column]) ?? null
+})
+
+// The panel's open state outlives nothing: any session or focus
+// change closes it (its anchor cell is gone).
+const editorPanelOpen = ref(false)
+watch([editing, focusedCell], () => {
+  editorPanelOpen.value = false
+})
+
+/** Escape closes the panel before the grid's Escape (which cancels
+ *  the edit) — one key, two exits, innermost first. */
+function onEditKeydown(event: KeyboardEvent): void {
+  if (editorPanelOpen.value && event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    editorPanelOpen.value = false
+    return
+  }
+  cellKeydown(event)
+}
+
+/** A panel pick replaces the draft's date and keeps its valid time
+ *  part (applyPanelDatePick); the diverged flag mirrors what the
+ *  typing path maintains. */
+function onPanelPick(dateText: string): void {
+  const kind = editorKind.value
+  if (!kind || kind === 'time') return
+  editDraft.value = applyPanelDatePick(editDraft.value, kind, dateText, new Date())
+  editDiverged.value = editDraft.value !== editBaseline.value
+  editorPanelOpen.value = false
+}
+
+// The panel's anchors: it opens on the draft's month when the draft
+// parses, else today's.
+const panelAnchor = computed(() => {
+  const now = new Date()
+  const resolution = editResolution.value
+  const dateText =
+    resolution && resolution !== 'invalid' ? resolution.normalized.slice(0, 10) : dateYmd(now)
+  const [year, month] = dateText.split('-')
+  return { year: Number(year), month: Number(month), selected: dateText, today: dateYmd(now) }
+})
+
+// The chip and the panel teleport to <body>: the grid cell is an
+// overflow-hidden clipper (truncate) AND the containing block
+// (sticky/absolute), so anything anchored below its row-height box
+// paints zero pixels — invisible in every environment, state or no
+// state. Coordinates come from the focused cell's live rect: below by
+// default, flipped above near the window's bottom edge, clamped to
+// the window on the left (overlayPosition, pure math).
+const overlayAnchor = ref<{ left: number; top: number } | null>(null)
+// Template refs inside the row v-for arrive as ARRAYS (one slot per
+// row) — the overlays render for the focused cell only, so function
+// refs hand the single instance straight over.
+let panelEl: ComponentPublicInstance | null = null
+let chipEl: HTMLElement | null = null
+function setPanelEl(instance: Element | ComponentPublicInstance | null): void {
+  panelEl = instance as ComponentPublicInstance | null
+}
+function setChipEl(el: Element | ComponentPublicInstance | null): void {
+  chipEl = el as HTMLElement | null
+}
+
+/** The chip's text (null = no chip): the exact text Enter will send,
+ *  shown only while it differs from what is typed. The open panel
+ *  takes over the corner — the panel carries the value. */
+const chipText = computed(() => {
+  if (editorPanelOpen.value) return null
+  const resolution = editResolution.value
+  if (!resolution || resolution === 'invalid') return null
+  return resolution.normalized !== editDraft.value ? resolution.normalized : null
+})
+
+/** Hidden until placed: the overlay renders unpositioned but sized
+ *  (w-max keeps its natural box), gets measured, then anchored — the
+ *  jump from the body corner never paints. The stale position stays
+ *  up during re-placement (a keystroke, a scroll) so nothing blinks. */
+async function placeOverlay(): Promise<void> {
+  await nextTick()
+  const cell = focusedCell.value
+  const cellEl = cell
+    ? viewport.value?.querySelector(`[data-cell="${cell.row},${cell.column}"]`)
+    : null
+  const el = editorPanelOpen.value
+    ? (panelEl?.$el as HTMLElement | undefined)
+    : chipEl
+  if (!cellEl || !el) return
+  const rect = cellEl.getBoundingClientRect()
+  overlayAnchor.value = overlayPosition(
+    { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    { left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8 },
+    { width: el.offsetWidth, height: el.offsetHeight },
+  )
+}
+
+const overlayStyle = computed(() =>
+  overlayAnchor.value
+    ? { left: `${overlayAnchor.value.left}px`, top: `${overlayAnchor.value.top}px` }
+    : // Pinned to the body's origin while unplaced: an absolute box at
+      // its static position (the body's end) would stretch the
+      // document and pop the window's scrollbar for a hidden element.
+      { left: '0px', top: '0px', visibility: 'hidden' as const },
+)
+
+watch(editorPanelOpen, (open) => {
+  if (open) void placeOverlay()
+  else overlayAnchor.value = null
+})
+watch(chipText, (text) => {
+  if (text !== null) void placeOverlay()
+  else if (!editorPanelOpen.value) overlayAnchor.value = null
 })
 
 // Computed options: the row count changes with every page load, and the
@@ -830,6 +980,8 @@ function onScroll(): void {
   if (gutterInner.value) {
     gutterInner.value.style.transform = `translateY(${-element.scrollTop}px)`
   }
+  // A teleported overlay must follow its cell across scrolls.
+  if (editorPanelOpen.value || chipText.value !== null) void placeOverlay()
 }
 
 /** Right-click on a header: select the column and hand the menu to
@@ -1823,12 +1975,22 @@ defineExpose({
                  overshoot). The input stays unshifted so its editing
                  ring rides the cell border exactly. Measured, not
                  derived. -->
-            <input
+            <!-- The focused cell's whole edit face — input plus its
+                 editor decorations (calendar entry, chip, panel) —
+                 hangs under ONE v-if: the decorations ride the focused
+                 cell only (a shared global condition would paint them
+                 into every rendered cell), and the text branch below
+                 stays the v-if's direct sibling (a decoration wedged
+                 between them would claim the v-else and flip every
+                 cell's text when it toggles). -->
+            <template
               v-if="
                 focusedCell &&
                 focusedCell.row === virtualRow.index &&
                 focusedCell.column === view.index
               "
+            >
+            <input
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
               :readonly="!editing"
@@ -1838,28 +2000,83 @@ defineExpose({
                 // caret (it hides behind caret-transparent — the input
                 // still keeps caret placement, selection and scrolling
                 // for the edit entry); selection = light fill; editing
-                // = border + opened background (green once diverged).
+                // = border + opened background (green once diverged,
+                // red while the editor rejects the draft).
                 editing
                   ? 'bg-background ring-1 ring-inset ' +
-                    (editDiverged ? 'ring-success' : 'ring-primary')
+                    (editResolution === 'invalid'
+                      ? 'ring-error'
+                      : editDiverged
+                        ? 'ring-success'
+                        : 'ring-primary')
                   : 'bg-primary/25 caret-transparent',
                 !editing && isNullish(rows[virtualRow.index][view.index])
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
                   : '',
                 // the focused cell must not shift the glyphs: numeric
-                // columns keep the plain cell's right alignment
+                // columns keep the plain cell's right alignment; the
+                // calendar button reserves the right edge
                 isNumericColumn(view.column.type) ? 'text-right' : '',
+                editing && editorKind && editorKind !== 'time' ? 'pr-6' : '',
               ]"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
               @input="editInput"
-              @keydown="cellKeydown"
+              @keydown="onEditKeydown"
               @blur="editBlur"
               @dblclick="doubleClickCell"
               @compositionstart="compositionStart"
               @compositionend="compositionEnd"
             />
+            <!-- the calendar entry: opens the month panel below; the
+                 press never takes focus — the edit session owns it.
+                 Opening only, never toggling: in a click-to-edit grid
+                 the hand double-clicks, and a toggle would cancel
+                 itself on the second hit. Closing is Escape, the pick,
+                 or leaving the cell. The dblclick stops here too —
+                 the cell's own dblclick handler resets the draft. -->
+            <button
+              v-if="editing && editorKind && editorKind !== 'time'"
+              type="button"
+              tabindex="-1"
+              class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              :class="editorPanelOpen ? 'bg-foreground/5 text-foreground' : ''"
+              @mousedown.prevent
+              @click="editorPanelOpen = true"
+              @dblclick.stop.prevent
+            >
+              <Calendar class="size-2.5" />
+            </button>
+            <!-- the editor's normalization chip: the exact text Enter
+                 will send, shown only while it differs from what is
+                 typed — a keyword expanding, a pad or a default date
+                 filling in. Silent when the draft already matches,
+                 and hidden behind the open panel (same corner, the
+                 panel carries the value). Teleported with the panel:
+                 the cell is an overflow-hidden clipper, and an
+                 in-cell overlay below its box never paints. -->
+            <Teleport to="body">
+              <div
+                v-if="chipText !== null"
+                :ref="setChipEl"
+                class="pointer-events-none absolute z-40 whitespace-nowrap rounded-md border border-border bg-popover/90 px-1.5 py-0.5 font-mono text-3xs text-foreground shadow-2 backdrop-blur-md"
+                :style="overlayStyle"
+              >
+                → {{ chipText }}
+              </div>
+              <DateCellPanel
+                v-if="editorPanelOpen && editing && editorKind && editorKind !== 'time'"
+                :ref="setPanelEl"
+                :style="overlayStyle"
+                :selected="panelAnchor.selected"
+                :initial-year="panelAnchor.year"
+                :initial-month="panelAnchor.month"
+                :today="panelAnchor.today"
+                @pick="onPanelPick"
+              />
+            </Teleport>
+            </template>
             <template v-else>
               {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
             </template>
