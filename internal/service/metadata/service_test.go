@@ -95,3 +95,11 @@ func TestColumnsForwardsTable(t *testing.T) {
 		t.Fatalf("schema and table must be forwarded: %+v", conn.columns)
 	}
 }
+
+func (conn *recordingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *recordingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}

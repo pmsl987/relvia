@@ -133,3 +133,11 @@ func TestConnectSurfacesSecretStoreFailure(t *testing.T) {
 		t.Fatalf("want conn.credential_unavailable, got %v", err)
 	}
 }
+
+func (conn captureConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn captureConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}

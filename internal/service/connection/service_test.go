@@ -366,3 +366,11 @@ func TestTestConfigFallsBackToStoredCredential(t *testing.T) {
 		t.Fatalf("stored credential must back an empty form password: %+v, %v", result, err)
 	}
 }
+
+func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}

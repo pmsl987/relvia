@@ -41,6 +41,16 @@ type Conn interface {
 	// "csv" or "json" under the given encoding options; a failed run
 	// removes the partial file.
 	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
+	// PlanStructureChange diffs a structure draft against the table's
+	// live columns and renders the ALTER statements it would run, each
+	// with its consequence tier and risk prechecks.
+	PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error)
+	// ApplyStructureChange replans the draft, verifies the caller's
+	// confirmation hash against the fresh plan, then executes the
+	// statements in order, stopping at the first failure and reporting
+	// every statement's outcome (DDL commits implicitly; there is no
+	// rollback to offer).
+	ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

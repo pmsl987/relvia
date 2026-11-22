@@ -318,3 +318,19 @@ func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (dom
 func (conn *countingConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
 	return domain.ApplyResult{}, nil
 }
+
+func (conn *countingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *countingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}
+
+func (conn *blockingCloseConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn *blockingCloseConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}

@@ -309,3 +309,11 @@ func TestLookupMergesManualAndForeignKeys(t *testing.T) {
 		t.Fatalf("expected 1 manual + 1 fk edge, got %d/%d: %+v", manualCount, fkCount, edges)
 	}
 }
+
+func (conn fakeRelationConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn fakeRelationConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}

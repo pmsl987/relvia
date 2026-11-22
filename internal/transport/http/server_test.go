@@ -262,3 +262,11 @@ func TestQueryExecOverHTTP(t *testing.T) {
 		t.Fatalf("query.cancel: %+v", cancelled)
 	}
 }
+
+func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	return domain.StructurePlan{}, nil
+}
+
+func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+	return domain.StructureApplyResult{}, nil
+}
