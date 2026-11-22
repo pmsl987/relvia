@@ -101,9 +101,10 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("id column wrong: %+v", id)
 		}
 		// The server's column-level index projection: the PK member
-		// carries PRI, a composite unique index marks only its leading
-		// column (UNI on name, nothing on created_at).
-		if id.ColumnKey != "PRI" || name.ColumnKey != "UNI" || createdAt.ColumnKey != "" {
+		// carries PRI; a composite unique index reports its leading
+		// column as MUL (the pair is unique, the leading value alone
+		// may repeat — UNI is the single-column unique mark).
+		if id.ColumnKey != "PRI" || name.ColumnKey != "MUL" || createdAt.ColumnKey != "" {
 			t.Fatalf("column key projection wrong: id=%q name=%q created_at=%q",
 				id.ColumnKey, name.ColumnKey, createdAt.ColumnKey)
 		}
