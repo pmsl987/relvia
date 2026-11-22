@@ -69,6 +69,7 @@ function harness(
     displayOrder?: () => number[]
     slotVisible?: (slot: number) => boolean
     resolveEdit?: (column: number, text: string) => string | null
+    viewportRows?: () => number
   } = {},
 ) {
   const props = reactive({
@@ -1314,5 +1315,85 @@ describe('select all', () => {
     grid.cellKeydown(event)
     expect(event.preventDefault).toHaveBeenCalled()
     expect(grid.selectedCells.value.size).toBe(9)
+  })
+})
+
+describe('paging keys', () => {
+  const rows30 = (): unknown[][] => Array.from({ length: 30 }, (_, r) => [r, `r${r}`, null])
+  const paged = () => focused(harness(rows30(), { viewportRows: () => 5 }), 1, 1)
+
+  it('PageDown strides by the viewport budget, PageUp strides back', () => {
+    const { grid } = paged()
+    grid.cellKeydown(key('PageDown'))
+    expect(grid.focusedCell.value).toEqual({ row: 6, column: 1 })
+    grid.cellKeydown(key('PageUp'))
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('paging clamps at the table edges', () => {
+    const bottom = focused(harness(rows30(), { viewportRows: () => 5 }), 28, 1)
+    bottom.grid.cellKeydown(key('PageDown'))
+    expect(bottom.grid.focusedCell.value).toEqual({ row: 29, column: 1 })
+    const top = focused(harness(rows30(), { viewportRows: () => 5 }), 2, 1)
+    top.grid.cellKeydown(key('PageUp'))
+    expect(top.grid.focusedCell.value).toEqual({ row: 0, column: 1 })
+  })
+
+  it('shift+PageDown spans the page', () => {
+    const { grid } = paged()
+    grid.cellKeydown(key('PageDown', { shiftKey: true }))
+    expect(grid.selectedCells.value.has('1,1')).toBe(true)
+    expect(grid.selectedCells.value.has('6,1')).toBe(true)
+  })
+
+  it('PageDown while editing commits first, then strides', () => {
+    const h = paged()
+    h.grid.cellKeydown(key('z'))
+    h.grid.editInput({ target: { value: 'z' } } as unknown as Event)
+    h.grid.cellKeydown(key('PageDown'))
+    expect(h.events.cellEdit).toHaveBeenCalledWith(
+      expect.objectContaining({ row: 1, column: 'name', text: 'z' }),
+    )
+    expect(h.grid.focusedCell.value).toEqual({ row: 6, column: 1 })
+  })
+
+  it('paging without a viewport budget stays native', () => {
+    const { grid } = focused(harness(rows30()), 1, 1)
+    const page = key('PageDown')
+    grid.cellKeydown(page)
+    expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(page.preventDefault).not.toHaveBeenCalled()
+  })
+
+  it('Home/End walk the display order, not the declaration order', () => {
+    const h = focused(harness(defaultRows(), { displayOrder: () => [2, 0, 1] }), 1, 0)
+    h.grid.cellKeydown(key('Home'))
+    expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 2 })
+    h.grid.cellKeydown(key('End'))
+    expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('ctrl+Home/ctrl+End jump to the table corners', () => {
+    const { grid } = focused(harness(), 1, 1)
+    grid.cellKeydown(key('Home', { ctrlKey: true }))
+    expect(grid.focusedCell.value).toEqual({ row: 0, column: 0 })
+    grid.cellKeydown(key('End', { ctrlKey: true }))
+    expect(grid.focusedCell.value).toEqual({ row: 2, column: 2 })
+  })
+
+  it('shift+Home spans to the row edge', () => {
+    const h = focused(harness(), 1, 2)
+    h.grid.cellKeydown(key('Home', { shiftKey: true }))
+    expect(h.grid.selectedCells.value.has('1,0')).toBe(true)
+    expect(h.grid.selectedCells.value.has('1,2')).toBe(true)
+  })
+
+  it('Home while editing stays with the caret', () => {
+    const h = focused(harness(), 1, 1)
+    h.grid.cellKeydown(key('z'))
+    const home = key('Home')
+    h.grid.cellKeydown(home)
+    expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
+    expect(home.preventDefault).not.toHaveBeenCalled()
   })
 })

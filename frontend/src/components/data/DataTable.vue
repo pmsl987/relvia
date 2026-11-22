@@ -313,6 +313,10 @@ const {
   // interval; rows already work that way).
   slotVisible: (slot) =>
     slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value,
+  // The paging keys' stride: the viewport's row budget minus one —
+  // a page keeps a row of footing on screen when it lands.
+  viewportRows: () =>
+    Math.max(1, Math.floor((viewport.value?.clientHeight ?? 0) / ROW_HEIGHT) - 1),
   focusDisplay,
   resolveEdit: props.cellEditor
     ? (column, text) => {

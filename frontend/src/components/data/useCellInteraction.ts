@@ -108,6 +108,10 @@ export interface CellInteractionHost {
    *  reject the draft. Absent — or a plain-text column returning the
    *  input unchanged — commits verbatim. */
   resolveEdit?: (column: number, text: string) => string | null
+  /** Rows visible in the viewport at once — the paging keys' stride
+   *  (a page keeps a row of footing on screen). Absent — PageUp and
+   *  PageDown fall through native. */
+  viewportRows?: () => number
 }
 
 /** True between a press and its release — only a press that started
@@ -1102,6 +1106,47 @@ export function useCellInteraction(host: CellInteractionHost) {
         clearSelection()
         moveFocus(0, columnDelta)
       }
+    }
+    // PageUp/PageDown stride by the viewport's row budget — the
+    // vertical arrows' big sibling, under the arrows' edit rule (a
+    // single-line input has no page of its own; IME and modifier
+    // guards mirror the vertical pair). Absent budget: native.
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+      const page = host.viewportRows?.() ?? 0
+      if (page <= 0) return
+      if (editing.value && (composing.value || hasModifier(event))) return
+      event.preventDefault()
+      if (editing.value && !commitEdit()) cancelEdit()
+      if (event.shiftKey) ensureSelectionAnchor()
+      else clearSelection()
+      moveFocus(event.key === 'PageDown' ? page : -page, 0)
+      const moved = focusedCell.value
+      if (event.shiftKey && moved) extendSelection(moved)
+      return
+    }
+    // Home/End land on the row's edges, Ctrl/Cmd spans to the table's
+    // corners; Shift extends to the landing like the arrows. In edit
+    // the caret owns the pair (line-home/-end), so they act only
+    // outside a session; Alt combos stay native.
+    if (
+      !editing.value &&
+      !composing.value &&
+      !event.altKey &&
+      (event.key === 'Home' || event.key === 'End')
+    ) {
+      event.preventDefault()
+      const order = host.displayOrder?.() ?? props.columns.map((_, index) => index)
+      const home = event.key === 'Home'
+      const vertical = event.ctrlKey || event.metaKey
+      if (event.shiftKey) ensureSelectionAnchor()
+      else clearSelection()
+      moveFocus(
+        vertical ? (home ? -props.rows.length : props.rows.length) : 0,
+        home ? -order.length : order.length,
+      )
+      const moved = focusedCell.value
+      if (event.shiftKey && moved) extendSelection(moved)
+      return
     }
     // Delete (and Backspace under a spanning selection — the
     // spreadsheet treats the pair as one clear verb) clears every
