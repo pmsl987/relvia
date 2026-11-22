@@ -35,6 +35,8 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
+import { findGridMatches } from '@/lib/gridFind'
+import GridFindStrip from './GridFindStrip.vue'
 import { insertSeed } from '@/lib/insertColumn'
 import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
@@ -573,6 +575,86 @@ function onPanelLocate(name: string): void {
   dataTableEl.value?.revealColumn(name)
 }
 
+// --- the locate strip: find a value in the loaded rows (Ctrl+F while
+// the grid area holds the keyboard) — a jump, not a filter. Every row
+// stays; a match scrolls into view and breathes. ---
+const findOpen = ref(false)
+const findQuery = ref('')
+const findIndex = ref(0)
+
+/** The columns in the order the eye sees them (the pinned pane
+ *  leading), hidden columns appended in table order — their matches
+ *  jump and unhide on the way. */
+const findColumnOrder = computed(() => {
+  const columns = result.value?.columns ?? []
+  const visible = pinnedFirst(
+    applyOrder(columns, columnOrder.value),
+    hiddenColumns.value,
+    pinnedColumns.value,
+  )
+  const visibleNames = new Set(visible.map((column) => column.name))
+  const indexByName = new Map(columns.map((column, index) => [column.name, index]))
+  return [...visible, ...columns.filter((column) => !visibleNames.has(column.name))]
+    .map((column) => indexByName.get(column.name) ?? 0)
+})
+
+const findMatches = computed(() =>
+  findGridMatches(displayRows.value, findColumnOrder.value, findQuery.value),
+)
+
+// Typing jumps to the first match live (the browser-find behavior);
+// every keystroke restarts the walk.
+watch(findQuery, () => {
+  findIndex.value = 0
+  if (findMatches.value.length > 0) jumpToFind(0)
+})
+
+// A replacing load invalidates the matches — the readout must not
+// point past the new result set.
+watch(pageEpoch, () => {
+  findIndex.value = 0
+})
+
+function jumpToFind(index: number): void {
+  const match = findMatches.value[index]
+  const name = match ? result.value?.columns[match.column]?.name : undefined
+  if (!match || !name) return
+  if (hiddenColumns.value.has(name)) {
+    const next = new Set(hiddenColumns.value)
+    next.delete(name)
+    hiddenColumns.value = next
+  }
+  dataTableEl.value?.revealColumn(name)
+  dataTableEl.value?.revealRow(match.row)
+}
+
+function stepFind(delta: 1 | -1): void {
+  const total = findMatches.value.length
+  if (total === 0) return
+  findIndex.value = (findIndex.value + delta + total) % total
+  jumpToFind(findIndex.value)
+}
+
+function closeFind(): void {
+  findOpen.value = false
+  dataTableEl.value?.viewport?.focus() // the keyboard goes back to the grid
+}
+
+/** Ctrl+F arms the strip while any child of the grid area holds the
+ *  keyboard; F3 steps while it is open (the strip's own input handles
+ *  Enter and Escape). */
+function onGridAreaKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    findOpen.value = true
+    return
+  }
+  if (findOpen.value && event.key === 'F3') {
+    event.preventDefault()
+    stepFind(event.shiftKey ? -1 : 1)
+  }
+}
+
 // The header's type and comment lines are grid-wide view preferences;
 // their entry lives in the grid's corner menu.
 
@@ -1022,7 +1104,7 @@ onMounted(async () => {
         @menu="onPanelMenu"
       />
 
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col" @paste="onGridPaste">
+      <div class="relative flex min-h-0 min-w-0 flex-1 flex-col" @paste="onGridPaste" @keydown="onGridAreaKeydown">
         <DataTable
           v-if="result"
           ref="dataTableEl"
@@ -1068,6 +1150,17 @@ onMounted(async () => {
           mono
           :action-label="t('workspace.retry')"
           @action="guardReload(refresh)"
+        />
+        <!-- the locate strip floats over the grid's top-right corner
+             while open — transient chrome, never a resident bar -->
+        <GridFindStrip
+          :open="findOpen"
+          :query="findQuery"
+          :position="findIndex"
+          :count="findMatches.length"
+          @query="findQuery = $event"
+          @step="stepFind"
+          @close="closeFind"
         />
 
         <!-- insert editor: a second grid below the data — its own
