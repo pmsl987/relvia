@@ -1,0 +1,100 @@
+/** Table-structure edit API (mirror of the Go structure service).
+ *
+ *  The client never assembles DDL: it sends a structured draft and the
+ *  server renders the statements against the table's live state. Plan
+ *  is the review channel (the preview mirrors it while editing, the
+ *  bill reviews it at apply time); apply replans, verifies the
+ *  confirmation hash, and runs the statements in order. */
+
+import { rpc } from '@/api/rpc'
+
+/** One consequence tier per statement: metadata-only work, a table
+ *  rebuild, or a change that can lose data. */
+export type StructureTier = 'instant' | 'rebuild' | 'data_loss'
+
+/** One column of a structure draft (the wire's five attributes plus
+ *  the origin marker). */
+export interface StructureColumnInput {
+  /** The live column name this row edits; '' = a new column; a rename
+   *  is name differing from a non-empty origin. */
+  origin: string
+  name: string
+  type: string
+  nullable: boolean
+  /** Three-state: absent = no clause; 'NULL' = DEFAULT NULL (the same
+   *  clause as absent on a nullable column); '' = DEFAULT ''. */
+  default?: string | null
+  comment: string
+}
+
+export interface StructureDraftInput {
+  table_comment?: string
+  columns: StructureColumnInput[]
+}
+
+/** One risk count planned alongside a statement (each is a full-scan
+ *  COUNT the user initiates by planning the change). */
+export interface StructurePrecheck {
+  kind: 'rows_over_length' | 'null_rows'
+  count: number
+}
+
+export interface StructureStatement {
+  kind: 'add' | 'drop' | 'modify' | 'rename'
+  /** Display name: the draft column's name, or the table on the
+   *  table-comment statement. */
+  column: string
+  sql: string
+  tier: StructureTier
+  prechecks?: StructurePrecheck[]
+}
+
+export interface StructurePlan {
+  statements: StructureStatement[]
+  worst_tier: StructureTier
+  confirm_hash: string
+}
+
+export interface PlanParams extends StructureDraftInput {
+  connection_id: string
+  schema: string
+  table: string
+  query_id?: string
+}
+
+/** Plan a draft: render its statements against the live table. Pure
+ *  review — nothing executes. Precheck counts can run long (full
+ *  scans); a query_id keeps the call cancellable. */
+export function planStructure(params: PlanParams): Promise<StructurePlan> {
+  return rpc<StructurePlan>('structure.plan', params, { timeoutMs: 60_000 })
+}
+
+/** One statement's outcome. A failed statement carries the same coded
+ *  error shape the edit channel's apply failures use. */
+export interface StructureStatementStatus {
+  index: number
+  status: 'applied' | 'failed' | 'skipped'
+  error?: { code: string; params?: Record<string, unknown>; detail?: string }
+}
+
+export interface StructureApplyResult {
+  statuses: StructureStatementStatus[]
+  applied: number
+}
+
+export interface ApplyParams extends StructureDraftInput {
+  connection_id: string
+  schema: string
+  table: string
+  confirm_hash: string
+  query_id?: string
+}
+
+/** Apply a reviewed plan: the server replans the same draft, refuses a
+ *  hash that no longer matches (the table drifted), then executes the
+ *  statements in order, stopping at the first failure. Execution
+ *  outcomes arrive as data — DDL commits implicitly, there is no
+ *  rollback to report, only how far the run reached. */
+export function applyStructure(params: ApplyParams): Promise<StructureApplyResult> {
+  return rpc<StructureApplyResult>('structure.apply', params, { timeoutMs: 300_000 })
+}

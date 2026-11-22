@@ -1,0 +1,433 @@
+/**
+ * The structure tab's editing state: the whole-table draft staged from
+ * the live columns, the local diff that drives the editing marks, the
+ * debounced plan that renders the real statements server-side, and
+ * the apply flow's lifecycle. The host component owns the surface;
+ * this owns the buffer, mirroring useTableEdit's lifecycle shape.
+ */
+
+import { computed, onScopeDispose, ref, watch } from 'vue'
+import { cancelQuery } from '@/api/query'
+import {
+  fetchColumns,
+  fetchTableInfo,
+  invalidateColumns,
+  type ColumnMeta,
+} from '@/api/metadata'
+import {
+  applyStructure,
+  planStructure,
+  type StructureApplyResult,
+  type StructureDraftInput,
+  type StructurePlan,
+} from '@/api/structure'
+import { RpcError } from '@/api/rpc'
+import {
+  diffStructure,
+  type StructureDraftColumn,
+  type StructureField,
+} from '@/lib/structureDiff'
+
+/** Milliseconds a quiet draft waits before asking for a plan. */
+const PLAN_DEBOUNCE_MS = 150
+
+export function useStructureEdit(tab: {
+  connectionId: string
+  schema: string
+  table: string
+}) {
+  // --- the live snapshot and the draft staged from it ----------------
+
+  const original = ref<ColumnMeta[]>([])
+  const originalTableComment = ref('')
+  const draft = ref<StructureDraftColumn[]>([])
+  const tableComment = ref('')
+  const nextRowId = ref(1)
+
+  const loading = ref(true)
+  const error = ref('')
+
+  function draftFromColumns(columns: ColumnMeta[]): StructureDraftColumn[] {
+    return columns.map((column, index) => ({
+      id: index + 1,
+      origin: column.name,
+      name: column.name,
+      type: column.type,
+      nullable: column.nullable,
+      default: column.default ?? null,
+      comment: column.comment,
+    }))
+  }
+
+  function rebuildDraft(): void {
+    draft.value = draftFromColumns(original.value)
+    nextRowId.value = original.value.length + 1
+    tableComment.value = originalTableComment.value
+    selectedRowId.value = draft.value[0]?.id ?? null
+    structureEpoch.value++
+  }
+
+  async function load(): Promise<void> {
+    loading.value = true
+    error.value = ''
+    try {
+      // The comment rides the table info (fetchColumns carries no
+      // table-level attributes).
+      const [columns, info] = await Promise.all([
+        fetchColumns(tab.connectionId, tab.schema, tab.table),
+        fetchTableInfo(tab.connectionId, tab.schema, tab.table),
+      ])
+      original.value = columns
+      originalTableComment.value =
+        info.properties.find((property) => property.name === 'Comment')?.value ?? ''
+      rebuildDraft()
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  /** Refetch after an apply changed the live shape; the draft rebuilds
+   *  on what actually landed. */
+  async function reload(): Promise<void> {
+    invalidateColumns(tab.connectionId, tab.schema, tab.table)
+    await load()
+  }
+
+  // --- staging verbs ---------------------------------------------------
+
+  const selectedRowId = ref<number | null>(null)
+  const selectedRow = computed(() =>
+    draft.value.find((row) => row.id === selectedRowId.value) ?? null,
+  )
+
+  /** Bumped by the verbs that reshuffle or remove rows — the grid's
+   *  dataEpoch: stored selection coordinates stop pointing at what the
+   *  user clicked, so the grid clears them. A tail add appends and
+   *  keeps the prefix, so it does not bump. */
+  const structureEpoch = ref(0)
+
+  function stageField(rowId: number, field: StructureField, value: string | boolean | null): void {
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    if (field === 'nullable') {
+      row.nullable = value === true || value === 'YES'
+      return
+    }
+    const text = typeof value === 'string' ? value : value == null ? '' : String(value)
+    if (field === 'name') row.name = text.trim()
+    else if (field === 'type') row.type = text.trim()
+    else if (field === 'comment') row.comment = text
+    else if (field === 'default') row.default = text === '' ? null : text
+  }
+
+  function addColumn(): void {
+    const row: StructureDraftColumn = {
+      id: nextRowId.value++,
+      origin: null,
+      name: '',
+      type: '',
+      nullable: true,
+      default: null,
+      comment: '',
+    }
+    draft.value.push(row)
+    selectedRowId.value = row.id
+  }
+
+  /** Stage the delete: a live column stays in the draft, dimmed and
+   *  inert (the data grid's staged-delete mind — reversible until the
+   *  apply), and leaves the payload as a drop; a brand-new row is
+   *  deleted outright (nothing of it is on the server). The bill's
+   *  data-loss tier and its table-name ritual are the guard — every
+   *  row drops, primary keys and generated columns included. */
+  function stageDelete(rowId: number): void {
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = draft.value[index]
+    if (row.deleted) return
+    if (row.origin === null) {
+      draft.value.splice(index, 1)
+      structureEpoch.value++
+      if (selectedRowId.value === rowId) {
+        selectedRowId.value = draft.value[Math.min(index, draft.value.length - 1)]?.id ?? null
+      }
+      return
+    }
+    row.deleted = true
+  }
+
+  /** Stage the delete over a spanning selection — same per-row rules
+   *  as stageDelete. */
+  function stageDeletes(rowIds: number[]): void {
+    for (const rowId of rowIds) stageDelete(rowId)
+  }
+
+  /** Undo a staged delete — the row rejoins the payload unchanged. */
+  function unstageDelete(rowId: number): void {
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (row) row.deleted = false
+  }
+
+  /** Undo staged deletes over a spanning selection. */
+  function unstageDeletes(rowIds: number[]): void {
+    for (const rowId of rowIds) unstageDelete(rowId)
+  }
+
+  /** Insert a fresh row above the addressed one (the tail-add verb's
+   *  positional sibling; the plan places adds by draft order). */
+  function insertColumnBefore(rowId: number): void {
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row: StructureDraftColumn = {
+      id: nextRowId.value++,
+      origin: null,
+      name: '',
+      type: '',
+      nullable: true,
+      default: null,
+      comment: '',
+    }
+    draft.value.splice(index, 0, row)
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** Move one row one seat up or down. The plan reads the draft's
+   *  order as the intended column order (AFTER/FIRST clauses). */
+  function moveRow(rowId: number, direction: -1 | 1): void {
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    const target = index + direction
+    if (index < 0 || target < 0 || target >= draft.value.length) return
+    const [row] = draft.value.splice(index, 1)
+    draft.value.splice(target, 0, row)
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** Seat one row at an arbitrary index — the drag grip's landing.
+   *  Clamped; a no-op when the row already sits there. */
+  function moveRowTo(rowId: number, targetIndex: number): void {
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const target = Math.max(0, Math.min(targetIndex, draft.value.length - 1))
+    if (target === index) return
+    const [row] = draft.value.splice(index, 1)
+    draft.value.splice(target, 0, row)
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** Revert one row to the server's shape: a staged delete lifts
+   *  first, a live column's five attributes reset and the row goes
+   *  home to its original seat; a new row vanishes (it never existed
+   *  server-side). */
+  function revertRow(rowId: number): void {
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = draft.value[index]
+    if (row.deleted) {
+      unstageDelete(rowId)
+      return
+    }
+    if (row.origin === null) {
+      stageDelete(rowId)
+      return
+    }
+    const live = original.value.find((column) => column.name === row.origin)
+    if (!live) return
+    const [moved] = draft.value.splice(index, 1)
+    moved.name = live.name
+    moved.type = live.type
+    moved.nullable = live.nullable
+    moved.default = live.default ?? null
+    moved.comment = live.comment
+    // Home seat: right after the nearest earlier original column still
+    // in the draft (a full revert restores the server's ordinal).
+    const homeIndex = original.value.findIndex((column) => column.name === row.origin)
+    let insertAt = 0
+    for (let scan = homeIndex - 1; scan >= 0; scan--) {
+      const prevSeat = draft.value.findIndex(
+        (candidate) => candidate.origin === original.value[scan].name,
+      )
+      if (prevSeat >= 0) {
+        insertAt = prevSeat + 1
+        break
+      }
+    }
+    draft.value.splice(insertAt, 0, moved)
+    selectedRowId.value = rowId
+    structureEpoch.value++
+  }
+
+  function resetAll(): void {
+    rebuildDraft()
+  }
+
+  // --- the local diff (editing marks) ----------------------------------
+
+  /** The payload and the diff both address the target shape — rows
+   *  staged for delete leave it (as drops), their draft rows stay for
+   *  the eye only. */
+  const liveDraft = computed(() => draft.value.filter((row) => !row.deleted))
+
+  const changes = computed(() => diffStructure(original.value, liveDraft.value))
+  const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
+  const dirtyCount = computed(() => changes.value.length + (tableCommentChanged.value ? 1 : 0))
+
+  /** Changed fields per draft row id — new rows mark all five fields
+   *  (nothing of them is on the server yet). */
+  const changedFieldsByRow = computed(() => {
+    const marks = new Map<number, Set<StructureField>>()
+    for (const change of changes.value) {
+      if (change.kind === 'add') {
+        marks.set(change.column.id, new Set(['name', 'type', 'nullable', 'default', 'comment']))
+      } else if (change.kind === 'modify') {
+        marks.set(change.column.id, new Set(change.fields))
+      }
+    }
+    return marks
+  })
+
+  /** The live key projection per draft row (the grid's read-only Key
+   *  column; new rows carry none). */
+  const keyMarkByRow = computed(() => {
+    const marks = new Map<number, string>()
+    for (const row of draft.value) {
+      if (row.origin === null) continue
+      const live = original.value.find((column) => column.name === row.origin)
+      marks.set(row.id, live?.column_key ?? '')
+    }
+    return marks
+  })
+
+  const draftPayload = computed<StructureDraftInput>(() => ({
+    table_comment: tableComment.value,
+    columns: liveDraft.value.map((row) => ({
+      origin: row.origin ?? '',
+      name: row.name,
+      type: row.type,
+      nullable: row.nullable,
+      default: row.default,
+      comment: row.comment,
+    })),
+  }))
+
+  // --- the server plan (the real statements) --------------------------
+
+  const plan = ref<StructurePlan | null>(null)
+  const planError = ref<RpcError | null>(null)
+  const planning = ref(false)
+  let planTimer: ReturnType<typeof setTimeout> | undefined
+  let planSequence = 0
+
+  async function requestPlan(): Promise<void> {
+    const payload = draftPayload.value
+    const sequence = ++planSequence
+    planning.value = true
+    try {
+      const result = await planStructure({
+        connection_id: tab.connectionId,
+        schema: tab.schema,
+        table: tab.table,
+        ...payload,
+      })
+      if (sequence !== planSequence) return // a newer draft superseded this answer
+      plan.value = result
+      planError.value = null
+    } catch (cause) {
+      if (sequence !== planSequence) return
+      plan.value = null
+      planError.value = cause instanceof RpcError ? cause : null
+    } finally {
+      if (sequence === planSequence) planning.value = false
+    }
+  }
+
+  watch([draft, tableComment], () => {
+    if (dirtyCount.value === 0) {
+      plan.value = null
+      planError.value = null
+      planning.value = false
+      planSequence++
+      if (planTimer !== undefined) clearTimeout(planTimer)
+      return
+    }
+    if (planTimer !== undefined) clearTimeout(planTimer)
+    planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
+  }, { deep: true })
+  onScopeDispose(() => {
+    if (planTimer !== undefined) clearTimeout(planTimer)
+    planSequence++
+  })
+
+  // --- the apply flow ---------------------------------------------------
+
+  const applying = ref(false)
+  const applyQueryId = ref('')
+
+  /** Run the reviewed plan — the snapshot the bill showed, so a replan
+   *  landing mid-review cannot swap what runs. Errors (drift,
+   *  cancellation, transport) propagate to the caller — the bill's
+   *  report state is for in-data outcomes; these need the dialog to
+   *  step back and say so. */
+  async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult> {
+    applying.value = true
+    applyQueryId.value = `structure-apply-${Date.now()}`
+    try {
+      return await applyStructure({
+        connection_id: tab.connectionId,
+        schema: tab.schema,
+        table: tab.table,
+        confirm_hash: reviewed.confirm_hash,
+        query_id: applyQueryId.value,
+        ...draftPayload.value,
+      })
+    } finally {
+      applying.value = false
+    }
+  }
+
+  async function cancelApply(): Promise<void> {
+    if (applyQueryId.value === '') return
+    try {
+      await cancelQuery(applyQueryId.value)
+    } catch {
+      // best-effort: the run may have finished between click and here
+    }
+  }
+
+  return {
+    loading,
+    error,
+    load,
+    reload,
+    draft,
+    tableComment,
+    selectedRowId,
+    selectedRow,
+    stageField,
+    addColumn,
+    insertColumnBefore,
+    stageDelete,
+    stageDeletes,
+    unstageDelete,
+    unstageDeletes,
+    moveRow,
+    moveRowTo,
+    revertRow,
+    resetAll,
+    changes,
+    dirtyCount,
+    changedFieldsByRow,
+    keyMarkByRow,
+    structureEpoch,
+    plan,
+    planError,
+    planning,
+    applyPlan,
+    applying,
+    cancelApply,
+  }
+}

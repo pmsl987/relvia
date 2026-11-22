@@ -33,6 +33,14 @@ export interface ColumnMeta {
    *  default, no auto-increment escape) — the driver judges, the
    *  band flags it before the server rejects the apply. */
   insert_required?: boolean
+  /** The server's column-level index projection: 'PRI' | 'UNI' |
+   *  'MUL' | absent (none). Composite members beyond the leading
+   *  column carry no mark. */
+  column_key?: string
+  /** The server's extra column verbatim ('auto_increment',
+   *  'DEFAULT_GENERATED', 'VIRTUAL GENERATED', ...); the structure
+   *  editor locks generated columns read-only off this marker. */
+  extra?: string
 }
 
 export interface FK {
@@ -96,6 +104,12 @@ const foreignKeysCache = new Map<string, Promise<FK[]>>()
 export function clearMetadataCache(): void {
   columnsCache.clear()
   foreignKeysCache.clear()
+}
+
+/** Drop one table's memoized columns — the structure editor refetches
+ *  after its applies changed the live shape. */
+export function invalidateColumns(connectionId: string, schema: string, table: string): void {
+  columnsCache.delete(`${connectionId}:${schema}.${table}`)
 }
 
 export function fetchColumns(
