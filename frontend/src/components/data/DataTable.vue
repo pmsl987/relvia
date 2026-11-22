@@ -469,6 +469,16 @@ const virtualizer = useVirtualizer(
   })),
 )
 
+/** Force one virtualizer re-sync (fresh mount, KeepAlive re-attach)
+ *  through the adapter's own options-change entry point. Upstream
+ *  3.x ships no public equivalent (measure() clears dynamic-size
+ *  caches; it does not re-attach the scroll element), and the method
+ *  is typed — an upgrade that renames it fails vue-tsc right here,
+ *  which is this dependency's retirement plan. */
+function forceVirtualizerSync(): void {
+  virtualizer.value?._willUpdate()
+}
+
 // Sometimes the initial window calculation runs before the layout or
 // scroll state is final (fresh mount, KeepAlive re-attach), leaving a
 // blank band that only the next scroll fixes — force one recalculation
@@ -480,7 +490,7 @@ onMounted(() => {
     viewportWidth.value = viewport.value?.clientWidth ?? 0
   })
   if (viewport.value) widthObserver.observe(viewport.value)
-  requestAnimationFrame(() => virtualizer.value?._willUpdate())
+  requestAnimationFrame(() => forceVirtualizerSync())
   document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrags)
 })
@@ -488,7 +498,7 @@ onMounted(() => {
 // document-level listening is armed only while activated; the repeated
 // add is idempotent for the mount path.
 onActivated(() => {
-  virtualizer.value?._willUpdate()
+  forceVirtualizerSync()
   document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrags)
 })
