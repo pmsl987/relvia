@@ -28,14 +28,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-const isNull = computed(
-  () =>
-    props.cell !== null &&
-    (props.cell.value === null || props.cell.value === undefined),
-)
+// undefined is not NULL here: an insert row's untouched cell has no
+// value yet (the server default will supply one) and reads blank —
+// only an explicit null shows the NULL mirror.
+const isNull = computed(() => props.cell !== null && props.cell.value === null)
 
 function display(value: unknown): string {
-  if (value === null || value === undefined) return 'NULL'
+  if (value === null) return 'NULL'
   if (typeof value === 'object') {
     try {
       return JSON.stringify(value, null, 2) ?? String(value)
@@ -43,7 +42,7 @@ function display(value: unknown): string {
       return String(value)
     }
   }
-  return String(value)
+  return String(value ?? '')
 }
 
 /** Edit-side text: NULL starts from empty — typing into a literal

@@ -37,7 +37,7 @@ import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
 import { findGridMatches } from '@/lib/gridFind'
 import GridFindStrip from './GridFindStrip.vue'
-import { insertSeed } from '@/lib/insertColumn'
+import { insertSeed, stageInsertText } from '@/lib/insertColumn'
 import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
@@ -511,11 +511,41 @@ function onCellFocus(
   workspace.previewCell = cell ? { ...cell, tabId: props.tab.id } : null
 }
 
+/** Same mirror for the insert editor's focused cell — the child tags
+ *  the projection with the insert origin; edits route back into the
+ *  insert buffer below. */
+function onInsertCellFocus(
+  cell: {
+    row: number
+    column: string
+    type: string
+    value: unknown
+    editable?: boolean
+    origin: 'insert'
+  } | null,
+): void {
+  workspace.previewCell = cell ? { ...cell, tabId: props.tab.id } : null
+}
+
+// The insert editor folding away kills its focused cell — the dock must
+// not keep mirroring a row that no longer renders.
+watch(insertPanelShown, (shown) => {
+  const cell = workspace.previewCell
+  if (!shown && cell?.origin === 'insert' && cell.tabId === props.tab.id) {
+    workspace.previewCell = null
+  }
+})
+
 watch(
   () => workspace.previewEdit,
   (request) => {
     if (!request || request.tabId !== props.tab.id) return
     workspace.previewEdit = null
+    if (request.origin === 'insert') {
+      const id = edit.inserts.value[request.row]?.id
+      if (id) stageInsertText(edit, result.value?.columns ?? [], id, request.column, request.text)
+      return
+    }
     edit.stageCell(request.row, request.column, emptyValue(request.text, request.column))
   },
 )
@@ -1187,6 +1217,7 @@ onMounted(async () => {
             @update-width-overrides="widthOverrides = $event"
             @reorder="onPanelReorder"
             @resize-begin="onPanelResizeBegin"
+            @cell-focus="onInsertCellFocus"
           />
         </div>
       </div>

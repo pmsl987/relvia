@@ -53,7 +53,13 @@ const isDev = import.meta.env.DEV // template expressions cannot host import.met
 function onPreviewEdit(text: string): void {
   const cell = workspace.previewCell
   if (!cell?.tabId) return
-  workspace.stagePreviewEdit({ tabId: cell.tabId, row: cell.row, column: cell.column, text })
+  workspace.stagePreviewEdit({
+    tabId: cell.tabId,
+    row: cell.row,
+    column: cell.column,
+    text,
+    origin: cell.origin,
+  })
 }
 
 const connectionsOpen = ref(false)

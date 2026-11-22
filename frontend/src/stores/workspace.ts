@@ -73,6 +73,10 @@ export interface PreviewCell {
   /** False (or absent) on hosts that cannot edit — the dock stays
    *  read-only for them. */
   editable?: boolean
+  /** 'insert' when the focused cell lives in the tab's insert editor
+   *  (row addresses that buffer, and the empty-text rule differs);
+   *  absent = the data grid. */
+  origin?: 'insert'
 }
 
 /** One dock-side edit, addressed to the owning tab's buffer. seq
@@ -81,9 +85,12 @@ export interface PreviewEdit {
   tabId: string
   row: number
   column: string
-  /** Raw text; empty string stages NULL (same rule as grid edits). */
+  /** Raw text; empty string stages NULL on the data grid (same rule as
+   *  grid edits) and runs the insert empty-text rule on insert rows. */
   text: string
   seq: number
+  /** Mirrors PreviewCell.origin — routes the edit to the right buffer. */
+  origin?: 'insert'
 }
 
 const STORAGE_KEY = 'kingfisher.workspace'

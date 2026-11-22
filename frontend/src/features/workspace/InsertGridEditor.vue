@@ -16,7 +16,7 @@ import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
-import { insertSeed } from '@/lib/insertColumn'
+import { insertSeed, stageInsertText } from '@/lib/insertColumn'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import type { useTableEdit } from './useTableEdit'
@@ -48,6 +48,19 @@ const emit = defineEmits<{
   /** A header drag reordered the columns — the shared order is the
    *  host's; the editor rides along in lockstep. */
   reorder: [name: string, before: string | null]
+  /** The focused cell's projection for the preview dock, tagged with
+   *  the insert origin — the value is the staged buffer cell, and
+   *  dock-side edits route back into this buffer. */
+  cellFocus: [
+    cell: {
+      row: number
+      column: string
+      type: string
+      value: unknown
+      editable?: boolean
+      origin: 'insert'
+    } | null,
+  ]
 }>()
 
 const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
@@ -140,19 +153,19 @@ function removeRows(indices: number[]): void {
 
 // --- cell wiring -------------------------------------------------------
 
-/** The empty-text rule both grids share: a cleared string column
- *  stages a real '' (the NOT NULL DEFAULT '' table convention), a
- *  cleared anything-else returns the cell to untouched — the column
- *  then takes the server default. */
+/** The empty-text rule (shared with dock-side edits of insert cells)
+ *  lives in insertColumn — one rule, every staging surface. */
 function stageTyped(id: string, column: string, text: string): void {
-  if (text !== '') {
-    props.edit.stageInsertCell(id, column, text)
-    return
-  }
-  const type = props.columns.find((c) => c.name === column)?.type ?? ''
-  const upper = type.toUpperCase()
-  if (upper.includes('CHAR') || upper.includes('TEXT')) props.edit.stageInsertCell(id, column, '')
-  else props.edit.unstageInsertCell(id, column)
+  stageInsertText(props.edit, props.columns, id, column, text)
+}
+
+/** The inner grid's focus projection, tagged for the preview dock: the
+ *  value it emits is already the staged-buffer projection this grid
+ *  renders (undefined = untouched, null = staged NULL). */
+function onCellFocus(
+  cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
+): void {
+  emit('cellFocus', cell ? { ...cell, origin: 'insert' } : null)
 }
 
 function onCellEdit(payload: { row: number; column: string; text: string }): void {
@@ -326,6 +339,7 @@ function onPaste(event: ClipboardEvent): void {
       @selection-clear="onSelectionClear"
       @row-delete="onRowDelete"
       @cell-menu="onCellMenu"
+      @cell-focus="onCellFocus"
     />
     <!-- the left edge strip: one remove per row, the grow verb riding
          the tail — the edge is the row-verbs strip. The outer box is
