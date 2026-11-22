@@ -139,11 +139,11 @@ render its own row DOM?
 | Model | Scenes | Behavior |
 |---|---|---|
 | Ghost + placeholder + FLIP | Hosts that render their own rows (tab strips, panel row lists) | The grabbed row follows the pointer as a fixed ghost; the vacated slot holds a placeholder; siblings yield by flex order and slide via FLIP (WAAPI, 150ms ease — a mid-flight animation is replaced on each slot swap); release settles the ghost into its slot with a 150ms slide. |
-| Grip highlight + row flash | Hosts reordering rows inside a virtual grid (rows render by slot: content swaps, the elements never move) | The grip stays highlighted through the drag and keeps a standing mark on rows whose seat moved; on release the landed row breathes once (the reveal flash). FLIP is not promised here. |
+| Grip highlight + seat-swap slide | Hosts reordering rows inside a virtual grid (rows render by slot: content swaps, the elements never move) | The grip stays highlighted through the drag and keeps a standing mark on rows whose seat moved; each reorder slides the displaced slots from the offset their new content just left — a slot-FLIP (fixed row heights make the offsets arithmetic; a mid-flight transform carries over as the row's residual, so rapid swaps glide instead of restarting); on release the landed row breathes once (the reveal flash). |
 
-A new drag surface picks one of the two models — the 150ms/150ms pair
-and the reveal-flash reuse are the standard; a third model needs a
-design note first.
+A new drag surface picks one of the two models — the 150ms/150ms pair,
+the reveal-flash reuse, and the slot-FLIP settle are the standard; a
+third model needs a design note first.
 
 ## Machine-checked invariants
 

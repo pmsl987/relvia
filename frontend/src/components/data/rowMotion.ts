@@ -1,0 +1,57 @@
+/** Seat-swap slide geometry for the virtual grid's row reorders. Rows
+ *  render by slot (the elements never move; content swaps in), so a
+ *  reorder cannot FLIP elements — it animates each affected slot from
+ *  the offset its new content occupied a moment ago. Fixed row heights
+ *  make every offset arithmetic; nothing here measures the layout. */
+
+/** The per-slot displacement of one reorder: new index → old index, for
+ *  rows whose seat changed only (rows that kept their seat animate
+ *  nothing). */
+export function seatMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
+  const moves = new Map<number, number>()
+  if (before.length !== after.length) return moves
+  const oldIndexById = new Map(before.map((id, index) => [id, index]))
+  after.forEach((id, index) => {
+    const oldIndex = oldIndexById.get(id)
+    if (oldIndex !== undefined && oldIndex !== index) moves.set(index, oldIndex)
+  })
+  return moves
+}
+
+/** The extended viewport band (one row of grace at each edge): a row
+ *  slides only when both its seats sit inside — a seat outside means
+ *  the row is entering or leaving the window, and sliding from a place
+ *  the user never saw would be theater. */
+export function seatInView(
+  index: number,
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight: number,
+): boolean {
+  const top = index * rowHeight
+  return top < scrollTop + viewportHeight + rowHeight && top + rowHeight > scrollTop - rowHeight
+}
+
+/** Where a row's flight starts: its pre-move offset plus any residual
+ *  motion it still carried. The residual is the mid-flight transform of
+ *  the slot its content just left — carried over, a rapid swap chain
+ *  (the live drag) glides instead of restarting every 28px step. */
+export function slideFromOffset(
+  oldIndex: number,
+  newIndex: number,
+  residual: number,
+  rowHeight: number,
+): number {
+  return (oldIndex - newIndex) * rowHeight + residual
+}
+
+/** The translateY of a computed transform string ('none' → 0). WAAPI
+ *  flights report as matrix(...); only the f member matters here. */
+export function parseTransformY(transform: string): number {
+  if (transform === 'none' || transform === '') return 0
+  const match = transform.match(/matrix\(([^)]+)\)/)
+  if (!match) return 0
+  const members = match[1].split(',')
+  const y = Number.parseFloat(members[5] ?? '0')
+  return Number.isFinite(y) ? y : 0
+}

@@ -39,6 +39,7 @@ import {
   ROW_HEIGHT,
   scrolledColumnRange,
 } from './columnSizing'
+import { parseTransformY, seatInView, slideFromOffset } from './rowMotion'
 import {
   DRAG_EDGE_PX,
   DRAG_SPEED_X_PX,
@@ -950,6 +951,69 @@ function breatheRow(row: number): void {
   rowFlashTimer = window.setTimeout(() => (flashedRow.value = -1), 900)
 }
 
+// --- the seat-swap slide (the drag-motion model's settle for virtual
+// grids): rows render by slot, elements never move, so a reorder FLIPs
+// slots — each affected slot animates from the offset its new content
+// occupied. Fixed row heights keep the offsets arithmetic; only the
+// residual (a still-running flight's transform) is read off the DOM. ---
+const ROW_SLIDE_MS = 150
+
+function bodyRowEl(index: number): HTMLElement | null {
+  const el = viewport.value?.querySelector(`div[data-index="${index}"]`)
+  return el instanceof HTMLElement ? el : null
+}
+
+function gutterRowEl(index: number): HTMLElement | null {
+  const el = gutterInner.value?.querySelector(`button[data-index="${index}"]`)
+  return el instanceof HTMLElement ? el : null
+}
+
+/** One flight. The row rides above its siblings for the duration: a
+ *  transformed row opens a stacking context (see the row-positioning
+ *  note in the template), and without the lift its pinned cells would
+ *  slip under the siblings it crosses. */
+function slideElement(target: HTMLElement | null, from: number): void {
+  if (!target || from === 0) return
+  target.style.zIndex = '20'
+  const flight = target.animate(
+    [{ transform: `translateY(${from}px)` }, { transform: 'translateY(0)' }],
+    { duration: ROW_SLIDE_MS, easing: 'ease' },
+  )
+  // A cancelled flight must not clear the lift a newer flight on the
+  // same element just took — only the last one standing lowers it.
+  const land = (): void => {
+    if (target.getAnimations().length === 0) target.style.zIndex = ''
+  }
+  flight.onfinish = land
+  flight.oncancel = land
+}
+
+/** An in-place reorder's slide. The host captures its row order before
+ *  the move verb, mutates, then hands the per-slot displacement
+ *  (new index → old index, from rowMotion.seatMoves) here — same tick
+ *  as the mutation, before the re-render: each slot still shows its
+ *  previous content, and that mid-flight transform belongs to the row
+ *  now leaving it, so it is sampled as the row's residual. */
+function slideRows(moves: Map<number, number>): void {
+  if (moves.size === 0) return
+  const el = viewport.value
+  if (!el) return
+  const residual = new Map<number, number>()
+  for (const oldIndex of new Set(moves.values())) {
+    const row = bodyRowEl(oldIndex)
+    if (row) residual.set(oldIndex, parseTransformY(getComputedStyle(row).transform))
+  }
+  void nextTick().then(() => {
+    for (const [newIndex, oldIndex] of moves) {
+      if (!seatInView(newIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
+      if (!seatInView(oldIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
+      const from = slideFromOffset(oldIndex, newIndex, residual.get(oldIndex) ?? 0, ROW_HEIGHT)
+      slideElement(bodyRowEl(newIndex), from)
+      slideElement(gutterRowEl(newIndex), from)
+    }
+  })
+}
+
 /** Live preview for a captured fill: while the session runs, a pending
  *  cell renders the draft itself, and both its text and its NULL
  *  styling read the draft — an empty original must not paint its
@@ -1439,6 +1503,9 @@ defineExpose({
   /** The row breath alone, viewport untouched — the settle cue for
    *  in-place reorders. */
   breatheRow,
+  /** The seat-swap slide for an in-place reorder: call in the same
+   *  tick as the mutation, with rowMotion.seatMoves(before, after). */
+  slideRows,
   focusedCell,
   editing,
   /** Abort the open edit without committing — for hosts that replace
@@ -1604,6 +1671,7 @@ defineExpose({
             :key="virtualRow.index"
             type="button"
             tabindex="-1"
+            :data-index="virtualRow.index"
             class="absolute left-0 w-full cursor-default select-none border-b border-(--grid-line) pr-1.5 text-right text-muted-foreground/60"
             :class="[gutterTint(virtualRow.index)]"
             :style="{
@@ -1667,6 +1735,7 @@ defineExpose({
         <div
           v-for="virtualRow in virtualizer.getVirtualItems()"
           :key="virtualRow.index"
+          :data-index="virtualRow.index"
           class="absolute left-0 top-0 flex w-full border-b border-(--grid-line) font-mono text-data"
           :class="[
             rowTint(virtualRow.index),

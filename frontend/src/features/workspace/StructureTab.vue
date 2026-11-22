@@ -24,6 +24,7 @@ import {
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
+import { seatMoves } from '@/components/data/rowMotion'
 import type { SelectionScope } from '@/components/data/useCellInteraction'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -362,6 +363,17 @@ const precheckLines = computed(() => {
 // following the grid's vertical scroll. ---
 
 const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
+
+/** Run one order-changing verb with the settle slide: the pre-move ids
+ *  are captured, the verb mutates, and the grid slides every displaced
+ *  row from the seat it just left (rowMotion.seatMoves handed to the
+ *  grid in the same tick as the mutation — that tick is where the
+ *  mid-flight residuals are sampled). */
+function withSeatSlide(verb: () => void): void {
+  const before = edit.draft.value.map((row) => row.id)
+  verb()
+  gridEl.value?.slideRows(seatMoves(before, edit.draft.value.map((row) => row.id)))
+}
 const rowScrollTop = ref(0)
 
 watch(
@@ -408,16 +420,17 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     if (!strip) return
     // the strip's top is row zero's top (it translates with scroll)
     const top = strip.getBoundingClientRect().top
-    edit.moveRowTo(rowId, Math.floor((e.clientY - top) / ROW_HEIGHT))
+    const target = Math.floor((e.clientY - top) / ROW_HEIGHT)
+    withSeatSlide(() => edit.moveRowTo(rowId, target))
   }
   const up = (): void => {
     window.removeEventListener('pointermove', move)
     window.removeEventListener('pointerup', up)
     dragRowId.value = null
     endGripDrag = null
-    // The settle cue: the grid cannot FLIP its rows (they render by
-    // slot, content swaps in place), so the landing row breathes once —
-    // the reveal language, viewport untouched.
+    // The settle cue on top of the slide: the landed row breathes once
+    // (the reveal language, viewport untouched) while its siblings
+    // finished their seat-swap glide via withSeatSlide above.
     if (travelled) {
       const index = edit.draft.value.findIndex((row) => row.id === rowId)
       if (index >= 0) gridEl.value?.breatheRow(index)
@@ -513,7 +526,7 @@ async function menuPaste(): Promise<void> {
 }
 
 function menuRevert(): void {
-  if (menu.value) edit.revertRow(menu.value.rowId)
+  if (menu.value) withSeatSlide(() => edit.revertRow(menu.value?.rowId ?? 0))
   menu.value = null
 }
 
@@ -539,7 +552,7 @@ function menuRestoreBatch(): void {
 }
 
 function menuMove(direction: -1 | 1): void {
-  if (menu.value) edit.moveRow(menu.value.rowId, direction)
+  if (menu.value) withSeatSlide(() => edit.moveRow(menu.value?.rowId ?? 0, direction))
   menu.value = null
 }
 
