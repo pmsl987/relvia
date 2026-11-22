@@ -113,6 +113,8 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 			Comment:   comment.String,
 			Default:   def,
 			InsertRequired: columnInsertRequired(nullable == "YES", def, extra),
+			ColumnKey: key,
+			Extra: extra,
 		})
 	}
 	return columns, rows.Err()

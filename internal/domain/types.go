@@ -153,6 +153,17 @@ type ColumnMeta struct {
 	// no default, and none of the server's implicit escapes. The
 	// insert band flags these before the server rejects the apply.
 	InsertRequired bool `json:"insert_required,omitempty"`
+	// ColumnKey is the server's own column-level index projection:
+	// "PRI" (primary-key member), "UNI" (leading column of a unique
+	// index), "MUL" (leading column of a non-unique index), "" (none).
+	// Composite members beyond the leading column carry "" — the
+	// server reports no mark for suffix columns.
+	ColumnKey string `json:"column_key,omitempty"`
+	// Extra is the server's extra column verbatim ("auto_increment",
+	// "DEFAULT_GENERATED", "on update CURRENT_TIMESTAMP", "VIRTUAL
+	// GENERATED", ...). The structure editor locks generated columns
+	// read-only off this marker.
+	Extra string `json:"extra,omitempty"`
 }
 
 // IndexMeta describes one index of a table: its columns in key order.

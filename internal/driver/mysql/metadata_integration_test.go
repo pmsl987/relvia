@@ -100,6 +100,13 @@ func TestMetadataIntegration(t *testing.T) {
 		if id.Name != "id" || !id.IsPrimary || id.Nullable || id.Comment != "" {
 			t.Fatalf("id column wrong: %+v", id)
 		}
+		// The server's column-level index projection: the PK member
+		// carries PRI, a composite unique index marks only its leading
+		// column (UNI on name, nothing on created_at).
+		if id.ColumnKey != "PRI" || name.ColumnKey != "UNI" || createdAt.ColumnKey != "" {
+			t.Fatalf("column key projection wrong: id=%q name=%q created_at=%q",
+				id.ColumnKey, name.ColumnKey, createdAt.ColumnKey)
+		}
 		// A bare NOT NULL PK with no default: the insert band's
 		// required flag.
 		if id.Default != nil || !id.InsertRequired {
@@ -138,6 +145,9 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 		if seq == nil || seq.Default != nil || seq.InsertRequired {
 			t.Fatalf("auto_increment must be exempt from insert-required: %+v", seq)
+		}
+		if seq.ColumnKey != "MUL" {
+			t.Fatalf("plain index leading column must carry MUL: %+v", seq)
 		}
 	})
 

@@ -42,4 +42,14 @@ const (
 	ErrCodeRelationDuplicate = "relation.duplicate"
 	ErrCodeQueryApplyFailed  = "query.apply_failed"
 	ErrCodeQueryCancelled    = "query.cancelled"
+	// structure.plan_failed: the draft cannot be planned against the
+	// live table (not a base table, unreadable, and the like).
+	ErrCodeStructurePlanFailed = "structure.plan_failed"
+	// structure.plan_conflict: the draft disagrees with the live table
+	// (an origin column vanished, a rename collides, a generated column
+	// submitted for editing).
+	ErrCodeStructurePlanConflict = "structure.plan_conflict"
+	// structure.drifted: apply replanned a different statement set than
+	// the reviewed one; the bill must be re-reviewed.
+	ErrCodeStructureDrifted = "structure.drifted"
 )
