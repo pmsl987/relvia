@@ -69,6 +69,8 @@ function harness(
     displayOrder?: () => number[]
     slotVisible?: (slot: number) => boolean
     resolveEdit?: (column: number, text: string) => string | null
+    editBlurExcused?: (event: FocusEvent) => boolean
+    editBlocked?: (column: number) => boolean
     viewportRows?: () => number
   } = {},
 ) {
@@ -83,6 +85,7 @@ function harness(
   })
   const events = {
     cellEdit: vi.fn(),
+    cellActivate: vi.fn(),
     selectionFill: vi.fn(),
     selectionClear: vi.fn(),
     cellFocus: vi.fn(),
@@ -382,6 +385,82 @@ describe('edit session', () => {
     grid.editInput({ target: { value: 'bb' } } as unknown as Event)
     grid.editBlur()
     expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
+  })
+
+  it('a blur into the session surface keeps the session (the panel time row)', () => {
+    const { grid, events } = focused(harness(defaultRows(), { editBlurExcused: () => true }))
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'bb' } } as unknown as Event)
+    grid.editBlur({ relatedTarget: {} } as FocusEvent)
+    expect(events.cellEdit).not.toHaveBeenCalled()
+    expect(grid.editing.value).toBe(true)
+    expect(grid.editDraft.value).toBe('bb')
+  })
+})
+
+describe('no-edit columns', () => {
+  // Column 2 is the checkbox column.
+  const blocked = harness(defaultRows(), { editBlocked: (column) => column === 2 })
+
+  it('never opens the edit session, from any entry', () => {
+    const { grid } = blocked
+    grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050), 1, 2)
+    expect(grid.editing.value).toBe(false)
+    grid.cellKeydown(key('F2'))
+    expect(grid.editing.value).toBe(false)
+    grid.cellKeydown(key('Enter'))
+    expect(grid.editing.value).toBe(false)
+    grid.cellKeydown(key('y'))
+    expect(grid.editing.value).toBe(false)
+    grid.doubleClickCell()
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('Space activates the column action once, without a session', () => {
+    const { grid, events } = blocked
+    events.cellActivate.mockClear()
+    grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    grid.endDrag()
+    const event = key(' ')
+    grid.cellKeydown(event)
+    expect(event.preventDefault).toHaveBeenCalled()
+    expect(events.cellActivate).toHaveBeenCalledTimes(1)
+    expect(events.cellActivate).toHaveBeenCalledWith({ row: 1, column: 2 })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('a plain click activates the column action — the whole cell is the target', () => {
+    const { grid, events } = blocked
+    events.cellActivate.mockClear()
+    grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050), 1, 2)
+    expect(events.cellActivate).toHaveBeenCalledTimes(1)
+    expect(events.cellActivate).toHaveBeenCalledWith({ row: 1, column: 2 })
+    expect(grid.editing.value).toBe(false)
+  })
+
+  it('Ctrl and Shift clicks keep their selection meanings, no activation', () => {
+    const { grid, events } = blocked
+    events.cellActivate.mockClear()
+    grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050, { ctrlKey: true }), 2, 2)
+    grid.clickCell(mouse(100, 100, 1060, { shiftKey: true }), 0, 2)
+    expect(events.cellActivate).not.toHaveBeenCalled()
+  })
+
+  it('a deleted row stays inert under the click', () => {
+    const { grid, events, props } = blocked
+    events.cellActivate.mockClear()
+    props.deletedRows = new Set([1])
+    grid.pressCell(mouse(100, 100, 1000), 1, 2)
+    grid.endDrag()
+    grid.clickCell(mouse(100, 100, 1050), 1, 2)
+    expect(events.cellActivate).not.toHaveBeenCalled()
+    props.deletedRows = undefined
   })
 })
 

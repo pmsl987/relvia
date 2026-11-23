@@ -11,8 +11,9 @@ import { join } from 'node:path'
 const SRC = 'src'
 // Baseline after the 2026-10 refresh: 39 uses, all audited as
 // selection / relation semantics / primary actions. The budget leaves
-// room for legitimate growth and flags runaway decoration.
-const PRIMARY_BUDGET = 50
+// room for legitimate growth and flags runaway decoration. +1 (2026-11):
+// the checkbox editor cell's focused wash — selection-state semantics.
+const PRIMARY_BUDGET = 51
 // Semantic spacing (padding/margin/gap) may only use these steps
 // (2/4/6/8/12/16/24px on Tailwind's 4px base). 0 stays free (resets).
 // Functional reserves (an input padding aside for inline overlay

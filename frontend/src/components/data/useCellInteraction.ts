@@ -78,6 +78,10 @@ export interface CellInteractionEvents {
     selection: SelectionScope | null
   }) => void
   rowDelete: (payload: { row: number; selection: SelectionScope | null }) => void
+  /** A plain click or Space on a no-edit column's cell: the host
+   *  performs the column's direct action (the checkbox editor's
+   *  toggle). */
+  cellActivate: (payload: { row: number; column: number }) => void
 }
 
 export interface CellInteractionHost {
@@ -108,6 +112,16 @@ export interface CellInteractionHost {
    *  reject the draft. Absent — or a plain-text column returning the
    *  input unchanged — commits verbatim. */
   resolveEdit?: (column: number, text: string) => string | null
+  /** True when a blur out of the edit input lands inside the session's
+   *  own surfaces (the grid viewport or one of its teleported overlays
+   *  — a panel's time row, an option list): the caret is still
+   *  reachable, so the session survives. Absent — every blur settles
+   *  the session (the edit spec's default). */
+  editBlurExcused?: (event: FocusEvent) => boolean
+  /** True when the column never opens the edit session — its cells
+   *  act directly (the checkbox editor toggles on click and Space).
+   *  Absent — every editable column edits. */
+  editBlocked?: (column: number) => boolean
   /** Rows visible in the viewport at once — the paging keys' stride
    *  (a page keeps a row of footing on screen). Absent — PageUp and
    *  PageDown fall through native. */
@@ -354,6 +368,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (!props.editable) return
     const cell = focusedCell.value
     if (cell && props.deletedRows?.has(cell.row)) return
+    // The one choke point for every entry (click, F2/Enter, the typing
+    // arm, double-click, the pick's fill): a no-edit column's cells
+    // act directly and never open a text session.
+    if (cell && host.editBlocked?.(cell.column)) return
     const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
     // Entering edit is a focus act — focus outranks the selection, so
     // the selection is spent (its tint would fight the editor ring).
@@ -661,7 +679,16 @@ export function useCellInteraction(host: CellInteractionHost) {
     // selection instead, Ctrl+click toggles a cell — neither enters
     // edit — and keyboard navigation keeps the bare selected state;
     // typing there still enters edit.
-    if (!toggle && !event.shiftKey && (!editing.value || !sameCell)) beginEdit()
+    if (!toggle && !event.shiftKey && (!editing.value || !sameCell)) {
+      // A no-edit column takes the plain click as its activation (the
+      // checkbox toggle): the whole cell is the target, the control
+      // inside is display only. A deleted row stays inert.
+      if (host.editBlocked?.(column)) {
+        if (!props.deletedRows?.has(row)) host.events.cellActivate({ row, column })
+        return
+      }
+      beginEdit()
+    }
   }
 
   /** Double-click enters edit with the whole value selected — the
@@ -1018,6 +1045,25 @@ export function useCellInteraction(host: CellInteractionHost) {
       beginEdit()
       return
     }
+    // Space on a no-edit column activates its cell directly (the
+    // checkbox toggle). The prevent also suppresses the native
+    // checkbox toggle — without it a focused native box would flip
+    // twice, once natively and once through the host.
+    if (
+      !editing.value &&
+      event.key === ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      host.editBlocked?.(focusedCell.value.column)
+    ) {
+      event.preventDefault()
+      host.events.cellActivate({
+        row: focusedCell.value.row,
+        column: focusedCell.value.column,
+      })
+      return
+    }
     if (event.key === 'Enter' && editing.value) {
       event.preventDefault()
       // A rejected draft (an editor's red state) keeps the session —
@@ -1203,11 +1249,13 @@ export function useCellInteraction(host: CellInteractionHost) {
     editDiverged.value = editDraft.value !== editBaseline.value
   }
 
-  function editBlur(): void {
+  function editBlur(event?: FocusEvent): void {
     // The edit spec's default: leaving the cell commits it. Esc already
     // dropped out of edit mode; IME composition aborts half-typed input.
     // A rejected draft cannot survive a blur — the caret is gone — so
-    // it cancels back to the cell's stored value.
+    // it cancels back to the cell's stored value. A blur into the
+    // session's own surfaces (an overlay input) keeps the session.
+    if (event && host.editBlurExcused?.(event)) return
     if (editing.value && !composing.value && !commitEdit()) cancelEdit()
   }
 
@@ -1370,8 +1418,12 @@ export function useCellInteraction(host: CellInteractionHost) {
       )
       if (!input) return
       input.focus()
-      const end = input.value.length
-      input.setSelectionRange(end, end)
+      // A checkbox cell hosts the keyboard for its column — it has no
+      // text selection (setSelectionRange throws on it).
+      if (input.type === 'text') {
+        const end = input.value.length
+        input.setSelectionRange(end, end)
+      }
     })
   })
 

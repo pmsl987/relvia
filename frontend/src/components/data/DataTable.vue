@@ -20,6 +20,7 @@ import {
   Braces,
   Calendar,
   Check,
+  ChevronDown,
   Grid2x2,
   ListOrdered,
   MessageSquare,
@@ -28,10 +29,14 @@ import {
 } from 'lucide-vue-next'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { dateYmd, parseDateInput, type DateInputKind } from '@/lib/dateInput'
+import { dateKindOf, comboOptionsOf, isCheckboxEditor, type CellEditorFn } from './cellEditor'
+import { locateComboOption, moveComboHighlight } from './comboBoxList'
+import ComboCellList from './ComboCellList.vue'
 import {
   applyOrder,
   columnOffsets,
@@ -45,7 +50,7 @@ import {
 import { parseTransformY, seatInView, slideFromOffset } from './rowMotion'
 import DateCellPanel from './DateCellPanel.vue'
 import { overlayPosition } from './overlayAnchor'
-import { applyPanelDatePick } from './calendarGrid'
+import { applyPanelDatePick, mergePanelTime } from './calendarGrid'
 import {
   DRAG_EDGE_PX,
   DRAG_SPEED_X_PX,
@@ -62,10 +67,11 @@ const props = withDefaults(defineProps<{
   /** Columns that are relation endpoints (FK-style cells). */
   fkColumns?: string[]
   /** The per-column in-cell editor: the host maps a column onto the
-   *  editor kind its dialect supports (the date/time input today);
-   *  null keeps the plain text input. The grid stays dialect-free —
-   *  it parses against the returned kind, never the column type. */
-  cellEditor?: (column: ResultColumn) => DateInputKind | null
+   *  editor its dialect supports (the date/time kinds, a combobox, a
+   *  checkbox); null keeps the plain text input. The grid stays
+   *  dialect-free — it renders and parses against the returned
+   *  descriptor, never the column type. */
+  cellEditor?: CellEditorFn
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -95,6 +101,9 @@ const props = withDefaults(defineProps<{
   /** Column comments (name → text) for the header's comment line — the
    *  metadata side channel; query-result grids have none. */
   columnComments?: Record<string, string>
+  /** Header labels by column name — the host's translated names; a
+   *  column without an entry shows its raw name. */
+  headerLabels?: Record<string, string>
   /** Manual width overrides per column name — controlled: absent means
    *  the grid keeps its own map (single-grid consumers); a host that
    *  runs two grids over one table passes one map so the geometries
@@ -160,6 +169,9 @@ const emit = defineEmits<{
   /** A committed cell edit; the host maps empty text to '' or NULL by
    *  the column's type. */
   cellEdit: [payload: { row: number; column: string; text: string }]
+  /** A direct activation on a no-edit column's cell (the checkbox
+   *  editor's toggle); the host stages the flip. */
+  cellToggle: [payload: { row: number; column: string }]
   /** A committed edit that began on a spanning selection: the typed
    *  text fills every cell of the selection captured at edit entry —
    *  the host stages the batch. */
@@ -297,6 +309,10 @@ const {
   props,
   events: {
     cellEdit: (payload) => emit('cellEdit', payload),
+    cellActivate: (payload) => {
+      const column = props.columns[payload.column]
+      if (column) emit('cellToggle', { row: payload.row, column: column.name })
+    },
     selectionFill: (payload) => emit('selectionFill', payload),
     selectionClear: (payload) => emit('selectionClear', payload),
     cellFocus: (cell) => emit('cellFocus', cell),
@@ -320,13 +336,77 @@ const {
   focusDisplay,
   resolveEdit: props.cellEditor
     ? (column, text) => {
-        const kind = props.cellEditor?.(props.columns[column])
+        const kind = dateKindOf(props.cellEditor?.(props.columns[column]))
         if (!kind) return text
         const parsed = parseDateInput(text, kind, new Date())
         return parsed === null ? null : parsed.normalized
       }
     : undefined,
+  editBlurExcused: (event) => onSessionSurface(event.relatedTarget as Node | null),
+  editBlocked: (column) => checkboxColumns.value.has(column),
 })
+
+/** Data-column indexes mapped onto the checkbox editor — those cells
+ *  render an always-on checkbox and never open a text session. */
+const checkboxColumns = computed(() => {
+  const indexes = new Set<number>()
+  if (!props.editable || !props.cellEditor) return indexes
+  props.columns.forEach((column, index) => {
+    if (isCheckboxEditor(props.cellEditor?.(column))) indexes.add(index)
+  })
+  return indexes
+})
+
+function isFocusedCell(row: number, column: number): boolean {
+  const cell = focusedCell.value
+  return cell !== null && cell.row === row && cell.column === column
+}
+
+/** True when a focus destination lies inside the session's own
+ *  surfaces — the viewport or a teleported overlay (the panel, the
+ *  chip, later the option list): the caret is still reachable, so a
+ *  blur there must not settle the session. Clicking another cell runs
+ *  setFocus on mousedown (before the native blur), so a
+ *  viewport-bound blur during a live session only happens for the
+ *  overlays. */
+function onOverlaySurface(node: Node | null): boolean {
+  if (!node) return false
+  const roots: unknown[] = [chipEl, panelEl?.$el, comboListEl]
+  return roots.some((root) => root instanceof Node && root.contains(node))
+}
+
+function onSessionSurface(node: Node | null): boolean {
+  return node !== null && (viewport.value?.contains(node) === true || onOverlaySurface(node))
+}
+
+/** A press anywhere but the editing cell and the session's own
+ *  overlays leaves the session — another cell, the blank band under
+ *  the rows, the header, the gutter, anything outside the grid — and
+ *  closes the overlays with it. The blur alone misses the controls that
+ *  keep focus by preventing the press default (the column header, the
+ *  splitters) and the presses on nothing. The viewport's own scrollbars
+ *  are the one exception inside the grid: navigation, like the wheel.
+ *  Capture phase, so it runs before the pressed control's own
+ *  handler, whatever it stops. */
+function onOutsidePress(event: PointerEvent): void {
+  if (!editing.value) return
+  const target = event.target as Element | null
+  if (!target || onOverlaySurface(target)) return
+  const cell = focusedCell.value
+  const editingCell = cell
+    ? viewport.value?.querySelector(`[data-cell="${cell.row},${cell.column}"]`)
+    : null
+  if (editingCell?.contains(target)) return
+  const viewportEl = viewport.value
+  if (
+    target === viewportEl &&
+    viewportEl !== null &&
+    (event.offsetX >= viewportEl.clientWidth || event.offsetY >= viewportEl.clientHeight)
+  ) {
+    return
+  }
+  editBlur()
+}
 
 /** The live resolution of the focused cell's draft against its editor
  *  kind (null on plain-text columns and on an empty draft — nothing is
@@ -335,29 +415,122 @@ const {
  *  (resolveEdit above); this computed is only the paint. */
 const editResolution = computed<{ normalized: string } | 'invalid' | null>(() => {
   if (!editing.value || !focusedCell.value || editDraft.value === '') return null
-  const kind = props.cellEditor?.(props.columns[focusedCell.value.column])
+  const kind = dateKindOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
   if (!kind) return null
   return parseDateInput(editDraft.value, kind, new Date()) ?? 'invalid'
 })
 
-// The focused column's editor kind (the calendar button shows on the
-// date/datetime kinds while editing; a time column types fast enough
-// that a panel buys nothing).
-const editorKind = computed<DateInputKind | null>(() => {
-  if (!focusedCell.value) return null
-  return props.cellEditor?.(props.columns[focusedCell.value.column]) ?? null
+// The focused column's editor, narrowed: the date kind drives the
+// calendar entry and panel (a time column types fast enough that a
+// panel buys nothing). Reads only while editing — the decorations
+// ride the session.
+const dateKind = computed<DateInputKind | null>(() => {
+  if (!focusedCell.value || !editing.value) return null
+  return dateKindOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
+})
+
+// The combobox twin of dateKind: the focused column's option
+// vocabulary, null on every other editor.
+const comboOptions = computed<readonly string[] | null>(() => {
+  if (!focusedCell.value || !editing.value) return null
+  return comboOptionsOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
 })
 
 // The panel's open state outlives nothing: any session or focus
-// change closes it (its anchor cell is gone).
+// change closes it (its anchor cell is gone) — the option list rides
+// the same lifecycle.
 const editorPanelOpen = ref(false)
+const comboOpen = ref(false)
+const comboHighlighted = ref(-1)
 watch([editing, focusedCell], () => {
   editorPanelOpen.value = false
+  closeCombo()
 })
 
-/** Escape closes the panel before the grid's Escape (which cancels
- *  the edit) — one key, two exits, innermost first. */
+/** The list shows the whole vocabulary, never filtered: the draft only
+ *  LOCATES the highlight (its own entry when it is one, else the nearest
+ *  head) and the arrow keys walk from there. */
+const comboItems = computed<readonly string[]>(() => comboOptions.value ?? [])
+// Every keystroke re-locates: a pick writes the draft after closing, so
+// this watch finds the list shut and leaves the reset alone.
+watch(editDraft, () => {
+  if (comboOpen.value) comboHighlighted.value = locateComboOption(comboItems.value, editDraft.value)
+})
+
+function openCombo(): void {
+  comboHighlighted.value = locateComboOption(comboItems.value, editDraft.value)
+  comboOpen.value = true
+}
+
+function closeCombo(): void {
+  comboOpen.value = false
+  comboHighlighted.value = -1
+}
+
+/** A pick writes the draft and closes the list — the session
+ *  CONTINUES (the pick suggests, the parameters stay typable; the
+ *  caret sits at the text's tail for the `(` edits). */
+function onComboPick(option: string): void {
+  editDraft.value = option
+  editDiverged.value = option !== editBaseline.value
+  closeCombo()
+  // The pick replaced the draft out from under the input's DOM value;
+  // re-focus parks the caret at the tail (the input may hold focus
+  // already — a keyboard pick — and focus() on the focused element
+  // is a no-op that still lets the selection land).
+  const cell = focusedCell.value
+  const input = cell
+    ? (viewport.value?.querySelector(
+        `[data-cell="${cell.row},${cell.column}"] input`,
+      ) as HTMLInputElement | null)
+    : null
+  if (input) {
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
+  }
+}
+
+/** The edit input's key router — one key, layered exits, innermost
+ *  first: the open option list takes its keys, then the panel's
+ *  Escape, then the grid's own. */
 function onEditKeydown(event: KeyboardEvent): void {
+  if (comboOpen.value) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeCombo()
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      event.stopPropagation()
+      comboHighlighted.value = moveComboHighlight(
+        comboItems.value.length,
+        comboHighlighted.value,
+        event.key === 'ArrowDown' ? 1 : -1,
+      )
+      return
+    }
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (comboItems.value.length > 0) {
+        comboHighlighted.value = event.key === 'Home' ? 0 : comboItems.value.length - 1
+      }
+      return
+    }
+    // Enter picks the located entry; nothing located (free text) falls
+    // through to the ordinary commit.
+    if (event.key === 'Enter' && comboHighlighted.value !== -1) {
+      event.preventDefault()
+      event.stopPropagation()
+      onComboPick(comboItems.value[comboHighlighted.value])
+      return
+    }
+    // Tab falls through: commit and step (the session-close watch
+    // closes the list). Typing falls through to the input — the
+    // highlight follows the draft.
+  }
   if (editorPanelOpen.value && event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -371,11 +544,40 @@ function onEditKeydown(event: KeyboardEvent): void {
  *  part (applyPanelDatePick); the diverged flag mirrors what the
  *  typing path maintains. */
 function onPanelPick(dateText: string): void {
-  const kind = editorKind.value
+  const kind = dateKind.value
   if (!kind || kind === 'time') return
   editDraft.value = applyPanelDatePick(editDraft.value, kind, dateText, new Date())
   editDiverged.value = editDraft.value !== editBaseline.value
   editorPanelOpen.value = false
+}
+
+/** The panel's time row merges live (same rule as a pick, mirrored
+ *  diverged flag); a rejecting text merges nothing — the row's own
+ *  ring says why. */
+function onPanelTimeInput(timeText: string): void {
+  const merged = mergePanelTime(editDraft.value, timeText, new Date())
+  if (merged === null) return
+  editDraft.value = merged
+  editDiverged.value = editDraft.value !== editBaseline.value
+}
+
+/** Enter/Tab in the time row: the cell input takes the keyboard back
+ *  (the session continues, the panel stays open). */
+function onPanelTimeDone(): void {
+  const cell = focusedCell.value
+  const input = cell
+    ? (viewport.value?.querySelector(
+        `[data-cell="${cell.row},${cell.column}"] input`,
+      ) as HTMLInputElement | null)
+    : null
+  input?.focus()
+  input?.setSelectionRange(input.value.length, input.value.length)
+}
+
+/** Focus left the panel (the time row) — the same settle-or-keep
+ *  rule as the cell input's own blur. */
+function onPanelTimeFocusout(event: FocusEvent): void {
+  editBlur(event)
 }
 
 // The panel's anchors: it opens on the draft's month when the draft
@@ -386,7 +588,9 @@ const panelAnchor = computed(() => {
   const dateText =
     resolution && resolution !== 'invalid' ? resolution.normalized.slice(0, 10) : dateYmd(now)
   const [year, month] = dateText.split('-')
-  return { year: Number(year), month: Number(month), selected: dateText, today: dateYmd(now) }
+  const time =
+    resolution && resolution !== 'invalid' ? resolution.normalized.slice(11) : ''
+  return { year: Number(year), month: Number(month), selected: dateText, today: dateYmd(now), time }
 })
 
 // The chip and the panel teleport to <body>: the grid cell is an
@@ -402,11 +606,17 @@ const overlayAnchor = ref<{ left: number; top: number } | null>(null)
 // refs hand the single instance straight over.
 let panelEl: ComponentPublicInstance | null = null
 let chipEl: HTMLElement | null = null
+let comboListEl: HTMLElement | null = null
 function setPanelEl(instance: Element | ComponentPublicInstance | null): void {
   panelEl = instance as ComponentPublicInstance | null
 }
 function setChipEl(el: Element | ComponentPublicInstance | null): void {
   chipEl = el as HTMLElement | null
+}
+function setComboListEl(el: Element | ComponentPublicInstance | null): void {
+  // A component ref hands over its instance — the root element is
+  // what gets measured and containment-tested.
+  comboListEl = (el instanceof Element ? el : (el?.$el ?? null)) as HTMLElement | null
 }
 
 /** The chip's text (null = no chip): the exact text Enter will send,
@@ -431,7 +641,9 @@ async function placeOverlay(): Promise<void> {
     : null
   const el = editorPanelOpen.value
     ? (panelEl?.$el as HTMLElement | undefined)
-    : chipEl
+    : comboOpen.value
+      ? comboListEl
+      : chipEl
   if (!cellEl || !el) return
   const rect = cellEl.getBoundingClientRect()
   overlayAnchor.value = overlayPosition(
@@ -454,9 +666,13 @@ watch(editorPanelOpen, (open) => {
   if (open) void placeOverlay()
   else overlayAnchor.value = null
 })
+watch(comboOpen, (open) => {
+  if (open) void placeOverlay()
+  else overlayAnchor.value = null
+})
 watch(chipText, (text) => {
   if (text !== null) void placeOverlay()
-  else if (!editorPanelOpen.value) overlayAnchor.value = null
+  else if (!editorPanelOpen.value && !comboOpen.value) overlayAnchor.value = null
 })
 
 // Computed options: the row count changes with every page load, and the
@@ -497,6 +713,7 @@ onMounted(() => {
   requestAnimationFrame(() => forceVirtualizerSync())
   document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrags)
+  document.addEventListener('pointerdown', onOutsidePress, true)
 })
 // Deactivated instances stay alive (KeepAlive unmounts nothing), so
 // document-level listening is armed only while activated; the repeated
@@ -505,10 +722,12 @@ onActivated(() => {
   forceVirtualizerSync()
   document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrags)
+  document.addEventListener('pointerdown', onOutsidePress, true)
 })
 onDeactivated(() => {
   document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrags)
+  document.removeEventListener('pointerdown', onOutsidePress, true)
   resetDrag()
   hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
@@ -634,12 +853,22 @@ const gridCells = computed(() => {
   return cells
 })
 
+/** The option list is as wide as its cell (the editor-width dropdown):
+ *  the focused column's layout width, bound before placement measures
+ *  the box. */
+const comboListWidth = computed(() => {
+  const cell = focusedCell.value
+  const view = cell ? gridCells.value.find((entry) => entry.index === cell.column) : undefined
+  return view ? `${view.width}px` : undefined
+})
+
 let widthObserver: ResizeObserver | undefined
 
 onBeforeUnmount(() => {
   widthObserver?.disconnect()
   document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrags)
+  document.removeEventListener('pointerdown', onOutsidePress, true)
 })
 
 // Column resize drag. The body cursor is locked for the drag — see the
@@ -995,7 +1224,7 @@ function onScroll(): void {
     gutterInner.value.style.transform = `translateY(${-element.scrollTop}px)`
   }
   // A teleported overlay must follow its cell across scrolls.
-  if (editorPanelOpen.value || chipText.value !== null) void placeOverlay()
+  if (editorPanelOpen.value || comboOpen.value || chipText.value !== null) void placeOverlay()
 }
 
 /** Right-click on a header: select the column and hand the menu to
@@ -1759,7 +1988,7 @@ defineExpose({
           @contextmenu.prevent.stop="onHeaderContext($event, view.column.name)"
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
-            {{ view.column.name }}
+            {{ headerLabels?.[view.column.name] ?? view.column.name }}
             <!-- required mark (insert hosts only): the header carries the
                  constraint so the cells stay quiet -->
             <span
@@ -1989,6 +2218,35 @@ defineExpose({
                  overshoot). The input stays unshifted so its editing
                  ring rides the cell border exactly. Measured, not
                  derived. -->
+            <!-- The checkbox editor's cell: the control is ALWAYS on —
+                 a plain click anywhere in the cell or Space writes
+                 directly, no edit session (the "display stays text"
+                 rule bends for exactly this kind). The wrapper covers
+                 the whole cell (inset-0, past the cell's padding) and
+                 carries the focused wash on its OWN layer, the way the
+                 text cells carry theirs on their input: a toggled cell
+                 is staged at once, and the staged tint and the wash on
+                 one element would resolve by stylesheet order, not by
+                 intent. The control itself is display only (no pointer
+                 events) — the click belongs to the cell, so the native
+                 box never flips a second time; the keydown rides the
+                 checkbox's root so the focused cell keeps the grid's
+                 keyboard (arrows walk, Space toggles). -->
+            <div
+              v-if="editable && checkboxColumns.has(view.index)"
+              class="absolute inset-0 flex cursor-pointer items-center justify-center"
+              :class="[
+                isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : '',
+                deletedRows?.has(virtualRow.index) ? 'cursor-not-allowed' : '',
+              ]"
+            >
+              <UiCheckbox
+                class="pointer-events-none"
+                :model-value="rows[virtualRow.index][view.index] === true"
+                :disabled="deletedRows?.has(virtualRow.index)"
+                @keydown="onEditKeydown"
+              />
+            </div>
             <!-- The focused cell's whole edit face — input plus its
                  editor decorations (calendar entry, chip, panel) —
                  hangs under ONE v-if: the decorations ride the focused
@@ -1998,7 +2256,7 @@ defineExpose({
                  between them would claim the v-else and flip every
                  cell's text when it toggles). -->
             <template
-              v-if="
+              v-else-if="
                 focusedCell &&
                 focusedCell.row === virtualRow.index &&
                 focusedCell.column === view.index
@@ -2030,9 +2288,11 @@ defineExpose({
                   : '',
                 // the focused cell must not shift the glyphs: numeric
                 // columns keep the plain cell's right alignment; the
-                // calendar button reserves the right edge
+                // calendar and chevron entries reserve the right edge
                 isNumericColumn(view.column.type) ? 'text-right' : '',
-                editing && editorKind && editorKind !== 'time' ? 'pr-6' : '',
+                editing && ((dateKind && dateKind !== 'time') || comboOptions !== null)
+                  ? 'pr-6'
+                  : '',
               ]"
               spellcheck="false"
               @beforeinput="editing || $event.preventDefault()"
@@ -2043,24 +2303,38 @@ defineExpose({
               @compositionstart="compositionStart"
               @compositionend="compositionEnd"
             />
-            <!-- the calendar entry: opens the month panel below; the
+            <!-- the calendar entry: toggles the month panel below; the
                  press never takes focus — the edit session owns it.
-                 Opening only, never toggling: in a click-to-edit grid
-                 the hand double-clicks, and a toggle would cancel
-                 itself on the second hit. Closing is Escape, the pick,
-                 or leaving the cell. The dblclick stops here too —
-                 the cell's own dblclick handler resets the draft. -->
+                 The dblclick stops here too — the cell's own dblclick
+                 handler resets the draft. -->
             <button
-              v-if="editing && editorKind && editorKind !== 'time'"
+              v-if="editing && dateKind && dateKind !== 'time'"
               type="button"
               tabindex="-1"
               class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               :class="editorPanelOpen ? 'bg-foreground/5 text-foreground' : ''"
               @mousedown.prevent
-              @click="editorPanelOpen = true"
+              @click="editorPanelOpen = !editorPanelOpen"
               @dblclick.stop.prevent
             >
               <Calendar class="size-2.5" />
+            </button>
+            <!-- the combobox entry: toggles the option list below; the
+                 press never takes focus — the edit session owns it.
+                 Reopening after an Escape rides this button too —
+                 hijacking the Down key would break the grid's arrow
+                 navigation. -->
+            <button
+              v-if="editing && comboOptions !== null"
+              type="button"
+              tabindex="-1"
+              class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              :class="comboOpen ? 'bg-foreground/5 text-foreground' : ''"
+              @mousedown.prevent
+              @click="comboOpen ? closeCombo() : openCombo()"
+              @dblclick.stop.prevent
+            >
+              <ChevronDown class="size-2.5" />
             </button>
             <!-- the editor's normalization chip: the exact text Enter
                  will send, shown only while it differs from what is
@@ -2080,14 +2354,27 @@ defineExpose({
                 → {{ chipText }}
               </div>
               <DateCellPanel
-                v-if="editorPanelOpen && editing && editorKind && editorKind !== 'time'"
+                v-if="editorPanelOpen && editing && dateKind && dateKind !== 'time'"
                 :ref="setPanelEl"
                 :style="overlayStyle"
                 :selected="panelAnchor.selected"
                 :initial-year="panelAnchor.year"
                 :initial-month="panelAnchor.month"
                 :today="panelAnchor.today"
+                :with-time="dateKind === 'datetime'"
+                :initial-time="panelAnchor.time"
                 @pick="onPanelPick"
+                @time-input="onPanelTimeInput"
+                @time-done="onPanelTimeDone"
+                @time-focusout="onPanelTimeFocusout"
+              />
+              <ComboCellList
+                v-if="comboOpen && comboItems.length > 0"
+                :ref="setComboListEl"
+                :style="[overlayStyle, { width: comboListWidth }]"
+                :options="comboItems"
+                :highlighted="comboHighlighted"
+                @pick="onComboPick"
               />
             </Teleport>
             </template>

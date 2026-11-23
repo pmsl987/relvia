@@ -3,25 +3,47 @@
  * The date cell-panel: a dumb month calendar positioned under the
  * editing cell by its host (which teleports it out of the clipped
  * grid cell and supplies the coordinates). The host owns focus
- * discipline — every press is mousedown.prevent, so the edit input
- * never blurs and the session survives the whole visit; the panel
- * itself never takes the keyboard (arrows stay with the input).
+ * discipline — every calendar press is mousedown.prevent, so the edit
+ * input never blurs and the session survives the whole visit; the
+ * calendar itself never takes the keyboard (arrows stay with the
+ * input). The datetime time row is the one deliberate exception: it
+ * is an input, it takes focus and keys, and the host's blur
+ * tolerance keeps the session alive across the visit.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { monthMatrix } from './calendarGrid'
+import { parseDateInput } from '@/lib/dateInput'
 
-const props = defineProps<{
-  /** The draft's parsed date (YYYY-MM-DD) — the highlighted day. */
-  selected: string | null
-  /** The month the panel opens on (the draft's, else today's). */
-  initialYear: number
-  initialMonth: number
-  /** Today as YYYY-MM-DD — the bold mark and the Today row's pick. */
-  today: string
+const props = withDefaults(
+  defineProps<{
+    /** The draft's parsed date (YYYY-MM-DD) — the highlighted day. */
+    selected: string | null
+    /** The month the panel opens on (the draft's, else today's). */
+    initialYear: number
+    initialMonth: number
+    /** Today as YYYY-MM-DD — the bold mark and the Today row's pick. */
+    today: string
+    /** Show the time-of-day row (datetime columns only; a time
+     *  column gets no panel at all). */
+    withTime?: boolean
+    /** The time part the panel opens on (HH:MM:SS[.frac] or '') —
+     *  the row's mount-time anchor and Escape revert, never re-synced
+     *  from the draft afterwards. */
+    initialTime?: string
+  }>(),
+  { withTime: false, initialTime: '' },
+)
+const emit = defineEmits<{
+  pick: [dateText: string]
+  /** The row's live text — the host merges it while it parses. */
+  timeInput: [timeText: string]
+  /** Enter/Tab in the row: the host returns focus to the cell input. */
+  timeDone: []
+  /** Focus left the row — the host decides whether the session ends. */
+  timeFocusout: [event: FocusEvent]
 }>()
-const emit = defineEmits<{ pick: [dateText: string] }>()
 
 const { locale, t } = useI18n()
 
@@ -52,12 +74,33 @@ function dayText(day: number): string {
 function pick(day: number): void {
   emit('pick', dayText(day))
 }
+
+// The calendar presses never steal focus; the time row's press must
+// land, or its input could never be reached.
+function guardMousedown(event: MouseEvent): void {
+  if ((event.target as HTMLElement).closest('[data-time-row]')) return
+  event.preventDefault()
+}
+
+const rowText = ref(props.initialTime)
+// The same parser the host merges with — one truth for the red ring
+// and the merge, and rejecting never depends on the clock.
+const rowInvalid = computed(
+  () => rowText.value.trim() !== '' && parseDateInput(rowText.value, 'time', new Date()) === null,
+)
+
+/** Escape reverts the row to the opened time and re-merges it, so a
+ *  newly picked date survives while the clock text resets. */
+function revertRow(): void {
+  rowText.value = props.initialTime
+  emit('timeInput', props.initialTime)
+}
 </script>
 
 <template>
   <div
     class="absolute z-40 w-max rounded-md border border-border bg-popover/90 p-1 shadow-2 backdrop-blur-md"
-    @mousedown.prevent
+    @mousedown="guardMousedown"
   >
     <div class="flex items-center p-1">
       <button
@@ -114,6 +157,26 @@ function pick(day: number): void {
       >
         {{ t('datePanel.today') }}
       </button>
+    </div>
+    <!-- The time row: an eager alternate surface for the draft's time
+         part — every keystroke emits, the host merges while it parses.
+         Not in the tab chain (tabindex -1): Tab from the cell input
+         must step the grid, not enter the panel; the row is reached by
+         click and leaves by Enter/Tab (back to the cell input). -->
+    <div v-if="withTime" data-time-row class="mt-1 border-t border-border pt-1">
+      <input
+        v-model="rowText"
+        type="text"
+        tabindex="-1"
+        placeholder="HH:MM:SS"
+        class="w-28 rounded border bg-transparent px-1.5 py-1 text-center font-mono text-3xs text-foreground outline-none"
+        :class="rowInvalid ? 'border-error' : 'border-border'"
+        @input="emit('timeInput', rowText)"
+        @keydown.enter.prevent="emit('timeDone')"
+        @keydown.tab.prevent="emit('timeDone')"
+        @keydown.escape.prevent="revertRow"
+        @focusout="emit('timeFocusout', $event)"
+      />
     </div>
   </div>
 </template>

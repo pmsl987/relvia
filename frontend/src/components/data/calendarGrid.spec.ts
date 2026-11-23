@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyPanelDatePick, monthMatrix } from './calendarGrid'
+import { applyPanelDatePick, mergePanelTime, monthMatrix } from './calendarGrid'
 
 describe('monthMatrix', () => {
   it('lays out Monday-first weeks with neighbor padding', () => {
@@ -54,5 +54,29 @@ describe('applyPanelDatePick', () => {
     expect(applyPanelDatePick('garbage', 'datetime', '2026-12-01', NOW)).toBe(
       '2026-12-01 00:00:00',
     )
+  })
+})
+
+describe('mergePanelTime', () => {
+  const NOW = new Date(2026, 10, 22, 14, 30, 5)
+
+  it('replaces the clock and pads, keeping the draft fraction when the row has none', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00.500', '9:5', NOW)).toBe('2026-01-02 09:05:00.500')
+    expect(mergePanelTime('2026-01-02 10:00:00', '14:30:45.25', NOW)).toBe(
+      '2026-01-02 14:30:45.25',
+    )
+  })
+
+  it('a rejecting row text merges nothing', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', '25:00', NOW)).toBeNull()
+    expect(mergePanelTime('2026-01-02 10:00:00', '', NOW)).toBeNull()
+  })
+
+  it('a draft that does not parse rides today', () => {
+    expect(mergePanelTime('garbage', '9:5', NOW)).toBe('2026-11-22 09:05:00')
+  })
+
+  it('the now keyword resolves to the clock time', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', 'now', NOW)).toBe('2026-01-02 14:30:05')
   })
 })
