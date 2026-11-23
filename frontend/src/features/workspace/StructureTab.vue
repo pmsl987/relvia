@@ -35,6 +35,8 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import StructureBillDialog from './StructureBillDialog.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
+import { MYSQL_TYPE_OPTIONS } from '@/lib/mysqlTypes'
+import type { CellEditorFn } from '@/components/data/cellEditor'
 import { RpcError } from '@/api/rpc'
 import type { StructureApplyResult, StructurePlan } from '@/api/structure'
 import type { StructureField } from '@/lib/structureDiff'
@@ -120,6 +122,27 @@ const columnToField: Record<string, StructureField> = {
   Comment: 'comment',
 }
 
+/** Header labels by column name — the same keys the strip's form
+ *  labels use, so the two entries read as one vocabulary. */
+const structureHeaderLabels = computed<Record<string, string>>(() => ({
+  Field: t('structure.fields.name'),
+  Type: t('structure.fields.type'),
+  Null: t('structure.fields.nullable'),
+  Key: t('structure.fields.key'),
+  Default: t('structure.fields.default'),
+  Comment: t('structure.fields.comment'),
+}))
+
+/** The per-column in-cell editors (both grids share one mapping):
+ *  the Type column suggests the dialect's vocabulary — free text
+ *  stays, the parameters stay typable after a pick; the Null column
+ *  toggles directly on its always-on checkbox. */
+const structureCellEditor: CellEditorFn = (column) => {
+  if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
+  if (column.name === 'Null') return { kind: 'checkbox' }
+  return null
+}
+
 /** The Key cell's text: the live key projection (PRI/UNI/MUL), a
  *  read-only mirror the editor never paints over. */
 function keyCellOf(row: typeof edit.draft.value[number]): string {
@@ -130,7 +153,8 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
   return [
     row.name,
     row.type,
-    row.nullable ? 'YES' : 'NO',
+    // Raw boolean — the Null column's checkbox reads it directly.
+    row.nullable,
     keyCellOf(row),
     row.default,
     row.comment,
@@ -177,7 +201,7 @@ const changedCells = computed(() => {
  *  grid's text default. Local map, not persisted — dragging a header
  *  still adjusts it. */
 const widthOverrides = ref<Record<string, number>>({
-  Type: 120,
+  Type: 160,
   Null: 60,
   Key: 60,
   Default: 150,
@@ -190,13 +214,6 @@ function stageText(rowIndex: number, column: string, text: string): void {
   if (!field) return // Key is a read-only projection
   const row = edit.draft.value[rowIndex]
   if (!row) return
-  if (field === 'nullable') {
-    // YES/NO spellings fold; anything else leaves the row alone.
-    const lowered = text.trim().toLowerCase()
-    if (['yes', 'y', 'true', '1'].includes(lowered)) edit.stageField(row.id, 'nullable', true)
-    else if (['no', 'n', 'false', '0'].includes(lowered)) edit.stageField(row.id, 'nullable', false)
-    return
-  }
   edit.stageField(row.id, field, text)
 }
 
@@ -204,6 +221,16 @@ function onGridEdit(payload: { row: number; column: string; text: string }): voi
   const row = edit.draft.value[payload.row]
   if (row) edit.selectedRowId.value = row.id
   stageText(payload.row, payload.column, payload.text)
+}
+
+/** A direct toggle from the Null column's checkbox — the column is
+ *  the only one that emits this (the editor mapping says so). */
+function onGridToggle(payload: { row: number; column: string }): void {
+  if (payload.column !== 'Null') return
+  const row = edit.draft.value[payload.row]
+  if (!row) return
+  edit.selectedRowId.value = row.id
+  edit.stageField(row.id, 'nullable', !row.nullable)
 }
 
 function onGridFocus(cell: { row: number } | null): void {
@@ -289,6 +316,12 @@ function onStripEdit(payload: { column: string; text: string }): void {
   if (!row) return
   const rowIndex = edit.draft.value.findIndex((candidate) => candidate.id === row.id)
   if (rowIndex >= 0) stageText(rowIndex, payload.column, payload.text)
+}
+
+function onStripToggle(payload: { row: number; column: string }): void {
+  if (payload.column !== 'Null') return
+  const row = edit.selectedRow.value
+  if (row) edit.stageField(row.id, 'nullable', !row.nullable)
 }
 
 // --- the SQL preview's resizable band --------------------------------
@@ -707,6 +740,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             :columns="structureColumns"
             :rows="structureRows"
             editable
+            :cell-editor="structureCellEditor"
+            :header-labels="structureHeaderLabels"
             :corner-menu="false"
             :changed-cells="changedCells"
             :deleted-rows="deletedRows"
@@ -715,6 +750,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             :bottom-pad="ROW_HEIGHT"
             @update-width-overrides="widthOverrides = $event"
             @cell-edit="onGridEdit"
+            @cell-toggle="onGridToggle"
             @cell-focus="onGridFocus"
             @cell-menu="onGridMenu"
             @row-delete="onGridRowDelete"
@@ -814,11 +850,14 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           :columns="structureColumns"
           :rows="[rowOf(edit.selectedRow.value)]"
           editable
+          :cell-editor="structureCellEditor"
+          :header-labels="structureHeaderLabels"
           :changed-cells="changedStripCells"
           :width-overrides="widthOverrides"
           :corner-menu="false"
           @update-width-overrides="widthOverrides = $event"
           @cell-edit="onStripEdit"
+          @cell-toggle="onStripToggle"
         />
       </div>
 

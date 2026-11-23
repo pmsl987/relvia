@@ -112,7 +112,16 @@ export function useStructureEdit(tab: {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
     if (field === 'nullable') {
-      row.nullable = value === true || value === 'YES'
+      // Booleans arrive from the column's checkbox; the YES/NO
+      // spellings still fold here — structured paste is the one text
+      // path left, and unrecognized spellings leave the row alone.
+      if (typeof value === 'boolean') {
+        row.nullable = value
+        return
+      }
+      const lowered = typeof value === 'string' ? value.trim().toLowerCase() : ''
+      if (['yes', 'y', 'true', '1'].includes(lowered)) row.nullable = true
+      else if (['no', 'n', 'false', '0'].includes(lowered)) row.nullable = false
       return
     }
     const text = typeof value === 'string' ? value : value == null ? '' : String(value)
