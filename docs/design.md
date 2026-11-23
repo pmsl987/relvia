@@ -1,8 +1,8 @@
 # Design System
 
 The single source of truth for values is `frontend/src/style.css`; this
-document is the readable specification (purpose, constraints, and the
-decision path for new UI). The living reference of every component and
+document is the readable specification (constraints and rules for new
+UI). The living reference of every component and
 variant is the dev-only design-studio catalog page (`#/dev/design`). Violations of the
 machine-checked rules fail CI via `npm run design:audit`.
 
@@ -19,10 +19,10 @@ layer up may use fewer style primitives than the one below:
 | 4. Feature components | Business components (data grid, editor, canvas) | Compose below; introduce no new style values |
 | 5. Product shell | View and tab assembly | Layout only |
 
-When building new UI, ask in order: is it layout? an existing
-primitive (extend the primitive if a variant is missing — never style
-at the usage site)? a recurring pattern (extract at the third
-instance)? or feature-specific (then all values must come from tokens)?
+New UI resolves to the deepest applicable layer: layout belongs to the
+product shell; a missing variant extends the primitive (never styled
+at the usage site); a pattern is extracted at the third instance;
+feature components take all values from tokens.
 
 ## Colors
 
@@ -45,7 +45,7 @@ Rules:
 - Primary color is rationed to three uses: selection indication,
   relation semantics, primary actions. A budget cap is enforced by the
   audit script.
-- Surfaces separate by tone, not borders; shadows mark honest layering
+- Surfaces separate by tone, not borders; shadows mark actual layering
   only — floating layers, overlay docks, and the content sheet above
   the chrome.
 - Syntax-highlighting and JSON-value colors live in `--syntax-*` /
@@ -75,12 +75,11 @@ bodies, placeholders); format identifiers stay lowercase (`csv`,
 
 ## Sizing and vertical rhythm
 
-- One row heartbeat: **28px** — tab bars, menu bar, dock and section
+- The row is the rhythm unit: **28px** — tab bars, menu bar, dock and section
   headers, filter bars, footers (`h-7`), and data rows all share it.
-  Popover menu rows ride one step down (`py-1` with their `text-3xs`
-  label ≈ 23px): they carry 10px text, and a full 28px row under it
-  reads as padding, not rhythm.
-- Controls inside a row may drop one notch to 24px (`h-6`) — one
+  Popover menu rows sit one step down (`py-1` with their `text-3xs`
+  label ≈ 23px).
+- Controls inside a row may step down to 24px (`h-6`) — one
   control family shares one tier. Window headers sit one step up at
   36px (`h-9`); nothing else between the steps.
 - Icons match the text they accompany, never chosen independently:
@@ -116,10 +115,10 @@ never chosen independently:
 | Content sheet | the main content column above the chrome | square | solid | `shadow-sheet` toward the sidebar | — |
 | Flat | everything else | controls `rounded-md` | solid | none — sibling panels never shadow each other | — |
 
-Laws: a nested block's radius is always one step smaller than its
+Rules: a nested block's radius is always one step smaller than its
 host (16 → 4); hover has exactly two shapes (full-width row for list
 items, rounded square for icon buttons) tinted `bg-accent`; translucency
-belongs to L1 only — dialogs are content surfaces and stay solid.
+belongs to L1 only.
 
 ## Radius, shadows, icons
 
@@ -135,17 +134,17 @@ belongs to L1 only — dialogs are content surfaces and stay solid.
 
 ## Motion
 
-Drag-to-reorder has two models, chosen by one question: does the host
-render its own row DOM?
+Drag-to-reorder has two models; whether the host renders its own row
+DOM selects the model.
 
 | Model | Scenes | Behavior |
 |---|---|---|
 | Ghost + placeholder + FLIP | Hosts that render their own rows (tab strips, panel row lists) | The grabbed row follows the pointer as a fixed ghost; the vacated slot holds a placeholder; siblings yield by flex order and slide via FLIP (WAAPI, 150ms ease — a mid-flight animation is replaced on each slot swap); release settles the ghost into its slot with a 150ms slide. |
 | Grip highlight + seat-swap slide | Hosts reordering rows inside a virtual grid (rows render by slot: content swaps, the elements never move) | The grip stays highlighted through the drag and keeps a standing mark on rows whose seat moved; each reorder slides the displaced slots from the offset their new content just left — a slot-FLIP (fixed row heights make the offsets arithmetic; a mid-flight transform carries over as the row's residual, so rapid swaps glide instead of restarting); on release the landed row breathes once (the reveal flash). |
 
-A new drag surface picks one of the two models — the 150ms/150ms pair,
-the reveal-flash reuse, and the slot-FLIP settle are the standard; a
-third model needs a design note first.
+A new drag surface uses one of the two models; the 150ms/150ms pair
+and the slot-FLIP settle are the standard; a third model requires a
+design note.
 
 ## Machine-checked invariants
 
