@@ -1,153 +1,131 @@
-# Design System
+# 设计系统
 
-The single source of truth for values is `frontend/src/style.css`; this
-document is the readable specification (constraints and rules for new
-UI). The living reference of every component and
-variant is the dev-only design-studio catalog page (`#/dev/design`). Violations of the
-machine-checked rules fail CI via `npm run design:audit`.
+取值的唯一来源是 `frontend/src/style.css`；本文档是可读规范（新 UI 的
+约束与规则）。组件与变体的现行参考是开发专用目录页（`#/dev/design`）。
+机器检查规则由 `npm run design:audit` 在 CI 强制，违例即失败。
 
-## Layered structure
+## 分层结构
 
-Styles are organized in five layers with decreasing freedom — each
-layer up may use fewer style primitives than the one below:
+样式分五层组织，自由度逐层递减——每上一层可用的样式原语少于下一层：
 
-| Layer | Responsibility | Freedom |
+| 层 | 职责 | 自由度 |
 |---|---|---|
-| 1. Token | Atomic values (color/size/space/radius/shadow) | Defined once in `style.css` |
-| 2. Control primitives | Atomic controls with behavior (`components/ui/Ui*.vue`) | Token references only |
-| 3. Pattern components | Recurring structures (popover menus, state panels) | Fixed structure, tokens below |
-| 4. Feature components | Business components (data grid, editor, canvas) | Compose below; introduce no new style values |
-| 5. Product shell | View and tab assembly | Layout only |
+| 1. Token | 原子值（色/尺寸/间距/圆角/投影） | 在 `style.css` 中定义一次 |
+| 2. 控件原语 | 带行为的原子控件（`components/ui/Ui*.vue`） | 仅引用 token |
+| 3. 模式组件 | 重复结构（浮层菜单、状态面板） | 固定结构，取下层 token |
+| 4. 特性组件 | 业务组件（数据网格、编辑器、画布） | 组合下层；不产生新样式值 |
+| 5. 产品形态 | 视图与页签装配 | 仅布局 |
 
-New UI resolves to the deepest applicable layer: layout belongs to the
-product shell; a missing variant extends the primitive (never styled
-at the usage site); a pattern is extracted at the third instance;
-feature components take all values from tokens.
+新 UI 归入最深适用层：布局属产品形态；缺失的变体扩展原语（从不在使用处
+写样式）；模式组件在第三个实例出现时提取；特性组件的一切取值来自 token。
 
-## Colors
+## 色彩
 
-Semantic variables, one set per theme (light/dark):
+语义变量，每主题一套（亮/暗）：
 
-| Variable | Light | Dark | Meaning | Not for |
+| 变量 | 亮色 | 暗色 | 含义 | 不用于 |
 |---|---|---|---|---|
-| `--background` | `#f1f5f9` | `#0b1120` | Window chrome | Content surfaces |
-| `--card` | `#ffffff` | `#151d2e` | Content surfaces (panels, dialogs) | — |
-| `--popover` | `#ffffff` | `#151d2e` | Floating layers (menus, tooltips) | Flat surfaces |
-| `--muted` | `#e9edf3` | `#182236` | Secondary bands | — |
-| `--accent` | `#eef2f7` | `#1c283f` | Hover fill (inset shape) | Static backgrounds |
-| `--border` | `#e7ebf1` | `#28364d` | Hairlines (prefer tonal separation) | Heavy borders |
-| `--foreground` | `#0f172a` | `#e2e8f0` | Text on its surface | — |
-| `--muted-foreground` | `#64748b` | `#94a3b8` | Secondary text, stats | — |
-| `--primary` | `#2563eb` | `#2563eb` | Selection state, relation semantics (FK), primary action | Decoration, titles, icon tint |
-| `--success` / `--warning` / `--error` / `--info` | `#10b981` / `#f59e0b` / `#ef4444` / `#3b82f6` | same | Status semantics | — |
+| `--background` | `#f1f5f9` | `#0b1120` | 窗口 chrome（布局、菜单、面板的底） | 内容表面 |
+| `--card` | `#ffffff` | `#151d2e` | 内容表面（面板、对话框） | — |
+| `--popover` | `#ffffff` | `#151d2e` | 浮层（菜单、工具提示） | 平面表面 |
+| `--muted` | `#e9edf3` | `#182236` | 次级条带 | — |
+| `--accent` | `#eef2f7` | `#1c283f` | 悬停填充（内嵌形状） | 静态背景 |
+| `--border` | `#e7ebf1` | `#28364d` | 发丝线（优先用色差分割） | 重边框 |
+| `--foreground` | `#0f172a` | `#e2e8f0` | 所属表面上的文本 | — |
+| `--muted-foreground` | `#64748b` | `#94a3b8` | 次级文本、统计数字 | — |
+| `--primary` | `#2563eb` | `#2563eb` | 选中态、关系语义（外键）、主行动 | 装饰、标题、图标着色 |
+| `--success` / `--warning` / `--error` / `--info` | `#10b981` / `#f59e0b` / `#ef4444` / `#3b82f6` | 同亮色 | 状态语义 | — |
 
-Rules:
-- Primary color is rationed to three uses: selection indication,
-  relation semantics, primary actions. A budget cap is enforced by the
-  audit script.
-- Surfaces separate by tone, not borders; shadows mark actual layering
-  only — floating layers, overlay docks, and the content sheet above
-  the chrome.
-- Syntax-highlighting and JSON-value colors live in `--syntax-*` /
-  `--json-*` variables per theme; hardcoding a color anywhere fails
-  the audit.
-- Third-party component styles (e.g. the code editor's built-in theme)
-  must be overridden onto these variables.
+规则：
+- 主色仅三类用途：选中态指示、关系语义、主行动；数量上限由审计脚本
+  强制。
+- 表面用色差分割，不用边框；投影只标示实际分层——浮层、覆盖 dock、
+  chrome 之上的内容纸面。
+- 语法高亮与 JSON 值颜色由各主题的 `--syntax-*` / `--json-*` 变量承载；
+  任意位置硬编码颜色即审计失败。
+- 第三方组件样式（如代码编辑器内置主题）必须覆盖到这些变量。
 
-## Typography
+## 字号
 
-| Token | px | Use |
+| Token | px | 用途 |
 |---|---|---|
-| `text-4xs` | 9 | Badges |
-| `text-3xs` | 10 | Status bars, stats, menu rows |
-| `text-2xs` | 12 | Data rows, tree rows, dense panels |
-| `text-xs` | 12 | Editor, compact form controls |
-| `text-sm` | 14 | Form inputs, body text |
+| `text-4xs` | 9 | 徽章 |
+| `text-3xs` | 10 | 状态栏、统计、菜单行 |
+| `text-2xs` | 12 | 数据行、树行、高密面板 |
+| `text-xs` | 12 | 编辑器、紧凑表单控件 |
+| `text-sm` | 14 | 表单输入、正文 |
 
-Arbitrary sizes (`text-[Npx]`) fail the audit. Two font stacks: sans
-(UI) and mono (code and data values only — overlays and menus stay
-sans). Data rows are 28px tall (`ROW_HEIGHT`).
+任意值字号（`text-[Npx]`）审计失败。两套字体栈：sans（UI）与 mono
+（仅代码与数据值——浮层与菜单保持 sans）。数据行高 28px
+（`ROW_HEIGHT`）。
 
-English copy: Title Case for buttons, menu items, and dialog/window
-titles; sentence case for full sentences (hints, toasts, confirm
-bodies, placeholders); format identifiers stay lowercase (`csv`,
-`json`, `xlsx`).
+UI 英文文案：按钮、菜单项、对话框与窗口标题用 Title Case；完整句子
+（提示、toast、确认正文、占位符）用 sentence case；格式标识符保持
+小写（`csv`、`json`、`xlsx`）。
 
-## Sizing and vertical rhythm
+## 尺寸与纵向节奏
 
-- The row is the rhythm unit: **28px** — tab bars, menu bar, dock and section
-  headers, filter bars, footers (`h-7`), and data rows all share it.
-  Popover menu rows sit one step down (`py-1` with their `text-3xs`
-  label ≈ 23px).
-- Controls inside a row may step down to 24px (`h-6`) — one
-  control family shares one tier. Window headers sit one step up at
-  36px (`h-9`); nothing else between the steps.
-- Icons match the text they accompany, never chosen independently:
-  `size-3` with `text-xs` (the toolbar tier), `size-2.5` with the
-  `text-3xs` menu rows, dense rows, and badges, `size-4` / `size-5`
-  for state panels and headline marks.
-- Density zones: the data grid is px-locked (row height and data font
-  do not follow the UI zoom) while chrome is rem-based — do not mix
-  units within a zone.
+- 行是节奏单位：**28px**——页签条、菜单栏、dock 与分区标题、筛选条、
+  页脚（`h-7`）与数据行共用。浮层菜单行低一档（`py-1` 配 `text-3xs`
+  标签 ≈ 23px）。
+- 行内控件可降至 24px（`h-6`）——同一控件族共用同一档。窗口标题栏高
+  一级 36px（`h-9`）；档间无其他高度。
+- 图标尺寸随伴随文本，不独立选择：`text-xs` 配 `size-3`（工具栏档）；
+  `text-3xs` 的菜单行、高密行与徽章配 `size-2.5`；状态面板与标题性
+  标记用 `size-4` / `size-5`。
+- 密度分区：数据网格锁定 px（行高与数据字体不随 UI 缩放），chrome 层
+  基于 rem——同一分区内不混用单位。
 
-## Spacing
+## 间距
 
-Semantic spacing (padding/margin/gap) uses only these steps:
+语义间距（padding/margin/gap）仅用以下档位：
 
-| Step | px |
+| 档位 | px |
 |---|---|
 | 0.5 / 1 / 1.5 / 2 | 2 / 4 / 6 / 8 |
 | 3 / 4 / 6 | 12 / 16 / 24 |
 
-Off-step values fail the audit (functional reserves are whitelisted in
-the audit script with their reason).
+档外值审计失败（功能保留值在审计脚本白名单中登记原因）。
 
-## Elevation (floating layers)
+## 高度（浮层）
 
-Elevation, radius, background, and shadow are **bound combinations**,
-never chosen independently:
+高度、圆角、背景与投影为**绑定组合**，不独立选择：
 
-| Tier | Scenes | Card | Background | Shadow | Items |
+| 档 | 场景 | 卡片 | 背景 | 投影 | 条目 |
 |---|---|---|---|---|---|
-| L1 light float | menus, dropdowns, completion, tooltips | `rounded-md` | `bg-popover/90` + `backdrop-blur-md` (translucency) | `shadow-2` | full-width rows at `rounded` (4px); the card's `p-1` provides the inset |
-| L2 dialog | modal dialogs | `rounded-lg` | solid `bg-card` | `shadow-3` | free |
-| Overlay dock | edge-attached overlay panels (value preview) | square | solid `bg-card` | `shadow-overlay` toward the content | — |
-| Content sheet | the main content column above the chrome | square | solid | `shadow-sheet` toward the sidebar | — |
-| Flat | everything else | controls `rounded-md` | solid | none — sibling panels never shadow each other | — |
+| L1 轻浮层 | 菜单、下拉、补全、工具提示 | `rounded-md` | `bg-popover/90` + `backdrop-blur-md`（半透明） | `shadow-2` | 条目为 `rounded`（4px）全宽行；卡片的 `p-1` 提供内缩 |
+| L2 对话框 | 模态对话框 | `rounded-lg` | 实色 `bg-card` | `shadow-3` | 自由 |
+| 覆盖 dock | 贴边覆盖面板（值预览） | 直角 | 实色 `bg-card` | `shadow-overlay`，朝向内容 | — |
+| 内容纸面 | chrome 之上的主内容列 | 直角 | 实色 | `shadow-sheet`，朝向侧栏 | — |
+| 平面 | 其余全部 | 控件 `rounded-md` | 实色 | 无——平级面板互不投影 | — |
 
-Rules: a nested block's radius is always one step smaller than its
-host (16 → 4); hover has exactly two shapes (full-width row for list
-items, rounded square for icon buttons) tinted `bg-accent`; translucency
-belongs to L1 only.
+规则：嵌套块圆角比宿主低一档（16 → 4）；悬停恰两种形状（列表条目的
+全宽行、图标按钮的圆角方块），着色 `bg-accent`；半透明仅限 L1。
 
-## Radius, shadows, icons
+## 圆角、投影、图标
 
-- Radius: `rounded` 4 (list rows, icon-button hovers, small marks) /
-  `rounded-md` 8 (flat controls) / `rounded-lg` 16 (floating cards and
-  dialogs).
-- Shadows: `shadow-1` raised cards, `shadow-2` L1 floats, `shadow-3`
-  dialogs, plus two directional tiers — `shadow-overlay` (overlay docks
-  over content) and `shadow-sheet` (the content column over chrome, the
-  only flat-plane shadow). Sibling flat panels have none.
-- Icons: Lucide; tiers under "Sizing and vertical rhythm".
-- Hover is always an inset block, never a full-width bar.
+- 圆角：`rounded` 4（列表行、图标按钮悬停、小标记）/ `rounded-md` 8
+  （平面控件）/ `rounded-lg` 16（浮层卡片与对话框）。
+- 投影：`shadow-1` 抬升卡片、`shadow-2` L1 浮层、`shadow-3` 对话框；
+  另有两个方向档——`shadow-overlay`（覆盖 dock 压内容）与
+  `shadow-sheet`（内容列压 chrome，唯一平面投影）。平级平面面板无
+  投影。
+- 图标：Lucide；档位见「尺寸与纵向节奏」。
+- 悬停一律内嵌块，不做全宽条。
 
-## Motion
+## 动效
 
-Drag-to-reorder has two models; whether the host renders its own row
-DOM selects the model.
+拖拽排序有两个模型；宿主是否自渲染行 DOM 决定选用哪个。
 
-| Model | Scenes | Behavior |
+| 模型 | 场景 | 行为 |
 |---|---|---|
-| Ghost + placeholder + FLIP | Hosts that render their own rows (tab strips, panel row lists) | The grabbed row follows the pointer as a fixed ghost; the vacated slot holds a placeholder; siblings yield by flex order and slide via FLIP (WAAPI, 150ms ease — a mid-flight animation is replaced on each slot swap); release settles the ghost into its slot with a 150ms slide. |
-| Grip highlight + seat-swap slide | Hosts reordering rows inside a virtual grid (rows render by slot: content swaps, the elements never move) | The grip stays highlighted through the drag and keeps a standing mark on rows whose seat moved; each reorder slides the displaced slots from the offset their new content just left — a slot-FLIP (fixed row heights make the offsets arithmetic; a mid-flight transform carries over as the row's residual, so rapid swaps glide instead of restarting); on release the landed row breathes once (the reveal flash). |
+| 浮影 + 占位 + FLIP | 自渲染行的宿主（页签条、面板行列表） | 被抓取行作为固定浮影跟随指针；空出的槽位持占位块；同级行按 flex 顺序让位并经 FLIP 滑动（WAAPI，150ms ease——槽位交换时进行中的动画被替换）；释放时浮影以 150ms 滑入落位槽。 |
+| 抓手高亮 + 槽位交换滑移 | 在虚拟网格内重排行序的宿主（行按槽位渲染：内容交换，元素不移动） | 抓手在拖拽全程保持高亮，并对槽位变动的行保留常驻标记；每次重排使受影响槽位从其新内容刚离开的偏移起滑移——槽位 FLIP（行高固定使偏移可算术求出；进行中的变换作为该行残差延续，快速连续交换平滑衔接而非重启动画）；释放时落座行呼吸一次（揭示闪烁）。 |
 
-A new drag surface uses one of the two models; the 150ms/150ms pair
-and the slot-FLIP settle are the standard; a third model requires a
-design note.
+新拖拽面从两模型中选一；150ms/150ms 与槽位 FLIP 落位是标准；第三种
+模型需设计说明。
 
-## Machine-checked invariants
+## 机器检查不变量
 
-`npm run design:audit` (runs in CI) enforces: zero arbitrary font
-sizes, zero hardcoded colors, a primary-color budget, inset hover
-shape, and step-only spacing.
+`npm run design:audit`（CI 运行）强制：任意值字号为零、硬编码颜色为
+零、主色数量上限、内嵌悬停形状、仅档位间距。
