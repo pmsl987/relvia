@@ -72,6 +72,10 @@ const props = withDefaults(defineProps<{
    *  dialect-free — it renders and parses against the returned
    *  descriptor, never the column type. */
   cellEditor?: CellEditorFn
+  /** The host's per-column hint for a cell that paints empty — the
+   *  focused input carries it as its placeholder; null keeps the
+   *  grid's own text. */
+  cellHint?: (column: ResultColumn) => string | null
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -2264,7 +2268,11 @@ defineExpose({
             >
             <input
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
-              :placeholder="editing ? '' : display(rows[virtualRow.index][view.index])"
+              :placeholder="
+                editing
+                  ? ''
+                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index][view.index]))
+              "
               :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-data text-foreground not-italic outline-none"
               :class="[

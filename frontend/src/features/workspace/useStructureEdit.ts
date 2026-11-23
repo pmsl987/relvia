@@ -112,16 +112,20 @@ export function useStructureEdit(tab: {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
     if (field === 'nullable') {
-      // Booleans arrive from the column's checkbox; the YES/NO
-      // spellings still fold here — structured paste is the one text
-      // path left, and unrecognized spellings leave the row alone.
+      // Booleans arrive from the column's checkbox (the nullable
+      // value itself); text arrives only as structured paste, and the
+      // two vocabularies fold differently — the server's YES/NO speaks
+      // nullability, the cell's own true/false speaks its NOT NULL
+      // paint. Unrecognized spellings leave the row alone.
       if (typeof value === 'boolean') {
         row.nullable = value
         return
       }
       const lowered = typeof value === 'string' ? value.trim().toLowerCase() : ''
-      if (['yes', 'y', 'true', '1'].includes(lowered)) row.nullable = true
-      else if (['no', 'n', 'false', '0'].includes(lowered)) row.nullable = false
+      if (['yes', 'y'].includes(lowered)) row.nullable = true
+      else if (['no', 'n'].includes(lowered)) row.nullable = false
+      else if (['true', '1'].includes(lowered)) row.nullable = false
+      else if (['false', '0'].includes(lowered)) row.nullable = true
       return
     }
     const text = typeof value === 'string' ? value : value == null ? '' : String(value)

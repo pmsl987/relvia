@@ -111,7 +111,9 @@ export default {
     fields: {
       name: 'Field',
       type: 'Type',
-      nullable: 'Nullable',
+      value: 'Params',
+      valueHint: 'e.g. 255 or 10,2',
+      notNull: 'Not Null',
       key: 'Key',
       default: 'Default',
       comment: 'Comment',

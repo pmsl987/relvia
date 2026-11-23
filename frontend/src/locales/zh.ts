@@ -110,7 +110,9 @@ export default {
     fields: {
       name: '字段',
       type: '类型',
-      nullable: '可空',
+      value: '参数',
+      valueHint: '如 255 或 10,2',
+      notNull: '不是NULL',
       key: '键',
       default: '默认值',
       comment: '注释',

@@ -35,7 +35,7 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import StructureBillDialog from './StructureBillDialog.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
-import { MYSQL_TYPE_OPTIONS } from '@/lib/mysqlTypes'
+import { MYSQL_TYPE_OPTIONS, splitTypeText, typeValueText, withTypeHead, withTypeParams } from '@/lib/mysqlTypes'
 import type { CellEditorFn } from '@/components/data/cellEditor'
 import { RpcError } from '@/api/rpc'
 import type { StructureApplyResult, StructurePlan } from '@/api/structure'
@@ -92,31 +92,33 @@ const activeSection = ref<Section>('fields')
 // --- the fields facet: the draft as an editable grid ------------------
 
 /** Server-vocabulary attributes (the structure domain's words, not
- *  translated — same convention as the inspector's raw values). Key
- *  sits between Null and Default, the SHOW COLUMNS order; it is a
- *  read-only projection (the index facets own it). */
+ *  translated — same convention as the inspector's raw values). Type
+ *  reads as two columns, the family and its parameters (Value); Key
+ *  rides after Default — the read order the row's story tells. */
 const structureColumns: ResultColumn[] = [
   { name: 'Field', type: 'text', nullable: true },
   { name: 'Type', type: 'text', nullable: true },
+  { name: 'Value', type: 'text', nullable: true },
   { name: 'Null', type: 'text', nullable: true },
-  { name: 'Key', type: 'text', nullable: true },
   { name: 'Default', type: 'text', nullable: true },
+  { name: 'Key', type: 'text', nullable: true },
   { name: 'Comment', type: 'text', nullable: true },
 ]
 
-/** The column index of each editable field (Key is the projection in
- *  between). Position has no cell — its seat mark lives on the drag
- *  grip, the verb's own home. */
-const fieldColumnIndex: Partial<Record<StructureField, number>> = {
-  name: 0,
-  type: 1,
-  nullable: 2,
-  default: 4,
-  comment: 5,
+/** The columns each editable field paints — the type field owns two
+ *  (Key is a read-only projection). Position has no cell — its
+ *  seat mark lives on the drag grip, the verb's own home. */
+const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
+  name: [0],
+  type: [1, 2],
+  nullable: [3],
+  default: [4],
+  comment: [6],
 }
 const columnToField: Record<string, StructureField> = {
   Field: 'name',
   Type: 'type',
+  Value: 'type',
   Null: 'nullable',
   Default: 'default',
   Comment: 'comment',
@@ -127,16 +129,21 @@ const columnToField: Record<string, StructureField> = {
 const structureHeaderLabels = computed<Record<string, string>>(() => ({
   Field: t('structure.fields.name'),
   Type: t('structure.fields.type'),
-  Null: t('structure.fields.nullable'),
-  Key: t('structure.fields.key'),
+  Value: t('structure.fields.value'),
+  Null: t('structure.fields.notNull'),
   Default: t('structure.fields.default'),
+  Key: t('structure.fields.key'),
   Comment: t('structure.fields.comment'),
 }))
 
+/** The Value cell's input hint — the one cell whose vocabulary a new
+ *  user cannot guess from the header alone. */
+const structureCellHint = (column: ResultColumn): string | null =>
+  column.name === 'Value' ? t('structure.fields.valueHint') : null
+
 /** The per-column in-cell editors (both grids share one mapping):
- *  the Type column suggests the dialect's vocabulary — free text
- *  stays, the parameters stay typable after a pick; the Null column
- *  toggles directly on its always-on checkbox. */
+ *  the Type column suggests the dialect's families — free text stays;
+ *  the Null column toggles directly on its always-on checkbox. */
 const structureCellEditor: CellEditorFn = (column) => {
   if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
   if (column.name === 'Null') return { kind: 'checkbox' }
@@ -150,13 +157,18 @@ function keyCellOf(row: typeof edit.draft.value[number]): string {
 }
 
 function rowOf(row: typeof edit.draft.value[number]): unknown[] {
+  const type = splitTypeText(row.type)
   return [
     row.name,
-    row.type,
-    // Raw boolean — the Null column's checkbox reads it directly.
-    row.nullable,
+    type.head,
+    typeValueText(row.type),
+    // The Null column paints NOT NULL — checked = the constraint on.
+    !row.nullable,
+    // The Default cell follows that read: a NOT NULL column paints no
+    // NULL marker (its emptiness means "no default"), a nullable one
+    // keeps the grid's marker.
+    row.default === null && !row.nullable ? '' : row.default,
     keyCellOf(row),
-    row.default,
     row.comment,
   ]
 }
@@ -187,34 +199,40 @@ const changedCells = computed(() => {
       ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
       : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
     for (const field of fields) {
-      const column = fieldColumnIndex[field]
-      if (column === undefined) continue // position has no cell — the grip owns its mark
-      changed.add(`${rowIndex},${column}`)
+      for (const column of fieldColumns[field] ?? []) changed.add(`${rowIndex},${column}`)
     }
   })
   return changed
 })
 
 /** Fixed widths for the attribute columns whose content shape is known
- *  (a type word, a yes/no flag, the three-letter key marks, common
- *  default spellings); Field and Comment are free text and keep the
- *  grid's text default. Local map, not persisted — dragging a header
- *  still adjusts it. */
+ *  (a family word, its parameters, a yes/no flag, the three-letter key
+ *  marks, common default spellings); Field and Comment are free text
+ *  and keep the grid's text default. Local map, not persisted —
+ *  dragging a header still adjusts it. */
 const widthOverrides = ref<Record<string, number>>({
-  Type: 160,
-  Null: 60,
+  Type: 140,
+  Value: 80,
+  Null: 70,
   Key: 60,
   Default: 150,
 })
 
 // --- edits: two grids, one buffer --------------------------------------
 
+/** The Type and Value columns edit the one type field — each keeps
+ *  the other's part of the current text. */
 function stageText(rowIndex: number, column: string, text: string): void {
-  const field = columnToField[column]
-  if (!field) return // Key is a read-only projection
   const row = edit.draft.value[rowIndex]
   if (!row) return
-  edit.stageField(row.id, field, text)
+  if (column === 'Type') {
+    edit.stageField(row.id, 'type', withTypeHead(row.type, text))
+  } else if (column === 'Value') {
+    edit.stageField(row.id, 'type', withTypeParams(row.type, text))
+  } else {
+    const field = columnToField[column]
+    if (field) edit.stageField(row.id, field, text) // Key is a read-only projection
+  }
 }
 
 function onGridEdit(payload: { row: number; column: string; text: string }): void {
@@ -302,9 +320,7 @@ const changedStripCells = computed(() => {
     ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
     : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
   for (const field of fields) {
-    const column = fieldColumnIndex[field]
-    if (column === undefined) continue
-    changed.add(`0,${column}`)
+    for (const column of fieldColumns[field] ?? []) changed.add(`0,${column}`)
   }
   return changed
 })
@@ -741,6 +757,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             :rows="structureRows"
             editable
             :cell-editor="structureCellEditor"
+            :cell-hint="structureCellHint"
             :header-labels="structureHeaderLabels"
             :corner-menu="false"
             :changed-cells="changedCells"
@@ -851,6 +868,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           :rows="[rowOf(edit.selectedRow.value)]"
           editable
           :cell-editor="structureCellEditor"
+          :cell-hint="structureCellHint"
           :header-labels="structureHeaderLabels"
           :changed-cells="changedStripCells"
           :width-overrides="widthOverrides"
