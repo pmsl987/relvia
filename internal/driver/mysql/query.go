@@ -68,8 +68,8 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 			// error itself; the query service maps it to query.cancelled.
 			return domain.Result{}, err
 		}
-		return domain.Result{}, domain.NewError("query.failed",
-			map[string]any{"table": spec.Table}, err.Error())
+		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
 	}
 	defer rows.Close()
 
@@ -203,8 +203,8 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 		if errors.Is(err, context.Canceled) {
 			return 0, err // see the query funnel: cancellation stays itself
 		}
-		return 0, domain.NewError("query.failed",
-			map[string]any{"table": spec.Table}, err.Error())
+		return 0, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
 	}
 	return total, nil
 }
@@ -313,7 +313,8 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 		if errors.Is(err, context.Canceled) {
 			return domain.Result{}, err // see the query funnel: cancellation stays itself
 		}
-		return domain.Result{}, domain.NewError("query.failed", nil, err.Error())
+		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
 	}
 	defer rows.Close()
 	return collectResult(rows, statement, rowCap, started)

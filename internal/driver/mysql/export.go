@@ -102,8 +102,8 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 
 	file, err := os.Create(path)
 	if err != nil {
-		return domain.ExportResult{}, domain.NewError("query.failed",
-			map[string]any{"reason": "cannot create file", "path": path}, err.Error())
+		return domain.ExportResult{}, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
 	}
 	writer := bufio.NewWriterSize(file, 64*1024)
 
@@ -147,8 +147,8 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 			if errors.Is(err, context.Canceled) {
 				return 0, err // see the query funnel: cancellation stays itself
 			}
-			return 0, domain.NewError("query.failed",
-				map[string]any{"table": spec.Table}, err.Error())
+			return 0, domain.NewError(domain.ErrCodeDriverQuery,
+				nil, err.Error())
 		}
 
 		if columns == nil {

@@ -9,7 +9,7 @@ import (
 )
 
 func TestMarshalErrorCoded(t *testing.T) {
-	err := domain.NewError("query.failed", map[string]interface{}{"table": "users"}, "boom")
+	err := domain.NewError(domain.ErrCodeDriverQuery, map[string]any{"table": "users"}, "boom")
 	b := marshalError(err)
 	if b == nil {
 		t.Fatal("expected marshaled bytes, got nil")
@@ -18,7 +18,7 @@ func TestMarshalErrorCoded(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("invalid json: %v", err)
 	}
-	if got["code"] != "query.failed" {
+	if got["code"] != domain.ErrCodeDriverQuery {
 		t.Fatalf("unexpected code: %v", got["code"])
 	}
 }

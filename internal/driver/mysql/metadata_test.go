@@ -123,7 +123,7 @@ func TestWrapQueryErrorCarriesEndpointAndReason(t *testing.T) {
 
 	query := conn.wrapQueryError(errors.New("Error 1146: table missing"))
 	coded = query.(*domain.Error)
-	if coded.Params["reason"] != "Error 1146: table missing" {
-		t.Fatalf("query params: %+v", coded.Params)
+	if coded.Detail != "Error 1146: table missing" {
+		t.Fatalf("query detail: %q", coded.Detail)
 	}
 }

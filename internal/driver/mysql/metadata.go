@@ -23,7 +23,7 @@ func (conn *Conn) wrapQueryError(err error) error {
 			map[string]any{"host": conn.host, "port": conn.port}, err.Error())
 	}
 	return domain.NewError(domain.ErrCodeDriverQuery,
-		map[string]any{"reason": err.Error()}, "")
+		nil, err.Error())
 }
 
 // Schemas lists every schema on the server, system schemas included;

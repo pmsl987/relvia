@@ -445,7 +445,6 @@ export default {
       unknown: '不支持的数据库类型',
       dial_failed: '无法连接 {host}:{port}，请检查地址与网络',
       ping_failed: '数据库无响应',
-      query_failed: '查询失败：{reason}',
     },
     relation: {
       not_found: '关系不存在',

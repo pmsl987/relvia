@@ -57,10 +57,10 @@ describe('a timeout cancels the orphaned query', () => {
   })
 
   it('leaves other errors and id-less calls alone', async () => {
-    mockedRpc.mockRejectedValueOnce(new RpcError('query.failed'))
+    mockedRpc.mockRejectedValueOnce(new RpcError('driver.query_failed'))
     await expect(
       execSql({ conn_id: 'c', sql: 'select 1', query_id: 'q9' }),
-    ).rejects.toMatchObject({ code: 'query.failed' })
+    ).rejects.toMatchObject({ code: 'driver.query_failed' })
     expect(mockedRpc).toHaveBeenCalledTimes(1)
 
     mockedRpc.mockRejectedValueOnce(new RpcError('rpc.timeout'))
