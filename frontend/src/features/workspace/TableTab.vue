@@ -48,6 +48,7 @@ import FKCellDialog from './FKCellDialog.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import { delayedTrue } from '@/lib/delayedTrue'
 import type { ExportFormat } from '@/lib/exportData'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -91,6 +92,11 @@ const {
   order: orderTerms.value.length > 0 ? orderTerms.value : undefined,
   primaryKey: primaryKey.value,
 }))
+
+/** The busy overlay waits out the grace window — a fast page swap or
+ *  refresh repaints in place with no flash; only a load slow enough
+ *  to wonder about paints over the tab. */
+const loadingPaint = delayedTrue(loading, 250)
 
 const {
   fkColumns,
@@ -1338,7 +1344,7 @@ onMounted(async () => {
          Stop is the one live button there, every query verb is
          disabled while loading. The apply overlay below covers the
          row too — a transaction owns the tab exclusively -->
-    <UiOverlay v-if="loading">
+    <UiOverlay v-if="loadingPaint">
       <Loader2 class="size-4 animate-spin text-muted-foreground" />
       <span class="ml-2 text-xs text-muted-foreground">
         {{ t('workspace.loading') }} · {{ (elapsedMs / 1000).toFixed(1) }}s

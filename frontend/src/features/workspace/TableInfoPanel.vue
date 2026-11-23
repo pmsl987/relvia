@@ -6,10 +6,12 @@
  * means adding a query column, not UI code. Indexes live in the DDL
  * view, not here.
  */
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Loader2 } from 'lucide-vue-next'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { fetchTableInfo, type TableInfo } from '@/api/metadata'
+import { delayedTrue } from '@/lib/delayedTrue'
 
 const props = defineProps<{
   connectionId: string
@@ -21,6 +23,9 @@ const { t } = useI18n()
 const info = ref<TableInfo | null>(null)
 const error = ref('')
 const loading = ref(false)
+// The list stays mounted across a context switch or refresh; the
+// spinner paints only once a load outlives the grace window.
+const loadingPaint = delayedTrue(loading, 250)
 
 // Async loads stamp the generation they started in; a context switch
 // invalidates late arrivals.
@@ -28,7 +33,6 @@ let generation = 0
 
 async function load(): Promise<void> {
   const stamp = ++generation
-  info.value = null
   error.value = ''
   loading.value = true
   try {
@@ -44,21 +48,29 @@ async function load(): Promise<void> {
 }
 
 watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
+
+const showList = computed(() => error.value === '' && info.value !== null)
 </script>
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div class="flex-1 overflow-auto p-2">
-      <p v-if="loading" class="text-2xs text-muted-foreground">{{ t('workspace.loading') }}</p>
-      <UiStatePanel v-else-if="error" :message="error" tone="error" mono />
-      <template v-else-if="info">
+    <div class="relative flex-1 overflow-auto p-2">
+      <UiStatePanel v-if="error" :message="error" tone="error" mono />
+      <template v-else-if="showList">
         <div class="flex flex-col gap-0.5 text-2xs">
-          <div v-for="property in info.properties" :key="property.name" class="flex gap-2">
+          <div v-for="property in info!.properties" :key="property.name" class="flex gap-2">
             <span class="w-24 shrink-0 text-muted-foreground select-text">{{ property.name }}</span>
             <span class="min-w-0 flex-1 break-all select-text">{{ property.value }}</span>
           </div>
         </div>
       </template>
+      <p v-else class="text-2xs text-muted-foreground">{{ t('workspace.loading') }}</p>
+      <div
+        v-if="loadingPaint"
+        class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-background/70"
+      >
+        <Loader2 class="size-4 animate-spin text-muted-foreground" />
+      </div>
     </div>
   </div>
 </template>

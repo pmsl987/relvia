@@ -29,12 +29,14 @@ import type { SelectionScope } from '@/components/data/useCellInteraction'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
+import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import StructureBillDialog from './StructureBillDialog.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
+import { delayedTrue } from '@/lib/delayedTrue'
 import { MYSQL_TYPE_OPTIONS, splitTypeText, typeValueText, withTypeHead, withTypeParams } from '@/lib/mysqlTypes'
 import type { CellEditorFn } from '@/components/data/cellEditor'
 import { RpcError } from '@/api/rpc'
@@ -51,6 +53,11 @@ const { t } = useI18n()
 
 const edit = useStructureEdit(props.tab)
 const workspace = useWorkspaceStore()
+
+/** A reload keeps the grid mounted over its stale draft; the busy
+ *  layer paints only when the load outlives the grace window — a
+ *  fast reload swaps data with no loading flash at all. */
+const loadingPaint = delayedTrue(edit.loading, 250)
 
 onMounted(() => {
   void edit.load()
@@ -740,12 +747,9 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           :action-label="t('workspace.refresh')"
           @action="void edit.load()"
         />
-        <div
-          v-else-if="activeSection === 'fields' && edit.loading.value"
-          class="flex-1 p-2 text-2xs text-muted-foreground"
-        >
-          {{ t('workspace.loading') }}
-        </div>
+        <!-- The grid stays mounted across a reload (its stale draft
+             keeps the seat warm — no unmount/remount flash); the slow
+             load paints over it, the fast one swaps data in place. -->
         <div
           v-else-if="activeSection === 'fields'"
           class="relative flex min-h-0 flex-1 flex-col"
@@ -755,7 +759,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             ref="gridEl"
             :columns="structureColumns"
             :rows="structureRows"
-            editable
+            :editable="!edit.loading.value"
             :cell-editor="structureCellEditor"
             :cell-hint="structureCellHint"
             :header-labels="structureHeaderLabels"
@@ -772,6 +776,9 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             @cell-menu="onGridMenu"
             @row-delete="onGridRowDelete"
           />
+          <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
+            {{ t('workspace.loading') }}
+          </UiOverlay>
           <!-- the left edge strip: one drag grip per row (the seat
                verb — the draft order is the intended column order),
                the add verb riding the tail (the insert editor's
@@ -915,12 +922,9 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           >
             {{ planErrorMessage }}
           </p>
-          <span
-            v-else-if="edit.plan.value === null && edit.planning.value"
-            class="flex min-h-0 flex-1 items-center justify-center pb-2 text-2xs text-muted-foreground"
-          >
-            {{ t('structure.planning') }}
-          </span>
+          <!-- The reader stays mounted across replans (the title's
+               updating note is the busy word); swapping it for a
+               caption remounts CodeMirror on every debounced edit. -->
           <div v-else class="mx-3 mb-2 min-h-0 flex-1 overflow-hidden rounded border border-border bg-card">
             <SqlTextView :text="previewSql" size-class="text-2xs font-medium text-foreground" />
           </div>
