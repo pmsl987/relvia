@@ -12,7 +12,7 @@
  * actions to the DOM and renders its state.
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import type { ComponentPublicInstance } from 'vue'
+import type { Component, ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -76,6 +76,14 @@ const props = withDefaults(defineProps<{
    *  focused input carries it as its placeholder; null keeps the
    *  grid's own text. */
   cellHint?: (column: ResultColumn) => string | null
+  /** Reserved words per column name that paint as markers (the muted
+   *  italic of the NULL style, always on): host values elevated to
+   *  state words — the structure grid's EMPTY STRING. */
+  cellConstants?: Record<string, readonly string[]>
+  /** The icon a cell paints instead of its text (null keeps text): a
+   *  read-only mark column — the structure grid's key marks. The
+   *  value stays the text's (the title and the copy payload). */
+  cellIcon?: (column: ResultColumn, value: unknown) => { icon: Component; class?: string } | null
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -340,7 +348,7 @@ const {
   focusDisplay,
   resolveEdit: props.cellEditor
     ? (column, text) => {
-        const kind = dateKindOf(props.cellEditor?.(props.columns[column]))
+        const kind = dateKindOf(props.cellEditor?.(props.columns[column], null))
         if (!kind) return text
         const parsed = parseDateInput(text, kind, new Date())
         return parsed === null ? null : parsed.normalized
@@ -356,7 +364,7 @@ const checkboxColumns = computed(() => {
   const indexes = new Set<number>()
   if (!props.editable || !props.cellEditor) return indexes
   props.columns.forEach((column, index) => {
-    if (isCheckboxEditor(props.cellEditor?.(column))) indexes.add(index)
+    if (isCheckboxEditor(props.cellEditor?.(column, null))) indexes.add(index)
   })
   return indexes
 })
@@ -412,6 +420,14 @@ function onOutsidePress(event: PointerEvent): void {
   editBlur()
 }
 
+/** The focused row's values, for editors whose vocabulary depends on
+ *  the row (the Default column's options follow the row's type
+ *  family). */
+function focusedRowValues(): readonly unknown[] | null {
+  const cell = focusedCell.value
+  return cell ? (props.rows[cell.row] ?? null) : null
+}
+
 /** The live resolution of the focused cell's draft against its editor
  *  kind (null on plain-text columns and on an empty draft — nothing is
  *  wrong yet): the normalized text a commit would send, or 'invalid'
@@ -419,7 +435,9 @@ function onOutsidePress(event: PointerEvent): void {
  *  (resolveEdit above); this computed is only the paint. */
 const editResolution = computed<{ normalized: string } | 'invalid' | null>(() => {
   if (!editing.value || !focusedCell.value || editDraft.value === '') return null
-  const kind = dateKindOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
+  const kind = dateKindOf(
+    props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()),
+  )
   if (!kind) return null
   return parseDateInput(editDraft.value, kind, new Date()) ?? 'invalid'
 })
@@ -430,14 +448,15 @@ const editResolution = computed<{ normalized: string } | 'invalid' | null>(() =>
 // ride the session.
 const dateKind = computed<DateInputKind | null>(() => {
   if (!focusedCell.value || !editing.value) return null
-  return dateKindOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
+  return dateKindOf(props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()))
 })
 
-// The combobox twin of dateKind: the focused column's option
-// vocabulary, null on every other editor.
+// The combobox twin of dateKind: the focused cell's option vocabulary
+// (row-aware — a family's defaults ride its row), null on every other
+// editor.
 const comboOptions = computed<readonly string[] | null>(() => {
   if (!focusedCell.value || !editing.value) return null
-  return comboOptionsOf(props.cellEditor?.(props.columns[focusedCell.value.column]))
+  return comboOptionsOf(props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()))
 })
 
 // The panel's open state outlives nothing: any session or focus
@@ -1853,13 +1872,32 @@ function isNumericColumn(type: string): boolean {
   return NUMERIC_KEYWORDS.some((keyword) => upper.includes(keyword))
 }
 
+/** A cell whose value is one of its column's reserved words — the
+ *  host's state vocabulary riding the value channel. */
+function isConstantWord(column: string, value: unknown): boolean {
+  return (
+    typeof value === 'string' && (props.cellConstants?.[column] ?? []).includes(value)
+  )
+}
+
+/** The cell's icon entry — null keeps the text paint. */
+function cellIconEntry(
+  column: ResultColumn,
+  value: unknown,
+): { icon: Component; class?: string } | null {
+  return props.cellIcon ? (props.cellIcon(column, value) ?? null) : null
+}
+
 /** Style shared by the plain cell and its focused input — the NULL
  *  treatment and PK/FK decoration must read identically in both. */
 function cellClasses(column: string, value: unknown): string[] {
   return [
-    // The binary placeholder is a marker, not data — always the muted
-    // italic, whatever the NULL style says.
-    isBinaryValue(value) || (isNullish(value) && settings.nullStyle === 'italic-gray')
+    // The binary placeholder and the column's reserved words are
+    // markers, not data — always the muted italic, whatever the NULL
+    // style says.
+    isBinaryValue(value) ||
+    isConstantWord(column, value) ||
+    (isNullish(value) && settings.nullStyle === 'italic-gray')
       ? 'text-muted-foreground/60 italic'
       : '',
     // Bold only: the primary key has no navigation, so an underline
@@ -2387,7 +2425,23 @@ defineExpose({
             </Teleport>
             </template>
             <template v-else>
-              {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
+              <!-- an icon column's mark: the glyph in the value's
+                   stead, the text under the title (the value stays
+                   the copy payload) -->
+              <span
+                v-if="cellIconEntry(view.column, rows[virtualRow.index][view.index])"
+                class="flex h-full items-center"
+                :title="display(rows[virtualRow.index][view.index])"
+              >
+                <component
+                  :is="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.icon"
+                  class="size-2.5"
+                  :class="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.class ?? ''"
+                />
+              </span>
+              <template v-else>
+                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
+              </template>
             </template>
           </div>
         </div>

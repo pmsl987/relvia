@@ -9,6 +9,7 @@
  * reviewed statements and reports how far it reached.
  */
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -17,6 +18,9 @@ import {
   ClipboardPaste,
   Copy,
   CornerDownRight,
+  Fingerprint,
+  Key,
+  Layers,
   GripVertical,
   Plus,
   Trash2,
@@ -37,7 +41,14 @@ import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import StructureBillDialog from './StructureBillDialog.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
-import { MYSQL_TYPE_OPTIONS, splitTypeText, typeValueText, withTypeHead, withTypeParams } from '@/lib/mysqlTypes'
+import { MYSQL_TYPE_OPTIONS, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
+import {
+  DEFAULT_EMPTY_STRING_WORD,
+  defaultCellValue,
+  defaultFromCellText,
+  defaultOptionsForType,
+} from '@/lib/mysqlDefaults'
+import { unsignedInHead, withUnsignedInHead } from '@/lib/mysqlTypes'
 import type { CellEditorFn } from '@/components/data/cellEditor'
 import { RpcError } from '@/api/rpc'
 import type { StructureApplyResult, StructurePlan } from '@/api/structure'
@@ -82,6 +93,7 @@ watch(
 // survive a KeepAlive switch either (the hidden strip measures zero).
 onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
+  clearMirror()
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
   window.removeEventListener('mousemove', onPreviewResizeMove)
@@ -100,27 +112,29 @@ const activeSection = ref<Section>('fields')
 
 /** Server-vocabulary attributes (the structure domain's words, not
  *  translated — same convention as the inspector's raw values). Type
- *  reads as two columns, the family and its parameters (Value); Key
- *  rides after Default — the read order the row's story tells. */
+ *  reads as three columns — the family, its parameters (Value), and
+ *  unsigned — and Key rides after Default, the read order the row's
+ *  story tells. */
 const structureColumns: ResultColumn[] = [
   { name: 'Field', type: 'text', nullable: true },
   { name: 'Type', type: 'text', nullable: true },
   { name: 'Value', type: 'text', nullable: true },
+  { name: 'Unsigned', type: 'text', nullable: true },
   { name: 'Null', type: 'text', nullable: true },
   { name: 'Default', type: 'text', nullable: true },
   { name: 'Key', type: 'text', nullable: true },
   { name: 'Comment', type: 'text', nullable: true },
 ]
 
-/** The columns each editable field paints — the type field owns two
- *  (Key is a read-only projection). Position has no cell — its
+/** The columns each editable field paints — the type field owns
+ *  three (Key is a read-only projection). Position has no cell — its
  *  seat mark lives on the drag grip, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
-  type: [1, 2],
-  nullable: [3],
-  default: [4],
-  comment: [6],
+  type: [1, 2, 3],
+  nullable: [4],
+  default: [5],
+  comment: [7],
 }
 const columnToField: Record<string, StructureField> = {
   Field: 'name',
@@ -137,24 +151,51 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
   Field: t('structure.fields.name'),
   Type: t('structure.fields.type'),
   Value: t('structure.fields.value'),
+  Unsigned: t('structure.fields.unsigned'),
   Null: t('structure.fields.notNull'),
   Default: t('structure.fields.default'),
   Key: t('structure.fields.key'),
   Comment: t('structure.fields.comment'),
 }))
 
-/** The Value cell's input hint — the one cell whose vocabulary a new
- *  user cannot guess from the header alone. */
-const structureCellHint = (column: ResultColumn): string | null =>
-  column.name === 'Value' ? t('structure.fields.valueHint') : null
-
-/** The per-column in-cell editors (both grids share one mapping):
- *  the Type column suggests the dialect's families — free text stays;
- *  the Null column toggles directly on its always-on checkbox. */
-const structureCellEditor: CellEditorFn = (column) => {
+/** The per-cell in-cell editors (both grids share one mapping):
+ *  the Type column suggests the dialect's families, the Default
+ *  column its state words and the row's type family's common
+ *  defaults — free text stays; the Null and Unsigned columns toggle
+ *  directly on their always-on checkboxes. */
+const structureCellEditor: CellEditorFn = (column, row) => {
   if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
-  if (column.name === 'Null') return { kind: 'checkbox' }
+  if (column.name === 'Null' || column.name === 'Unsigned') return { kind: 'checkbox' }
+  if (column.name === 'Default') {
+    // The row's Type head cell (column 1) names the family; its Null
+    // cell (column 4, checked = NOT NULL) gates the null word.
+    return {
+      kind: 'combobox',
+      options: defaultOptionsForType(String(row?.[1] ?? ''), row?.[4] !== true),
+    }
+  }
   return null
+}
+
+/** The grid's marker-styled words — the Default column's empty-string
+ *  constant (the NULL word needs no entry: the grid owns null
+ *  itself). */
+const structureCellConstants: Record<string, readonly string[]> = {
+  Default: [DEFAULT_EMPTY_STRING_WORD],
+}
+
+/** The Key cell's icon: the live key projection (PRI/UNI/MUL) as one
+ *  glyph each — primary in the PK warning color — the word under the
+ *  title. */
+const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
+  PRI: { icon: Key, class: 'text-warning-text' },
+  UNI: { icon: Fingerprint, class: 'text-foreground' },
+  MUL: { icon: Layers, class: 'text-muted-foreground' },
+}
+
+function structureCellIcon(column: ResultColumn, value: unknown) {
+  if (column.name !== 'Key') return null
+  return KEY_MARK_ICONS[String(value ?? '')] ?? null
 }
 
 /** The Key cell's text: the live key projection (PRI/UNI/MUL), a
@@ -167,14 +208,15 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
   const type = splitTypeText(row.type)
   return [
     row.name,
-    type.head,
+    withUnsignedInHead(type.head, false),
     typeValueText(row.type),
+    unsignedInHead(type.head),
     // The Null column paints NOT NULL — checked = the constraint on.
     !row.nullable,
-    // The Default cell follows that read: a NOT NULL column paints no
-    // NULL marker (its emptiness means "no default"), a nullable one
-    // keeps the grid's marker.
-    row.default === null && !row.nullable ? '' : row.default,
+    // The Default cell paints the state vocabulary: the grid's NULL
+    // marker on a nullable row, blank for no default on a NOT NULL
+    // one, the EMPTY STRING constant for the empty-string default.
+    defaultCellValue(row.default, row.nullable),
     keyCellOf(row),
     row.comment,
   ]
@@ -220,25 +262,30 @@ const changedCells = computed(() => {
 const widthOverrides = ref<Record<string, number>>({
   Type: 140,
   Value: 80,
+  Unsigned: 70,
   Null: 70,
-  Key: 60,
+  Key: 44,
   Default: 150,
 })
 
 // --- edits: two grids, one buffer --------------------------------------
 
-/** The Type and Value columns edit the one type field — each keeps
- *  the other's part of the current text. */
+/** The Type and Value columns edit the one type field — a Type-cell
+ *  text goes through the stash compose (families swap, parameters
+ *  park and restore), a Value-cell text lands on the current head. */
 function stageText(rowIndex: number, column: string, text: string): void {
   const row = edit.draft.value[rowIndex]
   if (!row) return
   if (column === 'Type') {
-    edit.stageField(row.id, 'type', withTypeHead(row.type, text))
+    edit.stageField(row.id, 'type', text)
   } else if (column === 'Value') {
-    edit.stageField(row.id, 'type', withTypeParams(row.type, text))
+    edit.stageTypeParams(row.id, text)
+  } else if (column === 'Default') {
+    // The cell's reserved words fold to their states; literals pass.
+    edit.stageField(row.id, 'default', defaultFromCellText(text))
   } else {
     const field = columnToField[column]
-    if (field) edit.stageField(row.id, field, text) // Key is a read-only projection
+    if (field) edit.stageField(row.id, field, text) // Key, Unsigned: read-only or checkbox
   }
 }
 
@@ -248,20 +295,19 @@ function onGridEdit(payload: { row: number; column: string; text: string }): voi
   stageText(payload.row, payload.column, payload.text)
 }
 
-/** A direct toggle from the Null column's checkbox — the column is
- *  the only one that emits this (the editor mapping says so). */
+/** A direct toggle from a checkbox column — Null flips the
+ *  constraint, Unsigned writes the family word's modifier (the only
+ *  columns that emit this; the editor mapping says so). */
 function onGridToggle(payload: { row: number; column: string }): void {
-  if (payload.column !== 'Null') return
   const row = edit.draft.value[payload.row]
   if (!row) return
   edit.selectedRowId.value = row.id
-  edit.stageField(row.id, 'nullable', !row.nullable)
-}
-
-function onGridFocus(cell: { row: number } | null): void {
-  if (cell === null) return
-  const row = edit.draft.value[cell.row]
-  if (row) edit.selectedRowId.value = row.id
+  if (payload.column === 'Null') {
+    edit.stageField(row.id, 'nullable', !row.nullable)
+  } else if (payload.column === 'Unsigned') {
+    const head = splitTypeText(row.type).head
+    edit.stageField(row.id, 'type', withUnsignedInHead(head, !unsignedInHead(head)))
+  }
 }
 
 /** Ctrl/Cmd+Delete and the menu's delete share this — the keyboard
@@ -342,10 +388,97 @@ function onStripEdit(payload: { column: string; text: string }): void {
 }
 
 function onStripToggle(payload: { row: number; column: string }): void {
-  if (payload.column !== 'Null') return
   const row = edit.selectedRow.value
-  if (row) edit.stageField(row.id, 'nullable', !row.nullable)
+  if (!row) return
+  if (payload.column === 'Null') {
+    edit.stageField(row.id, 'nullable', !row.nullable)
+  } else if (payload.column === 'Unsigned') {
+    const head = splitTypeText(row.type).head
+    edit.stageField(row.id, 'type', withUnsignedInHead(head, !unsignedInHead(head)))
+  }
 }
+
+// --- the bottom-dock mirror: the text-semantic cells project into
+// the preview panel (the data tab's contract); the Type column
+// mirrors read-only (its combobox and the stash compose have no
+// dock-side spelling), Null, Unsigned, and Key carry no text. ---
+
+const DOCK_MIRROR_COLUMNS = new Set(['Field', 'Type', 'Value', 'Default', 'Comment'])
+
+/** The draft row the dock mirror points at — the strip's row 0 maps
+ * to the selection's row, so dock-side edits need the draft index,
+ * not the grid-local one. */
+const mirrorDraftRow = ref<number | null>(null)
+
+function mirrorCell(
+  rowIndex: number,
+  column: string,
+  editable: boolean,
+  value: unknown,
+): void {
+  const row = edit.draft.value[rowIndex]
+  if (!row) return
+  edit.selectedRowId.value = row.id
+  mirrorDraftRow.value = rowIndex
+  workspace.previewCell = DOCK_MIRROR_COLUMNS.has(column)
+    ? {
+        row: rowIndex,
+        column,
+        type: 'text',
+        value,
+        tabId: props.tab.id,
+        editable: editable && column !== 'Type' && !surfaceLocked.value,
+      }
+    : null
+}
+
+function clearMirror(): void {
+  mirrorDraftRow.value = null
+  if (workspace.previewCell?.tabId === props.tab.id) workspace.previewCell = null
+}
+
+function onGridFocus(
+  cell: { row: number; column: string; editable?: boolean; value?: unknown } | null,
+): void {
+  if (cell === null) {
+    clearMirror()
+    return
+  }
+  mirrorCell(cell.row, cell.column, cell.editable === true, cell.value ?? null)
+}
+
+/** The strip's focus — its row 0 is the selection's draft row. */
+function onStripFocus(
+  cell: { row: number; column: string; editable?: boolean; value?: unknown } | null,
+): void {
+  if (cell === null) {
+    clearMirror()
+    return
+  }
+  const row = edit.selectedRow.value
+  const rowIndex = row ? edit.draft.value.findIndex((candidate) => candidate.id === row.id) : -1
+  if (rowIndex >= 0) mirrorCell(rowIndex, cell.column, cell.editable === true, cell.value ?? null)
+}
+
+// A replacing load invalidates the focused-cell mirror — the
+// projected cell belongs to a draft about to disappear.
+watch(edit.loading, (busy) => {
+  if (busy) clearMirror()
+})
+
+// Dock-side edits route back through the store channel into the same
+// staging every grid edit takes (the Default fold included); the
+// mirror's draft row, not the payload's grid row, addresses it.
+watch(
+  () => workspace.previewEdit,
+  (request) => {
+    if (!request || request.tabId !== props.tab.id) return
+    workspace.previewEdit = null
+    const rowIndex = mirrorDraftRow.value
+    if (request.column === 'Type' || rowIndex === null) return // the read-only mirror
+    stageText(rowIndex, request.column, request.text)
+  },
+)
 
 // --- the SQL preview's resizable band --------------------------------
 
@@ -761,7 +894,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             :rows="structureRows"
             :editable="!edit.loading.value"
             :cell-editor="structureCellEditor"
-            :cell-hint="structureCellHint"
+            :cell-constants="structureCellConstants"
+            :cell-icon="structureCellIcon"
             :header-labels="structureHeaderLabels"
             :corner-menu="false"
             :changed-cells="changedCells"
@@ -875,7 +1009,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           :rows="[rowOf(edit.selectedRow.value)]"
           editable
           :cell-editor="structureCellEditor"
-          :cell-hint="structureCellHint"
+          :cell-constants="structureCellConstants"
+          :cell-icon="structureCellIcon"
           :header-labels="structureHeaderLabels"
           :changed-cells="changedStripCells"
           :width-overrides="widthOverrides"
@@ -883,6 +1018,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           @update-width-overrides="widthOverrides = $event"
           @cell-edit="onStripEdit"
           @cell-toggle="onStripToggle"
+          @cell-focus="onStripFocus"
         />
       </div>
 

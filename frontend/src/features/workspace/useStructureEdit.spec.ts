@@ -70,6 +70,17 @@ describe('useStructureEdit staging', () => {
     expect(edit.draft.value).toHaveLength(3)
   })
 
+  it('keeps the empty string and null distinct as staged defaults', async () => {
+    const edit = await harness()
+    const id = edit.draft.value[1].id
+    edit.stageField(id, 'default', '')
+    expect(edit.draft.value[1].default).toBe('')
+    edit.stageField(id, 'default', null)
+    expect(edit.draft.value[1].default).toBeNull()
+    edit.stageField(id, 'default', "O'Brien")
+    expect(edit.draft.value[1].default).toBe("O'Brien")
+  })
+
   it('counts edits, adds, drops, and the table comment as dirty', async () => {
     const edit = await harness()
     edit.stageField(edit.draft.value[1].id, 'comment', 'wording')

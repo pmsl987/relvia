@@ -111,7 +111,7 @@ export default {
       name: '字段',
       type: '类型',
       value: '参数',
-      valueHint: '如 255 或 10,2',
+      unsigned: '无符号',
       notNull: '不是NULL',
       key: '键',
       default: '默认值',

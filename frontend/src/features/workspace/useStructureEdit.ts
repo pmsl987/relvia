@@ -27,6 +27,12 @@ import {
   type StructureDraftColumn,
   type StructureField,
 } from '@/lib/structureDiff'
+import {
+  familyWordOf,
+  splitTypeText,
+  withTypeHeadStashed,
+  withTypeParams,
+} from '@/lib/mysqlTypes'
 
 /** Milliseconds a quiet draft waits before asking for a plan. */
 const PLAN_DEBOUNCE_MS = 150
@@ -64,6 +70,7 @@ export function useStructureEdit(tab: {
     nextRowId.value = original.value.length + 1
     tableComment.value = originalTableComment.value
     selectedRowId.value = draft.value[0]?.id ?? null
+    paramStashByRow.clear()
     structureEpoch.value++
   }
 
@@ -108,6 +115,21 @@ export function useStructureEdit(tab: {
    *  keeps the prefix, so it does not bump. */
   const structureEpoch = ref(0)
 
+  /** Each row's stashed type parameters, by family word — a null
+   *  entry says the family stood bare; no entry says the row never
+   *  carried the family (the mainstream fill's condition). Plain
+   *  state, not reactive: only staging reads it. */
+  const paramStashByRow = new Map<number, Map<string, string | null>>()
+
+  function stashOfRow(rowId: number): Map<string, string | null> {
+    let stash = paramStashByRow.get(rowId)
+    if (!stash) {
+      stash = new Map()
+      paramStashByRow.set(rowId, stash)
+    }
+    return stash
+  }
+
   function stageField(rowId: number, field: StructureField, value: string | boolean | null): void {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
@@ -128,11 +150,41 @@ export function useStructureEdit(tab: {
       else if (['false', '0'].includes(lowered)) row.nullable = true
       return
     }
+    // The default field carries null and the empty string as distinct
+    // states — the cell's vocabulary layer (mysqlDefaults) folds text
+    // before staging; the value lands here as given.
+    if (field === 'default') {
+      row.default = typeof value === 'string' ? value : null
+      return
+    }
+    if (field === 'type') {
+      // A Type-cell commit: the incoming text (a bare family head, or
+      // a whole type) composes against the row's stash — the outgoing
+      // family's parameters park, the incoming family's restore or
+      // fill. Both sides of the swap sync to the stash.
+      const stash = stashOfRow(rowId)
+      const before = splitTypeText(row.type)
+      row.type = withTypeHeadStashed(String(value ?? ''), (family) => stash.get(family))
+      const after = splitTypeText(row.type)
+      stash.set(familyWordOf(before.head), before.params)
+      stash.set(familyWordOf(after.head), after.params)
+      return
+    }
     const text = typeof value === 'string' ? value : value == null ? '' : String(value)
     if (field === 'name') row.name = text.trim()
-    else if (field === 'type') row.type = text.trim()
     else if (field === 'comment') row.comment = text
-    else if (field === 'default') row.default = text === '' ? null : text
+  }
+
+  /** A Value-cell commit: the parameters compose onto the current
+   *  head directly — an explicit clear is intent, so the stash learns
+   *  it (a later head re-pick restores the cleared state, not the
+   *  mainstream fill). */
+  function stageTypeParams(rowId: number, text: string): void {
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    row.type = withTypeParams(row.type, text)
+    const after = splitTypeText(row.type)
+    stashOfRow(rowId).set(familyWordOf(after.head), after.params)
   }
 
   function addColumn(): void {
@@ -250,6 +302,7 @@ export function useStructureEdit(tab: {
     }
     const live = original.value.find((column) => column.name === row.origin)
     if (!live) return
+    paramStashByRow.delete(rowId) // the row goes home — its exploration memory goes with it
     const [moved] = draft.value.splice(index, 1)
     moved.name = live.name
     moved.type = live.type
@@ -458,6 +511,7 @@ export function useStructureEdit(tab: {
     selectedRowId,
     selectedRow,
     stageField,
+    stageTypeParams,
     addColumn,
     insertColumnBefore,
     stageDelete,

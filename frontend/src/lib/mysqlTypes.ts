@@ -1,14 +1,13 @@
 /**
- * MySQL type vocabulary and the Type/Value cell pair's grammar:
- * the families ordered by commonness, the unsigned spellings among
- * them. The list suggests — free text stays, the server's plan is the
- * only validator. Dialect knowledge lives in lib, not in the grid.
+ * MySQL type vocabulary and the Type/Value cell pair's grammar: the
+ * families ordered by commonness (unsigned lives in its own column,
+ * not in the spellings). The list suggests — free text stays, the
+ * server's plan is the only validator. Dialect knowledge lives in
+ * lib, not in the grid.
  */
 export const MYSQL_TYPE_OPTIONS: readonly string[] = [
   'int',
-  'int unsigned',
   'bigint',
-  'bigint unsigned',
   'varchar',
   'char',
   'text',
@@ -26,6 +25,19 @@ export const MYSQL_TYPE_OPTIONS: readonly string[] = [
   'tinyint',
   'enum',
   'set',
+]
+
+/** The families that accept UNSIGNED — every numeric one. */
+export const NUMERIC_TYPE_FAMILIES: readonly string[] = [
+  'int',
+  'bigint',
+  'tinyint',
+  'smallint',
+  'mediumint',
+  'decimal',
+  'numeric',
+  'float',
+  'double',
 ]
 
 /** A type text in two parts: the family with its modifiers (the Type
@@ -66,15 +78,52 @@ export function joinTypeText(head: string, params: string | null): string {
   return at === -1 ? `${head}(${value})` : `${head.slice(0, at)}(${value})${head.slice(at)}`
 }
 
-/** The type text after its Type cell changed: the new head keeps the
- *  current parameters — a head carrying its own (a whole type typed or
- *  pasted there) brings them along instead. */
-export function withTypeHead(current: string, head: string): string {
+/** The head's family word — the first token, the unsigned-agnostic
+ *  stash key. */
+export function familyWordOf(head: string): string {
+  return head.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+}
+
+/** The mainstream parameters a bare family head earns on first pick —
+ *  the ones a fresh column of the family almost always wants. */
+const MAINSTREAM_TYPE_PARAMS: Record<string, string> = {
+  varchar: '255',
+  char: '1',
+  decimal: '10,0',
+}
+
+/** The type text after a Type-cell commit: a head carrying its own
+ *  parameters (a whole type typed or pasted) keeps them; a bare head
+ *  falls to the row's stashed parameters for its family — the swap
+ *  that keeps each family's parameters while its column explores
+ *  others — then to the family's mainstream fill. */
+export function withTypeHeadStashed(
+  head: string,
+  stashOf: (family: string) => string | null | undefined,
+): string {
   const typed = splitTypeText(head)
-  const params = typed.params ?? splitTypeText(current).params
+  let params = typed.params
+  if (params === null) {
+    const family = familyWordOf(typed.head)
+    const stashed = stashOf(family)
+    if (stashed !== undefined) params = stashed
+    else params = MAINSTREAM_TYPE_PARAMS[family] ?? null
+  }
   const value =
     params !== null && isMemberList(typed.head) ? memberListStorage(params) : params
   return joinTypeText(typed.head, value)
+}
+
+export function unsignedInHead(head: string): boolean {
+  return head.trim().split(/\s+/).some((word) => word.toLowerCase() === 'unsigned')
+}
+
+/** The head with its unsigned token set — the Unsigned column's
+ *  toggle writes the family word's modifier, other tokens untouched. */
+export function withUnsignedInHead(head: string, on: boolean): string {
+  const words = head.trim().split(/\s+/).filter((word) => word.toLowerCase() !== 'unsigned')
+  if (on) words.push('unsigned')
+  return words.join(' ')
 }
 
 /** The type text after its Value cell changed. */

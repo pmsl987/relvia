@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { joinTypeText, splitTypeText, typeValueText, withTypeHead, withTypeParams } from './mysqlTypes'
+import {
+  familyWordOf,
+  joinTypeText,
+  splitTypeText,
+  typeValueText,
+  unsignedInHead,
+  withTypeHeadStashed,
+  withTypeParams,
+  withUnsignedInHead,
+} from './mysqlTypes'
 
 describe('splitTypeText', () => {
   it('splits the parameters off the family', () => {
@@ -43,13 +52,51 @@ describe('joinTypeText', () => {
   })
 })
 
-describe('withTypeHead', () => {
-  it('keeps the current parameters under a new family', () => {
-    expect(withTypeHead('varchar(255)', 'char')).toBe('char(255)')
+describe('withTypeHeadStashed', () => {
+  it('takes the parameters of a whole type typed into the Type cell', () => {
+    expect(withTypeHeadStashed('varchar(255)', () => undefined)).toBe('varchar(255)')
   })
 
-  it('takes the parameters of a whole type typed into the Type cell', () => {
-    expect(withTypeHead('int(11) unsigned', 'varchar(255)')).toBe('varchar(255)')
+  it('fills the mainstream parameters for a family the row never carried', () => {
+    expect(withTypeHeadStashed('varchar', () => undefined)).toBe('varchar(255)')
+    expect(withTypeHeadStashed('decimal', () => undefined)).toBe('decimal(10,0)')
+    expect(withTypeHeadStashed('text', () => undefined)).toBe('text')
+  })
+
+  it('restores the stashed parameters of a family the row carried before', () => {
+    expect(withTypeHeadStashed('varchar', () => '80')).toBe('varchar(80)')
+    // a null stash entry says the family stood bare — no mainstream fill
+    expect(withTypeHeadStashed('varchar', () => null)).toBe('varchar')
+  })
+
+  it('folds a stashed member list into its storage form', () => {
+    expect(withTypeHeadStashed('set', () => "'x,y',z")).toBe("set('x,y','z')")
+  })
+})
+
+describe('familyWordOf', () => {
+  it('names the first token, unsigned-agnostic', () => {
+    expect(familyWordOf('int unsigned')).toBe('int')
+    expect(familyWordOf('VARCHAR')).toBe('varchar')
+    expect(familyWordOf('')).toBe('')
+  })
+})
+
+describe('the Unsigned column helpers', () => {
+  it('reads the token wherever it sits', () => {
+    expect(unsignedInHead('int unsigned')).toBe(true)
+    expect(unsignedInHead('unsigned bigint')).toBe(true)
+    expect(unsignedInHead('bigint')).toBe(false)
+    expect(unsignedInHead('')).toBe(false)
+  })
+
+  it('writes the token without touching the other words', () => {
+    expect(withUnsignedInHead('int', true)).toBe('int unsigned')
+    expect(withUnsignedInHead('int unsigned', false)).toBe('int')
+    expect(withUnsignedInHead('bigint', true)).toBe('bigint unsigned')
+    expect(withUnsignedInHead('varchar character set latin1', false)).toBe(
+      'varchar character set latin1',
+    )
   })
 })
 

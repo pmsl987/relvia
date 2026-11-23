@@ -112,7 +112,7 @@ export default {
       name: 'Field',
       type: 'Type',
       value: 'Params',
-      valueHint: 'e.g. 255 or 10,2',
+      unsigned: 'Unsigned',
       notNull: 'Not Null',
       key: 'Key',
       default: 'Default',

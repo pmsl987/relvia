@@ -14,9 +14,15 @@ export type CellEditor =
   | { kind: 'combobox'; options: readonly string[] }
   | { kind: 'checkbox' }
 
-/** The host's per-column mapping (its dialect's vocabulary); null
- *  keeps the plain text input. */
-export type CellEditorFn = (column: ResultColumn) => CellEditor | null
+/** The host's per-cell mapping (its dialect's vocabulary); null keeps
+ *  the plain text input. The focused row's values ride along for
+ *  editors whose vocabulary depends on the row (the Default column's
+ *  options follow the row's type family); implementations may ignore
+ *  them. */
+export type CellEditorFn = (
+  column: ResultColumn,
+  row: readonly unknown[] | null,
+) => CellEditor | null
 
 export function dateKindOf(editor: CellEditor | null | undefined): DateInputKind | null {
   return typeof editor === 'string' ? editor : null
