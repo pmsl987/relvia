@@ -387,4 +387,33 @@ describe('useStructureEdit apply', () => {
     expect(edit.draft.value).toHaveLength(4)
     expect(edit.dirtyCount.value).toBe(0)
   })
+
+  it('cancelApply aborts the in-flight run by its query id', async () => {
+    const { cancelQuery } = await import('@/api/query')
+    const mockedCancel = vi.mocked(cancelQuery)
+    let settleApply: ((value: never) => void) | undefined
+    mockedApply.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          settleApply = resolve
+        }),
+    )
+    const edit = await harness()
+    edit.stageField(edit.draft.value[1].id, 'comment', 'wording')
+    const pending = edit.applyPlan({
+      statements: [],
+      worst_tier: 'instant',
+      confirm_hash: 'hash-1',
+    } as never)
+    expect(edit.applying.value).toBe(true)
+
+    await edit.cancelApply()
+    const sentId = mockedApply.mock.calls.at(-1)?.[0]?.query_id
+    expect(sentId).toBeTypeOf('string')
+    expect(mockedCancel).toHaveBeenCalledWith(sentId)
+
+    settleApply?.({ statuses: [], applied: 0 } as never)
+    await pending
+    expect(edit.applying.value).toBe(false)
+  })
 })

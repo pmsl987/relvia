@@ -141,6 +141,7 @@ export default {
       moveDown: 'Move Down',
     },
     noRollback: 'DDL commits implicitly — applied statements cannot be rolled back.',
+    applyCancelled: 'Stopped. Applied statements remain in effect; the rest did not run.',
     applyFailed: 'Apply failed: {reason}',
     applyPartial: 'Stopped after {applied} statement(s); what executed is in effect. Failure: {reason}',
     applyFailedUnknown: 'the statement failed',

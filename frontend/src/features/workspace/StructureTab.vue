@@ -5,8 +5,9 @@
  * columns — edits land in the buffer, the changed cells carry the
  * unsaved mark), the strip below mirrors the selected row (same
  * buffer, second entry), and the preview band renders the server's
- * plan for the draft. Commit opens the bill; the bill's apply runs the
- * reviewed statements and reports how far it reached.
+ * plan for the draft. Commit applies the reviewed statements; while it
+ * runs the apply verb holds its loading state beside the stop verb — a
+ * stop leaves what executed in effect.
  */
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
@@ -25,6 +26,7 @@ import {
   GripVertical,
   Plus,
   Quote,
+  CircleStop,
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
@@ -928,13 +930,18 @@ async function applyDraft(): Promise<void> {
   applyNotice.value = '' // a stale failure never outlives the retry
   let result: StructureApplyResult | null = null
   let reason = ''
+  let cancelled = false
   try {
     result = await edit.applyPlan(plan)
   } catch (cause) {
     // Drift, cancellation, transport — the run never reported.
+    cancelled = cause instanceof RpcError && cause.code === 'query.cancelled'
     reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
   }
-  if (result !== null) {
+  // A stopped run reports nothing: the live table is the only record —
+  // the reload shows what landed, and the trailing replan shows what
+  // remains of the draft.
+  if (result !== null || cancelled) {
     bumpApplied()
     void edit.reload()
   }
@@ -942,8 +949,9 @@ async function applyDraft(): Promise<void> {
   if (reason === '' && !failed) return
   const detail =
     failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown')
-  applyNotice.value =
-    result !== null && result.applied > 0
+  applyNotice.value = cancelled
+    ? t('structure.applyCancelled')
+    : result !== null && result.applied > 0
       ? t('structure.applyPartial', { applied: result.applied, reason: detail })
       : reason !== ''
         ? reason
@@ -976,12 +984,17 @@ const stripEditable = computed(
        editor is one bordered document card floating on a background
        canvas — designing a table reads as editing a document, not
        browsing a data surface. -->
-  <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3">
+  <div
+    class="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3"
+    :class="edit.applying.value ? 'cursor-progress' : ''"
+  >
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
-      <!-- the editor's toolbar: the commit group on the left (apply —
-           which opens the bill — then revert-all, the staged count
-           riding beside). The row verbs (add, remove) live on the
-           grid's left edge strip, where the eye already is -->
+      <!-- the editor's toolbar: the commit group on the left (apply,
+           then revert-all, the staged count riding beside; a running
+           apply spins the apply verb and the stop verb takes the
+           revert-all seat — same geometry, no reflow). The row verbs
+           (add, remove) live on the grid's left edge strip, where the
+           eye already is -->
       <div
         class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border pr-2"
         :style="{ paddingLeft: previewIndent + 'px' }"
@@ -990,13 +1003,25 @@ const stripEditable = computed(
           class="h-6"
           :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
           size="sm"
+          :loading="edit.applying.value"
           :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value || edit.applying.value"
           @click="applyDraft"
         >
-          <Check class="size-3" />
+          <Check v-if="!edit.applying.value" class="size-3" />
           {{ t('edit.apply') }}
         </UiButton>
         <UiButton
+          v-if="edit.applying.value"
+          variant="ghost"
+          size="sm"
+          class="h-6 text-error-text"
+          @click="edit.cancelApply()"
+        >
+          <CircleStop class="size-3" />
+          {{ t('workspace.stop') }}
+        </UiButton>
+        <UiButton
+          v-else
           variant="ghost"
           size="sm"
           class="h-6"
@@ -1016,9 +1041,12 @@ const stripEditable = computed(
       </div>
 
       <!-- section strip: the inspector's sub-view vocabulary (quiet
-           pills, accent on the active one) -->
+           pills, accent on the active one); a running apply pins the
+           panel below the toolbar inert (pointer-events off, the
+           cursor carries the progress word) -->
       <div
         class="flex h-7 shrink-0 items-center gap-1 pr-1"
+        :class="edit.applying.value ? 'pointer-events-none' : ''"
         :style="{ paddingLeft: previewIndent + 'px' }"
       >
         <button
@@ -1038,7 +1066,10 @@ const stripEditable = computed(
 
       <!-- upper band: the facet's main content (the working list) — the
            body of the tab, always open -->
-      <div class="flex min-h-0 flex-1 flex-col">
+      <div
+        class="flex min-h-0 flex-1 flex-col"
+        :class="edit.applying.value ? 'pointer-events-none' : ''"
+      >
         <UiStatePanel
           v-if="activeSection === 'fields' && edit.error.value"
           :message="edit.error.value"

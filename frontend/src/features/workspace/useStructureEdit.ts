@@ -500,11 +500,9 @@ export function useStructureEdit(tab: {
   const applying = ref(false)
   const applyQueryId = ref('')
 
-  /** Run the reviewed plan — the snapshot the bill showed, so a replan
-   *  landing mid-review cannot swap what runs. Errors (drift,
-   *  cancellation, transport) propagate to the caller — the bill's
-   *  report state is for in-data outcomes; these need the dialog to
-   *  step back and say so. */
+  /** Run the reviewed plan — the snapshot the review showed, so a
+   *  replan landing mid-review cannot swap what runs. Errors (drift,
+   *  cancellation, transport) propagate to the caller. */
   async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult> {
     applying.value = true
     applyQueryId.value = uuid()

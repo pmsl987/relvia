@@ -140,6 +140,7 @@ export default {
     addColumn: '添加列',
     dragRow: '拖动排序',
     noRollback: 'DDL 隐式提交，已执行语句不可回滚。',
+    applyCancelled: '已停止。已执行的语句保持生效，未执行的不运行。',
     applyFailed: '提交失败：{reason}',
     applyPartial: '已执行 {applied} 条语句后停止，已执行部分已生效；失败：{reason}',
     applyFailedUnknown: '语句执行失败',
