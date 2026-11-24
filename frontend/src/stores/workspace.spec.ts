@@ -224,13 +224,50 @@ describe('dockView persistence', () => {
     useWorkspaceStore().setDockView('info')
     setActivePinia(createPinia())
     expect(useWorkspaceStore().dockView).toBe('info')
-    expect(useWorkspaceStore().dockOpen).toBe(false) // open never restores
+    expect(useWorkspaceStore().dockOpen).toBe(false) // the dock was closed when saved
   })
 
   it('falls back to ddl for unknown values', () => {
     memory.set('kingfisher.workspace', JSON.stringify({ dockView: 'bogus' }))
     setActivePinia(createPinia())
     expect(useWorkspaceStore().dockView).toBe('ddl')
+  })
+})
+
+// The inspector restores as it stood: open state and inspected object
+// come back with the workspace; a junk context reopens contextless.
+describe('dock restore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('restores the open dock with its inspected object', () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push({
+      kind: 'table',
+      id: 'c1:s.a',
+      connectionId: 'c1',
+      schema: 's',
+      table: 'a',
+    })
+    workspace.activateTab('c1:s.a')
+    workspace.openDock({ connectionId: 'c2', schema: 's', table: 'remote' })
+    setActivePinia(createPinia())
+    const restored = useWorkspaceStore()
+    expect(restored.dockOpen).toBe(true)
+    expect(restored.dockContext).toEqual({ connectionId: 'c2', schema: 's', table: 'remote' })
+  })
+
+  it('a junk context reopens contextless', () => {
+    memory.set(
+      'kingfisher.workspace',
+      JSON.stringify({ dockOpen: true, dockContext: { connectionId: 3 } }),
+    )
+    setActivePinia(createPinia())
+    const restored = useWorkspaceStore()
+    expect(restored.dockOpen).toBe(true)
+    expect(restored.dockContext).toBeNull()
   })
 })
 

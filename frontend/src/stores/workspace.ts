@@ -54,7 +54,7 @@ function followedTab(tab: WorkspaceTab | undefined): tab is TableTab | Structure
 }
 
 /** The inspected object of the right dock: captured at summon, followed
- *  between table tabs, never persisted (a restart starts contextless). */
+ *  between table tabs, persisted with the dock's open state. */
 export interface DockContext {
   connectionId: string
   schema: string
@@ -135,6 +135,9 @@ interface PersistedState {
   /** Which inspector sub-view the dock shows; a shape preference like
    *  width, so it persists too. */
   dockView: DockView
+  /** The inspected object reopens with the dock: a restart restores the
+   *  inspector as it stood, not contextless. */
+  dockContext: DockContext | null
   /** Bottom dock (output views), same lifecycle contract as the right. */
   bottomOpen: boolean
   bottomHeight: number
@@ -147,6 +150,21 @@ interface PersistedState {
 /** Set when the last loadPersisted() found saved state it could not
  *  read — the store turns it into the reset notice. */
 let loadPersistedCorrupted = false
+
+/** A persisted dock context is trusted only when all three fields are
+ *  strings; anything else reopens contextless. */
+function dockContextOf(value: unknown): DockContext | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Partial<DockContext>
+  if (
+    typeof candidate.connectionId !== 'string' ||
+    typeof candidate.schema !== 'string' ||
+    typeof candidate.table !== 'string'
+  ) {
+    return null
+  }
+  return { connectionId: candidate.connectionId, schema: candidate.schema, table: candidate.table }
+}
 
 function loadPersisted(): PersistedState {
   loadPersistedCorrupted = false
@@ -166,9 +184,10 @@ function loadPersisted(): PersistedState {
         tabs,
         activeTabId: parsed.activeTabId ?? '',
         sidebarWidth: parsed.sidebarWidth ?? 240,
-        dockOpen: false,
+        dockOpen: parsed.dockOpen === true,
         dockWidth: parsed.dockWidth ?? 280,
         dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
+        dockContext: dockContextOf(parsed.dockContext),
         bottomOpen: false,
         bottomHeight: parsed.bottomHeight ?? 120,
         recentTables: (parsed.recentTables ?? [])
@@ -198,6 +217,7 @@ function loadPersisted(): PersistedState {
     dockOpen: false,
     dockWidth: 280,
     dockView: 'ddl',
+    dockContext: null,
     bottomOpen: false,
     bottomHeight: 120,
     recentTables: [],
@@ -224,7 +244,6 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: 0, // bumps on every close; kept for store spec assertions
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
-    dockContext: null, // inspected object, captured at summon (never persisted)
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
@@ -272,6 +291,7 @@ export const useWorkspaceStore = defineStore('workspace', {
             dockOpen: this.dockOpen,
             dockWidth: this.dockWidth,
             dockView: this.dockView,
+            dockContext: this.dockContext,
             bottomOpen: this.bottomOpen,
             bottomHeight: this.bottomHeight,
             recentTables: this.recentTables,

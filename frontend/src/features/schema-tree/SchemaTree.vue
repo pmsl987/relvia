@@ -111,10 +111,13 @@ const foreignKeysByTable = ref<Record<string, FK[]>>({})
 /** Clicked table row — anchor for future row actions (context menu). */
 const selectedTableKey = ref('')
 
-/** The table whose data is open in the workspace follows the active tab. */
+/** The table open in the workspace (its data or its structure editor)
+ *  follows the active tab. */
 const activeTableKey = computed(() => {
   const tab = workspace.activeTab
-  return tab?.kind === 'table' ? tableKey(tab.connectionId, tab.schema, tab.table) : ''
+  return tab?.kind === 'table' || tab?.kind === 'structure'
+    ? tableKey(tab.connectionId, tab.schema, tab.table)
+    : ''
 })
 
 const treeScroll = ref<HTMLElement | null>(null)
