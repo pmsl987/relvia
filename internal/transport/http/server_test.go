@@ -270,3 +270,65 @@ func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table stri
 func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
+
+// The handler derives a non-cancelling context: a closed tab or a hot
+// reload disconnecting mid-plan must not abort the run — stopping is
+// query.cancel's job alone (spec §5).
+type planWitnessConn struct {
+	entered chan struct{}
+	release chan struct{}
+	seen    chan error
+	fakeConn
+}
+
+func (conn planWitnessConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	conn.entered <- struct{}{}
+	<-conn.release
+	conn.seen <- ctx.Err()
+	return domain.StructurePlan{}, nil
+}
+
+type witnessDriver struct{ conn kingfisherdriver.Conn }
+
+func (driver witnessDriver) Name() string { return "fake" }
+func (driver witnessDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+	return driver.conn, nil
+}
+
+func TestStructurePlanSurvivesDisconnectedRequest(t *testing.T) {
+	testServer := newTestServer(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	seen := make(chan error, 1)
+	kingfisherdriver.Register(witnessDriver{conn: planWitnessConn{
+		entered: entered, release: release, seen: seen,
+	}})
+
+	saved := callRPC(t, testServer, `{"method":"connection.save","params":{
+		"name":"W","driver":"fake","host":"h","port":1,"user":"u","database":"d"}}`)
+	connectionID := saved["data"].(map[string]any)["id"].(string)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan *http.Response, 1)
+	go func() {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, testServer.URL+"/rpc",
+			strings.NewReader(`{"method":"structure.plan","params":{"connection_id":"`+connectionID+`","schema":"s","table":"t"}}`))
+		req.Header.Set("Content-Type", "application/json")
+		res, err := testServer.Client().Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		done <- res
+	}()
+
+	<-entered // the plan holds the connection; the request dies under it
+	cancel()
+	close(release)
+
+	if err := <-seen; err != nil {
+		t.Fatalf("the derived context must survive request cancellation, got %v", err)
+	}
+	cancel()
+	<-done // the abandoned request answers into a dead connection
+}

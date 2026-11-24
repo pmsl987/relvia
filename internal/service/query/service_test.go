@@ -160,6 +160,49 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 	}
 }
 
+// A deadline is the server's own cancellation — it rides the same
+// coded contract, not the internal fallback.
+func TestDeadlineExceededSurfacesCancelled(t *testing.T) {
+	err := cancellationError(context.DeadlineExceeded)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
+		t.Fatalf("deadline exceeded must surface query.cancelled, got %v", err)
+	}
+}
+
+// The registry seat is exclusive: a second call reusing an in-flight
+// query_id refuses outright, and the first call stays cancellable.
+func TestDuplicateQueryIdRefused(t *testing.T) {
+	entered := make(chan struct{})
+	service := newTestService(t, &blockingConn{entered: entered})
+	ctx := context.Background()
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := service.Exec(ctx, ExecRequest{
+			QuerySpec: domain.QuerySpec{ConnID: "conn-q", QueryID: "q-dup"},
+		})
+		done <- err
+	}()
+	<-entered
+
+	_, err := service.Exec(ctx, ExecRequest{
+		QuerySpec: domain.QuerySpec{ConnID: "conn-q", QueryID: "q-dup"},
+	})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryIdConflict {
+		t.Fatalf("duplicate query_id must refuse with query.id_conflict, got %v", err)
+	}
+
+	if _, err := service.Cancel(ctx, CancelRequest{QueryID: "q-dup"}); err != nil {
+		t.Fatal(err)
+	}
+	err = <-done
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
+		t.Fatalf("the first call must stay cancellable, got %v", err)
+	}
+}
+
 // countingConn commits every apply instantly and counts executions —
 // the fake for idempotency replay, where the interesting property is
 // how often the connection was reached at all.

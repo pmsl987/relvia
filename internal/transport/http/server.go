@@ -100,7 +100,11 @@ func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	data, err := server.dispatcher.Handle(r.Context(), req.Method, req.Params)
+	// The call outlives the request: a browser disconnect (a closed
+	// tab, a dev-server hot reload) must not abort a run mid-flight —
+	// stopping is query.cancel's job alone (spec §5). WithoutCancel
+	// drops the cancellation, keeps the request's values.
+	data, err := server.dispatcher.Handle(context.WithoutCancel(r.Context()), req.Method, req.Params)
 	if err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{Error: toRPCError(req.Method, err)})
 		return

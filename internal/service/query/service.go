@@ -75,16 +75,20 @@ func (service *Service) cancellable(ctx context.Context, queryID string, fn func
 	}
 	execCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	service.cancels.Register(queryID, cancel)
+	if !service.cancels.Register(queryID, cancel) {
+		return domain.NewError(domain.ErrCodeQueryIdConflict, map[string]interface{}{"query_id": queryID},
+			"query_id already in flight: "+queryID)
+	}
 	defer service.cancels.Unregister(queryID)
 	return cancellationError(fn(execCtx))
 }
 
 // cancellationError maps an execution error onto the wire contract: a
-// cancelled context becomes query.cancelled, anything else (including
-// a coded domain error) passes through untouched.
+// cancelled or deadline-exceeded context becomes query.cancelled,
+// anything else (including a coded domain error) passes through
+// untouched.
 func cancellationError(err error) error {
-	if errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return domain.NewError(domain.ErrCodeQueryCancelled, nil, "")
 	}
 	return err

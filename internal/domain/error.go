@@ -29,6 +29,9 @@ const (
 	ErrCodeConnNotFound      = "conn.not_found"
 	ErrCodeConnInvalid       = "conn.invalid"
 	ErrCodeConnCredential    = "conn.credential_unavailable"
+	// conn.read_only: a write the connection's own switch cannot cover
+	// (the transaction-only read-only mode does not bind DDL).
+	ErrCodeConnReadOnly = "conn.read_only"
 	ErrCodeDriverUnknown     = "driver.unknown"
 	ErrCodeDriverDial        = "driver.dial_failed"
 	ErrCodeDriverPing        = "driver.ping_failed"
@@ -42,6 +45,9 @@ const (
 	ErrCodeRelationDuplicate = "relation.duplicate"
 	ErrCodeQueryApplyFailed  = "query.apply_failed"
 	ErrCodeQueryCancelled    = "query.cancelled"
+	// query.id_conflict: a call arrived with a query_id already in
+	// flight; the seat is not handed over.
+	ErrCodeQueryIdConflict = "query.id_conflict"
 	// structure.plan_failed: the draft cannot be planned against the
 	// live table (not a base table, unreadable, and the like).
 	ErrCodeStructurePlanFailed = "structure.plan_failed"
