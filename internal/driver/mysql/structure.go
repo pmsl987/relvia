@@ -40,9 +40,12 @@ func (definition *columnDefinition) generated() bool {
 }
 
 // columnDefinitions reads the table's live columns with every
-// definition attribute, in ordinal order.
-func (conn *Conn) columnDefinitions(ctx context.Context, schema, table string) ([]columnDefinition, error) {
-	rows, err := conn.db.QueryContext(ctx, `
+// definition attribute, in ordinal order. All structure reads and
+// writes go through one pinned pool connection: session state (the
+// sql_mode the quoting dialect probes) stays consistent from probe to
+// render to execution.
+func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]columnDefinition, error) {
+	rows, err := pooled.QueryContext(ctx, `
 		SELECT column_name, column_type, is_nullable, column_comment, column_default,
 		       extra, character_set_name, collation_name, generation_expression
 		FROM information_schema.columns
@@ -73,6 +76,105 @@ func (conn *Conn) columnDefinitions(ctx context.Context, schema, table string) (
 }
 
 // --- planning ---------------------------------------------------------
+
+// livePrimaryKey reads the PRIMARY index's member columns in order
+// (the index list is the authoritative spelling; column_key marks
+// only speak membership). Empty = no primary key.
+func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, table string) ([]string, error) {
+	rows, err := pooled.QueryContext(ctx, `
+		SELECT column_name
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ? AND index_name = 'PRIMARY'
+		ORDER BY seq_in_index`, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	columns := make([]string, 0, 1)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("mysql: scan primary key column: %w", err)
+		}
+		columns = append(columns, name)
+	}
+	return columns, rows.Err()
+}
+
+// pkPlan is the primary-key change the draft asks for, resolved
+// against the live key. The draft's marked rows are the intended key
+// in draft order; the live key's surviving members — a claimed member
+// carries its final name, a dropped member leaves with its column —
+// are the key it would replace. Equal member lists need no clause;
+// one ALTER carries the key clauses and the column clauses together,
+// so placement is the clause order's only concern.
+type pkPlan struct {
+	drop bool     // a DROP PRIMARY KEY clause is part of the ALTER
+	add  []string // the new key's member columns, draft order; nil = no clause
+}
+
+// primaryKeyChange resolves the draft's key intent against the live
+// key. An auto_increment column must hold a key seat in the target
+// definition for as long as it exists — the server refuses the whole
+// ALTER otherwise (the 1075 refusal), a locally provable failure.
+func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.StructureDraft) (pkPlan, error) {
+	claimed := make(map[string]domain.StructureColumn, len(draft.Columns))
+	for _, column := range draft.Columns {
+		if column.Origin != "" {
+			claimed[column.Origin] = column
+		}
+	}
+	surviving := make([]string, 0, len(livePK))
+	for _, member := range livePK {
+		if row, ok := claimed[member]; ok {
+			surviving = append(surviving, strings.TrimSpace(row.Name))
+		}
+	}
+	var add []string
+	for _, column := range draft.Columns {
+		if column.Primary {
+			add = append(add, strings.TrimSpace(column.Name))
+		}
+	}
+	if sameStrings(surviving, add) {
+		return pkPlan{}, nil
+	}
+
+	member := make(map[string]bool, len(livePK))
+	for _, name := range livePK {
+		member[name] = true
+	}
+	for index := range live {
+		if !member[live[index].Name] || !strings.Contains(live[index].Extra, "auto_increment") {
+			continue
+		}
+		row, ok := claimed[live[index].Name]
+		if !ok {
+			continue // the column drops with its key seat
+		}
+		if !row.Primary {
+			return pkPlan{}, planConflict("pk_auto_increment",
+				"the auto_increment column must stay a primary-key column: "+live[index].Name,
+				map[string]any{"column": live[index].Name})
+		}
+	}
+
+	drop := len(livePK) > 0 && len(surviving) > 0
+	return pkPlan{drop: drop, add: add}, nil
+}
+
+func sameStrings(one, other []string) bool {
+	if len(one) != len(other) {
+		return false
+	}
+	for index := range one {
+		if one[index] != other[index] {
+			return false
+		}
+	}
+	return true
+}
 
 // structureStep is one planned change before rendering: the draft row
 // paired with the live column it edits (nil for an add), plus a seat
@@ -115,19 +217,26 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 
 // PlanStructureChange diffs the draft against the table's live state
 // and renders the ALTER statements it would run. The plan is pure
-// review: nothing executes here, the risk counts aside.
+// review: nothing executes here, the risk counts aside. The reads run
+// on one pinned pool connection so the session state they see is one
+// session's.
 func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
-	return conn.planStructure(ctx, schema, table, draft, true)
+	pooled, err := conn.db.Conn(ctx)
+	if err != nil {
+		return domain.StructurePlan{}, conn.wrapQueryError(err)
+	}
+	defer pooled.Close()
+	return conn.planStructure(ctx, pooled, schema, table, draft, true)
 }
 
 // planStructure renders the statements; withPrechecks also runs the
 // risk COUNTs (the apply path replans without them — the hash covers
 // statement text only, and a review's counts are stale by apply time
 // anyway).
-func (conn *Conn) planStructure(ctx context.Context, schema, table string, draft domain.StructureDraft, withPrechecks bool) (domain.StructurePlan, error) {
-	backslashEscapes := conn.backslashEscapes(ctx)
+func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft, withPrechecks bool) (domain.StructurePlan, error) {
+	backslashEscapes := conn.backslashEscapes(ctx, pooled)
 	var tableType, tableComment string
-	err := conn.db.QueryRowContext(ctx, `
+	err := pooled.QueryRowContext(ctx, `
 		SELECT table_type, table_comment
 		FROM information_schema.tables
 		WHERE table_schema = ? AND table_name = ?`, schema, table).
@@ -144,7 +253,11 @@ func (conn *Conn) planStructure(ctx context.Context, schema, table string, draft
 			"not a base table: "+table, map[string]any{"table": table})
 	}
 
-	live, err := conn.columnDefinitions(ctx, schema, table)
+	live, err := conn.columnDefinitions(ctx, pooled, schema, table)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	primaryKey, err := conn.livePrimaryKey(ctx, pooled, schema, table)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -157,64 +270,107 @@ func (conn *Conn) planStructure(ctx context.Context, schema, table string, draft
 		return domain.StructurePlan{}, err
 	}
 
+	pk, err := primaryKeyChange(live, primaryKey, draft)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+
 	qualified := quoteIdent(schema) + "." + quoteIdent(table)
-	statements := make([]domain.StructureStatement, 0, len(steps)+1)
-	prechecks := make([][]precheckSpec, 0, len(steps))
+
+	// One ALTER carries every clause — the server evaluates them as a
+	// whole, so the run either lands complete or not at all (the
+	// per-statement run's partial application is gone). Clause order
+	// inside the statement is presentation, not semantics.
+	clauses := make([]string, 0, len(steps)+3)
+	tier := domain.StructureTierInstant
+	specs := make([]precheckSpec, 0)
+	kind := ""
 	for _, step := range steps {
-		specs, tier := stepTier(step)
+		stepSpecs, stepTier := stepTier(step)
+		if tierRank(stepTier) > tierRank(tier) {
+			tier = stepTier
+		}
+		specs = append(specs, stepSpecs...)
 		seat := ""
 		if step.positionFirst {
 			seat = " FIRST"
 		} else if step.positionAfter != "" {
 			seat = " AFTER " + quoteIdent(step.positionAfter)
 		}
-		sqlText := ""
 		switch step.kind {
 		case domain.StructureKindRename:
-			sqlText = "ALTER TABLE " + qualified + " CHANGE COLUMN " +
-				quoteIdent(step.draft.Origin) + " " + quoteIdent(step.draft.Name) + " " +
-				renderColumnDefinition(step.draft, step.live, backslashEscapes) + seat
+			clauses = append(clauses, "CHANGE COLUMN "+quoteIdent(step.draft.Origin)+" "+
+				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
 		case domain.StructureKindModify:
-			sqlText = "ALTER TABLE " + qualified + " MODIFY COLUMN " +
-				quoteIdent(step.draft.Name) + " " + renderColumnDefinition(step.draft, step.live, backslashEscapes) + seat
+			clauses = append(clauses, "MODIFY COLUMN "+quoteIdent(step.draft.Name)+" "+
+				renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
 		case domain.StructureKindAdd:
-			sqlText = "ALTER TABLE " + qualified + " ADD COLUMN " +
-				quoteIdent(step.draft.Name) + " " + renderColumnDefinition(step.draft, nil, backslashEscapes) + seat
+			clauses = append(clauses, "ADD COLUMN "+quoteIdent(step.draft.Name)+" "+
+				renderColumnDefinition(step.draft, nil, backslashEscapes)+seat)
 		case domain.StructureKindDrop:
-			sqlText = "ALTER TABLE " + qualified + " DROP COLUMN " + quoteIdent(step.column)
+			clauses = append(clauses, "DROP COLUMN "+quoteIdent(step.column))
 		}
-		if specs == nil {
-			specs = []precheckSpec{}
+		if kind == "" || (step.kind == domain.StructureKindDrop && kind != domain.StructureKindDrop) {
+			// The statement's worst-visible kind: a drop outranks the rest.
+			kind = step.kind
 		}
-		// The terminating semicolon ships in the statement text: what
-		// the bill shows is what the user copies away — runnable as-is.
-		statements = append(statements, domain.StructureStatement{
-			Kind: step.kind, Column: step.column, Sql: sqlText + ";", Tier: tier,
-		})
-		prechecks = append(prechecks, specs)
+	}
+	if pk.drop {
+		clauses = append(clauses, "DROP PRIMARY KEY")
+		if tierRank(tier) < tierRank(domain.StructureTierRebuild) {
+			tier = domain.StructureTierRebuild
+		}
+		if kind == "" {
+			kind = domain.StructureKindDrop
+		}
+	}
+	if len(pk.add) > 0 {
+		members := make([]string, 0, len(pk.add))
+		for _, name := range pk.add {
+			members = append(members, quoteIdent(name))
+		}
+		clauses = append(clauses, "ADD PRIMARY KEY ("+strings.Join(members, ", ")+")")
+		if tierRank(tier) < tierRank(domain.StructureTierRebuild) {
+			tier = domain.StructureTierRebuild
+		}
+		if kind == "" {
+			kind = domain.StructureKindAdd
+		}
 	}
 	if commentValue != nil {
-		statements = append(statements, domain.StructureStatement{
-			Kind:   domain.StructureKindModify,
-			Column: table,
-			Sql:    "ALTER TABLE " + qualified + " COMMENT=" + quoteString(*commentValue, backslashEscapes) + ";",
-			Tier:   domain.StructureTierInstant,
-		})
-		prechecks = append(prechecks, []precheckSpec{})
+		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
+		if kind == "" {
+			kind = domain.StructureKindModify
+		}
 	}
 
-	if withPrechecks {
-		for index := range statements {
-			if statements[index].Tier != domain.StructureTierDataLoss {
-				continue
-			}
-			counts, err := conn.runPrechecks(ctx, qualified, prechecks[index])
-			if err != nil {
-				return domain.StructurePlan{}, err
-			}
-			if len(counts) > 0 {
-				statements[index].Prechecks = counts
-			}
+	statements := make([]domain.StructureStatement, 0, 1)
+	if len(clauses) > 0 {
+		// The terminating semicolon ships in the statement text: what
+		// the bill shows is what the user copies away — runnable as-is.
+		head := "ALTER TABLE " + qualified
+		body := ""
+		if len(clauses) == 1 {
+			body = " " + clauses[0]
+		} else {
+			body = "\n  " + strings.Join(clauses, ",\n  ")
+		}
+		column := table
+		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 {
+			column = steps[0].column
+		}
+		statements = append(statements, domain.StructureStatement{
+			Kind: kind, Column: column, Sql: head + body + ";", Tier: tier,
+		})
+	}
+
+	if withPrechecks && tier == domain.StructureTierDataLoss {
+		counts, err := conn.runPrechecks(ctx, pooled, qualified, specs)
+		if err != nil {
+			return domain.StructurePlan{}, err
+		}
+		if len(counts) > 0 {
+			statements[0].Prechecks = counts
 		}
 	}
 
@@ -276,6 +432,11 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText) {
 			return nil, nil, planConflict("type_invalid",
 				"type text is not a plain type word: "+typeText, map[string]any{"type": typeText})
+		}
+		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText) {
+			return nil, nil, planConflict("modifier_invalid",
+				"the UNSIGNED/ZEROFILL modifiers apply to numeric types only: "+typeText,
+				map[string]any{"type": typeText})
 		}
 		if column.Origin == "" {
 			if strings.TrimSpace(column.Type) == "" {
@@ -402,11 +563,21 @@ func (fields structureFields) none() bool {
 	return !fields.name && !fields.typ && !fields.nullable && !fields.defaultClause && !fields.comment
 }
 
+// effectiveNullable is the draft row's nullability as rendered: a
+// primary-key column is NOT NULL by the server's own rule, whatever
+// the draft's nullable flag says.
+func effectiveNullable(draft domain.StructureColumn) bool {
+	return draft.Nullable && !draft.Primary
+}
+
 func changedFields(live *columnDefinition, draft domain.StructureColumn) structureFields {
 	return structureFields{
-		name:          strings.TrimSpace(draft.Name) != live.Name,
-		typ:           normalizeTypeText(draft.Type) != normalizeTypeText(live.Type),
-		nullable:      draft.Nullable != live.Nullable,
+		name: strings.TrimSpace(draft.Name) != live.Name,
+		// An empty type text on a claimed row carries the live type
+		// (renderColumnDefinition's own rule) — it is not an edit.
+		typ: strings.TrimSpace(draft.Type) != "" &&
+			normalizeTypeText(draft.Type) != normalizeTypeText(live.Type),
+		nullable:      effectiveNullable(draft) != live.Nullable,
 		defaultClause: !defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable),
 		comment:       draft.Comment != live.Comment,
 	}
@@ -481,7 +652,7 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 			parts = append(parts, "VIRTUAL")
 		}
 	}
-	if draft.Nullable {
+	if draft.Nullable && !draft.Primary {
 		parts = append(parts, "NULL")
 	} else {
 		parts = append(parts, "NOT NULL")
@@ -494,6 +665,12 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 		// default must not re-render as a quoted literal.
 		defaultValue = live.Default
 		generated = strings.Contains(live.Extra, "DEFAULT_GENERATED")
+	}
+	// A NOT NULL render (a primary member's fold included) cannot
+	// carry a NULL default — the server drops the clause itself when
+	// it forces NOT NULL; emitting it would refuse the whole statement.
+	if defaultValue != nil && *defaultValue == "NULL" && !(draft.Nullable && !draft.Primary) {
+		defaultValue = nil
 	}
 	if clause := renderDefaultClause(defaultValue, generated, backslashEscapes); clause != "" {
 		parts = append(parts, clause)
@@ -627,11 +804,12 @@ func quoteString(value string, backslashEscapes bool) string {
 }
 
 // backslashEscapes reports whether the session's sql_mode treats a
-// backslash as an escape inside literals. The plan reads it once per
-// call; a failed probe falls back to the default dialect.
-func (conn *Conn) backslashEscapes(ctx context.Context) bool {
+// backslash as an escape inside literals. The probe runs on the pinned
+// structure connection (its dialect is the statement's dialect); a
+// failed probe falls back to the default dialect.
+func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) bool {
 	var mode string
-	if err := conn.db.QueryRowContext(ctx, "SELECT @@sql_mode").Scan(&mode); err != nil {
+	if err := pooled.QueryRowContext(ctx, "SELECT @@sql_mode").Scan(&mode); err != nil {
 		return true
 	}
 	return !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES")
@@ -694,6 +872,61 @@ func isTypeParamByte(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch == ',' || ch == '.' || ch == ' '
 }
 
+// numericTypeFamilies are the families UNSIGNED and ZEROFILL apply to.
+var numericTypeFamilies = map[string]bool{
+	"tinyint": true, "smallint": true, "mediumint": true, "int": true, "integer": true,
+	"bigint": true, "decimal": true, "numeric": true, "float": true, "double": true, "real": true,
+}
+
+// typeModifiersInvalid reports a type text carrying UNSIGNED/ZEROFILL
+// outside the numeric families: the server rejects the whole ALTER, a
+// locally provable failure the plan refuses up front. Parameters hide
+// inside parentheses (quote-aware), the modifiers live outside them.
+func typeModifiersInvalid(typeText string) bool {
+	var outside strings.Builder
+	depth := 0
+	inQuote := false
+	lowered := strings.ToLower(typeText)
+	for index := 0; index < len(lowered); index++ {
+		ch := lowered[index]
+		if inQuote {
+			if ch == '\'' {
+				if index+1 < len(lowered) && lowered[index+1] == '\'' {
+					index++
+				} else {
+					inQuote = false
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'':
+			if depth > 0 {
+				inQuote = true
+			}
+		case '(':
+			depth++
+		case ')':
+			depth--
+		default:
+			if depth == 0 {
+				outside.WriteByte(ch)
+			}
+		}
+	}
+	words := strings.Fields(outside.String())
+	if len(words) == 0 {
+		return false
+	}
+	family := words[0]
+	for _, word := range words[1:] {
+		if (word == "unsigned" || word == "zerofill") && !numericTypeFamilies[family] {
+			return true
+		}
+	}
+	return false
+}
+
 // --- tiers and prechecks ----------------------------------------------
 
 // integerWidths ranks the integer families by width; a move to a
@@ -718,7 +951,7 @@ func stepTier(step structureStep) ([]precheckSpec, string) {
 	case domain.StructureKindDrop:
 		return nil, domain.StructureTierDataLoss
 	case domain.StructureKindAdd:
-		if step.draft.Nullable || step.draft.Default != nil {
+		if effectiveNullable(step.draft) || step.draft.Default != nil {
 			return nil, domain.StructureTierInstant
 		}
 		// NOT NULL without a default backfills existing rows.
@@ -749,9 +982,11 @@ func stepTier(step structureStep) ([]precheckSpec, string) {
 		}
 	}
 	if fields.nullable {
-		if !live.Nullable && step.draft.Nullable {
+		// The render's nullability (a primary member folds NOT NULL) is
+		// what tightens — the raw flag would miss a key mark's fold.
+		if !live.Nullable && effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierRebuild)
-		} else if live.Nullable && !step.draft.Nullable {
+		} else if live.Nullable && !effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 			specs = append(specs, precheckSpec{kind: "null_rows", column: live.Name})
 		}
@@ -859,7 +1094,7 @@ func confirmHashOf(statements []domain.StructureStatement) string {
 
 // runPrechecks executes one statement's risk counts. Each is a full
 // scan the user asked for by planning the change.
-func (conn *Conn) runPrechecks(ctx context.Context, qualified string, specs []precheckSpec) ([]domain.StructurePrecheck, error) {
+func (conn *Conn) runPrechecks(ctx context.Context, pooled *sql.Conn, qualified string, specs []precheckSpec) ([]domain.StructurePrecheck, error) {
 	counts := make([]domain.StructurePrecheck, 0, len(specs))
 	for _, spec := range specs {
 		query := ""
@@ -872,7 +1107,7 @@ func (conn *Conn) runPrechecks(ctx context.Context, qualified string, specs []pr
 			query = "SELECT COUNT(*) FROM " + qualified + " WHERE " + quoteIdent(spec.column) + " IS NULL"
 		}
 		var count int64
-		if err := conn.db.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		if err := pooled.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
 			if errors.Is(err, context.Canceled) {
 				return nil, err
 			}
@@ -887,11 +1122,25 @@ func (conn *Conn) runPrechecks(ctx context.Context, qualified string, specs []pr
 
 // ApplyStructureChange replans the draft against the live table,
 // refuses a hash that no longer matches the reviewed plan, then runs
-// the statements one by one. The first failure stops the run; applied
-// statements stay applied — DDL commits implicitly, there is no
-// rollback to offer, and the report says exactly how far it reached.
+// the statements one by one — replan and execution on one pinned pool
+// connection. A read-only connection refuses up front: the server-side
+// transaction_read_only switch does not cover DDL (implicit commit
+// runs outside it), so the client gate is the only DDL line. The
+// first failure stops the run; applied statements stay applied — DDL
+// commits implicitly, there is no rollback to offer, and the report
+// says exactly how far it reached.
 func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
-	plan, err := conn.planStructure(ctx, schema, table, draft, false)
+	if conn.readOnly {
+		return domain.StructureApplyResult{}, domain.NewError(domain.ErrCodeConnReadOnly,
+			map[string]any{"host": conn.host, "port": conn.port}, "")
+	}
+	pooled, err := conn.db.Conn(ctx)
+	if err != nil {
+		return domain.StructureApplyResult{}, conn.wrapQueryError(err)
+	}
+	defer pooled.Close()
+
+	plan, err := conn.planStructure(ctx, pooled, schema, table, draft, false)
 	if err != nil {
 		return domain.StructureApplyResult{}, err
 	}
@@ -903,7 +1152,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 		Statuses: make([]domain.StructureStatementStatus, len(plan.Statements)),
 	}
 	for index, statement := range plan.Statements {
-		if _, err := conn.db.ExecContext(ctx, statement.Sql); err != nil {
+		if _, err := pooled.ExecContext(ctx, statement.Sql); err != nil {
 			if errors.Is(err, context.Canceled) {
 				// The transport maps this to query.cancelled; the live
 				// table is the record of how far the run reached.

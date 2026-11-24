@@ -39,7 +39,7 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
 	}
 	return &Conn{db: db, dsn: cfg, host: config.Host, port: config.Port,
-		schemaPools: map[string]*sql.DB{}}, nil
+		readOnly: config.ReadOnly, schemaPools: map[string]*sql.DB{}}, nil
 }
 
 // openPool builds a Conn from a raw DSN (shared with integration tests).
@@ -60,10 +60,11 @@ func openPool(dsn string) (*Conn, error) {
 // long after the config is out of scope. dsn is the parsed config the
 // per-schema pools (see poolFor) clone.
 type Conn struct {
-	db     *sql.DB
-	dsn    *mysql.Config
-	host   string
-	port   int
+	db       *sql.DB
+	dsn      *mysql.Config
+	host     string
+	port     int
+	readOnly bool // the dial pinned transaction_read_only; DDL needs the client gate
 
 	schemaMutex sync.Mutex
 	schemaPools map[string]*sql.DB

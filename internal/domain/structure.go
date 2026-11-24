@@ -22,7 +22,7 @@ const (
 	StructureTierDataLoss = "data_loss"
 )
 
-// StructureColumn is one column of a structure draft: the five edited
+// StructureColumn is one column of a structure draft: the six edited
 // attributes plus Origin, the live column name this row edits (""
 // means a new column; a rename is Name differing from a non-empty
 // Origin).
@@ -37,6 +37,12 @@ type StructureColumn struct {
 	// DEFAULT ''.
 	Default *string `json:"default,omitempty"`
 	Comment string  `json:"comment"`
+	// Primary marks the row as a member of the draft's primary key:
+	// the marked rows in draft order (by final name) are the intended
+	// key. Live key membership resolves through the claiming rows (a
+	// rename carries the key with the column); equal keys plan no key
+	// clauses.
+	Primary bool `json:"primary,omitempty"`
 }
 
 // StructureDraft carries a whole-table draft against one live table:

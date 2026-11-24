@@ -1,8 +1,10 @@
 package mysql
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -27,6 +29,205 @@ func liveColumn(name, columnType string) columnDefinition {
 
 func draftColumn(origin, name, columnType string, nullable bool) domain.StructureColumn {
 	return domain.StructureColumn{Origin: origin, Name: name, Type: columnType, Nullable: nullable}
+}
+
+func TestPrimaryKeyChange(t *testing.T) {
+	live := []columnDefinition{
+		{Name: "id", Type: "int", Extra: "auto_increment"},
+		{Name: "label", Type: "varchar(50)"},
+	}
+	plainID := columnDefinition{Name: "id", Type: "int"}
+	plainLive := []columnDefinition{plainID, {Name: "label", Type: "varchar(50)"}}
+	// A composite key whose auto_increment member leads it.
+	autoComposite := []columnDefinition{
+		{Name: "id", Type: "int", Extra: "auto_increment"},
+		{Name: "a", Type: "int"},
+		{Name: "b", Type: "int"},
+	}
+
+	cases := []struct {
+		name    string
+		live    []columnDefinition
+		livePK  []string
+		draft   domain.StructureDraft
+		want    pkPlan
+		errCode string
+	}{
+		{
+			name:   "no key, none claimed",
+			live:   live,
+			livePK: nil,
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int"},
+			}},
+		},
+		{
+			name:   "key kept by the same column",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", Primary: true},
+			}},
+		},
+		{
+			name:   "key kept through a rename",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "oid", Type: "int", Primary: true},
+			}},
+		},
+		{
+			name:   "key removed",
+			live:   plainLive,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int"},
+			}},
+			want: pkPlan{drop: true},
+		},
+		{
+			name:   "key moved to another column",
+			live:   plainLive,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int"},
+				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
+			}},
+			want: pkPlan{drop: true, add: []string{"label"}},
+		},
+		{
+			name:   "key removed while its auto_increment column stays",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int"},
+			}},
+			errCode: "pk_auto_increment",
+		},
+		{
+			name:   "key column dropping removes the key with it",
+			live:   plainLive,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "label", Name: "label", Type: "varchar(50)"},
+			}},
+		},
+		{
+			name:   "key added onto a live column",
+			live:   live,
+			livePK: nil,
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
+			}},
+			want: pkPlan{add: []string{"label"}},
+		},
+		{
+			name:   "key added onto a new column under its final name",
+			live:   live,
+			livePK: nil,
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int"},
+				{Name: "sku", Type: "varchar(20)", Primary: true},
+			}},
+			want: pkPlan{add: []string{"sku"}},
+		},
+		{
+			name:   "composite key kept whole",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "a", Name: "a", Type: "int", Primary: true},
+				{Origin: "b", Name: "b", Type: "int", Primary: true},
+			}},
+		},
+		{
+			name:   "composite key kept through renames",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "a", Name: "x", Type: "int", Primary: true},
+				{Origin: "b", Name: "y", Type: "int", Primary: true},
+			}},
+		},
+		{
+			name:   "composite key shrinks when a member column drops",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "b", Name: "b", Type: "int", Primary: true},
+			}},
+		},
+		{
+			name:   "composite key member revoked",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "a", Name: "a", Type: "int", Primary: true},
+				{Origin: "b", Name: "b", Type: "int"},
+			}},
+			want: pkPlan{drop: true, add: []string{"a"}},
+		},
+		{
+			name:   "composite key widened by a member claim",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "a", Name: "a", Type: "int", Primary: true},
+				{Origin: "b", Name: "b", Type: "int", Primary: true},
+				{Origin: "id", Name: "id", Type: "int", Primary: true},
+			}},
+			want: pkPlan{drop: true, add: []string{"a", "b", "id"}},
+		},
+		{
+			name:   "member order is the draft order",
+			live:   autoComposite,
+			livePK: []string{"a", "b"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "b", Name: "b", Type: "int", Primary: true},
+				{Origin: "a", Name: "a", Type: "int", Primary: true},
+			}},
+			want: pkPlan{drop: true, add: []string{"b", "a"}},
+		},
+		{
+			name:   "auto_increment member keeps its seat through the rekey",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", Primary: true},
+				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
+			}},
+			want: pkPlan{drop: true, add: []string{"id", "label"}},
+		},
+		{
+			name:   "auto_increment member dropping lets the key change in the same ALTER",
+			live:   autoComposite,
+			livePK: []string{"id", "a"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "a", Name: "a", Type: "int"},
+				{Origin: "b", Name: "b", Type: "int", Primary: true},
+			}},
+			want: pkPlan{drop: true, add: []string{"b"}},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, err := primaryKeyChange(testCase.live, testCase.livePK, testCase.draft)
+			if testCase.errCode != "" {
+				var coded *domain.Error
+				if !errors.As(err, &coded) || coded.Params["reason_code"] != testCase.errCode {
+					t.Fatalf("want conflict %s, got %+v err=%v", testCase.errCode, got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, testCase.want) {
+				t.Fatalf("plan:\n got %+v\nwant %+v", got, testCase.want)
+			}
+		})
+	}
 }
 
 func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
@@ -91,6 +292,14 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want: "varchar(20) NOT NULL DEFAULT 'user'",
 		},
 		{
+			name: "a primary-key column renders NOT NULL",
+			live: columnDefinition{Name: "sku", Type: "varchar(20)", Nullable: true},
+			draft: domain.StructureColumn{
+				Origin: "sku", Name: "sku", Type: "varchar(20)", Nullable: true, Primary: true,
+			},
+			want: "varchar(20) NOT NULL",
+		},
+		{
 			name: "three states: none, NULL, empty string, literal, numeric, word",
 			live: columnDefinition{Name: "c", Type: "varchar(20)"},
 			draft: func() domain.StructureColumn {
@@ -147,8 +356,28 @@ func TestQuoteStringDialects(t *testing.T) {
 	}
 }
 
-func TestValidTypeText(t *testing.T) {
+func TestTypeModifiersInvalid(t *testing.T) {
 	valid := []string{
+		"int unsigned", "BIGINT UNSIGNED ZEROFILL", "int", "varchar(50)",
+		"decimal(10,2) unsigned", "enum('a','b')", "double precision unsigned",
+	}
+	for _, text := range valid {
+		if typeModifiersInvalid(text) {
+			t.Fatalf("%q must pass the modifier check", text)
+		}
+	}
+	invalid := []string{
+		"varchar(50) unsigned", "text zerofill", "VARCHAR(500) UNSIGNED",
+		"datetime unsigned", "char unsigned",
+	}
+	for _, text := range invalid {
+		if !typeModifiersInvalid(text) {
+			t.Fatalf("%q must be refused: the modifiers are numeric-only", text)
+		}
+	}
+}
+
+func TestValidTypeText(t *testing.T) {	valid := []string{
 		"int", "int unsigned", "varchar(50)", "decimal(10,2)", "decimal(10)",
 		"enum('a','b')", "enum('a''b')", "set('x','y')", "timestamp(6)",
 		"VARchar ( 255 )",
@@ -460,6 +689,53 @@ func TestChangedFieldsThreeStateDefaults(t *testing.T) {
 	reSpelled := draftColumn("c", "c", "VARCHAR ( 20 )", true)
 	if changedFields(&live, reSpelled).typ {
 		t.Fatal("type spelling differences must not count as changes")
+	}
+
+	// An empty type text on a claimed row carries the live type — not
+	// an edit (a phantom data_loss statement would follow without
+	// this).
+	if changedFields(&live, draftColumn("c", "c", "", true)).typ {
+		t.Fatal("an empty draft type must carry the live type, not change it")
+	}
+}
+
+// The server drops a NULL default when it forces NOT NULL; the render
+// must do the same, or the statement dies on the server's own refusal.
+func TestRenderDropsNullDefaultOnNotNull(t *testing.T) {
+	live := &columnDefinition{Name: "c", Type: "int", Nullable: true, Default: textPointer("NULL")}
+	draft := draftColumn("c", "c", "int", true)
+	draft.Primary = true // the fold: the render is NOT NULL, the draft flag stays untouched
+
+	definition := renderColumnDefinition(draft, live, true)
+	if !strings.Contains(definition, "NOT NULL") || strings.Contains(definition, "DEFAULT") {
+		t.Fatalf("a NOT NULL render must drop the NULL default, got %s", definition)
+	}
+}
+
+// A primary mark tightens nullability like an explicit NOT NULL: the
+// tier is data_loss with the NULL-row count, whatever the raw flag says.
+func TestStepTierPrimaryKeyTightensNullability(t *testing.T) {
+	draft := draftColumn("c", "c", "int", true)
+	draft.Primary = true
+	specs, tier := stepTier(structureStep{
+		kind:   domain.StructureKindModify,
+		column: "c",
+		live:   &columnDefinition{Name: "c", Type: "int", Nullable: true},
+		draft:  draft,
+	})
+	if tier != domain.StructureTierDataLoss || len(specs) != 1 || specs[0].kind != "null_rows" {
+		t.Fatalf("want data_loss with a null_rows count, got %s %+v", tier, specs)
+	}
+}
+
+// The read-only gate fires before any statement: the server-side
+// transaction_read_only switch does not cover DDL.
+func TestApplyRefusesReadOnlyConn(t *testing.T) {
+	conn := &Conn{readOnly: true}
+	_, err := conn.ApplyStructureChange(context.Background(), "s", "t", domain.StructureDraft{}, "")
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnReadOnly {
+		t.Fatalf("a read-only connection must refuse DDL with conn.read_only, got %v", err)
 	}
 }
 
