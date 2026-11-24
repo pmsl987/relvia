@@ -110,10 +110,10 @@ describe('closeTabs', () => {
 })
 
 // The right dock inspects one captured object. Contract: an explicit
-// context wins (tree inspection), else the active table tab; while open,
-// the context follows table-tab switches (including the close-fallback
-// paths that bypass activateTab) and ignores other tab kinds; closing
-// keeps the context for the session.
+// context wins (tree inspection), else the active table or structure
+// tab; while open, the context follows table and structure tab switches
+// (including the close-fallback paths that bypass activateTab) and
+// ignores other tab kinds; closing keeps the context for the session.
 describe('dock context', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -189,6 +189,26 @@ describe('dock context', () => {
     workspace.toggleDock() // reopen: no table tab active, prior context stays
     expect(workspace.dockOpen).toBe(true)
     expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'a' })
+  })
+
+  it('follows a structure-tab switch like a table tab', () => {
+    tableTabs('a')
+    const workspace = useWorkspaceStore()
+    workspace.activateTab('c1:s.a')
+    workspace.openDock()
+    workspace.tabs.push({ kind: 'structure', id: 'structure:c1:s.b', connectionId: 'c1', schema: 's', table: 'b' })
+    workspace.activateTab('structure:c1:s.b')
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'b' })
+    workspace.openDock()
+    expect(workspace.dockContext).toEqual({ connectionId: 'c1', schema: 's', table: 'b' })
+  })
+
+  it('bumpStructureApplied carries the context and a rising seq', () => {
+    const workspace = useWorkspaceStore()
+    workspace.bumpStructureApplied({ connectionId: 'c1', schema: 's', table: 'a' })
+    expect(workspace.structureApplied).toEqual({ connectionId: 'c1', schema: 's', table: 'a', seq: 1 })
+    workspace.bumpStructureApplied({ connectionId: 'c1', schema: 's', table: 'a' })
+    expect(workspace.structureApplied?.seq).toBe(2)
   })
 })
 

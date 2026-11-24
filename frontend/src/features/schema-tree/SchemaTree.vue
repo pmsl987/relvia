@@ -459,8 +459,11 @@ onMounted(async () => {
   // expansion — walk the tree out to the active tab so its context is
   // visible where it lives.
   const tab = workspace.activeTab
-  if (tab?.kind === 'table') await revealTable(tab.connectionId, tab.schema, tab.table)
-  else if (tab?.kind === 'query') await revealSchema(tab.connectionId, tab.schema)
+  if (tab?.kind === 'table' || tab?.kind === 'structure') {
+    await revealTable(tab.connectionId, tab.schema, tab.table)
+  } else if (tab?.kind === 'query') {
+    await revealSchema(tab.connectionId, tab.schema)
+  }
 })
 
 // --- context menus ---

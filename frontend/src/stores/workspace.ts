@@ -47,12 +47,25 @@ export interface StructureTab {
 
 export type WorkspaceTab = TableTab | QueryTab | CanvasTab | StructureTab
 
+/** The tab kinds the open inspector follows — both carry a table
+ *  context; a query or canvas tab does not. */
+function followedTab(tab: WorkspaceTab | undefined): tab is TableTab | StructureTab {
+  return tab?.kind === 'table' || tab?.kind === 'structure'
+}
+
 /** The inspected object of the right dock: captured at summon, followed
  *  between table tabs, never persisted (a restart starts contextless). */
 export interface DockContext {
   connectionId: string
   schema: string
   table: string
+}
+
+/** The structure editor's latest landed apply — the inspector panels'
+ *  refresh signal (a seq, not a flag: two applies of the same table
+ *  must both re-fetch). Never persisted. */
+export interface StructureApplied extends DockContext {
+  seq: number
 }
 
 /** The right dock's internal views (the object inspector's sub-tabs). */
@@ -200,6 +213,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
     dockContext: DockContext | null
+    structureApplied: StructureApplied | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
     closeWindowRequested: boolean
     workspaceReset: boolean
@@ -211,6 +225,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: null, // focused-cell mirror for the bottom dock
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
     dockContext: null, // inspected object, captured at summon (never persisted)
+    structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
     // The persisted state was unreadable and the session started from
@@ -492,24 +507,31 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /** Summon the dock for a context. Every entry point (menu, tool
      *  strip, tree) lands here: an explicit context wins, else the
-     *  active table tab, else the previously inspected object stays. */
+     *  active table or structure tab, else the previously inspected
+     *  object stays. */
     openDock(context?: DockContext): void {
       const active = this.activeTab
       this.dockContext = context
-        ?? (active?.kind === 'table'
+        ?? (followedTab(active)
           ? { connectionId: active.connectionId, schema: active.schema, table: active.table }
           : this.dockContext)
       this.dockOpen = true
       this.persist()
     },
 
-    /** While open, the inspector follows table-tab switches; other tab
-     *  kinds leave the inspected object alone. */
+    /** While open, the inspector follows table and structure tab
+     *  switches; other tab kinds leave the inspected object alone. */
     followDockContext(): void {
       if (!this.dockOpen) return
       const tab = this.activeTab
-      if (tab?.kind !== 'table') return
+      if (!followedTab(tab)) return
       this.dockContext = { connectionId: tab.connectionId, schema: tab.schema, table: tab.table }
+    },
+
+    /** The structure editor landed statements on a table: the inspector
+     *  panels showing that table re-fetch their DDL and info. */
+    bumpStructureApplied(context: DockContext): void {
+      this.structureApplied = { ...context, seq: (this.structureApplied?.seq ?? 0) + 1 }
     },
 
     /** Summon/dismiss the dock; a summon persists the shape the user

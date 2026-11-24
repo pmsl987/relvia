@@ -12,6 +12,7 @@ import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { execSql } from '@/api/query'
 import { delayedTrue } from '@/lib/delayedTrue'
+import { useWorkspaceStore } from '@/stores/workspace'
 import SqlTextView from './SqlTextView.vue'
 
 const props = defineProps<{
@@ -63,6 +64,27 @@ async function load(): Promise<void> {
 }
 
 watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
+
+// The structure editor's apply lands statements on this table: the
+// shown DDL re-fetches (same generation guard as a context switch).
+const workspace = useWorkspaceStore()
+watch(
+  () => workspace.structureApplied?.seq,
+  (seq, previous) => {
+    const applied = workspace.structureApplied
+    if (
+      seq === undefined ||
+      seq === previous ||
+      !applied ||
+      applied.connectionId !== props.connectionId ||
+      applied.schema !== props.schema ||
+      applied.table !== props.table
+    ) {
+      return
+    }
+    void load()
+  },
+)
 
 const showText = computed(() => error.value === '' && (hasLoaded.value || loading.value))
 

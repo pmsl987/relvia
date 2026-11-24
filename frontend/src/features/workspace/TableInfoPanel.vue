@@ -12,6 +12,7 @@ import { Loader2 } from 'lucide-vue-next'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { fetchTableInfo, type TableInfo } from '@/api/metadata'
 import { delayedTrue } from '@/lib/delayedTrue'
+import { useWorkspaceStore } from '@/stores/workspace'
 
 const props = defineProps<{
   connectionId: string
@@ -48,6 +49,27 @@ async function load(): Promise<void> {
 }
 
 watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
+
+// The structure editor's apply lands statements on this table: the
+// shown stats re-fetch (same generation guard as a context switch).
+const workspace = useWorkspaceStore()
+watch(
+  () => workspace.structureApplied?.seq,
+  (seq, previous) => {
+    const applied = workspace.structureApplied
+    if (
+      seq === undefined ||
+      seq === previous ||
+      !applied ||
+      applied.connectionId !== props.connectionId ||
+      applied.schema !== props.schema ||
+      applied.table !== props.table
+    ) {
+      return
+    }
+    void load()
+  },
+)
 
 const showList = computed(() => error.value === '' && info.value !== null)
 </script>
