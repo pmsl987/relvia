@@ -12,7 +12,7 @@ import { rpc } from '@/api/rpc'
  *  rebuild, or a change that can lose data. */
 export type StructureTier = 'instant' | 'rebuild' | 'data_loss'
 
-/** One column of a structure draft (the wire's five attributes plus
+/** One column of a structure draft (the wire's six attributes plus
  *  the origin marker). */
 export interface StructureColumnInput {
   /** The live column name this row edits; '' = a new column; a rename
@@ -25,6 +25,9 @@ export interface StructureColumnInput {
    *  clause as absent on a nullable column); '' = DEFAULT ''. */
   default?: string | null
   comment: string
+  /** The row is a member of the draft's primary key; the marked rows
+   *  in draft order are the intended key. */
+  primary?: boolean
 }
 
 export interface StructureDraftInput {
@@ -92,9 +95,12 @@ export interface ApplyParams extends StructureDraftInput {
 
 /** Apply a reviewed plan: the server replans the same draft, refuses a
  *  hash that no longer matches (the table drifted), then executes the
- *  statements in order, stopping at the first failure. Execution
- *  outcomes arrive as data — DDL commits implicitly, there is no
- *  rollback to report, only how far the run reached. */
+ *  statements in order, stopping at the first failure. No client
+ *  timeout: the run is user-cancellable (query.cancel) and the server
+ *  keeps it alive past a disconnect — a timer here would orphan the
+ *  still-running result. Execution outcomes arrive as data — DDL
+ *  commits implicitly, there is no rollback to report, only how far
+ *  the run reached. */
 export function applyStructure(params: ApplyParams): Promise<StructureApplyResult> {
-  return rpc<StructureApplyResult>('structure.apply', params, { timeoutMs: 300_000 })
+  return rpc<StructureApplyResult>('structure.apply', params, { timeoutMs: null })
 }

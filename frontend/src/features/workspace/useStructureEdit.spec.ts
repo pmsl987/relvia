@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyStructure, planStructure } from '@/api/structure'
 import { fetchColumns, fetchTableInfo } from '@/api/metadata'
+import { effectScope } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { useStructureEdit } from './useStructureEdit'
 
@@ -21,7 +22,7 @@ vi.mock('@/api/structure', () => ({
 }))
 vi.mock('@/api/metadata', () => ({
   fetchColumns: vi.fn(() => Promise.resolve([])),
-  fetchTableInfo: vi.fn(() => Promise.resolve({ properties: [] })),
+  fetchTableInfo: vi.fn(() => Promise.resolve({ properties: [], indexes: [] })),
   invalidateColumns: vi.fn(),
 }))
 vi.mock('@/api/query', () => ({
@@ -46,14 +47,26 @@ const liveColumns = [
   { name: 'gen', type: 'int', nullable: true, is_primary: false, comment: '', extra: 'VIRTUAL GENERATED' },
 ]
 
+/** The composable runs inside an effect scope the test stops on
+ *  teardown: its plan timer and watch would otherwise outlive the test
+ *  and fire their debounced calls into whichever test runs next. */
+let scope: ReturnType<typeof effectScope> | null = null
+
+afterEach(() => {
+  scope?.stop()
+  scope = null
+})
+
 /** The composable plus a loaded live snapshot; the harness awaits the
  *  initial load so each test starts from a staged draft. */
 async function harness() {
   mockedFetchColumns.mockResolvedValue(liveColumns as never)
   mockedFetchTableInfo.mockResolvedValue({
     properties: [{ name: 'Comment', value: 'the table' }],
+    indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
   } as never)
-  const edit = useStructureEdit({ connectionId: 'c', schema: 's', table: 't' })
+  scope = effectScope()
+  const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
   await edit.load()
   return edit
 }
@@ -148,6 +161,78 @@ describe('useStructureEdit staging', () => {
     expect(edit.dirtyCount.value).toBe(1) // LIS: one row's seat change
   })
 
+  it('stages the primary membership as a set: claim, revoke, move', async () => {
+    const edit = await harness()
+    const id = edit.draft.value[0].id // the live key's row
+    const labelId = edit.draft.value[1].id
+    expect(edit.draft.value[0].primary).toBe(true)
+    expect(edit.dirtyCount.value).toBe(0)
+
+    edit.stageField(labelId, 'primary', true) // a second member: composite
+    expect(edit.draft.value[1].primary).toBe(true)
+    expect(edit.draft.value[1].nullable).toBe(true) // staging never touches other fields
+    expect(edit.dirtyCount.value).toBe(1) // one modify: primary plus its rendered nullable fold
+
+    edit.stageField(labelId, 'primary', false) // revoke the added member
+    expect(edit.dirtyCount.value).toBe(0)
+
+    edit.stageField(id, 'primary', false)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.stageField(labelId, 'primary', true) // the key moves
+    expect(edit.dirtyCount.value).toBe(2)
+
+    edit.stageField(labelId, 'primary', false)
+    edit.stageField(labelId, 'nullable', true)
+    edit.stageField(id, 'primary', true) // back on the live holder: clean
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('marks every live composite member and stages around it', async () => {
+    mockedFetchColumns.mockResolvedValue([
+      { name: 'a', type: 'int', nullable: false, is_primary: true, comment: '' },
+      { name: 'b', type: 'int', nullable: false, is_primary: true, comment: '' },
+      { name: 'c', type: 'varchar(10)', nullable: true, is_primary: false, comment: '' },
+    ] as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [],
+      indexes: [{ name: 'PRIMARY', columns: ['a', 'b'], unique: true, kind: 'BTREE' }],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    expect(edit.livePrimaryKey.value).toEqual(['a', 'b'])
+    expect(edit.draft.value.map((row) => row.primary)).toEqual([true, true, false])
+    expect(edit.dirtyCount.value).toBe(0)
+
+    edit.stageField(edit.draft.value[2].id, 'primary', true) // widen to (a, b, c)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.stageField(edit.draft.value[0].id, 'primary', false) // shrink toward (b, c)
+    expect(edit.dirtyCount.value).toBe(2)
+  })
+
+  it('stages primary and nullable independently — no cross-field coupling', async () => {
+    const edit = await harness()
+    const id = edit.draft.value[0].id
+    edit.stageField(id, 'primary', false)
+    edit.stageField(id, 'primary', true) // claiming leaves the nullable flag alone
+    expect(edit.draft.value[0].nullable).toBe(false)
+
+    // The live id column is NOT NULL; the dirty count stays at zero
+    // because the rendered nullability (a member is NOT NULL) matches.
+    expect(edit.dirtyCount.value).toBe(0)
+
+    const labelId = edit.draft.value[1].id // a live nullable column
+    edit.stageField(labelId, 'primary', true)
+    expect(edit.dirtyCount.value).toBe(1) // primary claim + the rendered NOT NULL fold
+
+    // Opening null on the keyed id column stages the flag while the
+    // rendered fold keeps holding; releasing the key lets it stand.
+    edit.stageField(id, 'nullable', true)
+    expect(edit.dirtyCount.value).toBe(1) // the fold hides the open while the key stays
+    edit.stageField(id, 'primary', false)
+    expect(edit.dirtyCount.value).toBe(2) // label claim + the id nullable open, each its own modify
+  })
+
   it('stages a batch of deletes — the selection-spanning delete', async () => {
     const edit = await harness()
     edit.selectedRowId.value = edit.draft.value[0].id
@@ -171,6 +256,8 @@ describe('useStructureEdit plan', () => {
     expect(payload).toMatchObject({ connection_id: 'c', schema: 's', table: 't' })
     expect(payload?.columns).toHaveLength(3)
     expect(payload?.columns[1]).toMatchObject({ origin: 'label', name: 'label', type: 'varchar(80)' })
+    expect(payload?.columns[0]).toMatchObject({ origin: 'id', primary: true })
+    expect(payload?.columns[1]).toMatchObject({ primary: false })
     expect(payload?.table_comment).toBe('the table')
     vi.useRealTimers()
   })
@@ -234,6 +321,22 @@ describe('useStructureEdit plan', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(mockedPlan).toHaveBeenCalledTimes(0)
     expect(edit.planning.value).toBe(false)
+    vi.useRealTimers()
+  })
+
+  it('holds off a replan scheduled right before the gesture', async () => {
+    vi.useFakeTimers()
+    const edit = await harness()
+    // An edit arms the debounced request; the grip takes hold before
+    // it fires — the hold must keep the server quiet mid-gesture.
+    edit.stageField(edit.draft.value[1].id, 'comment', 'x')
+    edit.holdPlan()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mockedPlan).toHaveBeenCalledTimes(0)
+
+    edit.releasePlan()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mockedPlan).toHaveBeenCalledTimes(1)
     vi.useRealTimers()
   })
 })

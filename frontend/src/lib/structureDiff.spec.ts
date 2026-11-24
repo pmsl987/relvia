@@ -22,6 +22,7 @@ function draftRow(overrides: Partial<StructureDraftColumn> = {}): StructureDraft
     nullable: true,
     default: null,
     comment: '',
+    primary: false,
     ...overrides,
   }
 }
@@ -34,6 +35,10 @@ describe('changedFields', () => {
   it('folds type spelling (case, whitespace) — no phantom change', () => {
     expect(changedFields(liveColumn(), draftRow({ type: 'VARCHAR ( 50 )' }))).toEqual([])
     expect(changedFields(liveColumn(), draftRow({ type: 'varchar(80)' }))).toEqual(['type'])
+  })
+
+  it('carries an empty type text — a cleared Type cell is not an edit', () => {
+    expect(changedFields(liveColumn(), draftRow({ type: '' }))).toEqual([])
   })
 
   it('keeps whitespace inside quoted type values — an edited enum space is a real change', () => {

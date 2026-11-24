@@ -28,21 +28,29 @@ export interface StructureDraftColumn {
    *  DEFAULT ''. */
   default: string | null
   comment: string
+  /** The row is a member of the draft's primary key: the marked rows
+   *  in draft order are the intended key (a single mark is a plain
+   *  key, several are composite). */
+  primary: boolean
   /** A staged delete: the row stays in the draft (dimmed, inert —
    *  the data grid's staged-delete mind) and leaves the payload as a
    *  drop; a brand-new row is deleted outright instead. */
   deleted?: boolean
 }
 
-export type StructureField = 'name' | 'type' | 'nullable' | 'default' | 'comment' | 'position'
+export type StructureField =
+  | 'name'
+  | 'type'
+  | 'nullable'
+  | 'default'
+  | 'comment'
+  | 'primary'
+  | 'position'
 
 export type StructureChange =
   | { kind: 'add'; column: StructureDraftColumn }
   | { kind: 'drop'; origin: string }
   | { kind: 'modify'; origin: string; column: StructureDraftColumn; fields: StructureField[] }
-
-/** The five edited attributes' draft order (grid column order). */
-export const STRUCTURE_FIELDS: StructureField[] = ['name', 'type', 'nullable', 'default', 'comment']
 
 /** Fold a type's spelling for comparison: lowercase with whitespace
  *  dropped outside quoted values ('VARCHAR ( 20 )' equals
@@ -86,16 +94,34 @@ function normalizeDefault(value: string | null, nullable: boolean): string | nul
   return value
 }
 
-/** Fields of one draft row that differ from its live column. */
-export function changedFields(live: ColumnMeta, draft: StructureDraftColumn): StructureField[] {
+/** The draft row's nullability as rendered: a primary-key column is
+ *  NOT NULL by the server's own rule, whatever the draft's nullable
+ *  flag says — the same fold the plan applies. */
+function renderedNullable(draft: StructureDraftColumn): boolean {
+  return draft.nullable && !draft.primary
+}
+
+/** Fields of one draft row that differ from its live column.
+ *  `primaryKeys` lists the live key's member columns (empty = the
+ *  table has none). */
+export function changedFields(
+  live: ColumnMeta,
+  draft: StructureDraftColumn,
+  primaryKeys: readonly string[] = [],
+): StructureField[] {
   const fields: StructureField[] = []
   if (draft.name.trim() !== live.name) fields.push('name')
-  if (foldType(draft.type) !== foldType(live.type)) fields.push('type')
-  if (draft.nullable !== live.nullable) fields.push('nullable')
+  // An empty type on a claimed row carries the live type (the plan's
+  // own render rule) — not an edit.
+  if (draft.type.trim() !== '' && foldType(draft.type) !== foldType(live.type)) {
+    fields.push('type')
+  }
+  if (renderedNullable(draft) !== live.nullable) fields.push('nullable')
   if (normalizeDefault(draft.default, draft.nullable) !==
       normalizeDefault(live.default ?? null, live.nullable)) {
     fields.push('default')
   }
+  if (draft.primary !== primaryKeys.includes(live.name)) fields.push('primary')
   if (draft.comment !== live.comment) fields.push('comment')
   return fields
 }
@@ -131,8 +157,13 @@ function seatStays(orderIndices: number[]): Set<number> {
  *  row claims), and modifies with their changed fields (a rename is a
  *  modify whose fields include 'name'; a seat move adds 'position' —
  *  the draft's order is the intended column order, the same rule the
- *  plan's AFTER/FIRST clauses follow). */
-export function diffStructure(original: ColumnMeta[], draft: StructureDraftColumn[]): StructureChange[] {
+ *  plan's AFTER/FIRST clauses follow). `primaryKeys` lists the live
+ *  key's member columns. */
+export function diffStructure(
+  original: ColumnMeta[],
+  draft: StructureDraftColumn[],
+  primaryKeys: readonly string[] = [],
+): StructureChange[] {
   const liveByName = new Map(original.map((column) => [column.name, column]))
   const changes: StructureChange[] = []
   const claimed = new Set<string>()
@@ -159,7 +190,7 @@ export function diffStructure(original: ColumnMeta[], draft: StructureDraftColum
     const live = liveByName.get(column.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(column.origin)
-    const fields = changedFields(live, column)
+    const fields = changedFields(live, column, primaryKeys)
     if (movedRowIds.has(column.id)) {
       fields.push('position')
     }

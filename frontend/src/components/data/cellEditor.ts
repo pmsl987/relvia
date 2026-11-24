@@ -12,7 +12,7 @@ import type { ResultColumn } from '@/api/query'
 export type CellEditor =
   | DateInputKind
   | { kind: 'combobox'; options: readonly string[] }
-  | { kind: 'checkbox' }
+  | { kind: 'checkbox'; disabled?: boolean }
 
 /** The host's per-cell mapping (its dialect's vocabulary); null keeps
  *  the plain text input. The focused row's values ride along for
@@ -39,4 +39,12 @@ export function comboOptionsOf(
 
 export function isCheckboxEditor(editor: CellEditor | null | undefined): boolean {
   return editor !== null && editor !== undefined && typeof editor !== 'string' && editor.kind === 'checkbox'
+}
+
+/** Whether the row's checkbox cell is a display, not a verb — the
+ *  host's declaration (a primary member's Null cell, painted by the
+ *  plan's own fold). */
+export function checkboxDisabledOf(editor: CellEditor | null | undefined): boolean {
+  return editor !== null && editor !== undefined && typeof editor !== 'string' &&
+    editor.kind === 'checkbox' && editor.disabled === true
 }

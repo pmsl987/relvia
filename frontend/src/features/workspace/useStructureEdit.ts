@@ -22,6 +22,7 @@ import {
   type StructurePlan,
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
+import { uuid } from '@/lib/id'
 import {
   diffStructure,
   type StructureDraftColumn,
@@ -46,6 +47,9 @@ export function useStructureEdit(tab: {
 
   const original = ref<ColumnMeta[]>([])
   const originalTableComment = ref('')
+  /** The live primary key's member columns in key order, resolved
+   *  from the table's indexes; empty when the table has none. */
+  const livePrimaryKey = ref<string[]>([])
   const draft = ref<StructureDraftColumn[]>([])
   const tableComment = ref('')
   const nextRowId = ref(1)
@@ -62,6 +66,7 @@ export function useStructureEdit(tab: {
       nullable: column.nullable,
       default: column.default ?? null,
       comment: column.comment,
+      primary: livePrimaryKey.value.includes(column.name),
     }))
   }
 
@@ -87,6 +92,8 @@ export function useStructureEdit(tab: {
       original.value = columns
       originalTableComment.value =
         info.properties.find((property) => property.name === 'Comment')?.value ?? ''
+      const pkIndex = info.indexes.find((index) => index.name === 'PRIMARY')
+      livePrimaryKey.value = pkIndex ? pkIndex.columns : []
       rebuildDraft()
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
@@ -139,15 +146,23 @@ export function useStructureEdit(tab: {
       // two vocabularies fold differently — the server's YES/NO speaks
       // nullability, the cell's own true/false speaks its NOT NULL
       // paint. Unrecognized spellings leave the row alone.
+      let nullable: boolean | null = null
       if (typeof value === 'boolean') {
-        row.nullable = value
-        return
+        nullable = value
+      } else {
+        const lowered = typeof value === 'string' ? value.trim().toLowerCase() : ''
+        if (['yes', 'y'].includes(lowered)) nullable = true
+        else if (['no', 'n'].includes(lowered)) nullable = false
+        else if (['true', '1'].includes(lowered)) nullable = false
+        else if (['false', '0'].includes(lowered)) nullable = true
       }
-      const lowered = typeof value === 'string' ? value.trim().toLowerCase() : ''
-      if (['yes', 'y'].includes(lowered)) row.nullable = true
-      else if (['no', 'n'].includes(lowered)) row.nullable = false
-      else if (['true', '1'].includes(lowered)) row.nullable = false
-      else if (['false', '0'].includes(lowered)) row.nullable = true
+      if (nullable === null) return
+      row.nullable = nullable
+      return
+    }
+    if (field === 'primary') {
+      if (typeof value !== 'boolean') return
+      row.primary = value
       return
     }
     // The default field carries null and the empty string as distinct
@@ -196,6 +211,7 @@ export function useStructureEdit(tab: {
       nullable: true,
       default: null,
       comment: '',
+      primary: false,
     }
     draft.value.push(row)
     selectedRowId.value = row.id
@@ -253,6 +269,7 @@ export function useStructureEdit(tab: {
       nullable: true,
       default: null,
       comment: '',
+      primary: false,
     }
     draft.value.splice(index, 0, row)
     selectedRowId.value = row.id
@@ -309,13 +326,16 @@ export function useStructureEdit(tab: {
     moved.nullable = live.nullable
     moved.default = live.default ?? null
     moved.comment = live.comment
+    moved.primary = livePrimaryKey.value.includes(live.name)
     // Home seat: right after the nearest earlier original column still
     // in the draft (a full revert restores the server's ordinal).
     const homeIndex = original.value.findIndex((column) => column.name === row.origin)
     let insertAt = 0
     for (let scan = homeIndex - 1; scan >= 0; scan--) {
       const prevSeat = draft.value.findIndex(
-        (candidate) => candidate.origin === original.value[scan].name,
+        // The payload skips staged-deleted rows; anchoring on one would
+        // seat the row differently than the plan reads it.
+        (candidate) => candidate.origin === original.value[scan].name && !candidate.deleted,
       )
       if (prevSeat >= 0) {
         insertAt = prevSeat + 1
@@ -338,7 +358,9 @@ export function useStructureEdit(tab: {
    *  the eye only. */
   const liveDraft = computed(() => draft.value.filter((row) => !row.deleted))
 
-  const changes = computed(() => diffStructure(original.value, liveDraft.value))
+  const changes = computed(() =>
+  diffStructure(original.value, liveDraft.value, livePrimaryKey.value),
+)
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
   const dirtyCount = computed(() => changes.value.length + (tableCommentChanged.value ? 1 : 0))
 
@@ -356,8 +378,9 @@ export function useStructureEdit(tab: {
     return marks
   })
 
-  /** The live key projection per draft row (the grid's read-only Key
-   *  column; new rows carry none). */
+  /** The live key projection per draft row — the Key column's read-only
+   *  marks for rows carrying their own index (UNI/MUL); primary-key
+   *  membership is the rows' toggle instead. */
   const keyMarkByRow = computed(() => {
     const marks = new Map<number, string>()
     for (const row of draft.value) {
@@ -377,6 +400,7 @@ export function useStructureEdit(tab: {
       nullable: row.nullable,
       default: row.default,
       comment: row.comment,
+      primary: row.primary,
     })),
   }))
 
@@ -423,6 +447,12 @@ export function useStructureEdit(tab: {
   function holdPlan(): void {
     planHeld = true
     heldDirty = false
+    // An edit scheduled a replan right before the gesture took hold —
+    // the hold's whole point is that nothing fires mid-gesture.
+    if (planTimer !== undefined) {
+      clearTimeout(planTimer)
+      planTimer = undefined
+    }
     planning.value = true // the visible plan no longer matches the draft
   }
 
@@ -477,7 +507,7 @@ export function useStructureEdit(tab: {
    *  step back and say so. */
   async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult> {
     applying.value = true
-    applyQueryId.value = `structure-apply-${Date.now()}`
+    applyQueryId.value = uuid()
     try {
       return await applyStructure({
         connection_id: tab.connectionId,
@@ -507,6 +537,7 @@ export function useStructureEdit(tab: {
     load,
     reload,
     draft,
+    original,
     tableComment,
     selectedRowId,
     selectedRow,
@@ -526,6 +557,7 @@ export function useStructureEdit(tab: {
     dirtyCount,
     changedFieldsByRow,
     keyMarkByRow,
+    livePrimaryKey,
     structureEpoch,
     plan,
     planError,

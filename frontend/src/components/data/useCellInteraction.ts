@@ -121,7 +121,11 @@ export interface CellInteractionHost {
   /** True when the column never opens the edit session — its cells
    *  act directly (the checkbox editor toggles on click and Space).
    *  Absent — every editable column edits. */
-  editBlocked?: (column: number) => boolean
+  /** Whether one cell acts directly on activation (the checkbox
+   *  editor's cells) and never opens a text session; row null = the
+   *  column-level probe (a row-unaware host answers the same either
+   *  way). */
+  editBlocked?: (column: number, row: number | null) => boolean
   /** Rows visible in the viewport at once — the paging keys' stride
    *  (a page keeps a row of footing on screen). Absent — PageUp and
    *  PageDown fall through native. */
@@ -371,7 +375,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // The one choke point for every entry (click, F2/Enter, the typing
     // arm, double-click, the pick's fill): a no-edit column's cells
     // act directly and never open a text session.
-    if (cell && host.editBlocked?.(cell.column)) return
+    if (cell && host.editBlocked?.(cell.column, cell.row)) return
     const raw = cell ? (props.rows[cell.row]?.[cell.column] ?? null) : null
     // Entering edit is a focus act — focus outranks the selection, so
     // the selection is spent (its tint would fight the editor ring).
@@ -683,7 +687,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       // A no-edit column takes the plain click as its activation (the
       // checkbox toggle): the whole cell is the target, the control
       // inside is display only. A deleted row stays inert.
-      if (host.editBlocked?.(column)) {
+      if (host.editBlocked?.(column, row)) {
         if (!props.deletedRows?.has(row)) host.events.cellActivate({ row, column })
         return
       }
@@ -1055,7 +1059,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      host.editBlocked?.(focusedCell.value.column)
+      host.editBlocked?.(focusedCell.value.column, focusedCell.value.row)
     ) {
       event.preventDefault()
       host.events.cellActivate({

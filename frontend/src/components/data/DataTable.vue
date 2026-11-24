@@ -34,7 +34,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { dateYmd, parseDateInput, type DateInputKind } from '@/lib/dateInput'
-import { dateKindOf, comboOptionsOf, isCheckboxEditor, type CellEditorFn } from './cellEditor'
+import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, type CellEditorFn } from './cellEditor'
 import { locateComboOption, moveComboHighlight } from './comboBoxList'
 import ComboCellList from './ComboCellList.vue'
 import {
@@ -76,10 +76,6 @@ const props = withDefaults(defineProps<{
    *  focused input carries it as its placeholder; null keeps the
    *  grid's own text. */
   cellHint?: (column: ResultColumn) => string | null
-  /** Reserved words per column name that paint as markers (the muted
-   *  italic of the NULL style, always on): host values elevated to
-   *  state words — the structure grid's EMPTY STRING. */
-  cellConstants?: Record<string, readonly string[]>
   /** The icon a cell paints instead of its text (null keeps text): a
    *  read-only mark column — the structure grid's key marks. The
    *  value stays the text's (the title and the copy payload). */
@@ -355,19 +351,40 @@ const {
       }
     : undefined,
   editBlurExcused: (event) => onSessionSurface(event.relatedTarget as Node | null),
-  editBlocked: (column) => checkboxColumns.value.has(column),
+  editBlocked: (column, row) =>
+    isCheckboxCell(row ?? null, column) || isIconCell(row ?? null, column),
 })
 
-/** Data-column indexes mapped onto the checkbox editor — those cells
- *  render an always-on checkbox and never open a text session. */
-const checkboxColumns = computed(() => {
-  const indexes = new Set<number>()
-  if (!props.editable || !props.cellEditor) return indexes
-  props.columns.forEach((column, index) => {
-    if (isCheckboxEditor(props.cellEditor?.(column, null))) indexes.add(index)
-  })
-  return indexes
-})
+/**
+ * Whether one cell is a checkbox cell: the column's editor answers
+ * for the row itself (row null = the column-level probe; an editor
+ * whose rows answer differently still reports the column). Checkbox
+ * cells act directly on activation and never open a text session.
+ */
+function isCheckboxCell(row: number | null, column: number): boolean {
+  if (!props.editable || !props.cellEditor) return false
+  return isCheckboxEditor(
+    props.cellEditor?.(props.columns[column], row === null ? null : props.rows[row] ?? null),
+  )
+}
+
+/** Whether one cell's checkbox is the host-declared display (the
+ *  staged-deleted row's, or a derived paint the plan folds anyway). */
+function isCheckboxCellDisabled(row: number, column: number): boolean {
+  if (!props.editable || !props.cellEditor) return false
+  return (
+    checkboxDisabledOf(props.cellEditor?.(props.columns[column], props.rows[row] ?? null)) ||
+    props.deletedRows?.has(row) === true
+  )
+}
+
+/** Whether one cell paints an icon mark — a read-only cell: it takes
+ *  focus and activation (the host decides meaning), but never a text
+ *  session, clicked, focused, or typed into. */
+function isIconCell(row: number | null, column: number): boolean {
+  if (row === null || !props.cellIcon) return false
+  return cellIconEntry(props.columns[column], props.rows[row] ?? null) !== null
+}
 
 function isFocusedCell(row: number, column: number): boolean {
   const cell = focusedCell.value
@@ -1872,14 +1889,6 @@ function isNumericColumn(type: string): boolean {
   return NUMERIC_KEYWORDS.some((keyword) => upper.includes(keyword))
 }
 
-/** A cell whose value is one of its column's reserved words — the
- *  host's state vocabulary riding the value channel. */
-function isConstantWord(column: string, value: unknown): boolean {
-  return (
-    typeof value === 'string' && (props.cellConstants?.[column] ?? []).includes(value)
-  )
-}
-
 /** The cell's icon entry — null keeps the text paint. */
 function cellIconEntry(
   column: ResultColumn,
@@ -1892,11 +1901,9 @@ function cellIconEntry(
  *  treatment and PK/FK decoration must read identically in both. */
 function cellClasses(column: string, value: unknown): string[] {
   return [
-    // The binary placeholder and the column's reserved words are
-    // markers, not data — always the muted italic, whatever the NULL
-    // style says.
+    // The binary placeholder is a marker, not data — always the muted
+    // italic, whatever the NULL style says.
     isBinaryValue(value) ||
-    isConstantWord(column, value) ||
     (isNullish(value) && settings.nullStyle === 'italic-gray')
       ? 'text-muted-foreground/60 italic'
       : '',
@@ -2275,18 +2282,33 @@ defineExpose({
                  checkbox's root so the focused cell keeps the grid's
                  keyboard (arrows walk, Space toggles). -->
             <div
-              v-if="editable && checkboxColumns.has(view.index)"
-              class="absolute inset-0 flex cursor-pointer items-center justify-center"
+              v-if="editable && isCheckboxCell(virtualRow.index, view.index)"
+              class="absolute inset-0 flex items-center justify-center"
               :class="[
+                isCheckboxCellDisabled(virtualRow.index, view.index)
+                  ? 'cursor-not-allowed'
+                  : 'cursor-pointer',
                 isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : '',
-                deletedRows?.has(virtualRow.index) ? 'cursor-not-allowed' : '',
               ]"
+              @keydown="onEditKeydown"
             >
               <UiCheckbox
+                v-if="!cellIconEntry(view.column, rows[virtualRow.index][view.index])"
                 class="pointer-events-none"
                 :model-value="rows[virtualRow.index][view.index] === true"
-                :disabled="deletedRows?.has(virtualRow.index)"
-                @keydown="onEditKeydown"
+                :disabled="isCheckboxCellDisabled(virtualRow.index, view.index)"
+              />
+              <!-- the icon-vocabulary checkbox cell: the host's icon
+                   paints the checked mark (the Key column's toggle —
+                   unchecked keeps the cell empty); the checkbox's whole
+                   machinery (whole-cell click, Space, focus wash) rides
+                   on it unchanged -->
+              <component
+                :is="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.icon"
+                v-else
+                class="pointer-events-none size-2.5"
+                :class="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.class ?? ''"
+                :title="display(rows[virtualRow.index][view.index])"
               />
             </div>
             <!-- The focused cell's whole edit face — input plus its
@@ -2301,7 +2323,8 @@ defineExpose({
               v-else-if="
                 focusedCell &&
                 focusedCell.row === virtualRow.index &&
-                focusedCell.column === view.index
+                focusedCell.column === view.index &&
+                !cellIconEntry(view.column, rows[virtualRow.index][view.index])
               "
             >
             <input
@@ -2428,9 +2451,10 @@ defineExpose({
               <!-- an icon column's mark: the glyph in the value's
                    stead, the text under the title (the value stays
                    the copy payload) -->
-              <span
+              <div
                 v-if="cellIconEntry(view.column, rows[virtualRow.index][view.index])"
-                class="flex h-full items-center"
+                class="absolute inset-0 flex items-center px-2"
+                :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
                 :title="display(rows[virtualRow.index][view.index])"
               >
                 <component
@@ -2438,7 +2462,7 @@ defineExpose({
                   class="size-2.5"
                   :class="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.class ?? ''"
                 />
-              </span>
+              </div>
               <template v-else>
                 {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
               </template>

@@ -15,6 +15,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CircleOff,
   ClipboardPaste,
   Copy,
   CornerDownRight,
@@ -23,6 +24,7 @@ import {
   Layers,
   GripVertical,
   Plus,
+  Quote,
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
@@ -38,20 +40,15 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
-import StructureBillDialog from './StructureBillDialog.vue'
+import UiToast from '@/components/ui/UiToast.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
-import { MYSQL_TYPE_OPTIONS, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
-import {
-  DEFAULT_EMPTY_STRING_WORD,
-  defaultCellValue,
-  defaultFromCellText,
-  defaultOptionsForType,
-} from '@/lib/mysqlDefaults'
+import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
+import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
 import { unsignedInHead, withUnsignedInHead } from '@/lib/mysqlTypes'
 import type { CellEditorFn } from '@/components/data/cellEditor'
 import { RpcError } from '@/api/rpc'
-import type { StructureApplyResult, StructurePlan } from '@/api/structure'
+import type { StructureApplyResult } from '@/api/structure'
 import type { StructureField } from '@/lib/structureDiff'
 import type { ResultColumn } from '@/api/query'
 import type { StructureTab } from '@/stores/workspace'
@@ -127,13 +124,15 @@ const structureColumns: ResultColumn[] = [
 ]
 
 /** The columns each editable field paints — the type field owns
- *  three (Key is a read-only projection). Position has no cell — its
- *  seat mark lives on the drag grip, the verb's own home. */
+ *  three (the Key column paints the primary field's toggle; UNI/MUL
+ *  marks stay read-only projections). Position has no cell — its seat
+ *  mark lives on the drag grip, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
   type: [1, 2, 3],
   nullable: [4],
   default: [5],
+  primary: [6],
   comment: [7],
 }
 const columnToField: Record<string, StructureField> = {
@@ -165,23 +164,20 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
  *  directly on their always-on checkboxes. */
 const structureCellEditor: CellEditorFn = (column, row) => {
   if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
-  if (column.name === 'Null' || column.name === 'Unsigned') return { kind: 'checkbox' }
-  if (column.name === 'Default') {
-    // The row's Type head cell (column 1) names the family; its Null
-    // cell (column 4, checked = NOT NULL) gates the null word.
-    return {
-      kind: 'combobox',
-      options: defaultOptionsForType(String(row?.[1] ?? ''), row?.[4] !== true),
-    }
+  if (column.name === 'Null') {
+    // A primary member's Null cell paints the plan's own fold (NOT
+    // NULL whatever the draft flag says) — a display, not a verb; the
+    // Key cell's value carries the membership boolean.
+    return { kind: 'checkbox', disabled: row?.[6] === true }
   }
+  if (column.name === 'Unsigned') return { kind: 'checkbox' }
+  // The Key cell toggles where the value is the membership boolean;
+  // rows with their own index mark (UNI/MUL) stay read-only.
+  if (column.name === 'Key' && typeof row?.[6] === 'boolean') return { kind: 'checkbox' }
+  // The Default cell edits as plain text: a typed text is the literal,
+  // an empty commit clears the default, the null and empty-string
+  // states stage from the cell menu.
   return null
-}
-
-/** The grid's marker-styled words — the Default column's empty-string
- *  constant (the NULL word needs no entry: the grid owns null
- *  itself). */
-const structureCellConstants: Record<string, readonly string[]> = {
-  Default: [DEFAULT_EMPTY_STRING_WORD],
 }
 
 /** The Key cell's icon: the live key projection (PRI/UNI/MUL) as one
@@ -193,15 +189,31 @@ const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
   MUL: { icon: Layers, class: 'text-muted-foreground' },
 }
 
+/** The primary toggle's unchecked paint: the cell reads empty. The
+ *  entry stays (a null would fall back to a bare checkbox control);
+ *  invisibility keeps the icon branch and its whole-cell click. */
+const KEY_TOGGLE_OFF_ICON = { icon: Key, class: 'invisible' }
+
 function structureCellIcon(column: ResultColumn, value: unknown) {
   if (column.name !== 'Key') return null
+  if (typeof value === 'boolean') {
+    // The toggle's own paint: the key glyph checked, a ghost unchecked —
+    // an empty cell would hide the affordance.
+    return value ? KEY_MARK_ICONS.PRI : KEY_TOGGLE_OFF_ICON
+  }
   return KEY_MARK_ICONS[String(value ?? '')] ?? null
 }
 
-/** The Key cell's text: the live key projection (PRI/UNI/MUL), a
- *  read-only mirror the editor never paints over. */
-function keyCellOf(row: typeof edit.draft.value[number]): string {
-  return edit.keyMarkByRow.value.get(row.id) ?? ''
+/** The Key cell's value: the primary toggle's boolean on every row the
+ *  key's membership addresses (a live member, or an unindexed column);
+ *  rows carrying their own index keep the live projection (UNI/MUL) —
+ *  a read-only mirror the editor never paints over. */
+function keyCellOf(row: typeof edit.draft.value[number]): boolean | string {
+  if (row.origin !== null) {
+    const mark = edit.keyMarkByRow.value.get(row.id) ?? ''
+    if (mark !== '' && mark !== 'PRI') return mark
+  }
+  return row.primary
 }
 
 function rowOf(row: typeof edit.draft.value[number]): unknown[] {
@@ -211,12 +223,14 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
     withUnsignedInHead(type.head, false),
     typeValueText(row.type),
     unsignedInHead(type.head),
-    // The Null column paints NOT NULL — checked = the constraint on.
-    !row.nullable,
-    // The Default cell paints the state vocabulary: the grid's NULL
-    // marker on a nullable row, blank for no default on a NOT NULL
-    // one, the EMPTY STRING constant for the empty-string default.
-    defaultCellValue(row.default, row.nullable),
+    // The Null column paints the rendered nullability — checked = the
+    // constraint on; a primary member renders NOT NULL whatever its
+    // draft flag says (the plan's own fold).
+    !(row.nullable && !row.primary),
+    // The Default cell paints the state's SQL face: the NULL marker
+    // for no default, the two-quote literal for the empty string,
+    // anything else as itself — no state shares another's face.
+    defaultCellText(row.default),
     keyCellOf(row),
     row.comment,
   ]
@@ -235,6 +249,26 @@ const deletedRows = computed(
     ),
 )
 
+/** The type field's marks land on the cells that actually changed
+ *  display: the family word (Type), the parameters (Value), the
+ *  unsigned modifier (Unsigned) — one toggle must not paint the two
+ *  cells it never touched. */
+function addTypeMarks(changed: Set<string>, rowPrefix: string, row: typeof edit.draft.value[number]): void {
+  const live = edit.original.value.find((column) => column.name === row.origin)
+  if (!live) return
+  const liveParts = splitTypeText(live.type)
+  const rowParts = splitTypeText(row.type)
+  if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(liveParts.head, false)) {
+    changed.add(`${rowPrefix},1`)
+  }
+  if (typeValueText(row.type) !== typeValueText(live.type)) {
+    changed.add(`${rowPrefix},2`)
+  }
+  if (unsignedInHead(rowParts.head) !== unsignedInHead(liveParts.head)) {
+    changed.add(`${rowPrefix},3`)
+  }
+}
+
 /** The unsaved mark on edited cells ("row,col" pairs, the grid's
  *  contract); a new row marks all five fields. A seat move carries no
  *  tint — the grip's own standing mark is its one language. Mid-drag
@@ -248,6 +282,10 @@ const changedCells = computed(() => {
       ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
       : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
     for (const field of fields) {
+      if (field === 'type' && row.origin !== null) {
+        addTypeMarks(changed, String(rowIndex), row)
+        continue
+      }
       for (const column of fieldColumns[field] ?? []) changed.add(`${rowIndex},${column}`)
     }
   })
@@ -290,6 +328,7 @@ function stageText(rowIndex: number, column: string, text: string): void {
 }
 
 function onGridEdit(payload: { row: number; column: string; text: string }): void {
+  if (editLocked.value) return
   const row = edit.draft.value[payload.row]
   if (row) edit.selectedRowId.value = row.id
   stageText(payload.row, payload.column, payload.text)
@@ -299,14 +338,27 @@ function onGridEdit(payload: { row: number; column: string; text: string }): voi
  *  constraint, Unsigned writes the family word's modifier (the only
  *  columns that emit this; the editor mapping says so). */
 function onGridToggle(payload: { row: number; column: string }): void {
+  if (editLocked.value) return
   const row = edit.draft.value[payload.row]
   if (!row) return
   edit.selectedRowId.value = row.id
   if (payload.column === 'Null') {
-    edit.stageField(row.id, 'nullable', !row.nullable)
+    // A primary member's Null cell is the disabled display (the plan
+    // folds NOT NULL); the activation still lands here, so the verb
+    // filters it the way the Key column's read-only marks do.
+    if (!row.primary) edit.stageField(row.id, 'nullable', !row.nullable)
+  } else if (payload.column === 'Key') {
+    // The cellToggle also fires on the read-only mark cells (icon
+    // cells block editing); only the membership boolean toggles.
+    if (typeof keyCellOf(row) === 'boolean') {
+      edit.stageField(row.id, 'primary', !row.primary)
+    }
   } else if (payload.column === 'Unsigned') {
-    const head = splitTypeText(row.type).head
-    edit.stageField(row.id, 'type', withUnsignedInHead(head, !unsignedInHead(head)))
+    // The modifier flips on the current type as it stands — the head
+    // carries its parameters through, no mainstream refill.
+    const parts = splitTypeText(row.type)
+    const head = withUnsignedInHead(parts.head, !unsignedInHead(parts.head))
+    edit.stageField(row.id, 'type', joinTypeText(head, parts.params))
   }
 }
 
@@ -363,6 +415,85 @@ function onGridPaste(event: ClipboardEvent): void {
   if (staged) gridEl.value?.cancelEdit()
 }
 
+/** A spanning selection's batch verbs. Fill writes the typed text
+ *  wherever the column has a field — the structured paste's mapping
+ *  (Key and Unsigned carry none). Delete clears the columns whose
+ *  empty value is a valid edit state (the Default folds to its
+ *  no-clause state); Field and Type have no empty edit state (an
+ *  empty name the plan refuses, an empty type carries the live one),
+ *  and Null, Key, Unsigned are toggles and marks. */
+const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
+  Value: '',
+  Default: '',
+  Comment: '',
+}
+
+function stageSelectionEdits(edits: Array<{ row: number; column: string; text: string }>): void {
+  for (const { row, column, text } of edits) stageText(row, column, text)
+}
+
+function onGridSelectionFill(payload: {
+  text: string
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  stageSelectionEdits(
+    payload.selection.cells.flatMap(({ row, column }) => {
+      const name = structureColumns[column]?.name
+      return name ? [{ row, column: name, text: payload.text }] : []
+    }),
+  )
+}
+
+function onGridSelectionClear(payload: {
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  stageSelectionEdits(
+    payload.selection.cells.flatMap(({ row, column }) => {
+      const name = structureColumns[column]?.name
+      const text = name ? SELECTION_CLEAR_TEXT[name] : undefined
+      return name && text !== undefined ? [{ row, column: name, text }] : []
+    }),
+  )
+}
+
+/** The strip's row 0 is the selection's row, not the draft's first —
+ *  the same remap its cell edits run through. */
+function onStripSelectionFill(payload: {
+  text: string
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  const rowIndex = edit.draft.value.findIndex(
+    (candidate) => candidate.id === edit.selectedRow.value?.id,
+  )
+  if (rowIndex < 0) return
+  stageSelectionEdits(
+    payload.selection.cells.flatMap(({ column }) => {
+      const name = structureColumns[column]?.name
+      return name ? [{ row: rowIndex, column: name, text: payload.text }] : []
+    }),
+  )
+}
+
+function onStripSelectionClear(payload: {
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  const rowIndex = edit.draft.value.findIndex(
+    (candidate) => candidate.id === edit.selectedRow.value?.id,
+  )
+  if (rowIndex < 0) return
+  stageSelectionEdits(
+    payload.selection.cells.flatMap(({ column }) => {
+      const name = structureColumns[column]?.name
+      const text = name ? SELECTION_CLEAR_TEXT[name] : undefined
+      return name && text !== undefined ? [{ row: rowIndex, column: name, text }] : []
+    }),
+  )
+}
+
 /** The strip's own unsaved marks ("row 0,col" — its row is the
  *  selection's; a seat move shows no cell mark, same as the grid). */
 const changedStripCells = computed(() => {
@@ -373,6 +504,10 @@ const changedStripCells = computed(() => {
     ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
     : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
   for (const field of fields) {
+    if (field === 'type' && row.origin !== null) {
+      addTypeMarks(changed, '0', row)
+      continue
+    }
     for (const column of fieldColumns[field] ?? []) changed.add(`0,${column}`)
   }
   return changed
@@ -381,6 +516,7 @@ const changedStripCells = computed(() => {
 /** The strip edits the selected row: its row 0 maps to the draft row
  *  the selection names. */
 function onStripEdit(payload: { column: string; text: string }): void {
+  if (editLocked.value) return
   const row = edit.selectedRow.value
   if (!row) return
   const rowIndex = edit.draft.value.findIndex((candidate) => candidate.id === row.id)
@@ -388,13 +524,21 @@ function onStripEdit(payload: { column: string; text: string }): void {
 }
 
 function onStripToggle(payload: { row: number; column: string }): void {
+  if (editLocked.value) return
   const row = edit.selectedRow.value
   if (!row) return
   if (payload.column === 'Null') {
-    edit.stageField(row.id, 'nullable', !row.nullable)
+    if (!row.primary) edit.stageField(row.id, 'nullable', !row.nullable)
+  } else if (payload.column === 'Key') {
+    if (typeof keyCellOf(row) === 'boolean') {
+      edit.stageField(row.id, 'primary', !row.primary)
+    }
   } else if (payload.column === 'Unsigned') {
-    const head = splitTypeText(row.type).head
-    edit.stageField(row.id, 'type', withUnsignedInHead(head, !unsignedInHead(head)))
+    // The modifier flips on the current type as it stands — the head
+    // carries its parameters through, no mainstream refill.
+    const parts = splitTypeText(row.type)
+    const head = withUnsignedInHead(parts.head, !unsignedInHead(parts.head))
+    edit.stageField(row.id, 'type', joinTypeText(head, parts.params))
   }
 }
 
@@ -427,7 +571,7 @@ function mirrorCell(
         type: 'text',
         value,
         tabId: props.tab.id,
-        editable: editable && column !== 'Type' && !surfaceLocked.value,
+        editable: editable && column !== 'Type' && !editLocked.value,
       }
     : null
 }
@@ -475,7 +619,7 @@ watch(
     if (!request || request.tabId !== props.tab.id) return
     workspace.previewEdit = null
     const rowIndex = mirrorDraftRow.value
-    if (request.column === 'Type' || rowIndex === null) return // the read-only mirror
+    if (request.column === 'Type' || rowIndex === null || editLocked.value) return // the read-only mirror
     stageText(rowIndex, request.column, request.text)
   },
 )
@@ -533,8 +677,8 @@ const previewIndent = computed(() => gridEl.value?.gutterWidth ?? 24)
 function precheckText(precheck: { kind: string; count: number }): string {
   const rows = precheck.count.toLocaleString()
   return precheck.kind === 'null_rows'
-    ? t('structure.bill.precheckNullRows', { rows })
-    : t('structure.bill.precheckOverWidth', { rows })
+    ? t('structure.precheckNullRows', { rows })
+    : t('structure.precheckOverWidth', { rows })
 }
 
 const precheckLines = computed(() => {
@@ -596,6 +740,9 @@ function rowMoved(rowId: number): boolean {
 
 function onGripPointerDown(event: PointerEvent, rowId: number): void {
   if (event.button !== 0) return
+  // A reload swaps the draft and its row ids mid-gesture; an in-flight
+  // apply replays the same hazard through its trailing reload.
+  if (edit.loading.value || edit.applying.value) return
   const row = edit.draft.value.find((candidate) => candidate.id === rowId)
   if (!row || row.deleted) return
   edit.selectedRowId.value = rowId
@@ -653,6 +800,8 @@ const menu = ref<{
   removeBatchIds: number[] | null
   restoreBatchIds: number[] | null
   rowDeleted: boolean
+  /** The row takes a null default (a NOT NULL column cannot). */
+  nullable: boolean
   canRevert: boolean
   canMoveUp: boolean
   canMoveDown: boolean
@@ -667,6 +816,9 @@ function onGridMenu(payload: {
   selectionText: string | null
   selection: SelectionScope | null
 }): void {
+  // The menu's verbs all stage — a locked surface or a running apply
+  // keeps the menu from opening at all.
+  if (editLocked.value) return
   const row = edit.draft.value[payload.row]
   if (!row) return
   const selectedRows = payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
@@ -693,6 +845,9 @@ function onGridMenu(payload: {
     removeBatchIds,
     restoreBatchIds,
     rowDeleted: row.deleted === true,
+    // A null default needs a column the plan renders nullable — a
+    // primary member renders NOT NULL whatever its flag says.
+    nullable: row.nullable && !row.primary,
     // Undo shows only when there is something to undo — a staged
     // delete, a changed, moved, or brand-new row.
     canRevert:
@@ -706,6 +861,14 @@ function onGridMenu(payload: {
 
 function menuCopy(): void {
   void navigator.clipboard.writeText(menu.value?.text ?? '')
+  menu.value = null
+}
+
+/** Stage a default state from the cell menu — null and the empty
+ *  string are the two states plain text cannot spell. */
+function menuSetDefault(value: string | null): void {
+  const row = edit.draft.value[menu.value?.rowIndex ?? -1]
+  if (row) edit.stageField(row.id, 'default', value)
   menu.value = null
 }
 
@@ -727,12 +890,17 @@ function menuRevert(): void {
 }
 
 function menuAdd(): void {
-  edit.addColumn()
+  if (!editLocked.value) edit.addColumn()
   menu.value = null
 }
 
+/** The left edge's tail verb — the same gate as every staging entry. */
+function onAddColumn(): void {
+  if (!editLocked.value) edit.addColumn()
+}
+
 function menuInsert(): void {
-  if (menu.value) edit.insertColumnBefore(menu.value.rowId)
+  if (menu.value && !editLocked.value) edit.insertColumnBefore(menu.value.rowId)
   menu.value = null
 }
 
@@ -756,51 +924,69 @@ const planErrorMessage = computed(() =>
   edit.planError.value ? structurePlanErrorMessage(edit.planError.value) : '',
 )
 
-// --- the bill: apply's guard and report --------------------------------
+// --- apply: the standing preview is the review; submit runs it -----
 
-const billOpen = ref(false)
-const billPlan = ref<StructurePlan | null>(null)
-const billResult = ref<StructureApplyResult | null>(null)
-const billError = ref('')
+const applyNotice = ref('')
 
-/** Opening freezes the plan the bill reviews: a replan landing
- *  mid-review must not swap or vanish the statements under the user's
- *  eyes, and the apply runs this exact snapshot's hash. A planning
- *  draft has no current plan to freeze yet. */
-function openBill(): void {
-  if (!edit.plan.value || edit.planning.value) return
-  billPlan.value = edit.plan.value
-  billResult.value = null
-  billError.value = ''
-  billOpen.value = true
+/** The inspector panels on this table are stale the moment a run
+ *  landed anything — signal them alongside the editor's own refetch. */
+function bumpApplied(): void {
+  workspace.bumpStructureApplied({
+    connectionId: props.tab.connectionId,
+    schema: props.tab.schema,
+    table: props.tab.table,
+  })
 }
 
-async function onBillApply(): Promise<void> {
-  if (!billPlan.value) return
+/** Submit: apply the live plan (the server reconciles its hash). A
+ *  clean run reloads silently; a failed or stopped one announces
+ *  through the toast — the reload then shows what actually landed. */
+async function applyDraft(): Promise<void> {
+  const plan = edit.plan.value
+  if (!plan || edit.planning.value || edit.applying.value) return
+  applyNotice.value = '' // a stale failure never outlives the retry
+  let result: StructureApplyResult | null = null
+  let reason = ''
   try {
-    billResult.value = await edit.applyPlan(billPlan.value)
+    result = await edit.applyPlan(plan)
   } catch (cause) {
-    // Drift, cancellation, transport — the run never reported; the
-    // bill says so and the user replans.
-    billError.value = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
+    // Drift, cancellation, transport — the run never reported.
+    reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
   }
-}
-
-function onBillClose(): void {
-  // Any run that left review — reported or errored — may have landed
-  // statements (a stopped run's tail is the live table's record); the
-  // editor always refetches after one.
-  const ran = billResult.value !== null || billError.value !== ''
-  billOpen.value = false
-  billResult.value = null
-  billError.value = ''
-  if (ran) void edit.reload()
+  if (result !== null) {
+    bumpApplied()
+    void edit.reload()
+  }
+  const failed = result?.statuses.find((status) => status.status !== 'applied')
+  if (reason === '' && !failed) return
+  const detail =
+    failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown')
+  applyNotice.value =
+    result !== null && result.applied > 0
+      ? t('structure.applyPartial', { applied: result.applied, reason: detail })
+      : reason !== ''
+        ? reason
+        : t('structure.applyFailed', { reason: detail })
 }
 
 /** Loading and error states hold the editing verbs: after a failed
  *  load the draft is empty, and an add staged against it would plan
  *  dropping every live column. */
 const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== '')
+
+/** Every staging verb's gate: a locked surface or a running apply —
+ *  edits staged during either are silently discarded by the trailing
+ *  reload/rebuild. */
+const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
+
+/** The strip's staged-delete paint and edit gate for a deleted
+ *  selection — the main grid's dimmed-row mind on its one row. */
+const stripDeletedRows = computed(() =>
+  edit.selectedRow.value?.deleted ? new Set([0]) : new Set<number>(),
+)
+const stripEditable = computed(
+  () => !editLocked.value && edit.selectedRow.value?.deleted !== true,
+)
 </script>
 
 <template>
@@ -823,8 +1009,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
           class="h-6"
           :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
           size="sm"
-          :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value"
-          @click="openBill"
+          :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value || edit.applying.value"
+          @click="applyDraft"
         >
           <Check class="size-3" />
           {{ t('edit.apply') }}
@@ -892,9 +1078,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             ref="gridEl"
             :columns="structureColumns"
             :rows="structureRows"
-            :editable="!edit.loading.value"
+            :editable="!editLocked"
             :cell-editor="structureCellEditor"
-            :cell-constants="structureCellConstants"
             :cell-icon="structureCellIcon"
             :header-labels="structureHeaderLabels"
             :corner-menu="false"
@@ -909,6 +1094,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
             @cell-focus="onGridFocus"
             @cell-menu="onGridMenu"
             @row-delete="onGridRowDelete"
+            @selection-fill="onGridSelectionFill"
+            @selection-clear="onGridSelectionClear"
           />
           <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
             {{ t('workspace.loading') }}
@@ -961,7 +1148,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
                 <button
                   class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
                   :title="t('structure.addColumn')"
-                  @click="edit.addColumn()"
+                  @click="onAddColumn"
                 >
                   <Plus class="size-2.5" />
                 </button>
@@ -1007,18 +1194,21 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
         <DataTable
           :columns="structureColumns"
           :rows="[rowOf(edit.selectedRow.value)]"
-          editable
+          :editable="stripEditable"
           :cell-editor="structureCellEditor"
-          :cell-constants="structureCellConstants"
           :cell-icon="structureCellIcon"
           :header-labels="structureHeaderLabels"
           :changed-cells="changedStripCells"
+          :deleted-rows="stripDeletedRows"
+          :data-epoch="edit.structureEpoch.value"
           :width-overrides="widthOverrides"
           :corner-menu="false"
           @update-width-overrides="widthOverrides = $event"
           @cell-edit="onStripEdit"
           @cell-toggle="onStripToggle"
           @cell-focus="onStripFocus"
+          @selection-fill="onStripSelectionFill"
+          @selection-clear="onStripSelectionClear"
         />
       </div>
 
@@ -1069,6 +1259,11 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
               {{ line }}
             </span>
           </div>
+          <!-- the implicit-commit statement rides the review surface
+               itself (PRINCIPLES §2.1); present when there is a plan -->
+          <p v-if="previewSql !== ''" class="px-3 pb-2 text-2xs text-muted-foreground">
+            {{ t('structure.noRollback') }}
+          </p>
         </div>
       </div>
     </div>
@@ -1084,6 +1279,20 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
         <UiPopoverItem @click="menuPaste">
           <ClipboardPaste class="size-2.5 shrink-0" />
           {{ t('structure.menu.paste') }}
+        </UiPopoverItem>
+        <UiPopoverItem
+          v-if="menu.column === 'Default' && menu.nullable && !menu.rowDeleted"
+          @click="menuSetDefault(null)"
+        >
+          <CircleOff class="size-2.5 shrink-0" />
+          {{ t('cellMenu.setNull') }}
+        </UiPopoverItem>
+        <UiPopoverItem
+          v-if="menu.column === 'Default' && !menu.rowDeleted"
+          @click="menuSetDefault('')"
+        >
+          <Quote class="size-2.5 shrink-0" />
+          {{ t('cellMenu.setEmptyString') }}
         </UiPopoverItem>
         <UiPopoverItem v-if="menu.canRevert" @click="menuRevert">
           <Undo2 class="size-2.5 shrink-0" />
@@ -1120,19 +1329,8 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
       </template>
     </UiPopoverMenu>
 
-    <!-- the bill: apply's guard dialog — reviews the plan, runs it,
-         reports how far it reached; the host reloads on close after a
-         run -->
-    <StructureBillDialog
-      v-if="billOpen && billPlan"
-      :tab="tab"
-      :plan="billPlan"
-      :applying="edit.applying.value"
-      :result="billResult"
-      :error="billError"
-      @apply="onBillApply"
-      @cancel="edit.cancelApply"
-      @close="onBillClose"
-    />
+    <!-- apply failure: transient announcement; the reload keeps the
+         grid on what actually landed -->
+    <UiToast v-if="applyNotice" :message="applyNotice" @close="applyNotice = ''" />
   </div>
 </template>
