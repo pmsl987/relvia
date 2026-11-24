@@ -54,23 +54,13 @@ type StructureDraft struct {
 	Columns      []StructureColumn `json:"columns"`
 }
 
-// StructurePrecheck is one risk count run while planning (a full-scan
-// COUNT the user initiates by planning a narrowing change).
-type StructurePrecheck struct {
-	Kind  string `json:"kind"` // "rows_over_length" | "null_rows"
-	Count int64  `json:"count"`
-}
-
 // StructureStatement is one ALTER of a plan: the rendered SQL, its
-// statement kind, the column it edits (display name), its tier, and
-// the risk counts run while planning (a statement may carry more than
-// one — a narrowing and a NOT NULL tightening together).
+// statement kind, the column it edits (display name), and its tier.
 type StructureStatement struct {
-	Kind      string               `json:"kind"`
-	Column    string               `json:"column"`
-	Sql       string               `json:"sql"`
-	Tier      string               `json:"tier"`
-	Prechecks []StructurePrecheck `json:"prechecks,omitempty"`
+	Kind   string `json:"kind"`
+	Column string `json:"column"`
+	Sql    string `json:"sql"`
+	Tier   string `json:"tier"`
 }
 
 // StructurePlan is the review surface of one draft: every statement in

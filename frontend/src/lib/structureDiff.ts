@@ -7,7 +7,7 @@
  *  server's (the nullable-column default rule, type-spelling folding)
  *  so the marks and the bill agree.
  *
- *  Purview: display state. Structure review (tiers, prechecks, SQL)
+ *  Purview: display state. Structure review (tiers, SQL)
  *  belongs to the plan channel, never here. */
 
 import type { ColumnMeta } from '@/api/metadata'

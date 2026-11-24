@@ -16,8 +16,8 @@ import (
 
 // TestStructureIntegration verifies plan and apply against a real
 // MySQL server: the full-definition carry-over on a live table, the
-// narrowing precheck counts, the drift guard, and the apply channel's
-// stop-on-failure reporting. Set KF_TEST_MYSQL_DSN to run.
+// drift guard, and the apply channel's stop-on-failure reporting. Set
+// KF_TEST_MYSQL_DSN to run.
 func TestStructureIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -95,7 +95,7 @@ func TestStructureIntegration(t *testing.T) {
 		return nil
 	}
 
-	t.Run("plan_carries_full_definitions_and_prechecks", func(t *testing.T) {
+	t.Run("plan_carries_full_definitions", func(t *testing.T) {
 		draft := draftOf()
 		// Edit the auto_increment column's comment and narrow a varchar
 		// that holds an over-length row.
@@ -129,11 +129,8 @@ func TestStructureIntegration(t *testing.T) {
 		if !strings.Contains(modifyLabel.Sql, "COLLATE utf8mb4_general_ci") {
 			t.Fatalf("collation lost: %q", modifyLabel.Sql)
 		}
-		if modifyLabel.Tier != domain.StructureTierDataLoss || len(modifyLabel.Prechecks) != 1 {
-			t.Fatalf("narrowing tier/prechecks: %+v", modifyLabel)
-		}
-		if modifyLabel.Prechecks[0].Kind != "rows_over_length" || modifyLabel.Prechecks[0].Count != 1 {
-			t.Fatalf("over-length count: %+v", modifyLabel.Prechecks)
+		if modifyLabel.Tier != domain.StructureTierDataLoss {
+			t.Fatalf("narrowing tier: %+v", modifyLabel)
 		}
 		if modifySeq.Tier != domain.StructureTierInstant {
 			t.Fatalf("comment-only edit tier: %+v", modifySeq)

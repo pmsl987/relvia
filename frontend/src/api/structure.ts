@@ -35,13 +35,6 @@ export interface StructureDraftInput {
   columns: StructureColumnInput[]
 }
 
-/** One risk count planned alongside a statement (each is a full-scan
- *  COUNT the user initiates by planning the change). */
-export interface StructurePrecheck {
-  kind: 'rows_over_length' | 'null_rows'
-  count: number
-}
-
 export interface StructureStatement {
   kind: 'add' | 'drop' | 'modify' | 'rename'
   /** Display name: the draft column's name, or the table on the
@@ -49,7 +42,6 @@ export interface StructureStatement {
   column: string
   sql: string
   tier: StructureTier
-  prechecks?: StructurePrecheck[]
 }
 
 export interface StructurePlan {
@@ -62,14 +54,12 @@ export interface PlanParams extends StructureDraftInput {
   connection_id: string
   schema: string
   table: string
-  query_id?: string
 }
 
 /** Plan a draft: render its statements against the live table. Pure
- *  review — nothing executes. Precheck counts can run long (full
- *  scans); a query_id keeps the call cancellable. */
+ *  review — nothing executes; the reads are metadata-only. */
 export function planStructure(params: PlanParams): Promise<StructurePlan> {
-  return rpc<StructurePlan>('structure.plan', params, { timeoutMs: 60_000 })
+  return rpc<StructurePlan>('structure.plan', params)
 }
 
 /** One statement's outcome. A failed statement carries the same coded

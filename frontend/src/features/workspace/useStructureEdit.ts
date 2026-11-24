@@ -437,7 +437,7 @@ export function useStructureEdit(tab: {
 
   // --- plan hold: a continuous gesture (the drag reorder) mutates the
   // draft many times in a row — replanning per swap would fire one
-  // server round-trip (precheck COUNTs included) per swap and churn the
+  // server round-trip per swap and churn the
   // SQL band mid-gesture. Held, the band keeps the pre-gesture plan
   // marked as updating (the commit button is disabled while planning);
   // released, one debounced replan covers the whole gesture. ---

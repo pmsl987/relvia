@@ -43,7 +43,7 @@ type Conn interface {
 	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
 	// PlanStructureChange diffs a structure draft against the table's
 	// live columns and renders the ALTER statements it would run, each
-	// with its consequence tier and risk prechecks.
+	// with its consequence tier.
 	PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error)
 	// ApplyStructureChange replans the draft, verifies the caller's
 	// confirmation hash against the fresh plan, then executes the

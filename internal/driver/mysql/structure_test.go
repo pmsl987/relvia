@@ -419,35 +419,32 @@ func TestNormalizeTypeKeepsQuotedWhitespace(t *testing.T) {
 
 func TestNarrowingClassifier(t *testing.T) {
 	cases := []struct {
-		name          string
-		old, new      string
-		wantNarrow    bool
-		wantTrackable bool
+		name       string
+		old, new   string
+		wantNarrow bool
 	}{
-		{"varchar widening", "varchar(50)", "varchar(80)", false, false},
-		{"varchar narrowing", "varchar(50)", "varchar(30)", true, true},
+		{"varchar widening", "varchar(50)", "varchar(80)", false},
+		{"varchar narrowing", "varchar(50)", "varchar(30)", true},
 		// The scale case is the silent one: strict mode rounds the extra
 		// digits away without an error.
-		{"decimal scale narrowing", "decimal(10,4)", "decimal(10,2)", true, false},
-		{"decimal precision narrowing", "decimal(10,2)", "decimal(8,2)", true, false},
-		{"decimal dropped scale", "decimal(10,2)", "decimal(10)", true, false},
-		{"decimal widening", "decimal(8,2)", "decimal(10,4)", false, false},
-		{"unsigned dropped", "int unsigned", "int", true, false},
-		{"unsigned kept narrowing", "bigint unsigned", "int unsigned", true, false},
-		{"integer widening", "int", "bigint", false, false},
+		{"decimal scale narrowing", "decimal(10,4)", "decimal(10,2)", true},
+		{"decimal precision narrowing", "decimal(10,2)", "decimal(8,2)", true},
+		{"decimal dropped scale", "decimal(10,2)", "decimal(10)", true},
+		{"decimal widening", "decimal(8,2)", "decimal(10,4)", false},
+		{"unsigned dropped", "int unsigned", "int", true},
+		{"unsigned kept narrowing", "bigint unsigned", "int unsigned", true},
+		{"integer widening", "int", "bigint", false},
 		// Unproven moves grade as data loss: a non-strict server
 		// truncates what a strict one rejects.
-		{"cross family", "text", "varchar(50)", true, false},
-		{"cross family numeric", "double", "float", true, false},
-		{"time precision edit", "datetime(6)", "datetime", true, false},
+		{"cross family", "text", "varchar(50)", true},
+		{"cross family numeric", "double", "float", true},
+		{"time precision edit", "datetime(6)", "datetime", true},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, narrow, trackable := narrowing(testCase.old, testCase.new)
-			if narrow != testCase.wantNarrow || trackable != testCase.wantTrackable {
-				t.Fatalf("narrowing(%q, %q) = narrow=%v trackable=%v, want %v/%v",
-					testCase.old, testCase.new, narrow, trackable,
-					testCase.wantNarrow, testCase.wantTrackable)
+			if narrow := narrowing(testCase.old, testCase.new); narrow != testCase.wantNarrow {
+				t.Fatalf("narrowing(%q, %q) = %v, want %v",
+					testCase.old, testCase.new, narrow, testCase.wantNarrow)
 			}
 		})
 	}
@@ -713,18 +710,18 @@ func TestRenderDropsNullDefaultOnNotNull(t *testing.T) {
 }
 
 // A primary mark tightens nullability like an explicit NOT NULL: the
-// tier is data_loss with the NULL-row count, whatever the raw flag says.
+// tier is data_loss, whatever the raw flag says.
 func TestStepTierPrimaryKeyTightensNullability(t *testing.T) {
 	draft := draftColumn("c", "c", "int", true)
 	draft.Primary = true
-	specs, tier := stepTier(structureStep{
+	tier := stepTier(structureStep{
 		kind:   domain.StructureKindModify,
 		column: "c",
 		live:   &columnDefinition{Name: "c", Type: "int", Nullable: true},
 		draft:  draft,
 	})
-	if tier != domain.StructureTierDataLoss || len(specs) != 1 || specs[0].kind != "null_rows" {
-		t.Fatalf("want data_loss with a null_rows count, got %s %+v", tier, specs)
+	if tier != domain.StructureTierDataLoss {
+		t.Fatalf("want data_loss, got %s", tier)
 	}
 }
 
@@ -746,92 +743,81 @@ func TestStepTiers(t *testing.T) {
 		live     *columnDefinition
 		draft    domain.StructureColumn
 		wantTier string
-		precheck string // "" = none expected
 	}{
 		{"comment only", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "int"},
 			draftColumn("c", "c", "int", false),
-			domain.StructureTierInstant, ""},
+			domain.StructureTierInstant},
 		{"rename only", domain.StructureKindRename,
 			&columnDefinition{Name: "c", Type: "int"},
 			draftColumn("c", "d", "int", false),
-			domain.StructureTierInstant, ""},
+			domain.StructureTierInstant},
 		{"type reword", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "varchar(50)"},
 			draftColumn("c", "c", "varchar(80)", true),
-			domain.StructureTierRebuild, ""},
+			domain.StructureTierRebuild},
 		{"varchar narrowing", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "varchar(50)"},
 			draftColumn("c", "c", "varchar(30)", true),
-			domain.StructureTierDataLoss, "rows_over_length"},
+			domain.StructureTierDataLoss},
 		{"int narrowing", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "bigint"},
 			draftColumn("c", "c", "int", false),
-			domain.StructureTierDataLoss, ""},
+			domain.StructureTierDataLoss},
 		{"enum reword", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "enum('a','b')"},
 			draftColumn("c", "c", "enum('a')", true),
-			domain.StructureTierDataLoss, ""},
+			domain.StructureTierDataLoss},
 		{"decimal precision narrowing", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "decimal(10,2)"},
 			draftColumn("c", "c", "decimal(8,2)", true),
-			domain.StructureTierDataLoss, ""},
+			domain.StructureTierDataLoss},
 		{"null widening", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "int"},
 			draftColumn("c", "c", "int", true),
-			domain.StructureTierRebuild, ""},
+			domain.StructureTierRebuild},
 		{"null tightening", domain.StructureKindModify,
 			&columnDefinition{Name: "c", Type: "int", Nullable: true},
 			draftColumn("c", "c", "int", false),
-			domain.StructureTierDataLoss, "null_rows"},
+			domain.StructureTierDataLoss},
 		{"drop", domain.StructureKindDrop, &columnDefinition{Name: "c", Type: "int"},
 			domain.StructureColumn{Name: "c"},
-			domain.StructureTierDataLoss, ""},
+			domain.StructureTierDataLoss},
 		{"add nullable", domain.StructureKindAdd, nil,
 			domain.StructureColumn{Name: "n", Type: "varchar(10)", Nullable: true},
-			domain.StructureTierInstant, ""},
+			domain.StructureTierInstant},
 		{"add required", domain.StructureKindAdd, nil,
 			domain.StructureColumn{Name: "n", Type: "varchar(10)"},
-			domain.StructureTierDataLoss, ""},
+			domain.StructureTierDataLoss},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			specs, tier := stepTier(structureStep{
+			tier := stepTier(structureStep{
 				kind: testCase.kind, column: testCase.draft.Name,
 				live: testCase.live, draft: testCase.draft,
 			})
 			if tier != testCase.wantTier {
 				t.Fatalf("tier = %q, want %q", tier, testCase.wantTier)
 			}
-			if testCase.precheck == "" {
-				if len(specs) != 0 {
-					t.Fatalf("no precheck expected, got %+v", specs)
-				}
-				return
-			}
-			if len(specs) != 1 || specs[0].kind != testCase.precheck {
-				t.Fatalf("precheck %+v, want one %q", specs, testCase.precheck)
-			}
 		})
 	}
 
 	// A narrowing and a NOT NULL tightening on one statement grade to
-	// data loss with both counts.
+	// data loss.
 	live := &columnDefinition{Name: "c", Type: "varchar(50)", Nullable: true}
 	draft := draftColumn("c", "c", "varchar(30)", false)
-	specs, tier := stepTier(structureStep{kind: domain.StructureKindModify, live: live, draft: draft})
-	if tier != domain.StructureTierDataLoss || len(specs) != 2 {
-		t.Fatalf("compound data loss: tier=%q specs=%+v", tier, specs)
+	if tier := stepTier(structureStep{kind: domain.StructureKindModify, live: live, draft: draft}); tier != domain.StructureTierDataLoss {
+		t.Fatalf("compound data loss: tier=%q", tier)
 	}
 
 	// A pure seat move: same definition, new seat — the server
 	// reorders by rebuilding.
-	specs, tier = stepTier(structureStep{
+	tier := stepTier(structureStep{
 		kind: domain.StructureKindModify, live: &columnDefinition{Name: "c", Type: "int"},
 		draft: draftColumn("c", "c", "int", false), positionAfter: "b",
 	})
-	if tier != domain.StructureTierRebuild || len(specs) != 0 {
-		t.Fatalf("seat move tier: %q %+v", tier, specs)
+	if tier != domain.StructureTierRebuild {
+		t.Fatalf("seat move tier: %q", tier)
 	}
 }
 

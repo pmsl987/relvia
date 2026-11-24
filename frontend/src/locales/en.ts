@@ -141,8 +141,6 @@ export default {
       moveDown: 'Move Down',
     },
     noRollback: 'DDL commits implicitly — applied statements cannot be rolled back.',
-    precheckOverWidth: '{rows} rows exceed the new width',
-    precheckNullRows: '{rows} rows hold NULL',
     applyFailed: 'Apply failed: {reason}',
     applyPartial: 'Stopped after {applied} statement(s); what executed is in effect. Failure: {reason}',
     applyFailedUnknown: 'the statement failed',

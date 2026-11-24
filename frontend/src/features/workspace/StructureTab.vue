@@ -672,25 +672,6 @@ function copyPreview(): void {
  *  table's own left edge. */
 const previewIndent = computed(() => gridEl.value?.gutterWidth ?? 24)
 
-/** A precheck line names its own risk — the two kinds are different
- *  facts (rows too long for the new width vs rows holding NULL). */
-function precheckText(precheck: { kind: string; count: number }): string {
-  const rows = precheck.count.toLocaleString()
-  return precheck.kind === 'null_rows'
-    ? t('structure.precheckNullRows', { rows })
-    : t('structure.precheckOverWidth', { rows })
-}
-
-const precheckLines = computed(() => {
-  const lines: string[] = []
-  for (const statement of edit.plan.value?.statements ?? []) {
-    for (const precheck of statement.prechecks ?? []) {
-      lines.push(precheckText(precheck))
-    }
-  }
-  return lines
-})
-
 // --- the row-verbs strip: a narrow column floating over the grid's
 // left edge (the insert editor's vocabulary — the eye lands there),
 // following the grid's vertical scroll. ---
@@ -1253,11 +1234,6 @@ const stripEditable = computed(
                caption remounts CodeMirror on every debounced edit. -->
           <div v-else class="mx-3 mb-2 min-h-0 flex-1 overflow-hidden rounded border border-border bg-card">
             <SqlTextView :text="previewSql" size-class="text-2xs font-medium text-foreground" />
-          </div>
-          <div v-if="precheckLines.length > 0" class="flex flex-col px-3 pb-2">
-            <span v-for="(line, i) in precheckLines" :key="i" class="text-2xs text-warning-text">
-              {{ line }}
-            </span>
           </div>
           <!-- the implicit-commit statement rides the review surface
                itself (PRINCIPLES §2.1); present when there is a plan -->

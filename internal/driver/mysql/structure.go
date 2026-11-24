@@ -189,13 +189,6 @@ type structureStep struct {
 	positionAfter string
 }
 
-// precheckSpec is one risk count to run while planning.
-type precheckSpec struct {
-	kind   string // "rows_over_length" | "null_rows"
-	column string // the live column to count against
-	limit  int    // rows_over_length: the new width
-}
-
 // planConflict/planFailed code their cause: the client renders the
 // reason_code's locale entry with the params; detail keeps the plain
 // phrasing for logs and unknown-code fallbacks.
@@ -217,23 +210,18 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 
 // PlanStructureChange diffs the draft against the table's live state
 // and renders the ALTER statements it would run. The plan is pure
-// review: nothing executes here, the risk counts aside. The reads run
-// on one pinned pool connection so the session state they see is one
-// session's.
+// review: nothing executes here. The reads run on one pinned pool
+// connection so the session state they see is one session's.
 func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	pooled, err := conn.db.Conn(ctx)
 	if err != nil {
 		return domain.StructurePlan{}, conn.wrapQueryError(err)
 	}
 	defer pooled.Close()
-	return conn.planStructure(ctx, pooled, schema, table, draft, true)
+	return conn.planStructure(ctx, pooled, schema, table, draft)
 }
 
-// planStructure renders the statements; withPrechecks also runs the
-// risk COUNTs (the apply path replans without them — the hash covers
-// statement text only, and a review's counts are stale by apply time
-// anyway).
-func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft, withPrechecks bool) (domain.StructurePlan, error) {
+func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	backslashEscapes := conn.backslashEscapes(ctx, pooled)
 	var tableType, tableComment string
 	err := pooled.QueryRowContext(ctx, `
@@ -283,14 +271,11 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	// inside the statement is presentation, not semantics.
 	clauses := make([]string, 0, len(steps)+3)
 	tier := domain.StructureTierInstant
-	specs := make([]precheckSpec, 0)
 	kind := ""
 	for _, step := range steps {
-		stepSpecs, stepTier := stepTier(step)
-		if tierRank(stepTier) > tierRank(tier) {
-			tier = stepTier
+		if grade := stepTier(step); tierRank(grade) > tierRank(tier) {
+			tier = grade
 		}
-		specs = append(specs, stepSpecs...)
 		seat := ""
 		if step.positionFirst {
 			seat = " FIRST"
@@ -362,16 +347,6 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		statements = append(statements, domain.StructureStatement{
 			Kind: kind, Column: column, Sql: head + body + ";", Tier: tier,
 		})
-	}
-
-	if withPrechecks && tier == domain.StructureTierDataLoss {
-		counts, err := conn.runPrechecks(ctx, pooled, qualified, specs)
-		if err != nil {
-			return domain.StructurePlan{}, err
-		}
-		if len(counts) > 0 {
-			statements[0].Prechecks = counts
-		}
 	}
 
 	return domain.StructurePlan{
@@ -927,7 +902,7 @@ func typeModifiersInvalid(typeText string) bool {
 	return false
 }
 
-// --- tiers and prechecks ----------------------------------------------
+// --- tiers -------------------------------------------------------------
 
 // integerWidths ranks the integer families by width; a move to a
 // narrower family can lose data.
@@ -942,20 +917,20 @@ var (
 	enumSetFamilies = map[string]bool{"enum": true, "set": true}
 )
 
-// stepTier grades one step's worst consequence and lists the risk
-// counts that justify it. Narrowings and NOT NULL tightenings lose
-// data; type text changes and default changes rebuild; comments,
-// renames, and tail adds with a default stay metadata-only.
-func stepTier(step structureStep) ([]precheckSpec, string) {
+// stepTier grades one step's worst consequence. Narrowings and NOT
+// NULL tightenings lose data; type text changes and default changes
+// rebuild; comments, renames, and tail adds with a default stay
+// metadata-only.
+func stepTier(step structureStep) string {
 	switch step.kind {
 	case domain.StructureKindDrop:
-		return nil, domain.StructureTierDataLoss
+		return domain.StructureTierDataLoss
 	case domain.StructureKindAdd:
 		if effectiveNullable(step.draft) || step.draft.Default != nil {
-			return nil, domain.StructureTierInstant
+			return domain.StructureTierInstant
 		}
 		// NOT NULL without a default backfills existing rows.
-		return nil, domain.StructureTierDataLoss
+		return domain.StructureTierDataLoss
 	}
 
 	live := step.live
@@ -964,19 +939,15 @@ func stepTier(step structureStep) ([]precheckSpec, string) {
 		// A pure seat move: same definition under a new seat — the
 		// server rebuilds the table to reorder columns.
 		if step.positionFirst || step.positionAfter != "" {
-			return nil, domain.StructureTierRebuild
+			return domain.StructureTierRebuild
 		}
-		return nil, domain.StructureTierInstant
+		return domain.StructureTierInstant
 	}
 
-	specs := []precheckSpec{}
 	tier := domain.StructureTierInstant
 	if fields.typ {
-		if limit, narrow, trackable := narrowing(live.Type, step.draft.Type); narrow {
+		if narrowing(live.Type, step.draft.Type) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
-			if trackable {
-				specs = append(specs, precheckSpec{kind: "rows_over_length", column: live.Name, limit: limit})
-			}
 		} else {
 			tier = maxTier(tier, domain.StructureTierRebuild)
 		}
@@ -988,7 +959,6 @@ func stepTier(step structureStep) ([]precheckSpec, string) {
 			tier = maxTier(tier, domain.StructureTierRebuild)
 		} else if live.Nullable && !effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
-			specs = append(specs, precheckSpec{kind: "null_rows", column: live.Name})
 		}
 	}
 	if fields.defaultClause {
@@ -998,29 +968,24 @@ func stepTier(step structureStep) ([]precheckSpec, string) {
 	if step.positionFirst || step.positionAfter != "" {
 		tier = maxTier(tier, domain.StructureTierRebuild)
 	}
-	return specs, tier
+	return tier
 }
 
 // narrowing reports whether the new type text narrows the old one in
-// a way that can lose data, and whether the loss is countable (a
-// shorter varchar/char width; the rest has no cheap count). The
-// classifier proves the known-safe widenings — a grown varchar limit,
-// an integer family moving up — and grades everything it cannot prove
-// safe as a narrowing: cross-family moves, a dropped unsigned,
-// precision edits on the time types. A non-strict server truncates
-// silently what a strict one rejects, so the bill must not promise
-// these safe.
-func narrowing(oldText, newText string) (limit int, narrow, trackable bool) {
+// a way that can lose data. The classifier proves the known-safe
+// widenings — a grown varchar limit, an integer family moving up —
+// and grades everything it cannot prove safe as a narrowing:
+// cross-family moves, a dropped unsigned, precision edits on the time
+// types. A non-strict server truncates silently what a strict one
+// rejects, so the review surface must not promise these safe.
+func narrowing(oldText, newText string) bool {
 	oldType, newType := normalizeTypeText(oldText), normalizeTypeText(newText)
 	oldKind, newKind := typeKind(oldType), typeKind(newType)
 
 	if oldKind == newKind && varcharPattern.MatchString(oldType) && varcharPattern.MatchString(newType) {
 		oldWidth, _ := strconv.Atoi(varcharPattern.FindStringSubmatch(oldType)[2])
 		newWidth, _ := strconv.Atoi(varcharPattern.FindStringSubmatch(newType)[2])
-		if newWidth < oldWidth {
-			return newWidth, true, true
-		}
-		return 0, false, false
+		return newWidth < oldWidth
 	}
 	// decimal and numeric are one family under two spellings. A smaller
 	// scale loses the digits after the point even at full precision —
@@ -1028,25 +993,22 @@ func narrowing(oldText, newText string) (limit int, narrow, trackable bool) {
 	if decimalPattern.MatchString(oldType) && decimalPattern.MatchString(newType) {
 		oldParts := decimalPattern.FindStringSubmatch(oldType)
 		newParts := decimalPattern.FindStringSubmatch(newType)
-		if atoiOr0(newParts[2]) < atoiOr0(oldParts[2]) || atoiOr0(newParts[3]) < atoiOr0(oldParts[3]) {
-			return 0, true, false
-		}
-		return 0, false, false
+		return atoiOr0(newParts[2]) < atoiOr0(oldParts[2]) || atoiOr0(newParts[3]) < atoiOr0(oldParts[3])
 	}
 	if oldKind == newKind && enumSetFamilies[oldKind] {
-		return 0, oldType != newType, false
+		return oldType != newType
 	}
 	// A dropped unsigned halves the value range within any family.
 	if strings.HasSuffix(oldType, "unsigned") && !strings.HasSuffix(newType, "unsigned") {
-		return 0, true, false
+		return true
 	}
 	// Integer families rank across words: bigint to int loses width.
 	oldWidth, oldOK := integerWidths[oldKind]
 	newWidth, newOK := integerWidths[newKind]
 	if oldOK && newOK {
-		return 0, newWidth < oldWidth, false
+		return newWidth < oldWidth
 	}
-	return 0, true, false
+	return true
 }
 
 func atoiOr0(text string) int {
@@ -1092,32 +1054,6 @@ func confirmHashOf(statements []domain.StructureStatement) string {
 	return domain.ConfirmHash(sqls)
 }
 
-// runPrechecks executes one statement's risk counts. Each is a full
-// scan the user asked for by planning the change.
-func (conn *Conn) runPrechecks(ctx context.Context, pooled *sql.Conn, qualified string, specs []precheckSpec) ([]domain.StructurePrecheck, error) {
-	counts := make([]domain.StructurePrecheck, 0, len(specs))
-	for _, spec := range specs {
-		query := ""
-		args := []any{}
-		switch spec.kind {
-		case "rows_over_length":
-			query = "SELECT COUNT(*) FROM " + qualified + " WHERE CHAR_LENGTH(" + quoteIdent(spec.column) + ") > ?"
-			args = append(args, spec.limit)
-		case "null_rows":
-			query = "SELECT COUNT(*) FROM " + qualified + " WHERE " + quoteIdent(spec.column) + " IS NULL"
-		}
-		var count int64
-		if err := pooled.QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
-			if errors.Is(err, context.Canceled) {
-				return nil, err
-			}
-			return nil, conn.wrapQueryError(err)
-		}
-		counts = append(counts, domain.StructurePrecheck{Kind: spec.kind, Count: count})
-	}
-	return counts, nil
-}
-
 // --- applying ---------------------------------------------------------
 
 // ApplyStructureChange replans the draft against the live table,
@@ -1140,7 +1076,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 	}
 	defer pooled.Close()
 
-	plan, err := conn.planStructure(ctx, pooled, schema, table, draft, false)
+	plan, err := conn.planStructure(ctx, pooled, schema, table, draft)
 	if err != nil {
 		return domain.StructureApplyResult{}, err
 	}

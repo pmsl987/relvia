@@ -24,13 +24,11 @@ func New(resolver *connector.Resolver, cancels *cancel.Registry) *Service {
 }
 
 // PlanRequest is the wire form of a plan call: the target table plus
-// the whole-table draft. query_id makes the plan's precheck counts
-// cancellable (a narrowing precheck is a full scan).
+// the whole-table draft.
 type PlanRequest struct {
-	ConnID  string `json:"connection_id"`
-	Schema  string `json:"schema"`
-	Table   string `json:"table"`
-	QueryID string `json:"query_id,omitempty"`
+	ConnID string `json:"connection_id"`
+	Schema string `json:"schema"`
+	Table  string `json:"table"`
 	domain.StructureDraft
 }
 
@@ -41,13 +39,7 @@ func (service *Service) Plan(ctx context.Context, request PlanRequest) (domain.S
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	var plan domain.StructurePlan
-	err = service.cancellable(ctx, request.QueryID, func(execCtx context.Context) error {
-		var planErr error
-		plan, planErr = conn.PlanStructureChange(execCtx, request.Schema, request.Table, request.StructureDraft)
-		return planErr
-	})
-	return plan, err
+	return conn.PlanStructureChange(ctx, request.Schema, request.Table, request.StructureDraft)
 }
 
 // ApplyRequest is the wire form of an apply call: the same payload the
