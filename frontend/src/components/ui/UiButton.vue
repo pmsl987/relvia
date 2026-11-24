@@ -5,13 +5,16 @@
  * all variants — transparent on primary/danger — so mixed rows share
  * one box height and text baselines line up. primary and danger use an
  * 85% fill (full saturation reads heavy at this size); hover restores
- * it.
+ * it. loading blocks the click and spins before the slot.
  */
+import { Loader2 } from 'lucide-vue-next'
+
 withDefaults(
   defineProps<{
     variant?: 'primary' | 'default' | 'ghost' | 'danger'
     size?: 'sm' | 'md'
     disabled?: boolean
+    loading?: boolean
     type?: 'button' | 'submit'
   }>(),
   { variant: 'default', size: 'md', type: 'button' },
@@ -21,7 +24,7 @@ withDefaults(
 <template>
   <button
     :type="type"
-    :disabled="disabled"
+    :disabled="disabled || loading"
     class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
     :class="{
       'px-3': size === 'md',
@@ -36,6 +39,7 @@ withDefaults(
         variant === 'danger',
     }"
   >
+    <Loader2 v-if="loading" class="size-3 shrink-0 animate-spin" />
     <slot />
   </button>
 </template>

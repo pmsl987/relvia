@@ -46,6 +46,7 @@ const successToastOpen = ref(false)
         <UiButton variant="ghost">ghost</UiButton>
         <UiButton variant="danger">danger</UiButton>
         <UiButton variant="primary" disabled>disabled</UiButton>
+        <UiButton variant="primary" loading>loading</UiButton>
         <UiButton variant="ghost" size="sm">ghost sm</UiButton>
         <UiButton variant="default" size="sm">default sm</UiButton>
       </div>
