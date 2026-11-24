@@ -38,7 +38,10 @@ const IPC_BRIDGE_METHOD = 'github.com/ykan821/kingfisher/internal/transport/wail
 const DEFAULT_TIMEOUT_MS = 30_000
 
 export interface RpcOptions {
-  timeoutMs?: number
+  /** Wall-clock cap for the call; null = none. A cancellable long run
+   *  (structure.apply) passes null: the server ignores disconnects, so
+   *  a client timer would only orphan the still-running result. */
+  timeoutMs?: number | null
 }
 
 function hasWails(): boolean {
@@ -77,19 +80,22 @@ export async function desktopAllowClose(): Promise<void> {
 }
 
 export async function rpc<T>(method: string, params?: unknown, options?: RpcOptions): Promise<T> {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const timeoutMs = options?.timeoutMs === null ? null : (options?.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   if (hasWails()) return callIpc<T>(method, timeoutMs, params)
   return callHttp<T>(method, timeoutMs, params)
 }
 
-async function callIpc<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
+async function callIpc<T>(method: string, timeoutMs: number | null, params?: unknown): Promise<T> {
   const { Call } = await import('@wailsio/runtime')
   const call = Call.ByName(IPC_BRIDGE_METHOD, { method, params: params ?? {} })
   let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    call.cancel()
-  }, timeoutMs)
+  const timer =
+    timeoutMs === null
+      ? undefined
+      : setTimeout(() => {
+          timedOut = true
+          call.cancel()
+        }, timeoutMs)
   try {
     return (await call) as T
   } catch (e) {
@@ -98,25 +104,26 @@ async function callIpc<T>(method: string, timeoutMs: number, params?: unknown): 
     if (timedOut) throw new RpcError('rpc.timeout')
     throw toRpcError(e)
   } finally {
-    clearTimeout(timer)
+    if (timer !== undefined) clearTimeout(timer)
   }
 }
 
-async function callHttp<T>(method: string, timeoutMs: number, params?: unknown): Promise<T> {
+async function callHttp<T>(method: string, timeoutMs: number | null, params?: unknown): Promise<T> {
   let body: HttpEnvelope<T>
   try {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const timer =
+      timeoutMs === null ? undefined : setTimeout(() => controller.abort(), timeoutMs)
     try {
       const res = await fetch('/rpc', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ method, params: params ?? {} }),
-        signal: controller.signal,
+        signal: timeoutMs === null ? undefined : controller.signal,
       })
       body = (await res.json()) as HttpEnvelope<T>
     } finally {
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {

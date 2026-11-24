@@ -72,16 +72,17 @@
 
 ## 4. 自由语句通道
 
-`query.exec_sql`（`{ conn_id, sql, query_id? }`）执行单条语句，返回与 `query.exec` 相同的 `Result` 形状：
+`query.exec_sql`（`{ conn_id, sql, schema?, row_cap?, query_id? }`）执行单条语句，返回与 `query.exec` 相同的 `Result` 形状；`schema` 是语句的会话当前库（未限定名落在该库解析），`row_cap` 覆盖默认行数上界：
 
 - 单语句执行，驱动侧 `multiStatements=false` 强制固定（堆叠语句报错）；
 - 语句级防线是服务器账号权限，客户端不拦截写语句；
-- 连接可选只读：`ConnConfig.ReadOnly` 拨号时置 `transaction_read_only=1`，服务器侧拒绝写语句，默认可写；
+- 连接可选只读：`ConnConfig.ReadOnly` 拨号时置 `transaction_read_only=1`（服务器侧拒绝 DML——该开关不约束 DDL，隐式提交在事务模式之外），默认可写；
 - 结果行数上界 1000，超出时读取提前停止并置 `truncated: true`（语句本身保持原样，不注入 LIMIT）。
 
 ## 5. 查询取消
 
 - 请求可携带客户端生成的 `query_id`。
+- `query_id` 在服务端独占：同一 id 在飞期间再次注册被拒绝，返回错误码 `query.id_conflict`。
 - `query.cancel({query_id})` 取消在途请求；被取消的调用返回错误码 `query.cancelled`。
 - `query.apply_changes` 携带 `query_id` 时同样可被 `query.cancel` 取消：进行中的事务整体回滚，不会部分提交。
 - `structure.plan` / `structure.apply` 携带 `query_id` 时同样可被 `query.cancel` 取消；apply 的取消只中断未执行的语句，已执行语句随 DDL 隐式提交生效（服务端返回 `query.cancelled`，已生效部分以服务器当前状态为准）。
@@ -97,17 +98,17 @@
 | query | exec / exec_sql / apply_changes / cancel / export | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交、全量结果流式导出到文件 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | structure | plan / apply | 表结构变更：草稿到语句计划（分级与预检）、确认哈希校验后的顺序执行（失败即停、逐条上报） |
-| history | list / clear | 查询历史 |
-| preference | get / set | 偏好 |
 
 ## 7. 表结构变更（structure）
 
-- 输入是结构化草稿，不是 SQL：`columns[]` 每行带 `origin`（所编辑的现有列名；空 = 新列；改名 = `name` 与 `origin` 不同）与五个属性（name / type / nullable / default / comment）；`table_comment` 出现时表示表注释也参与编辑。客户端不拼接 DDL，语句由服务端基于 information_schema 当前状态渲染。
+- 输入是结构化草稿，不是 SQL：`columns[]` 每行带 `origin`（所编辑的现有列名；空 = 新列；改名 = `name` 与 `origin` 不同）与六个属性（name / type / nullable / default / comment / primary）；`table_comment` 出现时表示表注释也参与编辑。客户端不拼接 DDL，语句由服务端基于 information_schema 当前状态渲染。
+- `primary` 标记该行属于草稿的主键：全体标记行（按草稿次序、终名）构成目标键，多行即复合键。服务端比对目标键与存活成员（当前键成员按其认领行的终名；键列被删除的成员随列离开），相等则不渲染键子句（改名随列携带）；不等则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)` 子句。主键列按服务器规则强制 NOT NULL：`nullable` 与 `primary` 同真时按 NOT NULL 渲染。键列被删除时随列离开目标定义，不单独渲染 DROP。自增列在目标定义中必须保有键席位（`pk_auto_increment` 冲突）。
 - `default` 三态：缺省 = 无子句；`"NULL"` = DEFAULT NULL（可空列上与缺省同义——两种服务器拼写归一）；`""` = DEFAULT ''。
-- `structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`、`prechecks[]`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据）；plan 是纯审查通道，不执行任何语句；data_loss 语句的 `prechecks` 携带风险计数（超长行数 / NULL 行数，均由用户发起的全表 COUNT 产生）。
-- `structure.apply` 携带与所审计划相同的草稿与 `confirm_hash`：服务端基于当前表状态重新 plan，哈希不一致返回 `structure.drifted`（表在审查后已变动，需重新生成计划）；一致则按序执行，第一条失败即停，结果逐条上报（`applied` / `failed` / `skipped`），失败条带编码错误载荷（`reason`、`err_code`）。执行结果按数据返回，不按错误——DDL 隐式提交，已执行语句不可回滚。
-- 错误码：`structure.plan_failed`（无法基于当前表状态生成计划：非基表、表不存在等）、`structure.plan_conflict`（草稿与当前表冲突：origin 列消失、改名重名、生成列提交编辑、名称演化冲突）、`structure.drifted`（见上）。
-- 生成列（`extra` 含 GENERATED）双侧只读：客户端锁定编辑，服务端 plan 拒绝。
+- 一次变更渲染为**一条 ALTER**：全部子句（改列/换名/加列/删列、键子句、表注释）合并进同一条语句，服务器对一条内的子句整体求值——要么完整生效要么整体拒绝，不存在部分应用；子句 tier 取并集最坏，data_loss 子句的风险计数挂在这一条上。无变更时语句为空。
+- `structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`、`prechecks[]`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据）；plan 是纯审查通道，不执行任何语句；data_loss 语句的 `prechecks` 携带风险计数（超长行数 / NULL 行数，均由用户发起的全表 COUNT 产生，计数不参与确认哈希）。
+- `structure.apply` 携带与所审计划相同的草稿与 `confirm_hash`：只读连接直接拒绝（`conn.read_only`——服务器侧开关不约束 DDL）；服务端基于当前表状态重新 plan，哈希不一致返回 `structure.drifted`（表在审查后已变动，需重新生成计划）；一致则按序执行，第一条失败即停，结果逐条上报（`applied` / `failed` / `skipped`），失败条带编码错误载荷（`reason`、`err_code`、`where`——语句位次）。执行结果按数据返回，不按错误——DDL 隐式提交，已执行语句不可回滚。
+- 错误码：`structure.plan_failed`（无法基于当前表状态生成计划：非基表、表不存在等）、`structure.plan_conflict`（草稿与当前表冲突：origin 列消失、改名重名、名称演化冲突、类型修饰词越族 `modifier_invalid`（UNSIGNED/ZEROFILL 仅数值族）、自增列去键 `pk_auto_increment`，以 reason_code 区分）、`structure.drifted`（见上）。
+- 生成列（`extra` 含 GENERATED）按普通列编辑：其表达式由服务端原样携带进语句，执行前的计划审查是守门。
 
 ## 8. 连接生命周期（实现约定）
 
