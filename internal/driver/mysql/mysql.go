@@ -126,8 +126,6 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	// execution time bounds a query left running by a dead process (the
 	// lease reaper lives with the process). User params may override it
 	// (0 disables); the value is milliseconds.
-	// TODO(settings): surface the cap in the settings page — hardcoded
-	// here until the settings surface exists.
 	if _, set := settings["max_execution_time"]; !set {
 		settings["max_execution_time"] = "600000"
 	}
