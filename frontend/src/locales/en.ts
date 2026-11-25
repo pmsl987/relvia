@@ -28,7 +28,6 @@ export default {
     rowsShort: 'rows',
     loaded: 'loaded {count}',
     total: 'total {count}',
-    pageOf: 'page {page} of {totalPages}',
     pageSingle: 'page {page}',
     firstPage: 'first page',
     prevPage: 'previous page',

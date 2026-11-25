@@ -1,14 +1,18 @@
 <script setup lang="ts">
 /**
  * One open table: assembles the filter bar, data grid, cell preview,
- * pagination footer and the endpoint-jump plumbing around the query
- * lifecycle (useTableQuery) — this component is the composition layer,
- * the pieces own their logic.
+ * verb bar (verbs, the result's stats and pager) and the endpoint-jump
+ * plumbing around the query lifecycle (useTableQuery) — this component
+ * is the composition layer, the pieces own their logic.
  */
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   CircleOff,
   CircleStop,
   Columns3,
@@ -79,10 +83,10 @@ const {
   effectiveOrder,
   load,
   gotoPage,
+  gotoLastPage,
   cancelLoad,
   refresh,
   page,
-  totalPages,
   hasNext,
 } = useTableQuery(() => ({
   connectionId: props.tab.connectionId,
@@ -976,6 +980,24 @@ function goPage(target: number): void {
   guardReload(() => gotoPage(target))
 }
 
+function goLastPage(): void {
+  guardReload(() => void gotoLastPage())
+}
+
+// The page box's draft: synced from the landed page, edited by the
+// user, committed on Enter. A commit during a load reverts (the flip
+// is refused there) — the box always reads the truth afterwards.
+const pageInput = ref(String(page.value))
+watch(page, (value) => {
+  pageInput.value = String(value)
+})
+
+function commitPageJump(): void {
+  const target = Number.parseInt(pageInput.value.trim(), 10)
+  pageInput.value = String(page.value)
+  if (!Number.isNaN(target) && target !== page.value) goPage(target)
+}
+
 // The bottom dock overlays the shell's lower edge. Query tabs honor it
 // with their split clamp; this tab has no internal split, so the whole
 // tab yields — rows and the footer stay clear of the dock band instead
@@ -1030,29 +1052,21 @@ onMounted(async () => {
       class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-2 py-0.5"
       :class="loading ? 'relative z-30' : ''"
     >
-      <!-- query group: Run is the tab's primary action; loading swaps
-           it in place for Stop — the row is the only stop entry, the
-           busy overlay stays read-only -->
+      <!-- query group: Run is the tab's primary action; a load slow
+           enough to wonder about (the busy-paint grace) swaps it in
+           place for Stop (one node, patched in place) — a fast load
+           never flashes the swap, and a click inside the grace window
+           just re-runs (the newer query supersedes). The row is the
+           only stop entry, the busy overlay stays read-only -->
       <div class="flex items-center gap-0.5">
         <UiButton
-          v-if="!loading"
           variant="primary"
           size="sm"
           class="h-6"
-          @click="filterBarEl?.run()"
+          @click="loadingPaint ? cancelLoad() : filterBarEl?.run()"
         >
-          <Play class="size-3" />
-          {{ t('filter.run') }}
-        </UiButton>
-        <UiButton
-          v-else
-          variant="primary"
-          size="sm"
-          class="h-6"
-          @click="cancelLoad"
-        >
-          <CircleStop class="size-3" />
-          {{ t('workspace.stop') }}
+          <component :is="loadingPaint ? CircleStop : Play" class="size-3" />
+          {{ loadingPaint ? t('workspace.stop') : t('filter.run') }}
         </UiButton>
       </div>
 
@@ -1241,12 +1255,16 @@ onMounted(async () => {
          action row above (same container rhythm, same button form,
          same grouping: row verbs | commit verbs); the insert editor
          sits directly above (its own commit stays in its handle
-         row); the staged counts ride beside their verbs. The footer
-         below stays a pure readout. -->
+         row); the staged counts ride beside their verbs, and the
+         result's stats and pager ride the right — a read-only table's
+         bar carries the view line alone. The footer below stays a
+         pure readout. -->
     <div
-      v-if="result && editable"
+      v-if="result"
       class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5"
+      :class="loading ? 'relative z-30' : ''"
     >
+      <template v-if="editable">
       <div class="flex items-center gap-0.5">
         <UiButton
           variant="ghost"
@@ -1321,21 +1339,78 @@ onMounted(async () => {
           {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
         </template>
       </span>
+      </template>
+
+      <!-- the result's view line: the stats and the pager ride the
+           verbs' right; the footer below keeps the pure readouts -->
+      <div
+        class="ml-auto flex shrink-0 items-center gap-3 font-mono text-2xs text-muted-foreground"
+      >
+        <span class="shrink-0">
+          {{ t('workspace.loaded', { count: result.rows.length.toLocaleString() }) }}
+          · {{ result.elapsed_ms }}ms
+        </span>
+        <nav class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+            :disabled="loading || page <= 1"
+            :title="t('workspace.firstPage')"
+            @click="goPage(1)"
+          >
+            <ChevronsLeft class="size-3" />
+          </button>
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+            :disabled="loading || page <= 1"
+            :title="t('workspace.prevPage')"
+            @click="goPage(page - 1)"
+          >
+            <ChevronLeft class="size-3" />
+          </button>
+          <!-- the page box: type a number, Enter jumps; blur and
+               Escape restore the current page. Fixed width — the
+               pager's buttons never move for it -->
+          <input
+            v-model="pageInput"
+            class="w-10 rounded border border-border/60 bg-transparent px-1 text-center text-foreground tabular-nums outline-none focus:border-foreground/40"
+            inputmode="numeric"
+            :title="t('workspace.pageSingle', { page })"
+            @keydown.enter="commitPageJump"
+            @keydown.escape="pageInput = String(page)"
+            @blur="pageInput = String(page)"
+          >
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+            :disabled="loading || !hasNext"
+            :title="t('workspace.nextPage')"
+            @click="goPage(page + 1)"
+          >
+            <ChevronRight class="size-3" />
+          </button>
+          <button
+            type="button"
+            class="rounded p-0.5 hover:bg-foreground/5 hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+            :disabled="loading"
+            :title="t('workspace.lastPage')"
+            @click="goLastPage"
+          >
+            <ChevronsRight class="size-3" />
+          </button>
+        </nav>
+      </div>
     </div>
 
-    <!-- status footer: stats + SQL; apply-failure readout while edits
-         are staged -->
+    <!-- readout footer: the executed-SQL text and the apply-failure
+         lines; the stats and the pager live on the verb bar above -->
     <TableFooter
       v-if="result"
       :result="result"
-      :page="page"
-      :total-pages="totalPages"
-      :can-next="hasNext"
-      :loading="loading"
       :apply-error="edit.applyError.value"
       :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
-      @page="goPage"
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
@@ -1602,7 +1677,6 @@ onMounted(async () => {
       :where="whereText"
       :order="effectiveOrder()"
       :loaded="loadedExportContext"
-      :total="result?.total"
       @notice="exportNotice = $event"
       @close="exportWizard = false"
     />

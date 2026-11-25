@@ -28,7 +28,6 @@ export default {
     rowsShort: '行',
     loaded: '已加载 {count}',
     total: '共 {count}',
-    pageOf: '第 {page} / {totalPages} 页',
     pageSingle: '第 {page} 页',
     firstPage: '首页',
     prevPage: '上一页',

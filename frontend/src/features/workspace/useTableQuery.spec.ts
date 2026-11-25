@@ -19,8 +19,7 @@ vi.mock('@/lib/errors', () => ({
 
 const mockedExec = vi.mocked(executeQuery)
 
-/** Flush the microtask queue so awaited loads (and the follow-up
- *  count request) settle between asserts. */
+/** Flush the microtask queue so awaited loads settle between asserts. */
 const settled = async (): Promise<void> => {
   for (let round = 0; round < 6; round++) await Promise.resolve()
 }
@@ -40,25 +39,21 @@ function page(rows: unknown[][], total?: number): QueryResult {
 
 // The paging contract: a page is a position window under the
 // effective order (the PK tiebreaker keeps window boundaries stable);
-// flips replace, refreshes refetch the same window.
+// flips replace, refreshes refetch the same window. No total is kept —
+// forward walks until a short page ends it.
 describe('useTableQuery paging', () => {
   beforeEach(() => {
     mockedExec.mockReset()
     setActivePinia(createPinia()) // useTableQuery reads the settings store
   })
 
-  it('orders by the PK tiebreaker; rows land before the count', async () => {
+  it('orders by the PK tiebreaker; the page is the only request', async () => {
     mockedExec.mockResolvedValueOnce(
       page([
         ['a', 1],
         ['b', 2],
       ]),
     )
-    // The count arrives on demand: held back until the assertion below
-    // has observed the pre-count state.
-    let releaseCount!: (value: QueryResult) => void
-    const countHeld = new Promise<QueryResult>((resolve) => (releaseCount = resolve))
-    mockedExec.mockImplementationOnce(() => countHeld)
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -69,31 +64,20 @@ describe('useTableQuery paging', () => {
     query.load()
     await settled()
 
-    // The data request carries no COUNT — a big table's count must not
-    // hold the first screen hostage; it arrives as its own request.
+    // The data request carries no COUNT — a big table's count costs
+    // seconds and no screen waits on it; no sidecar request follows.
     const dataRequest = mockedExec.mock.calls[0][0]
     expect(dataRequest.order).toEqual([{ column: 'id', dir: 'asc' }])
     expect(dataRequest.include_total).toBeUndefined()
     expect(query.result.value?.rows).toHaveLength(2)
-    // a partial page reads as "the end" until the count lands
+    // a partial page reads as "the end"
     expect(query.hasNext.value).toBe(false)
-    expect(query.totalPages.value).toBe(0)
-
-    const countRequest = mockedExec.mock.calls[1][0]
-    expect(countRequest.page.limit).toBe(1)
-    expect(countRequest.include_total).toBe(true)
-
-    releaseCount(page([['a', 1]], 2500))
-    await settled()
-    expect(query.result.value?.total).toBe(2500)
-    expect(query.totalPages.value).toBe(3) // default page size 1000
-    expect(query.hasNext.value).toBe(true)
+    expect(mockedExec.mock.calls).toHaveLength(1)
   })
 
   it('a page flip requests the next offset window and replaces', async () => {
-    mockedExec.mockResolvedValueOnce(page([['a', 1], ['b', 2]], 2500))
-    mockedExec.mockResolvedValueOnce(page([['a', 1]], 2500)) // count
-    mockedExec.mockResolvedValueOnce(page([['c', 3]], 2500))
+    mockedExec.mockResolvedValueOnce(page([['a', 1], ['b', 2]]))
+    mockedExec.mockResolvedValueOnce(page([['c', 3]]))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -107,15 +91,15 @@ describe('useTableQuery paging', () => {
     query.gotoPage(2)
     await settled()
 
-    const request = mockedExec.mock.calls[2][0]
+    const request = mockedExec.mock.calls[1][0]
     expect(request.cursor).toBeUndefined()
     expect(request.page.offset).toBe(1000)
     expect(query.page.value).toBe(2)
     expect(query.result.value?.rows).toEqual([['c', 3]]) // replaced, not concatenated
   })
 
-  it('a jump clamps to the known pages; the current page is a no-op', async () => {
-    mockedExec.mockResolvedValue(page([['a', 1]], 2500))
+  it('a jump without a total is unbounded; the current page is a no-op', async () => {
+    mockedExec.mockResolvedValue(page([['a', 1]]))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -128,23 +112,21 @@ describe('useTableQuery paging', () => {
 
     query.gotoPage(99)
     await settled()
-    // 2500 rows over 1000-per-page = 3 pages — the jump lands on page 3
-    expect(mockedExec.mock.calls[2][0].page.offset).toBe(2000)
-    expect(query.page.value).toBe(3)
+    // No upper bound exists without a total — the jump fetches page 99
+    // and an empty page reads as the end.
+    expect(mockedExec.mock.calls[1][0].page.offset).toBe(98_000)
+    expect(query.page.value).toBe(99)
 
     const calls = mockedExec.mock.calls.length
-    query.gotoPage(3)
+    query.gotoPage(99)
     await settled()
     expect(mockedExec.mock.calls.length).toBe(calls) // already there
   })
 
-  it('without a total, forward stays open until a short page arrives', async () => {
+  it('forward stays open until a short page arrives', async () => {
     useSettingsStore().setPageSize(200)
     const full = page(Array.from({ length: 200 }, (_, index) => [`r${index}`, index]))
-    mockedExec
-      .mockResolvedValueOnce(full)
-      .mockResolvedValueOnce(page([['a', 1]])) // count lands without a total
-      .mockResolvedValueOnce(page([['c', 3]])) // page 2: short
+    mockedExec.mockResolvedValueOnce(full).mockResolvedValueOnce(page([['c', 3]])) // page 2: short
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -154,11 +136,72 @@ describe('useTableQuery paging', () => {
     }))
     query.load()
     await settled()
-    expect(query.hasNext.value).toBe(true) // a full page, total unknown
+    expect(query.hasNext.value).toBe(true) // a full page
 
     query.gotoPage(2)
     await settled()
     expect(query.hasNext.value).toBe(false) // a short page is the end
+  })
+
+  it('the last-page verb buys the total with one count, then jumps', async () => {
+    mockedExec
+      .mockResolvedValueOnce(page([['a', 1]])) // page 1
+      .mockResolvedValueOnce(page([['a', 1]], 2500)) // the count
+      .mockResolvedValueOnce(page([['z', 26]])) // the last page
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+
+    query.gotoLastPage()
+    await settled()
+    const countRequest = mockedExec.mock.calls[1][0]
+    expect(countRequest.include_total).toBe(true)
+    expect(countRequest.page.limit).toBe(1)
+    // 2500 rows at 1000 per page → page 3
+    expect(mockedExec.mock.calls[2][0].page.offset).toBe(2000)
+    expect(query.page.value).toBe(3)
+
+    // already there: a second click counts again but does not re-fetch
+    const calls = mockedExec.mock.calls.length
+    query.gotoLastPage()
+    await settled()
+    expect(mockedExec.mock.calls.length).toBe(calls + 1)
+    expect(mockedExec.mock.calls[calls][0].include_total).toBe(true)
+  })
+
+  it('a navigation landing during the last-page count discards the jump', async () => {
+    let releaseCount!: (value: QueryResult) => void
+    const countHeld = new Promise<QueryResult>((resolve) => (releaseCount = resolve))
+    mockedExec
+      .mockResolvedValueOnce(page([['a', 1]])) // page 1
+      .mockImplementationOnce(() => countHeld) // the count, held in flight
+      .mockResolvedValue(page([['b', 2]])) // the manual flip to page 2
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+
+    query.gotoLastPage()
+    await settled()
+    query.gotoPage(2) // the user flips while the count is in flight
+    await settled()
+
+    releaseCount(page([['a', 1]], 5000))
+    await settled()
+    // the stale count's jump is discarded — the user's page stands
+    expect(query.page.value).toBe(2)
+    expect(mockedExec.mock.calls).toHaveLength(3)
   })
 
   it('a superseded load discards its rows — the newer window wins', async () => {
@@ -166,8 +209,7 @@ describe('useTableQuery paging', () => {
     const slowHeld = new Promise<QueryResult>((resolve) => (releaseSlow = resolve))
     mockedExec
       .mockImplementationOnce(() => slowHeld) // page 1, held in flight
-      .mockResolvedValueOnce(page([['a', 1]], 2500)) // count
-      .mockResolvedValue(page([['x', 9]], 2500)) // page 2 + later
+      .mockResolvedValue(page([['x', 9]])) // page 2 + later
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -180,7 +222,7 @@ describe('useTableQuery paging', () => {
     query.load() // a new filter re-runs from page one, superseding the slow load
     await settled()
 
-    releaseSlow(page([['stale', 0]], 2500))
+    releaseSlow(page([['stale', 0]]))
     await settled()
     expect(query.result.value?.rows).toEqual([['x', 9]]) // stale rows discarded
     expect(query.loading.value).toBe(false)
@@ -212,9 +254,7 @@ describe('useTableQuery paging', () => {
   })
 
   it('bumps the epoch when a replace fails — the edit buffer must not outlive its rows', async () => {
-    mockedExec
-      .mockRejectedValueOnce(new Error('dial tcp: connection refused')) // data
-      .mockResolvedValue(page([['a', 1]], 2500)) // counts land quietly after
+    mockedExec.mockRejectedValueOnce(new Error('dial tcp: connection refused'))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',
@@ -235,9 +275,7 @@ describe('useTableQuery paging', () => {
   it('treats the server-confirmed cancellation code as the quiet state', async () => {
     // An external cancel (not our Stop button) answers with the
     // query.cancelled code — it must read as cancelled, not as a failure.
-    mockedExec
-      .mockRejectedValueOnce(new RpcError('query.cancelled')) // data
-      .mockResolvedValue(page([['a', 1]], 2500)) // counts land quietly after
+    mockedExec.mockRejectedValueOnce(new RpcError('query.cancelled'))
     const query = useTableQuery(() => ({
       connectionId: 'c',
       schema: 's',

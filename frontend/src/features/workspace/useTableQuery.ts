@@ -42,19 +42,13 @@ export function useTableQuery(params: () => TableQueryParams) {
    *  addresses rows [(N−1)·size, N·size) under the effective order —
    *  that stability is why the PK tiebreaker stays. */
   const page = ref(1)
-  /** Pages known from the total; 0 while the count has not landed. */
-  const totalPages = computed(() => {
-    const total = result.value?.total
-    return total === undefined ? 0 : Math.max(1, Math.ceil(total / settings.pageSize))
-  })
-  /** Forward is possible while a full page arrived without a total yet
-   *  (walk on until a short page), or the known total reaches past
-   *  the current page. */
+  /** Forward is possible while a full page arrived — the walk runs on
+   *  until a short page ends it. No total is kept: a big table's
+   *  COUNT costs seconds and no screen waits on it. */
   const hasNext = computed(() => {
     const current = result.value
     if (!current) return false
-    if (totalPages.value === 0) return current.rows.length >= settings.pageSize
-    return page.value < totalPages.value
+    return current.rows.length >= settings.pageSize
   })
   /** Bumped when a replace completes — coordinates into the old rows
    *  (focus, selection) are stale from there on; appends keep them. */
@@ -63,17 +57,11 @@ export function useTableQuery(params: () => TableQueryParams) {
   // the top-left on this signal, not on dataEpoch — a refetch keeps
   // the scroll.
   const scrollEpoch = ref(0)
-  // The in-flight ids: lets the stop button abort the exact queries
-  // (query.cancel) — the data load and its sidecar COUNT each carry
-  // one; empty while idle.
+  // The in-flight id lets the stop button abort the exact query
+  // (query.cancel); empty while idle.
   const queryId = ref('')
-  const countQueryId = ref('')
   const cancelRequested = ref(false)
   let timerId: ReturnType<typeof setInterval> | undefined
-  // Bumped per load(); a count arriving for a superseded load is
-  // dropped by comparing serials (queryId is cleared on completion and
-  // cannot serve as the guard here).
-  let loadSerial = 0
 
   function startElapsed(): void {
     stopElapsed() // a superseded load leaves the old interval running
@@ -93,12 +81,10 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   async function cancelLoad(): Promise<void> {
     if (cancelRequested.value) return
-    if (!queryId.value && !countQueryId.value) return
+    if (!queryId.value) return
     cancelRequested.value = true
     // Best effort: the exec call itself resolves the UI either way.
-    for (const id of [queryId.value, countQueryId.value]) {
-      if (id) await cancelQuery(id).catch(() => {})
-    }
+    await cancelQuery(queryId.value).catch(() => {})
   }
 
   /** The effective sort: the user's terms with the PK appended as the
@@ -163,12 +149,11 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   /** Load one page: a requery (another page, a new filter/sort) reads
    *  from its first row; a refetch of the same window keeps the
-   *  scroll. The rows arrive without the total — COUNT(*) on a big
-   *  table costs seconds and must not hold the first screen hostage;
-   *  the count runs alongside page one and fills in when it lands. */
+   *  scroll. The rows arrive without the total — a big table's COUNT
+   *  costs seconds and no screen waits on it; a readout that needs
+   *  one counts on demand (the export scope). */
   function fetchPage(target: number, requery: boolean): void {
     const spec = params()
-    const serial = ++loadSerial
     page.value = target
     void run(
       {
@@ -181,10 +166,6 @@ export function useTableQuery(params: () => TableQueryParams) {
       },
       requery,
     )
-    // First loads and refreshes recount (apply changed the row count);
-    // a page flip does not — the total belongs to the query, not the
-    // window.
-    if (target === 1 || !requery) void countTotal(serial)
   }
 
   /** First (or reset) load — always page one, always from the top. */
@@ -193,22 +174,24 @@ export function useTableQuery(params: () => TableQueryParams) {
   }
 
   /** Jump to another page (a position window under the current
-   *  order); no-op while busy, out of range, or already there. */
+   *  order); no-op while busy, below one, or already there. Without a
+   *  total there is no upper bound — a jump past the end lands on an
+   *  empty page and walks back. */
   function gotoPage(target: number): void {
-    const bounded = Math.max(1, totalPages.value > 0 ? Math.min(target, totalPages.value) : target)
+    const bounded = Math.max(1, target)
     if (loading.value || bounded === page.value) return
     fetchPage(bounded, true)
   }
 
-  /** Fetch the total on its own (limit-1 data query carries only the
-   *  COUNT) and patch it into the page it belongs to. A superseding
-   *  load's serial discards a late arrival. Carries its own query id
-   *  so Stop reaches it too — a COUNT on a big table can outlast the
-   *  data page. */
-  async function countTotal(serial: number): Promise<void> {
+  /** Jump to the last page: the total is bought with one COUNT, only
+   *  when the last page is asked for. The count occupies the query id
+   *  — Stop reaches it, and any navigation landing meanwhile (a newer
+   *  queryId) discards the jump. */
+  async function gotoLastPage(): Promise<void> {
+    if (loading.value || queryId.value) return
     const spec = params()
     const countId = uuid()
-    countQueryId.value = countId
+    queryId.value = countId
     try {
       const counted = await executeQuery({
         conn_id: spec.connectionId,
@@ -219,14 +202,15 @@ export function useTableQuery(params: () => TableQueryParams) {
         include_total: true,
         query_id: countId,
       })
-      if (serial !== loadSerial || !result.value) return
-      if (counted.total !== undefined) {
-        result.value = { ...result.value, total: counted.total }
-      }
+      if (queryId.value !== countId) return // a newer navigation owns the id
+      const total = counted.total
+      if (total === undefined) return
+      const last = Math.max(1, Math.ceil(total / settings.pageSize))
+      if (last !== page.value) fetchPage(last, true)
     } catch {
-      // The count is a bonus readout, not a result — stay quiet.
+      // a failed or stopped count leaves the page where it is
     } finally {
-      if (countQueryId.value === countId) countQueryId.value = ''
+      if (queryId.value === countId) queryId.value = ''
     }
   }
 
@@ -244,13 +228,13 @@ export function useTableQuery(params: () => TableQueryParams) {
     cancelled,
     elapsedMs,
     page,
-    totalPages,
     hasNext,
     pageEpoch,
     scrollEpoch,
     effectiveOrder,
     load,
     gotoPage,
+    gotoLastPage,
     cancelLoad,
     refresh,
   }

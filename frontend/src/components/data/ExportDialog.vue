@@ -6,7 +6,7 @@
  * live filter/order and the loaded page; object-level hosts (tree)
  * omit them and export the whole table.
  */
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -15,7 +15,9 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import type { SelectOption } from '@/components/ui/UiSelect.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError } from '@/api/rpc'
+import { cancelQuery, executeQuery } from '@/api/query'
 import { rpcErrorMessage } from '@/lib/errors'
+import { uuid } from '@/lib/id'
 import {
   downloadTextFile,
   exportFileName,
@@ -35,7 +37,6 @@ const props = defineProps<{
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
   loaded?: { columns: string[]; rows: unknown[][] } | null
-  total?: number
 }>()
 const emit = defineEmits<{
   close: []
@@ -57,11 +58,40 @@ const exporting = ref(false)
 const scopeOptions = computed<SelectOption[]>(() => {
   if (props.loaded) {
     return [
-      { value: 'all', label: t('exportDialog.scopeAllFiltered', { count: props.total ?? '…' }) },
+      { value: 'all', label: t('exportDialog.scopeAllFiltered', { count: scopeTotal.value ?? '…' }) },
       { value: 'loaded', label: t('exportDialog.scopeLoaded', { count: props.loaded.rows.length }) },
     ]
   }
   return [{ value: 'all', label: t('exportDialog.scopeAllPlain') }]
+})
+
+// The filtered row total, counted once for the scope readout: the tab
+// keeps no total (a COUNT on a big table costs seconds per load), so
+// the export asks for it when it opens.
+const scopeTotal = ref<number | null>(null)
+const scopeQueryId = uuid()
+
+onMounted(async () => {
+  if (props.where === undefined) return
+  try {
+    const counted = await executeQuery({
+      conn_id: props.connectionId,
+      schema: props.schema,
+      table: props.table,
+      where: props.where,
+      page: { offset: 0, limit: 1 },
+      include_total: true,
+      query_id: scopeQueryId,
+    })
+    scopeTotal.value = counted.total ?? null
+  } catch {
+    // A failed count leaves the readout at its ellipsis; the export
+    // itself reports through the notice.
+  }
+})
+
+onBeforeUnmount(() => {
+  void cancelQuery(scopeQueryId).catch(() => {})
 })
 
 const formatOptions = computed<SelectOption[]>(() => [

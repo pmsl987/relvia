@@ -25,7 +25,7 @@ withDefaults(
   <button
     :type="type"
     :disabled="disabled || loading"
-    class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50"
+    class="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 disabled:transition-none"
     :class="{
       'px-3': size === 'md',
       'px-2': size === 'sm',
