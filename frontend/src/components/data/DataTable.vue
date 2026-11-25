@@ -1296,6 +1296,10 @@ function onScroll(): void {
   if (gutterInner.value) {
     gutterInner.value.style.transform = `translateY(${-element.scrollTop}px)`
   }
+  // The pane twin rides the horizontal axis the same direct-DOM way —
+  // the box's own stick (see stickPaneBox); the scrollLeft ref updates
+  // in column-window grains, the box tracks every pixel.
+  stickPaneBox()
   // A teleported overlay must follow its cell across scrolls.
   if (editorPanelOpen.value || comboOpen.value || chipText.value !== null) void placeOverlay()
 }
@@ -1856,6 +1860,21 @@ function writeBox(chase: BoxChase): void {
   el.style.height = `${chase.anim.height}px`
 }
 
+/** The pane twin's horizontal counter-shift: its coordinates are pane
+ *  slots' content offsets, but it hangs in the scrolled content where
+ *  the viewport's scrollLeft translates everything by -scrollLeft —
+ *  so it would slide away from the pinned cells it belongs to. The
+ *  pinned cells stick (sticky), the box does not; this transform is
+ *  the box's own stick. Read off the element every frame — the
+ *  scrollLeft ref updates in column-window grains, the box must track
+ *  every pixel. */
+function stickPaneBox(): void {
+  const el = paneBoxEl.value
+  if (!el) return
+  const shift = viewport.value?.scrollLeft ?? 0
+  el.style.transform = `translateX(${shift}px)`
+}
+
 function boxStep(now: number): void {
   const dt = boxLast ? Math.min(now - boxLast, 100) : 16
   boxLast = now
@@ -1880,6 +1899,7 @@ function boxStep(now: number): void {
     writeBox(chase)
     if (!settled) moving = true
   }
+  stickPaneBox()
   if (!live) {
     boxRaf = 0
     boxLast = 0
@@ -1907,6 +1927,7 @@ watch(
         writeBox(chase)
       }
     }
+    stickPaneBox()
     if (!boxRaf) {
       boxLast = 0
       boxRaf = requestAnimationFrame(boxStep)
@@ -1969,6 +1990,7 @@ watch(
     if (viewport.value) viewport.value.scrollTop = 0
     scrollLeft.value = 0
     if (headerScroll.value) headerScroll.value.scrollLeft = 0
+    stickPaneBox()
   },
 )
 
