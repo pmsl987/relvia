@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
+
+	"github.com/go-sql-driver/mysql"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
@@ -107,7 +110,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 	}
 	writer := bufio.NewWriterSize(file, 64*1024)
 
-	written, exportErr := exportRows(ctx, conn.db, spec, format, where, whereArgs, writer, rules)
+	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, format, where, whereArgs, writer, rules)
 	if exportErr == nil {
 		exportErr = writer.Flush()
 	}
@@ -125,13 +128,22 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 // file body. Keyset pages follow the order columns; a NULL in the key
 // columns (or an order column missing from the result) falls back to
 // offset windows positioned by the rows already written.
-func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
 	offset := 0
 	written := int64(0)
 	var columns, columnTypes []string
 	var keyIndexes []int
 	var cursor *domain.Cursor
 	firstRecord := true
+
+	// Each page runs on its own watched lease; the deferred close only
+	// covers early returns — the steady path closes at the page end.
+	var pageLease *watchedLease
+	defer func() {
+		if pageLease != nil {
+			pageLease.close()
+		}
+	}()
 
 	for {
 		pageSpec := spec
@@ -142,8 +154,18 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 		if err != nil {
 			return 0, err
 		}
-		rows, err := db.QueryContext(ctx, query, args...)
+		lease, err := leaseWatched(ctx, db, cfg)
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return 0, err // see the query funnel: cancellation stays itself
+			}
+			return 0, domain.NewError(domain.ErrCodeDriverQuery,
+				nil, err.Error())
+		}
+		pageLease = lease
+		rows, err := lease.Conn().QueryContext(ctx, query, args...)
+		if err != nil {
+			err = mapKilled(err)
 			if errors.Is(err, context.Canceled) {
 				return 0, err // see the query funnel: cancellation stays itself
 			}
@@ -221,9 +243,16 @@ func exportRows(ctx context.Context, db *sql.DB, spec domain.QuerySpec, format, 
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
+			err = mapKilled(err)
+			if errors.Is(err, context.Canceled) {
+				return 0, err // see the query funnel: cancellation stays itself
+			}
 			return 0, fmt.Errorf("mysql: export iterate rows: %w", err)
 		}
 		rows.Close()
+
+		pageLease.close()
+		pageLease = nil
 
 		if count < exportPageLimit {
 			break
@@ -351,19 +380,27 @@ func csvCell(raw sql.RawBytes, rules exportRules) string {
 	return csvEscape(string(raw), rules)
 }
 
-// csvEscape applies the shared CSV rules: with formula guarding on, a
-// leading = + - @ gains a ' prefix (spreadsheet formula injection);
-// text containing the delimiter, a quote, or a line break is quoted
-// with doubled quotes (RFC 4180).
 func csvEscape(text string, rules exportRules) string {
-	if rules.formulaGuard && text != "" && strings.ContainsRune("=+-@", rune(text[0])) {
+	if rules.formulaGuard && text != "" && strings.ContainsRune("=+-@", rune(text[0])) && !numericLiteral.MatchString(text) {
 		text = "'" + text
 	}
+	return csvQuoted(text, rules)
+}
+
+// csvQuoted applies the shared quoting rule: text containing the
+// delimiter, a quote, or a line break is quoted with doubled quotes
+// (RFC 4180).
+func csvQuoted(text string, rules exportRules) string {
 	if strings.ContainsAny(text, rules.delimiter+"\"\r\n") {
 		text = `"` + strings.ReplaceAll(text, `"`, `""`) + `"`
 	}
 	return text
 }
+
+// numericLiteral matches a signed number: a numeric literal can never
+// open a formula, and the guard's quote would turn the cell into text.
+// Shared with the frontend encoders — the export encoding contract.
+var numericLiteral = regexp.MustCompile(`^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$`)
 
 // jsonRecord assembles one record with the column order preserved and
 // values typed by the wire cell-encoding rules (spec-api §3); manual

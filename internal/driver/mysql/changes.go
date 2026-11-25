@@ -30,37 +30,42 @@ func (conn *Conn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (d
 			map[string]any{"reason": "change set is empty"}, "")
 	}
 
-	tx, err := conn.db.BeginTx(ctx, nil)
-	if err != nil {
-		return domain.ApplyResult{}, applyError("", err)
-	}
-	// The deferred rollback is a no-op once Commit succeeds.
-	defer func() { _ = tx.Rollback() }()
-
 	result := domain.ApplyResult{}
-	for index, update := range changes.Updates {
-		if err := applyRowUpdate(ctx, tx, changes, update); err != nil {
-			return domain.ApplyResult{}, applyError(fmt.Sprintf("update[%d]", index), err)
-		}
-		result.UpdatedRows++
-	}
-	for index, delete := range changes.Deletes {
-		if err := applyRowDelete(ctx, tx, changes, delete); err != nil {
-			return domain.ApplyResult{}, applyError(fmt.Sprintf("delete[%d]", index), err)
-		}
-		result.DeletedRows++
-	}
-	for index, insert := range changes.Inserts {
-		key, err := applyRowInsert(ctx, tx, changes, insert)
+	err := runWatched(ctx, conn.db, conn.dsn, func(leased *sql.Conn) error {
+		tx, err := leased.BeginTx(ctx, nil)
 		if err != nil {
-			return domain.ApplyResult{}, applyError(fmt.Sprintf("insert[%d]", index), err)
+			return applyError("", err)
 		}
-		result.InsertedRows++
-		result.InsertedKeys = append(result.InsertedKeys, key)
-	}
+		// The deferred rollback is a no-op once Commit succeeds.
+		defer func() { _ = tx.Rollback() }()
+		for index, update := range changes.Updates {
+			if err := applyRowUpdate(ctx, tx, changes, update); err != nil {
+				return applyError(fmt.Sprintf("update[%d]", index), err)
+			}
+			result.UpdatedRows++
+		}
+		for index, delete := range changes.Deletes {
+			if err := applyRowDelete(ctx, tx, changes, delete); err != nil {
+				return applyError(fmt.Sprintf("delete[%d]", index), err)
+			}
+			result.DeletedRows++
+		}
+		for index, insert := range changes.Inserts {
+			key, err := applyRowInsert(ctx, tx, changes, insert)
+			if err != nil {
+				return applyError(fmt.Sprintf("insert[%d]", index), err)
+			}
+			result.InsertedRows++
+			result.InsertedKeys = append(result.InsertedKeys, key)
+		}
 
-	if err := tx.Commit(); err != nil {
-		return domain.ApplyResult{}, applyError("commit", err)
+		if err := tx.Commit(); err != nil {
+			return applyError("commit", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.ApplyResult{}, err
 	}
 	return result, nil
 }
@@ -142,6 +147,7 @@ func qualifiedTable(changes domain.ChangeSet) string {
 }
 
 func applyError(where string, err error) error {
+	err = mapKilled(err)
 	if errors.Is(err, context.Canceled) {
 		// Cancellation escapes the coding funnel as the context error
 		// itself; the query service maps it to query.cancelled.

@@ -34,9 +34,13 @@ func TestCsvCell(t *testing.T) {
 		{"line break is quoted", sql.RawBytes("line1\nline2"), "\"line1\nline2\""},
 		{"carriage return is quoted", sql.RawBytes("a\r\nb"), "\"a\r\nb\""},
 		{"formula prefix = is neutralized", sql.RawBytes("=SUM(A1)"), `'=SUM(A1)`},
-		{"formula prefix + is neutralized", sql.RawBytes("+cmd"), `'+cmd`},
-		{"formula prefix - is neutralized", sql.RawBytes("-5"), `'-5`},
+		{"formula prefix + on text is neutralized", sql.RawBytes("+cmd"), `'+cmd`},
+		{"formula prefix - on text is neutralized", sql.RawBytes("-abc"), `'-abc`},
 		{"formula prefix @ is neutralized", sql.RawBytes("@x"), `'@x`},
+		{"negative number stays numeric", sql.RawBytes("-5"), "-5"},
+		{"positive number stays numeric", sql.RawBytes("+5"), "+5"},
+		{"negative exponent stays numeric", sql.RawBytes("-5e-3"), "-5e-3"},
+		{"negative decimal stays numeric", sql.RawBytes("-.5"), "-.5"},
 	}
 	for _, testCase := range cases {
 		if got := csvCell(testCase.raw, rules); got != testCase.want {

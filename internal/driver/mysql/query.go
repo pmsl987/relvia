@@ -61,8 +61,26 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	}
 
 	started := time.Now()
-	rows, err := conn.db.QueryContext(ctx, query, args...)
+	var result domain.Result
+	err = runWatched(ctx, conn.db, conn.dsn, func(leased *sql.Conn) error {
+		rows, err := leased.QueryContext(ctx, query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		collected, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds())
+		if err != nil {
+			return err
+		}
+		// A full page is the normal pagination case, not a truncation —
+		// the marker is the free-SQL channel's semantics.
+		collected.Truncated = false
+		collected.Sql = query
+		result = collected
+		return nil
+	})
 	if err != nil {
+		err = mapKilled(err)
 		if errors.Is(err, context.Canceled) {
 			// Cancellation escapes the coding funnels as the context
 			// error itself; the query service maps it to query.cancelled.
@@ -71,13 +89,6 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
 			nil, err.Error())
 	}
-	defer rows.Close()
-
-	result, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds())
-	if err != nil {
-		return domain.Result{}, err
-	}
-	result.Sql = query
 	if spec.IncludeTotal {
 		total, err := conn.countRows(ctx, spec, where, args)
 		if err != nil {
@@ -199,7 +210,11 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 		query += " WHERE " + where
 	}
 	var total int64
-	if err := conn.db.QueryRowContext(ctx, query, args...).Scan(&total); err != nil {
+	err := runWatched(ctx, conn.db, conn.dsn, func(leased *sql.Conn) error {
+		return leased.QueryRowContext(ctx, query, args...).Scan(&total)
+	})
+	if err != nil {
+		err = mapKilled(err)
 		if errors.Is(err, context.Canceled) {
 			return 0, err // see the query funnel: cancellation stays itself
 		}
@@ -308,16 +323,29 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 		return domain.Result{}, err
 	}
 	started := time.Now()
-	rows, err := pool.QueryContext(ctx, statement)
+	var result domain.Result
+	err = runWatched(ctx, pool, conn.dsn, func(leased *sql.Conn) error {
+		rows, err := leased.QueryContext(ctx, statement)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		collected, err := collectResult(rows, statement, rowCap, started)
+		if err != nil {
+			return err
+		}
+		result = collected
+		return nil
+	})
 	if err != nil {
+		err = mapKilled(err)
 		if errors.Is(err, context.Canceled) {
 			return domain.Result{}, err // see the query funnel: cancellation stays itself
 		}
 		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
 			nil, err.Error())
 	}
-	defer rows.Close()
-	return collectResult(rows, statement, rowCap, started)
+	return result, nil
 }
 
 func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Time) (domain.Result, error) {
