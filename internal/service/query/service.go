@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	"github.com/ykan821/kingfisher/internal/service/cancel"
@@ -17,6 +18,7 @@ import (
 type Service struct {
 	resolver *connector.Resolver
 	cancels  *cancel.Registry
+	leases   *leases
 
 	// Committed apply batches by id (idempotency replay): bounded FIFO,
 	// one entry per committed batch. The replay window only needs to
@@ -35,13 +37,27 @@ type Service struct {
 // applyBatchLimit bounds the idempotency replay window.
 const applyBatchLimit = 128
 
-// New builds the query service over the shared cancel registry.
+// New builds the query service over the shared cancel registry and
+// starts the lease reaper.
 func New(resolver *connector.Resolver, cancels *cancel.Registry) *Service {
-	return &Service{
+	service := &Service{
 		resolver:      resolver,
 		cancels:       cancels,
+		leases:        newLeases(),
 		applyBatches:  map[string]domain.ApplyResult{},
 		applyInFlight: map[string]chan struct{}{},
+	}
+	go service.reapLoop()
+	return service
+}
+
+// reapLoop cancels orphaned read queries periodically; it lives with
+// the process.
+func (service *Service) reapLoop() {
+	ticker := time.NewTicker(reapInterval)
+	defer ticker.Stop()
+	for range ticker.C {
+		reapOnce(service.leases, service.cancels)
 	}
 }
 
@@ -52,10 +68,10 @@ type ExecRequest struct {
 }
 
 // SqlRequest is the wire form of one free-form statement execution
-// (the SQL editor channel): a single read-only statement with the same
-// query_id cancellation contract as Exec. Schema becomes the session's
-// current database for the statement (unqualified table names resolve
-// there).
+// (the SQL editor channel): a single statement whose authority is the
+// session's own privileges, with the same query_id cancellation
+// contract as Exec. Schema becomes the session's current database for
+// the statement (unqualified table names resolve there).
 type SqlRequest struct {
 	ConnID  string `json:"conn_id"`
 	Schema  string `json:"schema,omitempty"`
@@ -65,11 +81,12 @@ type SqlRequest struct {
 }
 
 // cancellable runs fn under a cancellable context when a query_id is
-// supplied, registering it for query.cancel. Whatever triggered the
-// cancellation — the client's own cancel, a shutdown, a lost parent —
-// the failed call answers with the coded query.cancelled contract
-// error (spec-api §5), not an internal one.
-func (service *Service) cancellable(ctx context.Context, queryID string, fn func(ctx context.Context) error) error {
+// supplied, registering it for query.cancel. Read channels (leaseable)
+// also hold a lease: their query_id renews while the client stays
+// present, and the reaper cancels the query when renewals stop. The
+// failed call answers with the coded query.cancelled contract error
+// (spec-api §5), not an internal one.
+func (service *Service) cancellable(ctx context.Context, queryID string, leaseable bool, fn func(ctx context.Context) error) error {
 	if queryID == "" {
 		return cancellationError(fn(ctx))
 	}
@@ -80,6 +97,9 @@ func (service *Service) cancellable(ctx context.Context, queryID string, fn func
 			"query_id already in flight: "+queryID)
 	}
 	defer service.cancels.Unregister(queryID)
+	if leaseable {
+		defer service.leases.drop(queryID)
+	}
 	return cancellationError(fn(execCtx))
 }
 
@@ -104,7 +124,7 @@ func (service *Service) Exec(ctx context.Context, request ExecRequest) (domain.R
 	}
 
 	var result domain.Result
-	err = service.cancellable(ctx, spec.QueryID, func(execCtx context.Context) error {
+	err = service.cancellable(ctx, spec.QueryID, true, func(execCtx context.Context) error {
 		var execErr error
 		result, execErr = conn.Query(execCtx, spec)
 		return execErr
@@ -120,7 +140,7 @@ func (service *Service) ExecSql(ctx context.Context, request SqlRequest) (domain
 	}
 
 	var result domain.Result
-	err = service.cancellable(ctx, request.QueryID, func(execCtx context.Context) error {
+	err = service.cancellable(ctx, request.QueryID, true, func(execCtx context.Context) error {
 		var execErr error
 		result, execErr = conn.ExecSql(execCtx, request.Sql, request.Schema, request.RowCap)
 		return execErr
@@ -203,7 +223,7 @@ func (service *Service) applyOnce(ctx context.Context, request ApplyChangesReque
 		return domain.ApplyResult{}, err
 	}
 	var result domain.ApplyResult
-	err = service.cancellable(ctx, request.QueryID, func(execCtx context.Context) error {
+	err = service.cancellable(ctx, request.QueryID, false, func(execCtx context.Context) error {
 		var applyErr error
 		result, applyErr = conn.ApplyChanges(execCtx, request.ChangeSet)
 		return applyErr
@@ -253,7 +273,7 @@ func (service *Service) Export(ctx context.Context, request ExportRequest) (doma
 		return domain.ExportResult{}, err
 	}
 	var result domain.ExportResult
-	err = service.cancellable(ctx, spec.QueryID, func(execCtx context.Context) error {
+	err = service.cancellable(ctx, spec.QueryID, true, func(execCtx context.Context) error {
 		var exportErr error
 		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options)
 		return exportErr
@@ -270,5 +290,30 @@ type CancelRequest struct {
 // query succeeds as a no-op.
 func (service *Service) Cancel(ctx context.Context, request CancelRequest) (struct{}, error) {
 	service.cancels.Cancel(request.QueryID)
+	return struct{}{}, nil
+}
+
+// RenewRequest advances the presence proof of in-flight read queries.
+type RenewRequest struct {
+	QueryIDs []string `json:"query_ids"`
+}
+
+// Renew advances the lease of the named in-flight queries. Unknown or
+// finished ids renew as a no-op — only ids with a call in flight gain
+// a record, so a renewal racing a finished call never leaves an
+// orphaned entry behind.
+func (service *Service) Renew(ctx context.Context, request RenewRequest) (struct{}, error) {
+	inFlight := service.cancels.Active()
+	active := make(map[string]struct{}, len(inFlight))
+	for _, id := range inFlight {
+		active[id] = struct{}{}
+	}
+	tracked := make([]string, 0, len(request.QueryIDs))
+	for _, id := range request.QueryIDs {
+		if _, ok := active[id]; ok {
+			tracked = append(tracked, id)
+		}
+	}
+	service.leases.renew(tracked)
 	return struct{}{}, nil
 }

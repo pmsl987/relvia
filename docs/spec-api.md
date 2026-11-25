@@ -86,6 +86,8 @@
 - `query.cancel({query_id})` 取消在途请求；被取消的调用返回错误码 `query.cancelled`。
 - `query.apply_changes` 携带 `query_id` 时同样可被 `query.cancel` 取消：进行中的事务整体回滚，不会部分提交。
 - `structure.apply` 携带 `query_id` 时同样可被 `query.cancel` 取消；apply 的取消只中断未执行的语句，已执行语句随 DDL 隐式提交生效（服务端返回 `query.cancelled`，已生效部分以服务器当前状态为准）。
+- 读通道（`query.exec` / `query.exec_sql` / `query.export`）持有租约：客户端经 `query.renew({query_ids})` 周期性续期；续期停达超时窗后服务端回收该查询（返回 `query.cancelled`）。无租约记录的查询不在回收范围——写通道与未实现续期的调用方不受影响。
+- 取消的中止为服务端中止：驱动按各自机制向服务器终止在执行语句（MySQL 为 KILL QUERY）；语句中止后连接的清理与回滚路径不变。
 - 桌面与浏览器两通道行为一致，不依赖传输层的隐式断连感知。
 
 ## 6. 服务清单（v1）
@@ -95,7 +97,7 @@
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
 | metadata | schemas / tables / columns / foreign_keys / table_info | 库表列与外键元数据；table_info 返回单表存储统计与索引清单 |
-| query | exec / exec_sql / apply_changes / cancel / export | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交、全量结果流式导出到文件 |
+| query | exec / exec_sql / apply_changes / cancel / renew / export | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交、读查询租约续期、全量结果流式导出到文件 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | structure | plan / apply | 表结构变更：草稿到语句计划（分级）、确认哈希校验后的顺序执行（失败即停、逐条上报） |
 

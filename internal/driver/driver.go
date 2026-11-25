@@ -17,7 +17,11 @@ type Driver interface {
 
 // Conn is a live connection to a database: liveness, metadata, and
 // bounded row queries. Implementations are safe for concurrent use
-// (the MySQL one wraps a database/sql pool).
+// (the MySQL one wraps a database/sql pool). Cancellation contract: a
+// cancelled context must stop the running statement server-side, not
+// only on the client; each driver terminates it by its own mechanism
+// (the MySQL one: a kill watchdog), and reads that outlive their
+// client belong to the query service's lease reaper.
 type Conn interface {
 	Schemas(ctx context.Context) ([]domain.Schema, error)
 	Tables(ctx context.Context, schema string) ([]domain.TableMeta, error)

@@ -50,3 +50,14 @@ func (registry *Registry) Cancel(id string) {
 		cancel()
 	}
 }
+
+// Active snapshots the ids of the calls currently in flight.
+func (registry *Registry) Active() []string {
+	registry.mutex.Lock()
+	defer registry.mutex.Unlock()
+	ids := make([]string, 0, len(registry.calls))
+	for id := range registry.calls {
+		ids = append(ids, id)
+	}
+	return ids
+}
