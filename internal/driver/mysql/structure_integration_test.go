@@ -391,6 +391,70 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 	}
 }
 
+// TestStructureSridCarry pins the spatial SRID binding: the attribute
+// never shows in information_schema, and an unrelated MODIFY must
+// carry it — the plan's statement and the surviving table both keep
+// it.
+func TestStructureSridCarry(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = control.ExecContext(ctx, "DROP DATABASE `"+schema+"`") })
+	if _, err := control.ExecContext(ctx, "CREATE TABLE `"+schema+"`.s ("+
+		"id INT PRIMARY KEY, spot GEOMETRY SRID 4326 NOT NULL)"); err != nil {
+		t.Fatal(err)
+	}
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	columns, err := conn.Columns(ctx, schema, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := domain.StructureDraft{Columns: []domain.StructureColumn{
+		{Origin: "id", Name: "id", Type: columns[0].Type, Primary: true},
+		{Origin: "spot", Name: "spot", Type: columns[1].Type, Comment: "edited"},
+	}}
+	plan, err := conn.PlanStructureChange(ctx, schema, "s", draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Statements) != 1 {
+		t.Fatalf("want one statement: %+v", plan.Statements)
+	}
+	if !strings.Contains(plan.Statements[0].Sql, "SRID 4326") {
+		t.Fatalf("the MODIFY must carry the SRID binding: %q", plan.Statements[0].Sql)
+	}
+	result, err := conn.ApplyStructureChange(ctx, schema, "s", draft, plan.ConfirmHash)
+	if err != nil || result.Applied != 1 {
+		t.Fatalf("apply: %v %+v", err, result)
+	}
+	var create string
+	if err := control.QueryRowContext(ctx,
+		"SHOW CREATE TABLE `"+schema+"`.`s`").Scan(new(sql.NullString), &create); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(create, "SRID 4326") || !strings.Contains(create, "COMMENT 'edited'") {
+		t.Fatalf("the binding and the edit must both survive:\n%s", create)
+	}
+}
+
 // TestStructureCarryEdgeCases pins the quieter carry-over and grading
 // paths against a real server: invisibility rides an unrelated MODIFY,
 // backslash literals survive the quoting round trip, and a decimal

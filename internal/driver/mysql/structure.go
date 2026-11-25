@@ -28,7 +28,20 @@ type columnDefinition struct {
 	Charset              sql.NullString
 	Collation            sql.NullString
 	GenerationExpression string
+	Srid                 int // the spatial column's SRID binding; 0 = none
 }
+
+// spatialTypes are the column types that may carry an SRID attribute.
+var spatialTypes = map[string]bool{
+	"geometry": true, "point": true, "linestring": true, "polygon": true,
+	"multipoint": true, "multilinestring": true, "multipolygon": true,
+	"geometrycollection": true,
+}
+
+// sridLine matches one SHOW CREATE TABLE column line carrying an SRID:
+// `name` type SRID n ... (the attribute may ride inside a version
+// conditional comment, the server's own back-compat spelling).
+var sridLine = regexp.MustCompile("^\\s*`(.+?)`\\s+\\S+.*?SRID\\s+(\\d+)")
 
 // generated reports the server's marker for generated columns (the
 // extra text carries "VIRTUAL GENERATED"/"STORED GENERATED"; expression
@@ -72,7 +85,51 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 		}
 		definitions = append(definitions, definition)
 	}
-	return definitions, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// Spatial columns carry their SRID outside information_schema's
+	// sight (column_type reads "geometry" plain); SHOW CREATE TABLE is
+	// the only source that spells the binding. One extra read, only
+	// when a spatial column exists.
+	spatial := false
+	for _, definition := range definitions {
+		if spatialTypes[strings.ToLower(definition.Type)] {
+			spatial = true
+			break
+		}
+	}
+	if spatial {
+		srids, err := conn.liveSrids(ctx, pooled, schema, table)
+		if err != nil {
+			return nil, err
+		}
+		for index := range definitions {
+			definitions[index].Srid = srids[definitions[index].Name]
+		}
+	}
+	return definitions, nil
+}
+
+// liveSrids reads the SRID attributes of the table's spatial columns
+// from SHOW CREATE TABLE.
+func (conn *Conn) liveSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
+	row := pooled.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
+	var name, ddl string
+	if err := row.Scan(&name, &ddl); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	srids := map[string]int{}
+	for _, line := range strings.Split(ddl, "\n") {
+		if matched := sridLine.FindStringSubmatch(line); matched != nil {
+			value, err := strconv.Atoi(matched[2])
+			if err != nil {
+				continue
+			}
+			srids[matched[1]] = value
+		}
+	}
+	return srids, nil
 }
 
 // --- planning ---------------------------------------------------------
@@ -651,18 +708,25 @@ func simulateNameEvolution(steps []structureStep, live []columnDefinition) error
 
 // renderColumnDefinition rebuilds one column's full definition from
 // the draft row, in the attribute order SHOW CREATE TABLE uses (the
-// server's own spelling of a column: charset and collation hug the
-// type, comment rides last). Attributes the draft does not edit carry
-// over from the live column (nil on an add): auto_increment, the
-// on-update clause, the character set and collation. That carry-over
-// is the point of full-definition rendering — a MODIFY naming only
-// the edited fields silently resets the rest.
+// server's own spelling of a column: SRID hugs the type, charset and
+// collation follow, comment rides last). Attributes the draft does not
+// edit carry over from the live column (nil on an add): auto_increment,
+// the on-update clause, the character set and collation, the spatial
+// SRID binding. That carry-over is the point of full-definition
+// rendering — a MODIFY naming only the edited fields silently resets
+// the rest.
 func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition, backslashEscapes bool) string {
 	typeText := strings.TrimSpace(draft.Type)
 	if typeText == "" && live != nil {
 		typeText = live.Type
 	}
 	parts := []string{typeText}
+	// SRID: the draft does not edit the binding, and a MODIFY without
+	// the attribute silently drops it — carry the live one whenever
+	// the column has one.
+	if live != nil && live.Srid > 0 {
+		parts = append(parts, fmt.Sprintf("SRID %d", live.Srid))
+	}
 	// Charset: the draft's staged pair when it stages one, the live
 	// pair carried whole when it stages none — a partial pair renders
 	// as staged (collation binds to its charset server-side).

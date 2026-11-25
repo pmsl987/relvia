@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -861,5 +862,37 @@ func TestRenderEscapesIdentifiersAndLiterals(t *testing.T) {
 	)
 	if !strings.Contains(definition, "COMMENT 'it''s a comment'") {
 		t.Fatalf("comment literal must double its quotes: %q", definition)
+	}
+}
+
+// TestSridLine pins the SHOW CREATE column-line matcher: leading
+// indent, the version-comment spelling, and non-spatial lines.
+func TestSridLine(t *testing.T) {
+	cases := []struct {
+		line string
+		name string
+		srid int
+	}{
+		{"  `spot` geometry NOT NULL /*!80003 SRID 4326 */ DEFAULT NULL,", "spot", 4326},
+		{"`g` geometry SRID 2163 DEFAULT NULL,", "g", 2163},
+		{"  `spot` point NOT NULL,", "", 0},
+		{"  `id` int NOT NULL,", "", 0},
+		{"PRIMARY KEY (`id`)", "", 0},
+	}
+	for _, testCase := range cases {
+		matched := sridLine.FindStringSubmatch(testCase.line)
+		if testCase.srid == 0 {
+			if matched != nil {
+				t.Errorf("%q must not match", testCase.line)
+			}
+			continue
+		}
+		if matched == nil || matched[1] != testCase.name {
+			t.Errorf("%q: got %v, want name %q", testCase.line, matched, testCase.name)
+			continue
+		}
+		if value, _ := strconv.Atoi(matched[2]); value != testCase.srid {
+			t.Errorf("%q: got srid %q", testCase.line, matched[2])
+		}
 	}
 }
