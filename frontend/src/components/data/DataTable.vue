@@ -760,6 +760,20 @@ onMounted(() => {
 // add is idempotent for the mount path.
 onActivated(() => {
   forceVirtualizerSync()
+  // The re-attach frame can leave the visible range stale (the blank
+  // band at the return edge). One pixel out and back, a frame apart,
+  // fires two real scroll events and re-derives the range through the
+  // virtualizer's own listeners — a same-frame write-back dispatches
+  // none.
+  requestAnimationFrame(() => {
+    const el = viewport.value
+    if (!el || el.scrollHeight <= el.clientHeight) return
+    const top = el.scrollTop
+    el.scrollTop = top === 0 ? 1 : top - 1
+    requestAnimationFrame(() => {
+      el.scrollTop = top
+    })
+  })
   document.addEventListener('keydown', columnKeydown)
   document.addEventListener('mouseup', endDrags)
   document.addEventListener('pointerdown', onOutsidePress, true)
