@@ -374,16 +374,17 @@ const {
  * cells act directly on activation and never open a text session.
  */
 function isCheckboxCell(row: number | null, column: number): boolean {
-  if (!props.editable || !props.cellEditor) return false
+  if (!props.cellEditor) return false
   return isCheckboxEditor(
     props.cellEditor?.(props.columns[column], row === null ? null : props.rows[row] ?? null),
   )
 }
 
-/** Whether one cell's checkbox is the host-declared display (the
- *  staged-deleted row's, or a derived paint the plan folds anyway). */
+/** Whether one cell's checkbox is inert: a locked surface's cells are,
+ *  as is the host-declared display (the staged-deleted row's, or a
+ *  derived paint the plan folds anyway). */
 function isCheckboxCellDisabled(row: number, column: number): boolean {
-  if (!props.editable || !props.cellEditor) return false
+  if (!props.editable || !props.cellEditor) return true
   return (
     checkboxDisabledOf(props.cellEditor?.(props.columns[column], props.rows[row] ?? null)) ||
     props.deletedRows?.has(row) === true
@@ -2355,7 +2356,7 @@ defineExpose({
                  checkbox's root so the focused cell keeps the grid's
                  keyboard (arrows walk, Space toggles). -->
             <div
-              v-if="editable && isCheckboxCell(virtualRow.index, view.index)"
+              v-if="isCheckboxCell(virtualRow.index, view.index)"
               class="absolute inset-0 flex items-center justify-center"
               :class="[
                 isCheckboxCellDisabled(virtualRow.index, view.index)
