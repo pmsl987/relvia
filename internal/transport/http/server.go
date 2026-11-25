@@ -36,7 +36,12 @@ func New(a *app.App, addr string) *Server {
 
 // Run starts the server and blocks until ctx is cancelled or the server fails.
 func (server *Server) Run(ctx context.Context) error {
-	listener, err := net.Listen("tcp", server.server.Addr)
+	// Keepalive is explicit: a half-open client (an OS-level death
+	// without a clean TCP close) dies by the probe and frees the
+	// connection; the lease model rides on connections that die on
+	// their own.
+	listenConfig := net.ListenConfig{KeepAlive: 15 * time.Second}
+	listener, err := listenConfig.Listen(ctx, "tcp", server.server.Addr)
 	if err != nil {
 		return fmt.Errorf("http: listen: %w", err)
 	}
@@ -101,9 +106,11 @@ func (server *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The call outlives the request: a browser disconnect (a closed
-	// tab, a dev-server hot reload) must not abort a run mid-flight —
-	// stopping is query.cancel's job alone (spec §5). WithoutCancel
-	// drops the cancellation, keeps the request's values.
+	// tab, a dev-server hot reload) never aborts a run mid-flight.
+	// Stopping is query.cancel's job; a read query whose client is
+	// truly gone stops renewing its lease and the reaper cancels it
+	// (spec §5). WithoutCancel drops the cancellation, keeps the
+	// request's values.
 	data, err := server.dispatcher.Handle(context.WithoutCancel(r.Context()), req.Method, req.Params)
 	if err != nil {
 		writeJSON(w, http.StatusOK, rpcResponse{Error: toRPCError(req.Method, err)})
