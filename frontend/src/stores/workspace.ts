@@ -47,10 +47,50 @@ export interface StructureTab {
 
 export type WorkspaceTab = TableTab | QueryTab | CanvasTab | StructureTab
 
-/** The tab kinds the open inspector follows — both carry a table
- *  context; a query or canvas tab does not. */
-function followedTab(tab: WorkspaceTab | undefined): tab is TableTab | StructureTab {
-  return tab?.kind === 'table' || tab?.kind === 'structure'
+/** The execution context a tab carries for a new query. */
+export type QueryContext = Pick<DockContext, 'connectionId' | 'schema'>
+
+/** The per-kind projections. */
+function readTableContext(tab: TableTab | StructureTab): DockContext {
+  return { connectionId: tab.connectionId, schema: tab.schema, table: tab.table }
+}
+
+function readQueryContext(tab: TableTab | QueryTab): QueryContext {
+  return { connectionId: tab.connectionId, schema: tab.schema }
+}
+
+/** What each tab kind carries, one row per kind. A new kind states
+ *  both cells here (or disclaims them with null) before it compiles:
+ *  the tree highlight, the startup reveal, the dock follow, and the
+ *  new-query context all read this one table. */
+const tabContexts = {
+  table: { table: readTableContext, query: readQueryContext },
+  structure: { table: readTableContext, query: null },
+  query: { table: null, query: readQueryContext },
+  canvas: { table: null, query: null },
+} satisfies {
+  [Kind in WorkspaceTab['kind']]: {
+    table: ((tab: TableTab | StructureTab) => DockContext) | null
+    query: ((tab: TableTab | QueryTab) => QueryContext) | null
+  }
+}
+
+/** The table a tab works on, read from its kind's row; null when the
+ *  kind carries none (query, canvas). */
+export function tableContextOf(tab: WorkspaceTab | undefined): DockContext | null {
+  if (!tab) return null
+  // Safe: the row is keyed by tab.kind, and a row's reader only sees
+  // the kinds its cell declares.
+  const read = tabContexts[tab.kind].table as ((tab: WorkspaceTab) => DockContext) | null
+  return read ? read(tab) : null
+}
+
+/** The execution context a tab carries for a new query; null when the
+ *  kind carries none (structure, canvas). */
+export function queryContextOf(tab: WorkspaceTab | undefined): QueryContext | null {
+  if (!tab) return null
+  const read = tabContexts[tab.kind].query as ((tab: WorkspaceTab) => QueryContext) | null
+  return read ? read(tab) : null
 }
 
 /** The inspected object of the right dock: captured at summon, followed
@@ -258,10 +298,14 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
     /** Execution context for a new query: the active tab's when it has
      *  one, else the newest tab that does (canvas tabs carry none). */
-    latestContextTab(state): TableTab | QueryTab | undefined {
-      const active = state.tabs.find((tab) => tab.id === state.activeTabId)
-      if (active?.kind === 'table' || active?.kind === 'query') return active
-      return [...state.tabs].reverse().find((tab) => tab.kind === 'table' || tab.kind === 'query')
+    latestQueryContext(state): QueryContext | undefined {
+      const direct = queryContextOf(state.tabs.find((tab) => tab.id === state.activeTabId))
+      if (direct) return direct
+      for (const tab of [...state.tabs].reverse()) {
+        const context = queryContextOf(tab)
+        if (context) return context
+      }
+      return undefined
     },
     /** A tab holds unsaved work — staged edits or a query in flight.
      *  The single predicate behind every close/discard guard. */
@@ -426,7 +470,7 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  database — the menu, Ctrl+T, and the strip's double-click stay
      *  alive with zero tabs open. */
     async newQuery(): Promise<void> {
-      const context = this.latestContextTab
+      const context = this.latestQueryContext
       if (context) {
         this.openQuery(context.connectionId, context.schema)
         return
@@ -527,25 +571,20 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /** Summon the dock for a context. Every entry point (menu, tool
      *  strip, tree) lands here: an explicit context wins, else the
-     *  active table or structure tab, else the previously inspected
+     *  active tab's table context, else the previously inspected
      *  object stays. */
     openDock(context?: DockContext): void {
-      const active = this.activeTab
-      this.dockContext = context
-        ?? (followedTab(active)
-          ? { connectionId: active.connectionId, schema: active.schema, table: active.table }
-          : this.dockContext)
+      this.dockContext = context ?? tableContextOf(this.activeTab) ?? this.dockContext
       this.dockOpen = true
       this.persist()
     },
 
-    /** While open, the inspector follows table and structure tab
-     *  switches; other tab kinds leave the inspected object alone. */
+    /** While open, the inspector follows tabs carrying a table
+     *  context; other tab kinds leave the inspected object alone. */
     followDockContext(): void {
       if (!this.dockOpen) return
-      const tab = this.activeTab
-      if (!followedTab(tab)) return
-      this.dockContext = { connectionId: tab.connectionId, schema: tab.schema, table: tab.table }
+      const context = tableContextOf(this.activeTab)
+      if (context) this.dockContext = context
     },
 
     /** The structure editor landed statements on a table: the inspector

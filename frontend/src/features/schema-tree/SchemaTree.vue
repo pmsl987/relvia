@@ -46,7 +46,7 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { tableRefKey } from '@/lib/relationModel'
 import { useErCardState } from '@/features/relations/erNodeData'
@@ -114,10 +114,8 @@ const selectedTableKey = ref('')
 /** The table open in the workspace (its data or its structure editor)
  *  follows the active tab. */
 const activeTableKey = computed(() => {
-  const tab = workspace.activeTab
-  return tab?.kind === 'table' || tab?.kind === 'structure'
-    ? tableKey(tab.connectionId, tab.schema, tab.table)
-    : ''
+  const context = tableContextOf(workspace.activeTab)
+  return context ? tableKey(context.connectionId, context.schema, context.table) : ''
 })
 
 const treeScroll = ref<HTMLElement | null>(null)
@@ -462,11 +460,13 @@ onMounted(async () => {
   // expansion — walk the tree out to the active tab so its context is
   // visible where it lives.
   const tab = workspace.activeTab
-  if (tab?.kind === 'table' || tab?.kind === 'structure') {
-    await revealTable(tab.connectionId, tab.schema, tab.table)
-  } else if (tab?.kind === 'query') {
-    await revealSchema(tab.connectionId, tab.schema)
+  const tableContext = tableContextOf(tab)
+  if (tableContext) {
+    await revealTable(tableContext.connectionId, tableContext.schema, tableContext.table)
+    return
   }
+  const queryContext = queryContextOf(tab)
+  if (queryContext) await revealSchema(queryContext.connectionId, queryContext.schema)
 })
 
 // --- context menus ---
