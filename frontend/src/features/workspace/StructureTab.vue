@@ -826,6 +826,9 @@ const planErrorMessage = computed(() =>
 // --- apply: the standing preview is the review; submit runs it -----
 
 const applyNotice = ref('')
+// The toast's own visibility: closing it hides the announcement, the
+// notice keeps its durable strip until the next attempt clears it.
+const applyToast = ref(false)
 
 /** The inspector panels on this table are stale the moment a run
  *  landed anything — signal them alongside the editor's own refetch. */
@@ -844,6 +847,7 @@ async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
   applyNotice.value = '' // a stale failure never outlives the retry
+  applyToast.value = false
   let result: StructureApplyResult | null = null
   let reason = ''
   let cancelled = false
@@ -873,6 +877,7 @@ async function applyDraft(): Promise<void> {
       : reason !== ''
         ? reason
         : t('structure.applyFailed', { reason: detail })
+  applyToast.value = true
 }
 
 /** Loading and error states hold the editing verbs: after a failed
@@ -1164,6 +1169,15 @@ function onAttributeStage(
               @click="copyPreview"
             />
           </div>
+          <!-- The last run's outcome, durable and selectable — the
+               toast announces, this strip keeps (the data grid's
+               footer readout, mirrored). -->
+          <div v-if="applyNotice" class="flex h-6 shrink-0 items-center px-2">
+            <span
+              class="min-w-0 flex-1 cursor-text truncate font-mono text-2xs text-error-text select-text"
+              :title="applyNotice"
+            >{{ applyNotice }}</span>
+          </div>
           <p
             v-if="planErrorMessage"
             class="mx-3 mb-2 min-h-0 flex-1 overflow-auto break-all font-mono text-2xs leading-relaxed text-error-text"
@@ -1250,6 +1264,6 @@ function onAttributeStage(
 
     <!-- apply failure: transient announcement; the reload keeps the
          grid on what actually landed -->
-    <UiToast v-if="applyNotice" :message="applyNotice" @close="applyNotice = ''" />
+    <UiToast v-if="applyToast" :message="applyNotice" @close="applyToast = false" />
   </div>
 </template>

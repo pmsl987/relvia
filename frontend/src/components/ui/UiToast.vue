@@ -45,7 +45,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     >
       <Check v-if="tone === 'success'" class="mt-px size-3 shrink-0" />
       <TriangleAlert v-else class="mt-px size-3 shrink-0" />
-      <span class="min-w-0 flex-1">{{ message }}</span>
+      <span class="min-w-0 flex-1 select-text">{{ message }}</span>
       <button
         class="shrink-0 cursor-pointer text-muted-foreground hover:text-foreground"
         @click="emit('close')"
