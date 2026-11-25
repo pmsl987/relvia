@@ -11,6 +11,11 @@ export type ExportFormat = 'csv' | 'json'
 /** A spreadsheet would execute these leading characters as a formula. */
 const FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
 
+/** A signed numeric literal cannot open a formula, and the guard's
+ *  quote would turn the cell into text. Shared with the Go-side export
+ *  writer — the export encoding contract. */
+const NUMERIC_LITERAL = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/
+
 /** NULL literal vocabulary of the export contract (EMPTY = empty field,
  *  indistinguishable from an empty string — the writer's choice). */
 export type NullLiteral = '\\N' | 'NULL' | 'EMPTY'
@@ -34,7 +39,9 @@ function escapeForCharClass(text: string): string {
 function csvField(value: unknown, delimiter: string, nullLiteral: string, formulaGuard: boolean): string {
   if (value === null || value === undefined) return nullLiteral
   let text = String(value)
-  if (formulaGuard && text !== '' && FORMULA_PREFIXES.has(text[0])) text = `'${text}`
+  if (formulaGuard && text !== '' && FORMULA_PREFIXES.has(text[0]) && !NUMERIC_LITERAL.test(text)) {
+    text = `'${text}`
+  }
   if (new RegExp(`[${escapeForCharClass(delimiter)}"\r\n]`).test(text)) {
     text = `"${text.replaceAll('"', '""')}"`
   }

@@ -29,10 +29,19 @@ describe('toCsv', () => {
   })
 
   it('neutralizes spreadsheet formula prefixes', () => {
-    const csv = toCsv(columns, [[1, '=SUM(A1)'], [2, '-5'], [3, '@ref']])
+    const csv = toCsv(columns, [[1, '=SUM(A1)'], [2, '@ref'], [3, '-abc'], [4, '+cmd']])
     expect(csv).toContain("1,'=SUM(A1)")
-    expect(csv).toContain("2,'-5")
-    expect(csv).toContain("3,'@ref")
+    expect(csv).toContain("2,'@ref")
+    expect(csv).toContain("3,'-abc")
+    expect(csv).toContain("4,'+cmd")
+  })
+
+  it('keeps numeric literals unquoted', () => {
+    const csv = toCsv(columns, [[1, '-5'], [2, '+5'], [3, '-5e-3'], [4, '-.5']])
+    expect(csv).toContain('1,-5')
+    expect(csv).toContain('2,+5')
+    expect(csv).toContain('3,-5e-3')
+    expect(csv).toContain('4,-.5')
   })
 
   it('renders numbers and strings without extra decoration', () => {
