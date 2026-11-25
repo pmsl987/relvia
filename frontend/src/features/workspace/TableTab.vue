@@ -1323,7 +1323,7 @@ onMounted(async () => {
       </div>
       <span
         v-if="edit.pending.value.rows > 0"
-        class="flex items-center gap-1.5 font-mono text-2xs text-foreground"
+        class="flex items-center gap-1.5 font-mono font-medium text-2xs text-foreground"
       >
         <template v-if="pendingModified > 0">
           {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
