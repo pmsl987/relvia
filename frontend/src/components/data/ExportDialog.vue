@@ -18,6 +18,7 @@ import { RpcError } from '@/api/rpc'
 import { cancelQuery, executeQuery } from '@/api/query'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
+import { useQueryLease } from '@/lib/queryLease'
 import {
   downloadTextFile,
   exportFileName,
@@ -44,6 +45,9 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+// The dialog's presence lease: the server export stream renews while
+// the dialog lives, and the server reaps it when the dialog closes.
+const lease = useQueryLease()
 
 const scope = ref<'all' | 'loaded'>('all')
 const format = ref<ExportFormat>('csv')
@@ -137,6 +141,7 @@ async function run(): Promise<void> {
       return
     }
     const outcome = await exportFullSet(
+      lease,
       {
         conn_id: props.connectionId,
         schema: props.schema,

@@ -149,7 +149,12 @@ export interface ApplyChangesParams {
 }
 
 export function executeQuery(params: QueryParams): Promise<QueryResult> {
-  return cancelOnTimeout(params.query_id, () => rpc<QueryResult>('query.exec', params))
+  // No wall-clock cap: the lease reaper owns orphan reclaim and Stop
+  // owns the abort, so a client timer would only kill a query the
+  // user is still waiting on.
+  return cancelOnTimeout(params.query_id, () =>
+    rpc<QueryResult>('query.exec', params, { timeoutMs: null }),
+  )
 }
 
 /** Commit one edit-buffer change set as a single transaction. */
@@ -162,20 +167,30 @@ export function applyChanges(
   )
 }
 
-/** Run one free-form read-only statement (the SQL editor channel); the
- *  schema is the statement's current database. */
+/** Run one free-form statement (the SQL editor channel); the schema is
+ *  the statement's current database. No wall-clock cap — see
+ *  executeQuery. */
 export function execSql(params: {
   conn_id: string
   schema?: string
   sql: string
   query_id?: string
 }): Promise<QueryResult> {
-  return cancelOnTimeout(params.query_id, () => rpc<QueryResult>('query.exec_sql', params))
+  return cancelOnTimeout(params.query_id, () =>
+    rpc<QueryResult>('query.exec_sql', params, { timeoutMs: null }),
+  )
 }
 
 /** Abort an in-flight query (no-op when it already finished). */
 export function cancelQuery(queryId: string): Promise<unknown> {
   return rpc('query.cancel', { query_id: queryId })
+}
+
+/** Renew the presence proof of in-flight read queries (query.renew).
+ *  Unknown or finished ids renew as a no-op. A short cap: a hung
+ *  renewal must never hold the renewal window for a full TTL. */
+export function renewQueries(queryIds: string[]): Promise<unknown> {
+  return rpc('query.renew', { query_ids: queryIds }, { timeoutMs: 5000 })
 }
 
 /** A timed-out call abandons the client, not the query — the server
@@ -228,9 +243,12 @@ export interface ExportResult {
 }
 
 /** Stream every matching row into a file server-side; the partial file
- *  is removed when the run fails or is cancelled. */
+ *  is removed when the run fails or is cancelled. No wall-clock cap —
+ *  the hosting dialog's lease is the reclaim path. */
 export function exportRows(params: ExportParams, options?: RpcOptions): Promise<ExportResult> {
-  return cancelOnTimeout(params.query_id, () => rpc<ExportResult>('query.export', params, options))
+  return cancelOnTimeout(params.query_id, () =>
+    rpc<ExportResult>('query.export', params, { timeoutMs: null, ...options }),
+  )
 }
 
 // ---- binary cell marker (spec-api §3) ----

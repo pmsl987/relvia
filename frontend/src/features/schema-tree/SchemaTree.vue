@@ -38,6 +38,7 @@ import {
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
+import { useQueryLease } from '@/lib/queryLease'
 import { exportFullSet } from '@/lib/exportRun'
 import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
@@ -79,6 +80,9 @@ const props = defineProps<{ relationsMode?: boolean }>()
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
 const relationsStore = useRelationsStore()
+// The tree's presence lease: its export streams renew while the tree
+// lives, and the server reaps them when the tree unmounts.
+const lease = useQueryLease()
 const { connectedColumnSets, pinnedColumnSets } = useErCardState()
 
 const connections = ref<ConnConfig[]>([])
@@ -660,6 +664,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
   try {
     const order = await primaryKeyOrder(menu.connectionId, menu.schema, menu.table)
     const outcome = await exportFullSet(
+      lease,
       {
         conn_id: menu.connectionId,
         schema: menu.schema,

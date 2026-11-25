@@ -6,6 +6,7 @@
  */
 import { isDesktop } from '@/api/rpc'
 import { uuid } from '@/lib/id'
+import type { QueryLease } from '@/lib/queryLease'
 import { executeQuery, exportRows, type Cursor, type ExportWireOptions, type ResultColumn } from '@/api/query'
 import {
   downloadTextFile,
@@ -29,9 +30,9 @@ async function pickExportPath(filename: string, format: ExportFormat): Promise<s
 }
 
 /** Run the server-side stream; resolves with the row count. The stream
- *  can outlive a normal call, so the timeout is raised accordingly. */
+ *  has no wall-clock cap: the caller's lease is the reclaim path. */
 async function runServerExport(params: Parameters<typeof exportRows>[0]): Promise<number> {
-  const done = await exportRows(params, { timeoutMs: 600_000 })
+  const done = await exportRows(params)
   return done.rows_written
 }
 
@@ -108,9 +109,12 @@ export type ExportOutcome =
   | { kind: 'cancelled' }
 
 /** Export the full match set under the shell's channel: desktop saves
- *  server-side into a save-dialog path; browser pages client-side and
- *  downloads (the download UI is its own completion feedback). */
+ *  server-side into a save-dialog path (the stream travels under the
+ *  caller's lease — closing the host stops the renewal and the server
+ *  reaps the run); browser pages client-side and downloads (page-sized
+ *  queries with no query_id — there is no server-side orphan). */
 export async function exportFullSet(
+  lease: QueryLease,
   target: ExportTarget,
   format: ExportFormat,
   options: { csv?: CsvOptions; json?: JsonOptions } = {},
@@ -118,17 +122,20 @@ export async function exportFullSet(
   if (isDesktop()) {
     const path = await pickExportPath(target.filename, format)
     if (!path) return { kind: 'cancelled' }
-    const count = await runServerExport({
-      conn_id: target.conn_id,
-      schema: target.schema,
-      table: target.table,
-      where: target.where,
-      order: target.order,
-      format,
-      path,
-      options: toWireOptions(format, options),
-      query_id: uuid(),
-    })
+    const exportId = uuid()
+    const count = await lease.run(exportId, () =>
+      runServerExport({
+        conn_id: target.conn_id,
+        schema: target.schema,
+        table: target.table,
+        where: target.where,
+        order: target.order,
+        format,
+        path,
+        options: toWireOptions(format, options),
+        query_id: exportId,
+      }),
+    )
     return { kind: 'saved', count, path }
   }
   const page = await fetchAllMatching(target)

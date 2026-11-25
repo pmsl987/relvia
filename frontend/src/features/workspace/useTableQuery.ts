@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
+import { useQueryLease } from '@/lib/queryLease'
 import { useSettingsStore } from '@/stores/settings'
 import { cancelQuery, executeQuery, type QueryParams, type QueryResult } from '@/api/query'
 
@@ -26,6 +27,10 @@ export interface TableQueryParams {
 }
 
 export function useTableQuery(params: () => TableQueryParams) {
+  // The presence lease of this tab's read queries: the query_id renews
+  // while the owning tab lives, and the server reaps the query when
+  // renewals stop.
+  const lease = useQueryLease()
   // Rows per load follows the settings store (default 1000; the server
   // clamps at MaxPageLimit) — read per load so a change applies to the
   // next fetch without reopening the tab.
@@ -108,6 +113,13 @@ export function useTableQuery(params: () => TableQueryParams) {
   // refetch of the same window keeps the scroll and swaps values.
   async function run(request: QueryParams, requery: boolean): Promise<void> {
     const runId = uuid()
+    // A load that supersedes an in-flight one abandons its result
+    // wholesale — cancel the old id best-effort so the server does not
+    // keep running a query nobody will read.
+    const supersededId = queryId.value
+    if (supersededId) {
+      void cancelQuery(supersededId).catch(() => {})
+    }
     loading.value = true
     error.value = ''
     cancelled.value = false
@@ -115,7 +127,7 @@ export function useTableQuery(params: () => TableQueryParams) {
     queryId.value = runId
     startElapsed()
     try {
-      const data = await executeQuery({ ...request, query_id: runId })
+      const data = await lease.run(runId, () => executeQuery({ ...request, query_id: runId }))
       if (queryId.value !== runId) return
       result.value = data
       pageEpoch.value++
@@ -193,15 +205,17 @@ export function useTableQuery(params: () => TableQueryParams) {
     const countId = uuid()
     queryId.value = countId
     try {
-      const counted = await executeQuery({
-        conn_id: spec.connectionId,
-        schema: spec.schema,
-        table: spec.table,
-        where: spec.where,
-        page: { offset: 0, limit: 1 },
-        include_total: true,
-        query_id: countId,
-      })
+      const counted = await lease.run(countId, () =>
+        executeQuery({
+          conn_id: spec.connectionId,
+          schema: spec.schema,
+          table: spec.table,
+          where: spec.where,
+          page: { offset: 0, limit: 1 },
+          include_total: true,
+          query_id: countId,
+        }),
+      )
       if (queryId.value !== countId) return // a newer navigation owns the id
       const total = counted.total
       if (total === undefined) return

@@ -7,7 +7,7 @@ import { useTableQuery } from './useTableQuery'
 
 vi.mock('@/api/query', () => ({
   executeQuery: vi.fn(),
-  cancelQuery: vi.fn(),
+  cancelQuery: vi.fn(async () => ({})),
 }))
 
 // Keeps the browser-only i18n module out of the node test environment.

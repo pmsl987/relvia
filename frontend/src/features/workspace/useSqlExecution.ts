@@ -9,6 +9,7 @@ import { ref, shallowRef } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
+import { useQueryLease } from '@/lib/queryLease'
 import { cancelQuery, execSql, type QueryResult } from '@/api/query'
 
 export interface HistoryEntry {
@@ -24,6 +25,10 @@ export interface HistoryEntry {
 const HISTORY_LIMIT = 20
 
 export function useSqlExecution(context: () => { connectionId: string; schema: string }) {
+  // The presence lease of this editor's statements: the query_id renews
+  // while the owning editor lives, and the server reaps the statement
+  // when renewals stop.
+  const lease = useQueryLease()
   const latest = shallowRef<HistoryEntry | null>(null)
   const running = ref(false)
   const history = ref<HistoryEntry[]>([])
@@ -33,6 +38,14 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
   // Stable run number for the history tabs — newest-first reordering and
   // the run/reset cycle must never renumber old entries.
   let nextSequence = 1
+
+  /** Replace one history entry whole: mutating the raw entry would
+   *  escape the reactive graph the template tracks. */
+  function commitEntry(entryId: string, patch: Partial<HistoryEntry>): void {
+    history.value = history.value.map((entry) => (entry.id === entryId ? { ...entry, ...patch } : entry))
+    const updated = history.value.find((entry) => entry.id === entryId)
+    if (updated && latest.value?.id === entryId) latest.value = updated
+  }
 
   async function runStatement(statement: string): Promise<void> {
     const text = statement.trim()
@@ -54,28 +67,31 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
     latest.value = entry
     const startedAt = performance.now()
     try {
-      const result = await execSql({
-        conn_id: context().connectionId,
-        schema: context().schema,
-        sql: text,
-        query_id: entryId,
-      })
+      const result = await lease.run(entryId, () =>
+        execSql({
+          conn_id: context().connectionId,
+          schema: context().schema,
+          sql: text,
+          query_id: entryId,
+        }),
+      )
       if (queryId !== entryId) return
-      entry.result = result
-      entry.state = 'ok'
+      commitEntry(entryId, { state: 'ok', result })
     } catch (e) {
       if (queryId !== entryId) return
       // A user-initiated abort is a quiet outcome, not a failure. The
       // server-confirmed code covers aborts the local flag never saw.
       if (cancelRequested || isQueryCancelled(e)) {
-        entry.state = 'cancelled'
+        commitEntry(entryId, { state: 'cancelled' })
       } else {
-        entry.state = 'failed'
-        entry.error = e instanceof RpcError ? rpcErrorMessage(e) : String(e)
+        commitEntry(entryId, {
+          state: 'failed',
+          error: e instanceof RpcError ? rpcErrorMessage(e) : String(e),
+        })
       }
     } finally {
       if (queryId === entryId) {
-        entry.elapsedMs = performance.now() - startedAt
+        commitEntry(entryId, { elapsedMs: performance.now() - startedAt })
         running.value = false
       }
     }

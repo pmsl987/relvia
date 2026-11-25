@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
+import { useQueryLease } from '@/lib/queryLease'
 import { exportFullSet } from '@/lib/exportRun'
 
 /** Anchor the export menu under the button, right edges aligned — the
@@ -30,6 +31,9 @@ export function useTableExport(
   },
 ) {
   const { t } = useI18n()
+  // The tab's presence lease: the export stream renews while the tab
+  // lives, and the server reaps it when the tab closes.
+  const lease = useQueryLease()
 
   const exportMenu = ref<{ x: number; y: number } | null>(null)
 
@@ -64,6 +68,7 @@ export function useTableExport(
     exporting.value = true
     try {
       const outcome = await exportFullSet(
+        lease,
         {
           conn_id: target.connectionId,
           schema: target.schema,
