@@ -122,6 +122,15 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 	if config.ReadOnly {
 		settings["transaction_read_only"] = "1"
 	}
+	// The orphan backstop of the lease model: a session cap on SELECT
+	// execution time bounds a query left running by a dead process (the
+	// lease reaper lives with the process). User params may override it
+	// (0 disables); the value is milliseconds.
+	// TODO(settings): surface the cap in the settings page — hardcoded
+	// here until the settings surface exists.
+	if _, set := settings["max_execution_time"]; !set {
+		settings["max_execution_time"] = "600000"
+	}
 	// Timeouts live on the Config fields only — duplicating them in
 	// Params would emit two competing DSN keys. Reads are uncapped:
 	// MySQL sends nothing while a query executes, so a read deadline
