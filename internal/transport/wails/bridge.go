@@ -63,10 +63,13 @@ func (bridge *Bridge) AllowClose() {
 	}
 }
 
-// Call routes one wire method through the dispatcher.
+// Call routes one wire method through the dispatcher. The call
+// outlives the request, matching the HTTP transport: a closing window
+// must not abort a run mid-flight — the lease reaper is the reclaim
+// path (spec-api §5).
 func (bridge *Bridge) Call(ctx context.Context, request BridgeRequest) (any, error) {
 	started := time.Now()
-	result, err := bridge.dispatcher.Handle(ctx, request.Method, request.Params)
+	result, err := bridge.dispatcher.Handle(context.WithoutCancel(ctx), request.Method, request.Params)
 	if err != nil {
 		slog.Warn("ipc call failed", "method", request.Method, "elapsed", time.Since(started), "err", err)
 		return nil, kingfisherhttp.SanitizeError(request.Method, err)
