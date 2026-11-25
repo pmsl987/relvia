@@ -1,6 +1,33 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseTransformY, seatInView, seatMoves, slideFromOffset } from './rowMotion'
+import { parseTransformY, seatInView, seatMoves, seatTargetAt, slideFromOffset } from './rowMotion'
+
+describe('seatTargetAt', () => {
+  const ROW = 28
+
+  it('lands the pointer on the row band it rides', () => {
+    // pointer 3.2 rows below the viewport's top edge
+    expect(seatTargetAt(3 * ROW + 5, 0, 0, 100, ROW)).toBe(3)
+  })
+
+  it('adds the scroll offset — a scrolled viewport keeps the content math', () => {
+    // pointer at the viewport's very top, two rows scrolled past
+    expect(seatTargetAt(4, 0, 2 * ROW, 100, ROW)).toBe(2)
+  })
+
+  it('drops a boundary pointer into the lower band', () => {
+    expect(seatTargetAt(ROW, 0, 0, 100, ROW)).toBe(1)
+  })
+
+  it('clamps a pointer past either end to the row set', () => {
+    expect(seatTargetAt(-40, 0, 0, 5, ROW)).toBe(0)
+    expect(seatTargetAt(99 * ROW, 0, 0, 5, ROW)).toBe(4)
+  })
+
+  it('returns zero for an empty row set', () => {
+    expect(seatTargetAt(50, 0, 0, 0, ROW)).toBe(0)
+  })
+})
 
 describe('seatMoves', () => {
   it('maps each moved row to its pre-move index and skips seated rows', () => {

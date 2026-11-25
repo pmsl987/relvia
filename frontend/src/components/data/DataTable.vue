@@ -22,6 +22,7 @@ import {
   Check,
   ChevronDown,
   Grid2x2,
+  GripVertical,
   ListOrdered,
   MessageSquare,
   MoreHorizontal,
@@ -144,6 +145,14 @@ const props = withDefaults(defineProps<{
    *  sight; the pad buys that row back. Zero (absent) keeps the plain
    *  grid. */
   bottomPad?: number
+  /** The trailing seat column's tooltip text — presence adds the
+   *  column: a slim grip per row at the content's end, scrolled with
+   *  it (never over the scrollbar). The press emits gripPress; the
+   *  host owns the drag. */
+  rowGrip?: string
+  /** Rows whose seat moved from the source order, by row index — the
+   *  grip verb's standing mark on the row tint. */
+  movedRows?: Set<number>
 }>(), {
   cornerMenu: true,
 })
@@ -191,6 +200,9 @@ const emit = defineEmits<{
   /** Delete pressed with a cell focused and not editing; the host
    *  stages the row delete — batch over `selection` when one spans. */
   rowDelete: [payload: { row: number; selection: SelectionScope | null }]
+  /** A press on the trailing seat column's grip — button-filtered,
+   *  row-addressed; the drag gesture lives with the host. */
+  gripPress: [row: number, event: PointerEvent]
   /** A header drag landed: the column moves before `before` (null =
    *  the tail) — the same contract the column panel's drag speaks, so
    *  one host handler serves both entries. */
@@ -843,6 +855,13 @@ const shownColumns = computed(() => {
 const columnWidths = computed(() => shownColumns.value.map(({ column }) => effectiveWidth(column)))
 const offsets = computed(() => columnOffsets(columnWidths.value))
 const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
+/** The trailing seat column's width (the grip per row). */
+const GRIP_WIDTH = 24
+/** The content's scroll width: the columns plus the trailing seat
+ *  column when the host adds one. */
+const contentWidth = computed(
+  () => totalWidth.value + (props.rowGrip !== undefined ? GRIP_WIDTH : 0),
+)
 
 // --- frozen pane: the pinned columns stay at the left edge while the
 // rest scroll. Sticky positioning does the pinning on the compositor —
@@ -1289,6 +1308,15 @@ function onHeaderContext(event: MouseEvent, column: string): void {
   emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
 
+/** The trailing seat column's press: button-filtered, row-addressed;
+ *  the drag gesture lives with the host. The default is cancelled —
+ *  the press must not start a text selection (the drag rides the
+ *  pointer stream, not the mouse one). */
+function onGripDown(event: PointerEvent, row: number): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  emit('gripPress', row, event)
+}
 
 // The column panel's locate: bring one column fully into view and
 // flash its header, so the eye lands on it after the jump.
@@ -1368,12 +1396,14 @@ onBeforeUnmount(() => {
 /** The row band: the focused cell's row at the selection wash's
  *  strength — it marks the current row but, borderless and full
  *  width, never reads as a selection extent; a staged delete outranks
- *  the band; the hover band ranks under both (the focus marks "where
- *  I am", a hover doesn't displace it) and over the zebra stripe (a
- *  view wash, not a state — odd rows only, so the first row keeps the
+ *  the band, the grip verb's moved mark rides just under it; the
+ *  hover band ranks under both (the focus marks "where I am", a
+ *  hover doesn't displace it) and over the zebra stripe (a view
+ *  wash, not a state — odd rows only, so the first row keeps the
  *  card's own). */
 function rowTint(row: number): string {
   if (props.deletedRows?.has(row)) return 'bg-error/15'
+  if (props.movedRows?.has(row)) return 'bg-muted/50'
   if (focusedCell.value?.row === row) return 'bg-primary/10'
   if (hoveredRow.value === row) return 'bg-muted/40'
   if (settings.rowStripe && row % 2 === 1) return 'bg-muted/30'
@@ -2016,7 +2046,7 @@ defineExpose({
         ref="header"
         class="relative flex font-mono text-xs text-foreground"
         :class="headerDragged !== null ? 'select-none' : ''"
-        :style="{ width: totalWidth + 'px', height: headerHeight }"
+        :style="{ width: contentWidth + 'px', height: headerHeight }"
       >
         <!-- double-click fits a column to its content — the whole
              header is the target (the 1.5px resize handle was a needle
@@ -2107,6 +2137,13 @@ defineExpose({
             @mousedown="beginResize(view.column, $event)"
           />
         </div>
+        <!-- the trailing seat column's blank header: no pick, no
+             resize, no menu -->
+        <div
+          v-if="rowGrip !== undefined"
+          class="absolute top-0 border-l border-border/25"
+          :style="{ left: totalWidth + 'px', width: GRIP_WIDTH + 'px', height: headerHeight }"
+        />
       </div>
       </div>
     </div>
@@ -2183,7 +2220,7 @@ defineExpose({
       </div>
       <div
         v-else
-        :style="{ height: virtualizer.getTotalSize() + (bottomPad ?? 0) + 'px', width: totalWidth + 'px', position: 'relative' }"
+        :style="{ height: virtualizer.getTotalSize() + (bottomPad ?? 0) + 'px', width: contentWidth + 'px', position: 'relative' }"
       >
         <!-- Rows position by `top`, not transform: a transformed row is
              a stacking context, and the frozen cells' z-index (the pane
@@ -2482,6 +2519,20 @@ defineExpose({
               </template>
             </template>
           </div>
+          <!-- the trailing seat column's grip: the host's seat verb
+               starts here; a staged-deleted row's grip goes inert -->
+          <button
+            v-if="rowGrip !== undefined"
+            type="button"
+            tabindex="-1"
+            class="absolute top-0 flex h-full cursor-grab select-none items-center justify-center border-l border-border/25 text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground active:bg-foreground/15 active:text-foreground"
+            :class="deletedRows?.has(virtualRow.index) ? 'pointer-events-none opacity-30' : ''"
+            :style="{ left: totalWidth + 'px', width: GRIP_WIDTH + 'px' }"
+            :title="rowGrip"
+            @pointerdown="onGripDown($event, virtualRow.index)"
+          >
+            <GripVertical class="size-3.5" />
+          </button>
         </div>
         <!-- The scrolled band's selection: ONE box object (fill and
              border ride the same div, so they cannot desync), chased

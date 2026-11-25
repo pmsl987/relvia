@@ -4,6 +4,22 @@
  *  the offset its new content occupied a moment ago. Fixed row heights
  *  make every offset arithmetic; nothing here measures the layout. */
 
+/** The seat a drag's pointer rides: the viewport-relative pointer Y
+ *  plus the scroll offset, one row per band, clamped to the row set.
+ *  The grip drag's landing slot; the reorder verb's own clamp backs
+ *  this one up. */
+export function seatTargetAt(
+  pointerY: number,
+  viewportTop: number,
+  scrollTop: number,
+  rowCount: number,
+  rowHeight: number,
+): number {
+  if (rowCount === 0) return 0
+  const band = Math.floor((pointerY - viewportTop + scrollTop) / rowHeight)
+  return Math.max(0, Math.min(rowCount - 1, band))
+}
+
 /** The per-slot displacement of one reorder: new index → old index, for
  *  rows whose seat changed only (rows that kept their seat animate
  *  nothing). */

@@ -11,7 +11,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleOff, Copy, GripHorizontal, Plus, Trash2, X } from 'lucide-vue-next'
+import { CircleOff, Copy, GripHorizontal, Plus, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
 import type { ColumnMeta } from '@/api/metadata'
@@ -355,7 +355,7 @@ function onPaste(event: ClipboardEvent): void {
          the grid's vertical scroll. Pointer events pass through to
          the grid except on the buttons. -->
     <div
-      class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-4 overflow-hidden border-r border-border"
+      class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
       :style="{ marginTop: `calc(0.75rem + ${gridEl?.headerHeight ?? '1.75rem'})` }"
     >
       <div class="flex flex-col bg-card" :style="{ transform: `translateY(${-rowScrollTop}px)` }">
@@ -366,11 +366,11 @@ function onPaste(event: ClipboardEvent): void {
           :style="{ height: ROW_HEIGHT + 'px' }"
         >
           <button
-            class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+            class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
             :title="t('edit.removeRow')"
             @click="removeRows([index])"
           >
-            <X class="size-2.5" />
+            <Trash2 class="size-3.5" />
           </button>
         </div>
         <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
@@ -379,7 +379,7 @@ function onPaste(event: ClipboardEvent): void {
             :title="t('edit.addRow')"
             @click="growRow"
           >
-            <Plus class="size-2.5" />
+            <Plus class="size-3.5" />
           </button>
         </div>
       </div>

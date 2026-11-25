@@ -23,7 +23,6 @@ import {
   Fingerprint,
   Key,
   Layers,
-  GripVertical,
   Plus,
   Quote,
   CircleStop,
@@ -32,7 +31,7 @@ import {
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
-import { seatMoves } from '@/components/data/rowMotion'
+import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
 import type { SelectionScope } from '@/components/data/useCellInteraction'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -705,21 +704,23 @@ watch(
   { immediate: true },
 )
 
-// --- the drag grip: seat the row at the hovered slot. The draft is
-// the live preview — grid and strip reflow together on every move, so
-// the row itself is the drag ghost. A press without travel only
-// selects the row. ---
+// --- the seat drag: the grid's trailing grip column reports the
+// press; the draft is the live preview — the grid reflows on every
+// move, so the row itself is the drag ghost. A press without travel
+// only selects the row. ---
 
-const dragStripEl = ref<HTMLElement | null>(null)
 const dragRowId = ref<number | null>(null)
 let endGripDrag: (() => void) | null = null
 
-/** A row whose seat moved from the server's ordinal — the grip's
- *  standing mark: reorder is the grip's verb, so the grip is where
- *  "this one moved" reads. */
-function rowMoved(rowId: number): boolean {
-  return edit.changedFieldsByRow.value.get(rowId)?.has('position') ?? false
-}
+/** Rows whose seat moved from the server's ordinal, by grid index —
+ *  the grip verb's standing mark on the row tint. */
+const movedRows = computed(() => {
+  const moved = new Set<number>()
+  edit.draft.value.forEach((row, index) => {
+    if (edit.changedFieldsByRow.value.get(row.id)?.has('position')) moved.add(index)
+  })
+  return moved
+})
 
 function onGripPointerDown(event: PointerEvent, rowId: number): void {
   if (event.button !== 0) return
@@ -736,11 +737,17 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   const move = (e: PointerEvent): void => {
     if (!travelled && Math.abs(e.clientY - startY) < 3) return
     travelled = true
-    const strip = dragStripEl.value
-    if (!strip) return
-    // the strip's top is row zero's top (it translates with scroll)
-    const top = strip.getBoundingClientRect().top
-    const target = Math.floor((e.clientY - top) / ROW_HEIGHT)
+    const viewport = gridEl.value?.viewport
+    if (!viewport) return
+    // the viewport's top is row zero's unscrolled top; the scroll
+    // offset carries the band math back onto the content
+    const target = seatTargetAt(
+      e.clientY,
+      viewport.getBoundingClientRect().top,
+      viewport.scrollTop,
+      edit.draft.value.length,
+      ROW_HEIGHT,
+    )
     withSeatSlide(() => edit.moveRowTo(rowId, target))
   }
   const up = (): void => {
@@ -765,6 +772,12 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   // leave the plan hold stuck for the tab's lifetime.
   window.addEventListener('pointerup', up)
   window.addEventListener('pointercancel', up)
+}
+
+/** The trailing grip column's press, grid-row addressed → draft row. */
+function onGripPress(row: number, event: PointerEvent): void {
+  const rowId = edit.draft.value[row]?.id
+  if (rowId !== undefined) onGripPointerDown(event, rowId)
 }
 
 // --- the cell menu: the editor's own cell verbs ------------------------
@@ -1097,10 +1110,13 @@ const stripEditable = computed(
             :corner-menu="false"
             :changed-cells="changedCells"
             :deleted-rows="deletedRows"
+            :moved-rows="movedRows"
             :data-epoch="edit.structureEpoch.value"
             :width-overrides="widthOverrides"
             :bottom-pad="ROW_HEIGHT"
+            :row-grip="t('structure.dragRow')"
             @update-width-overrides="widthOverrides = $event"
+            @grip-press="onGripPress"
             @cell-edit="onGridEdit"
             @cell-toggle="onGridToggle"
             @cell-focus="onGridFocus"
@@ -1112,24 +1128,22 @@ const stripEditable = computed(
           <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
             {{ t('workspace.loading') }}
           </UiOverlay>
-          <!-- the left edge strip: one drag grip per row (the seat
-               verb — the draft order is the intended column order),
-               the add verb riding the tail (the insert editor's
-               row-verbs vocabulary); the remove verb lives in the cell
-               menu. The grid carries a one-row bottom pad so the
-               scrolled-to-bottom tail verb row comes into view — the
-               grid's own scroll height ends at its last row. The outer
-               box clips below the grid's header; the inner column
-               translates with the vertical scroll; pointer events pass
-               through except on buttons -->
+          <!-- the left edge strip: one remove verb per row (the insert
+               editor's row-verbs vocabulary — the bin stages the
+               delete, the undo restores, the cell menu's same words),
+               the add verb riding the tail; the seat verb lives in the
+               grid's trailing grip column. The grid carries a one-row
+               bottom pad so the scrolled-to-bottom tail verb row comes
+               into view — the grid's own scroll height ends at its
+               last row. The outer box clips below the grid's header;
+               the inner column translates with the vertical scroll;
+               pointer events pass through except on buttons -->
           <div
-            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-4 overflow-hidden border-r border-border"
+            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
             :style="{ marginTop: gridEl?.headerHeight ?? '1.75rem' }"
           >
             <div
-              ref="dragStripEl"
               class="flex flex-col bg-card"
-              :class="dragRowId !== null ? 'select-none' : ''"
               :style="{ transform: `translateY(${-rowScrollTop}px)` }"
             >
               <div
@@ -1138,31 +1152,32 @@ const stripEditable = computed(
                 class="flex items-center justify-center"
                 :style="{ height: ROW_HEIGHT + 'px' }"
               >
-                <!-- a staged-deleted row's grip goes inert: the row is
-                     leaving, its seat is not part of the plan -->
+                <!-- the verb follows the row's state: a staged-deleted
+                     row carries the restore, its tint carries the
+                     warning -->
                 <button
-                  class="pointer-events-auto flex h-full w-full cursor-grab items-center justify-center text-muted-foreground/40 hover:bg-foreground/5 hover:text-foreground"
-                  :class="[
-                    dragRowId === row.id
-                      ? 'bg-foreground/20 text-foreground'
-                      : rowMoved(row.id)
-                        ? 'bg-foreground/15 text-foreground'
-                        : '',
-                    row.deleted ? 'pointer-events-none opacity-30' : '',
-                  ]"
-                  :title="t('structure.dragRow')"
-                  @pointerdown="onGripPointerDown($event, row.id)"
+                  class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
+                  :class="row.deleted ? 'text-warning-text/70' : ''"
+                  :disabled="editLocked"
+                  :title="
+                    row.deleted
+                      ? t('structure.undeleteField')
+                      : t('structure.menu.removeField')
+                  "
+                  @click="row.deleted ? edit.unstageDelete(row.id) : edit.stageDelete(row.id)"
                 >
-                  <GripVertical class="size-2.5" />
+                  <Undo2 v-if="row.deleted" class="size-3.5" />
+                  <Trash2 v-else class="size-3.5" />
                 </button>
               </div>
               <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
                 <button
                   class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+                  :disabled="editLocked"
                   :title="t('structure.addColumn')"
                   @click="onAddColumn"
                 >
-                  <Plus class="size-2.5" />
+                  <Plus class="size-3.5" />
                 </button>
               </div>
             </div>
