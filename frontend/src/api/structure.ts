@@ -28,6 +28,19 @@ export interface StructureColumnInput {
   /** The row is a member of the draft's primary key; the marked rows
    *  in draft order are the intended key. */
   primary?: boolean
+  /** Three-state: absent = untouched (carry the live attribute); 'on'
+   *  stages it, 'off' stages it off (integer families only — the
+   *  server refuses the rest, and the key-seat rule rides with it). */
+  auto_increment?: 'on' | 'off'
+  /** '' = untouched; otherwise the ON UPDATE expression verbatim
+   *  (timestamp/datetime families only). */
+  on_update?: string
+  /** Both empty = untouched (carry the live pair, or none on a
+   *  non-character type); a collation always rides its charset. */
+  charset?: string
+  collation?: string
+  /** Three-state, same words as auto_increment. */
+  invisible?: 'on' | 'off'
 }
 
 export interface StructureDraftInput {

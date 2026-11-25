@@ -532,10 +532,13 @@ func lisStay(indices []int) []bool {
 // rule (an explicit "NULL" is the same clause as none).
 type structureFields struct {
 	name, typ, nullable, defaultClause, comment bool
+	autoIncrement, onUpdate, charset, invisible bool
 }
 
 func (fields structureFields) none() bool {
-	return !fields.name && !fields.typ && !fields.nullable && !fields.defaultClause && !fields.comment
+	return !fields.name && !fields.typ && !fields.nullable && !fields.defaultClause &&
+		!fields.comment && !fields.autoIncrement && !fields.onUpdate &&
+		!fields.charset && !fields.invisible
 }
 
 // effectiveNullable is the draft row's nullability as rendered: a
@@ -545,7 +548,32 @@ func effectiveNullable(draft domain.StructureColumn) bool {
 	return draft.Nullable && !draft.Primary
 }
 
+// stageState reads the wire's three-state stage words. Anything but
+// the exact words reads as untouched (the server-side second check of
+// a client's spelling).
+func stageState(word string) (untouched, on, off bool) {
+	switch word {
+	case "on":
+		return false, true, false
+	case "off":
+		return false, false, true
+	}
+	return true, false, false
+}
+
+// changedFields compares one claimed draft row against its live
+// column. live is non-nil: only rows claiming a live column reach the
+// comparison — adds plan without it.
 func changedFields(live *columnDefinition, draft domain.StructureColumn) structureFields {
+	liveAuto := strings.Contains(live.Extra, "auto_increment")
+	_, autoOn, autoOff := stageState(draft.AutoIncrement)
+	liveInvisible := strings.Contains(live.Extra, "INVISIBLE")
+	_, invisibleOn, invisibleOff := stageState(draft.Invisible)
+	_, onUpdateNone, _ := stageState(draft.OnUpdate)
+	liveOnUpdate := ""
+	if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
+		liveOnUpdate = strings.TrimSpace(live.Extra[marker+len("on update"):])
+	}
 	return structureFields{
 		name: strings.TrimSpace(draft.Name) != live.Name,
 		// An empty type text on a claimed row carries the live type
@@ -555,7 +583,32 @@ func changedFields(live *columnDefinition, draft domain.StructureColumn) structu
 		nullable:      effectiveNullable(draft) != live.Nullable,
 		defaultClause: !defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable),
 		comment:       draft.Comment != live.Comment,
+		autoIncrement: (autoOn && !liveAuto) || (autoOff && liveAuto),
+		// "" = untouched; "none" stages the clause off; text stages the
+		// expression.
+		onUpdate: (onUpdateNone && liveOnUpdate != "") ||
+			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != liveOnUpdate),
+		// "" charset = carry the live pair; comparison in the wire's
+		// own empty-when-absent shape.
+		charset:   draft.Charset != liveCharset(live) || draft.Collation != liveCollation(live),
+		invisible: (invisibleOn && !liveInvisible) || (invisibleOff && liveInvisible),
 	}
+}
+
+// The live charset/collation in the wire's own shape: empty when the
+// column has none (binary kinds, non-strings).
+func liveCharset(live *columnDefinition) string {
+	if live == nil || !live.Charset.Valid {
+		return ""
+	}
+	return live.Charset.String
+}
+
+func liveCollation(live *columnDefinition) string {
+	if live == nil || !live.Collation.Valid {
+		return ""
+	}
+	return live.Collation.String
 }
 
 // simulateNameEvolution walks the steps in execution order against the
@@ -610,9 +663,20 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 		typeText = live.Type
 	}
 	parts := []string{typeText}
-	if live != nil && live.Collation.Valid && isStringTypeName(typeText) {
-		parts = append(parts, "CHARACTER SET "+live.Charset.String,
-			"COLLATE "+live.Collation.String)
+	// Charset: the draft's staged pair when it stages one, the live
+	// pair carried whole when it stages none — a partial pair renders
+	// as staged (collation binds to its charset server-side).
+	if isStringTypeName(typeText) {
+		if draft.Charset != "" {
+			if draft.Collation != "" {
+				parts = append(parts, "CHARACTER SET "+draft.Charset, "COLLATE "+draft.Collation)
+			} else {
+				parts = append(parts, "CHARACTER SET "+draft.Charset)
+			}
+		} else if live != nil && live.Collation.Valid {
+			parts = append(parts, "CHARACTER SET "+live.Charset.String,
+				"COLLATE "+live.Collation.String)
+		}
 	}
 	if live != nil && live.generated() {
 		// A generated column's expression is server-owned text; carry
@@ -651,21 +715,39 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 		parts = append(parts, clause)
 	}
 
-	if live != nil {
-		if strings.Contains(live.Extra, "auto_increment") {
-			parts = append(parts, "AUTO_INCREMENT")
-		}
+	// AUTO_INCREMENT: staged on renders it; untouched carries the live
+	// attribute (an unrelated edit must not silently drop it — the
+	// whole point of full-definition rendering); staged off drops it.
+	// An untouched-with-live modify step is the one case changedFields
+	// does NOT flag, so the carry here is load-bearing.
+	untouchedAuto, autoOn, _ := stageState(draft.AutoIncrement)
+	if autoOn || (untouchedAuto && live != nil && strings.Contains(live.Extra, "auto_increment")) {
+		parts = append(parts, "AUTO_INCREMENT")
+	}
+	// ON UPDATE: staged text renders the clause; staged "none" drops
+	// it (renders nothing); empty carries the live clause (absent on a
+	// column that never had one).
+	_, onUpdateNone, _ := stageState(draft.OnUpdate)
+	if onUpdateNone {
+		// the clause drops
+	} else if draft.OnUpdate != "" {
+		parts = append(parts, "ON UPDATE "+draft.OnUpdate)
+	} else if live != nil {
 		if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
 			parts = append(parts, live.Extra[marker:])
 		}
 	}
+	// INVISIBLE rides after the comment, the SHOW CREATE TABLE order —
+	// a plain MODIFY without it would flip the column visible. Staged
+	// on renders it; staged off drops it; untouched carries the live
+	// attribute (same load-bearing carry as auto_increment).
+	untouchedInvisible, invisibleOn, _ := stageState(draft.Invisible)
+	liveInvisible := live != nil && strings.Contains(live.Extra, "INVISIBLE")
+	if invisibleOn || (untouchedInvisible && liveInvisible) {
+		parts = append(parts, "INVISIBLE")
+	}
 	if draft.Comment != "" {
 		parts = append(parts, "COMMENT "+quoteString(draft.Comment, backslashEscapes))
-	}
-	// Invisibility rides after the comment, the SHOW CREATE TABLE
-	// order — a plain MODIFY without it would flip the column visible.
-	if live != nil && strings.Contains(live.Extra, "INVISIBLE") {
-		parts = append(parts, "INVISIBLE")
 	}
 	return strings.Join(parts, " ")
 }

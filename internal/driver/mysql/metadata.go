@@ -85,7 +85,7 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.ColumnMeta, error) {
 	rows, err := conn.db.QueryContext(ctx, `
 		SELECT column_name, column_type, is_nullable, column_key, column_comment,
-		       column_default, extra
+		       column_default, extra, character_set_name, collation_name
 		FROM information_schema.columns
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ordinal_position`, schema, table)
@@ -97,8 +97,9 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 	columns := make([]domain.ColumnMeta, 0)
 	for rows.Next() {
 		var name, columnType, nullable, key, extra string
-		var comment, defaultValue sql.NullString
-		if err := rows.Scan(&name, &columnType, &nullable, &key, &comment, &defaultValue, &extra); err != nil {
+		var comment, defaultValue, charset, collation sql.NullString
+		if err := rows.Scan(&name, &columnType, &nullable, &key, &comment, &defaultValue,
+			&extra, &charset, &collation); err != nil {
 			return nil, fmt.Errorf("mysql: scan column: %w", err)
 		}
 		var def *string
@@ -114,7 +115,9 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 			Default:   def,
 			InsertRequired: columnInsertRequired(nullable == "YES", def, extra),
 			ColumnKey: key,
-			Extra: extra,
+			Extra:     extra,
+			Charset:   charset.String,
+			Collation: collation.String,
 		})
 	}
 	return columns, rows.Err()

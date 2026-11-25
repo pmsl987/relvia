@@ -23,6 +23,11 @@ function draftRow(overrides: Partial<StructureDraftColumn> = {}): StructureDraft
     default: null,
     comment: '',
     primary: false,
+    autoIncrement: 'off',
+    onUpdate: '',
+    charset: '',
+    collation: '',
+    invisible: 'off',
     ...overrides,
   }
 }

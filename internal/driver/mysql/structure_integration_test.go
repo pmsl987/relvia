@@ -72,16 +72,49 @@ func TestStructureIntegration(t *testing.T) {
 	draftOf := func() domain.StructureDraft {
 		// Read the live columns through the driver's own projection and
 		// re-derive the wire draft from them: origin = live name, the
-		// five attributes echoing the live values.
+		// five attributes echoing the live values, the rare attributes
+		// in their untouched echo states.
 		columns, err := conn.Columns(ctx, schema, "items")
 		if err != nil {
 			t.Fatal(err)
 		}
+		keyRows, err := conn.db.QueryContext(ctx, `
+			SELECT column_name FROM information_schema.statistics
+			WHERE table_schema = ? AND table_name = ? AND index_name = 'PRIMARY'
+			ORDER BY seq_in_index`, schema, "items")
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyMember := make(map[string]bool)
+		for keyRows.Next() {
+			var name string
+			if err := keyRows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			keyMember[name] = true
+		}
+		keyRows.Close()
 		draft := domain.StructureDraft{}
 		for _, column := range columns {
+			autoIncrement := ""
+			if strings.Contains(column.Extra, "auto_increment") {
+				autoIncrement = "on"
+			}
+			invisible := ""
+			if strings.Contains(column.Extra, "INVISIBLE") {
+				invisible = "on"
+			}
+			onUpdate := ""
+			if marker := strings.Index(column.Extra, "on update "); marker >= 0 {
+				onUpdate = strings.TrimSpace(column.Extra[marker+len("on update "):])
+			}
 			draft.Columns = append(draft.Columns, domain.StructureColumn{
 				Origin: column.Name, Name: column.Name, Type: column.Type,
 				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+				Primary:        keyMember[column.Name],
+				AutoIncrement: autoIncrement, OnUpdate: onUpdate,
+				Charset: column.Charset, Collation: column.Collation,
+				Invisible: invisible,
 			})
 		}
 		return draft
@@ -109,31 +142,20 @@ func TestStructureIntegration(t *testing.T) {
 		if plan.WorstTier != domain.StructureTierDataLoss {
 			t.Fatalf("worst tier = %q", plan.WorstTier)
 		}
-		var modifySeq, modifyLabel *domain.StructureStatement
-		for index := range plan.Statements {
-			switch plan.Statements[index].Column {
-			case "seq":
-				modifySeq = &plan.Statements[index]
-			case "label":
-				modifyLabel = &plan.Statements[index]
-			}
+		if len(plan.Statements) != 1 {
+			t.Fatalf("want one merged ALTER, got %d: %+v", len(plan.Statements), plan.Statements)
 		}
-		if modifySeq == nil || modifyLabel == nil {
-			t.Fatalf("statements missing seq/label: %+v", plan.Statements)
-		}
+		sqlText := plan.Statements[0].Sql
 		// The carry-over under test: an unrelated comment edit must not
-		// lose AUTO_INCREMENT; a narrowing must keep the collation.
-		if !strings.Contains(modifySeq.Sql, "AUTO_INCREMENT") {
-			t.Fatalf("auto_increment lost: %q", modifySeq.Sql)
+		// lose AUTO_INCREMENT; a narrowing must keep the collation. Both
+		// clauses ride the one merged ALTER.
+		if !strings.Contains(sqlText, "AUTO_INCREMENT") ||
+			!strings.Contains(sqlText, "COMMENT 'the counter'") {
+			t.Fatalf("seq's carry incomplete:\n%s", sqlText)
 		}
-		if !strings.Contains(modifyLabel.Sql, "COLLATE utf8mb4_general_ci") {
-			t.Fatalf("collation lost: %q", modifyLabel.Sql)
-		}
-		if modifyLabel.Tier != domain.StructureTierDataLoss {
-			t.Fatalf("narrowing tier: %+v", modifyLabel)
-		}
-		if modifySeq.Tier != domain.StructureTierInstant {
-			t.Fatalf("comment-only edit tier: %+v", modifySeq)
+		if !strings.Contains(sqlText, "COLLATE utf8mb4_general_ci") ||
+			!strings.Contains(sqlText, "varchar(10)") {
+			t.Fatalf("label's carry incomplete:\n%s", sqlText)
 		}
 	})
 
@@ -166,12 +188,14 @@ func TestStructureIntegration(t *testing.T) {
 
 	t.Run("apply_stops_at_first_failure", func(t *testing.T) {
 		draft := draftOf()
-		// Three statements in order: a comment edit (applies), a
-		// narrowing that the strict-mode server rejects over the long
-		// row (fails), a second comment edit (skipped).
+		// The merged ALTER either lands whole or refuses whole: the
+		// comment edit and the narrowing ride one statement, and the
+		// strict-mode server rejects the narrowing — so the run reports
+		// one failed statement carrying the server's code, and nothing
+		// lands (the single-statement atomicity the one-ALTER channel
+		// bought on purpose).
 		columnByName(draft, "seq").Comment = "counter one"
 		columnByName(draft, "label").Type = "varchar(10)"
-		columnByName(draft, "code").Comment = "never lands"
 		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
 		if err != nil {
 			t.Fatal(err)
@@ -181,26 +205,16 @@ func TestStructureIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Applied != 1 || len(result.Statuses) != 3 {
+		if len(result.Statuses) != 1 || result.Statuses[0].Status != domain.StructureStatusFailed {
 			t.Fatalf("result: applied=%d statuses=%+v", result.Applied, result.Statuses)
 		}
-		if result.Statuses[0].Status != domain.StructureStatusApplied {
-			t.Fatalf("first statement: %+v", result.Statuses[0])
-		}
-		failed := result.Statuses[1]
-		if failed.Status != domain.StructureStatusFailed || failed.Error == nil ||
-			failed.Error.Params["err_code"] == nil {
+		failed := result.Statuses[0]
+		if failed.Error == nil || failed.Error.Params["err_code"] == nil {
 			t.Fatalf("failed statement must carry the server code: %+v", failed)
 		}
-		if result.Statuses[2].Status != domain.StructureStatusSkipped {
-			t.Fatalf("tail statements must skip: %+v", result.Statuses[2])
-		}
 		create := showCreate()
-		if !strings.Contains(create, "counter one") {
-			t.Fatal("the applied statement must have landed")
-		}
-		if strings.Contains(create, "never lands") {
-			t.Fatal("a skipped statement must not have landed")
+		if strings.Contains(create, "counter one") || strings.Contains(create, "varchar(10)") {
+			t.Fatal("a failed merged ALTER must land nothing")
 		}
 	})
 
@@ -537,6 +551,14 @@ const allTypesCreate = `CREATE TABLE %s.all_types (
 // carry-over defect surfaces as a phantom statement against some type
 // family — and an unrelated comment edit must carry each attribute
 // family whole into its MODIFY and survive the apply.
+func concat(carry map[string][]string) []string {
+	all := make([]string, 0, len(carry)*2)
+	for _, wants := range carry {
+		all = append(all, wants...)
+	}
+	return all
+}
+
 func TestStructureAllTypes(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -576,11 +598,52 @@ func TestStructureAllTypes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// The key seats: the PK member names through the same
+		// information_schema view the plan channel reads.
+		var pkColumns struct{ names []string }
+		keyRows, err := conn.db.QueryContext(ctx, `
+			SELECT column_name FROM information_schema.statistics
+			WHERE table_schema = ? AND table_name = ? AND index_name = 'PRIMARY'
+			ORDER BY seq_in_index`, schema, "all_types")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for keyRows.Next() {
+			var name string
+			if err := keyRows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			pkColumns.names = append(pkColumns.names, name)
+		}
+		keyRows.Close()
+		keyMember := make(map[string]bool)
+		for _, name := range pkColumns.names {
+			keyMember[name] = true
+		}
 		draft := domain.StructureDraft{}
 		for _, column := range columns {
+			// The rare attributes echo in the wire's untouched states:
+			// empty stage words and empty charset spell "carry the live
+			// one" — an untouched echo must plan zero statements.
+			autoIncrement := ""
+			if strings.Contains(column.Extra, "auto_increment") {
+				autoIncrement = "on"
+			}
+			invisible := ""
+			if strings.Contains(column.Extra, "INVISIBLE") {
+				invisible = "on"
+			}
+			onUpdate := ""
+			if marker := strings.Index(column.Extra, "on update "); marker >= 0 {
+				onUpdate = strings.TrimSpace(column.Extra[marker+len("on update "):])
+			}
 			draft.Columns = append(draft.Columns, domain.StructureColumn{
 				Origin: column.Name, Name: column.Name, Type: column.Type,
 				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+				Primary: keyMember[column.Name],
+				AutoIncrement: autoIncrement, OnUpdate: onUpdate,
+				Charset: column.Charset, Collation: column.Collation,
+				Invisible: invisible,
 			})
 		}
 		return draft
@@ -619,18 +682,16 @@ func TestStructureAllTypes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(plan.Statements) != len(carry) {
+		if len(plan.Statements) != 1 {
 			for _, statement := range plan.Statements {
 				t.Logf("statement over %q: %s", statement.Column, statement.Sql)
 			}
-			t.Fatalf("want %d statements (the generated columns stay claimed and silent), got %d",
-				len(carry), len(plan.Statements))
+			t.Fatalf("want one merged ALTER (the channel renders one statement per run), got %d",
+				len(plan.Statements))
 		}
-		for _, statement := range plan.Statements {
-			for _, want := range carry[statement.Column] {
-				if !strings.Contains(statement.Sql, want) {
-					t.Fatalf("%s must carry %q:\n%s", statement.Column, want, statement.Sql)
-				}
+		for _, want := range concat(carry) {
+			if !strings.Contains(strings.ToLower(plan.Statements[0].Sql), strings.ToLower(want)) {
+				t.Fatalf("the merged ALTER must carry %q:\n%s", want, plan.Statements[0].Sql)
 			}
 		}
 

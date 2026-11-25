@@ -41,6 +41,11 @@ export interface ColumnMeta {
    *  'DEFAULT_GENERATED', 'VIRTUAL GENERATED', ...); the structure
    *  editor locks generated columns read-only off this marker. */
   extra?: string
+  /** The column's character set in the wire's empty-when-absent shape
+   *  (binary kinds, non-strings); a collation always rides its
+   *  charset. */
+  charset?: string
+  collation?: string
 }
 
 export interface FK {

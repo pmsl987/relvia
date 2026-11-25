@@ -9,6 +9,7 @@ import { ref } from 'vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
+import UiFormField from '@/components/ui/UiFormField.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
@@ -60,6 +61,27 @@ const successToastOpen = ref(false)
         <UiCheckbox v-model="sampleChecked">checked</UiCheckbox>
         <UiCheckbox :model-value="false">unchecked</UiCheckbox>
         <UiCheckbox :model-value="true" disabled>disabled</UiCheckbox>
+      </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Form field
+      </h2>
+      <div class="flex max-w-xl flex-col gap-1">
+        <UiFormField label="charset">
+          <UiSelect
+            v-model="sampleText"
+            :options="[{ value: 'sample', label: 'sample' }]"
+            class="w-36"
+          />
+        </UiFormField>
+        <UiFormField label="staged" staged>
+          <UiCheckbox :model-value="true" />
+        </UiFormField>
+        <UiFormField label="disabled" disabled>
+          <UiInput model-value="locked" disabled />
+        </UiFormField>
       </div>
     </section>
 

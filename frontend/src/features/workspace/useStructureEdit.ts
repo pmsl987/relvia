@@ -67,6 +67,17 @@ export function useStructureEdit(tab: {
       default: column.default ?? null,
       comment: column.comment,
       primary: livePrimaryKey.value.includes(column.name),
+      // The rare attributes stage as undefined = untouched: the form's
+      // first paint reads the live column (through the host's stand-in
+      // readers), and the draft only learns a field when the user
+      // touches it.
+      autoIncrement: column.extra?.includes('auto_increment') ? ('on' as const) : ('off' as const),
+      onUpdate: column.extra?.includes('on update ')
+        ? column.extra.slice(column.extra.indexOf('on update ') + 'on update '.length).trim()
+        : '',
+      charset: column.charset ?? '',
+      collation: column.collation ?? '',
+      invisible: column.extra?.includes('INVISIBLE') ? ('on' as const) : ('off' as const),
     }))
   }
 
@@ -188,6 +199,20 @@ export function useStructureEdit(tab: {
     const text = typeof value === 'string' ? value : value == null ? '' : String(value)
     if (field === 'name') row.name = text.trim()
     else if (field === 'comment') row.comment = text
+    else if (field === 'auto_increment') {
+      if (value === 'on' || value === 'off') row.autoIncrement = value
+    } else if (field === 'invisible') {
+      if (value === 'on' || value === 'off') row.invisible = value
+    } else if (field === 'on_update') {
+      row.onUpdate = text
+    } else if (field === 'charset') {
+      // The form stages the pair through the one field: a staged
+      // charset text carries "charset" or "charset:collation" — the
+      // empty string hands the pair back to the table default.
+      const [charsetPart, collationPart] = text.split(':')
+      row.charset = charsetPart ?? ''
+      row.collation = collationPart ?? ''
+    }
   }
 
   /** A Value-cell commit: the parameters compose onto the current
@@ -212,6 +237,11 @@ export function useStructureEdit(tab: {
       default: null,
       comment: '',
       primary: false,
+      autoIncrement: 'off',
+      onUpdate: '',
+      charset: '',
+      collation: '',
+      invisible: 'off',
     }
     draft.value.push(row)
     selectedRowId.value = row.id
@@ -270,6 +300,11 @@ export function useStructureEdit(tab: {
       default: null,
       comment: '',
       primary: false,
+      autoIncrement: 'off',
+      onUpdate: '',
+      charset: '',
+      collation: '',
+      invisible: 'off',
     }
     draft.value.splice(index, 0, row)
     selectedRowId.value = row.id
@@ -401,6 +436,11 @@ export function useStructureEdit(tab: {
       default: row.default,
       comment: row.comment,
       primary: row.primary,
+      auto_increment: row.autoIncrement === 'on' ? 'on' : 'off',
+      on_update: row.onUpdate,
+      charset: row.charset,
+      collation: row.collation,
+      invisible: row.invisible === 'on' ? 'on' : 'off',
     })),
   }))
 

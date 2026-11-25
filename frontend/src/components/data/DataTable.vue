@@ -2400,6 +2400,13 @@ defineExpose({
                 !cellIconEntry(view.column, rows[virtualRow.index][view.index])
               "
             >
+            <!-- Known defect, parked: on the selected face (the readonly
+                 state below) glyphs paint ~1px shorter than a plain cell
+                 at every zoom step but 100%. Box heights are identical;
+                 three CSS compensations (pt-px, a leading lock, an
+                 em-proportional nudge) all failed verification — the
+                 offset source is not a single quantity. Do not retry
+                 blind CSS derivation. -->
             <input
               :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
               :placeholder="

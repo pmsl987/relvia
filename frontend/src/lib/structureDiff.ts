@@ -32,6 +32,15 @@ export interface StructureDraftColumn {
    *  in draft order are the intended key (a single mark is a plain
    *  key, several are composite). */
   primary: boolean
+  /** The rare attributes, in the wire's own states: 'on'/'off' stage
+   *  the flag against the live one; '' leaves the on-update clause
+   *  alone, 'none' stages it off, text stages it; charset '' carries
+   *  the live pair, text stages it. */
+  autoIncrement: 'on' | 'off'
+  onUpdate: string
+  charset: string
+  collation: string
+  invisible: 'on' | 'off'
   /** A staged delete: the row stays in the draft (dimmed, inert —
    *  the data grid's staged-delete mind) and leaves the payload as a
    *  drop; a brand-new row is deleted outright instead. */
@@ -46,6 +55,10 @@ export type StructureField =
   | 'comment'
   | 'primary'
   | 'position'
+  | 'auto_increment'
+  | 'on_update'
+  | 'charset'
+  | 'invisible'
 
 export type StructureChange =
   | { kind: 'add'; column: StructureDraftColumn }
@@ -101,6 +114,19 @@ function renderedNullable(draft: StructureDraftColumn): boolean {
   return draft.nullable && !draft.primary
 }
 
+/** The live column's rare attributes in the wire's own states — the
+ *  comparison baseline for the fields the draft stages over them. */
+function liveAutoIncrement(live: ColumnMeta): boolean {
+  return (live.extra ?? '').includes('auto_increment')
+}
+function liveInvisible(live: ColumnMeta): boolean {
+  return (live.extra ?? '').includes('INVISIBLE')
+}
+function liveOnUpdate(live: ColumnMeta): string {
+  const marker = (live.extra ?? '').indexOf('on update ')
+  return marker >= 0 ? (live.extra as string).slice(marker + 'on update '.length).trim() : ''
+}
+
 /** Fields of one draft row that differ from its live column.
  *  `primaryKeys` lists the live key's member columns (empty = the
  *  table has none). */
@@ -123,6 +149,18 @@ export function changedFields(
   }
   if (draft.primary !== primaryKeys.includes(live.name)) fields.push('primary')
   if (draft.comment !== live.comment) fields.push('comment')
+  // The rare attributes are always present (the draft stages the
+  // wire's own states from the live column at load); a field fires
+  // when its staged state diverges from the live one.
+  const onAuto = draft.autoIncrement === 'on'
+  if (onAuto !== liveAutoIncrement(live)) fields.push('auto_increment')
+  if (draft.onUpdate !== liveOnUpdate(live)) fields.push('on_update')
+  if (draft.charset !== (live.charset ?? '') ||
+      draft.collation !== (live.collation ?? '')) {
+    fields.push('charset')
+  }
+  const onInvisible = draft.invisible === 'on'
+  if (onInvisible !== liveInvisible(live)) fields.push('invisible')
   return fields
 }
 

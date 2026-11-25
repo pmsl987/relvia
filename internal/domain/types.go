@@ -164,6 +164,11 @@ type ColumnMeta struct {
 	// GENERATED", ...). The structure editor locks generated columns
 	// read-only off this marker.
 	Extra string `json:"extra,omitempty"`
+	// Charset/Collation are the column's character set in the wire's
+	// empty-when-absent shape (binary kinds, non-strings); a collation
+	// always rides its charset.
+	Charset   string `json:"charset,omitempty"`
+	Collation string `json:"collation,omitempty"`
 }
 
 // IndexMeta describes one index of a table: its columns in key order.

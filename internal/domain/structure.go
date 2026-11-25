@@ -27,10 +27,12 @@ const (
 // means a new column; a rename is Name differing from a non-empty
 // Origin).
 type StructureColumn struct {
-	Origin   string  `json:"origin"`
-	Name     string  `json:"name"`
-	Type     string  `json:"type"`
-	Nullable bool    `json:"nullable"`
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	Type   string `json:"type"`
+	// Nullable on the wire means the draft's raw flag; a primary-key
+	// member renders NOT NULL regardless (the server's own fold).
+	Nullable bool `json:"nullable"`
 	// Default follows the wire's three-state convention: nil = no
 	// clause, "NULL" = DEFAULT NULL (identical to nil on a nullable
 	// column — older servers report the explicit spelling), "" =
@@ -43,6 +45,29 @@ type StructureColumn struct {
 	// rename carries the key with the column); equal keys plan no key
 	// clauses.
 	Primary bool `json:"primary,omitempty"`
+	// AutoIncrement stages the AUTO_INCREMENT attribute in the wire's
+	// three-state form: "" = untouched (carry the live attribute),
+	// "on" = stage it on, "off" = stage it off. Only the integer
+	// families accept it, and the column must hold a key seat while it
+	// carries the attribute (the 1075 refusal).
+	AutoIncrement string `json:"auto_increment,omitempty"`
+	// OnUpdate stages the ON UPDATE clause in the wire's three-state
+	// form: "" = untouched (carry the live clause), "none" = stage it
+	// off (the clause drops), anything else = the expression verbatim
+	// ("CURRENT_TIMESTAMP" is the spelled case; a precision variant
+	// carries its own parentheses). The timestamp/datetime families
+	// only — the server refuses the rest.
+	OnUpdate string `json:"on_update,omitempty"`
+	// Charset/Collation stage the column's character set: both empty =
+	// untouched (carry the live pair, or none on a non-character
+	// type). A charset without its collation stages the charset alone
+	// (the server picks its default collation); a collation always
+	// rides its charset.
+	Charset   string `json:"charset,omitempty"`
+	Collation string `json:"collation,omitempty"`
+	// Invisible stages the INVISIBLE attribute in the same three-state
+	// form as auto_increment.
+	Invisible string `json:"invisible,omitempty"`
 }
 
 // StructureDraft carries a whole-table draft against one live table:

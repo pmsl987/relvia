@@ -30,6 +30,7 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
+import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
 import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
 import type { SelectionScope } from '@/components/data/useCellInteraction'
@@ -459,90 +460,6 @@ function onGridSelectionClear(payload: {
   )
 }
 
-/** The strip's row 0 is the selection's row, not the draft's first —
- *  the same remap its cell edits run through. */
-function onStripSelectionFill(payload: {
-  text: string
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  if (edit.applying.value) return
-  const rowIndex = edit.draft.value.findIndex(
-    (candidate) => candidate.id === edit.selectedRow.value?.id,
-  )
-  if (rowIndex < 0) return
-  stageSelectionEdits(
-    payload.selection.cells.flatMap(({ column }) => {
-      const name = structureColumns[column]?.name
-      return name ? [{ row: rowIndex, column: name, text: payload.text }] : []
-    }),
-  )
-}
-
-function onStripSelectionClear(payload: {
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  if (edit.applying.value) return
-  const rowIndex = edit.draft.value.findIndex(
-    (candidate) => candidate.id === edit.selectedRow.value?.id,
-  )
-  if (rowIndex < 0) return
-  stageSelectionEdits(
-    payload.selection.cells.flatMap(({ column }) => {
-      const name = structureColumns[column]?.name
-      const text = name ? SELECTION_CLEAR_TEXT[name] : undefined
-      return name && text !== undefined ? [{ row: rowIndex, column: name, text }] : []
-    }),
-  )
-}
-
-/** The strip's own unsaved marks ("row 0,col" — its row is the
- *  selection's; a seat move shows no cell mark, same as the grid). */
-const changedStripCells = computed(() => {
-  const row = edit.selectedRow.value
-  const changed = new Set<string>()
-  if (!row) return changed
-  const fields = row.origin === null
-    ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
-    : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
-  for (const field of fields) {
-    if (field === 'type' && row.origin !== null) {
-      addTypeMarks(changed, '0', row)
-      continue
-    }
-    for (const column of fieldColumns[field] ?? []) changed.add(`0,${column}`)
-  }
-  return changed
-})
-
-/** The strip edits the selected row: its row 0 maps to the draft row
- *  the selection names. */
-function onStripEdit(payload: { column: string; text: string }): void {
-  if (editLocked.value) return
-  const row = edit.selectedRow.value
-  if (!row) return
-  const rowIndex = edit.draft.value.findIndex((candidate) => candidate.id === row.id)
-  if (rowIndex >= 0) stageText(rowIndex, payload.column, payload.text)
-}
-
-function onStripToggle(payload: { row: number; column: string }): void {
-  if (editLocked.value) return
-  const row = edit.selectedRow.value
-  if (!row) return
-  if (payload.column === 'Null') {
-    if (!row.primary) edit.stageField(row.id, 'nullable', !row.nullable)
-  } else if (payload.column === 'Key') {
-    if (typeof keyCellOf(row) === 'boolean') {
-      edit.stageField(row.id, 'primary', !row.primary)
-    }
-  } else if (payload.column === 'Unsigned') {
-    // The modifier flips on the current type as it stands — the head
-    // carries its parameters through, no mainstream refill.
-    const parts = splitTypeText(row.type)
-    const head = withUnsignedInHead(parts.head, !unsignedInHead(parts.head))
-    edit.stageField(row.id, 'type', joinTypeText(head, parts.params))
-  }
-}
-
 // --- the bottom-dock mirror: the text-semantic cells project into
 // the preview panel (the data tab's contract); the Type column
 // mirrors read-only (its combobox and the stash compose have no
@@ -582,6 +499,7 @@ function clearMirror(): void {
   if (workspace.previewCell?.tabId === props.tab.id) workspace.previewCell = null
 }
 
+/** The grid's focus — the mirror's row is the addressed draft row. */
 function onGridFocus(
   cell: { row: number; column: string; editable?: boolean; value?: unknown } | null,
 ): void {
@@ -590,19 +508,6 @@ function onGridFocus(
     return
   }
   mirrorCell(cell.row, cell.column, cell.editable === true, cell.value ?? null)
-}
-
-/** The strip's focus — its row 0 is the selection's draft row. */
-function onStripFocus(
-  cell: { row: number; column: string; editable?: boolean; value?: unknown } | null,
-): void {
-  if (cell === null) {
-    clearMirror()
-    return
-  }
-  const row = edit.selectedRow.value
-  const rowIndex = row ? edit.draft.value.findIndex((candidate) => candidate.id === row.id) : -1
-  if (rowIndex >= 0) mirrorCell(rowIndex, cell.column, cell.editable === true, cell.value ?? null)
 }
 
 // A replacing load invalidates the focused-cell mirror — the
@@ -634,7 +539,7 @@ watch(
  *  breaks when the height change reflows the element under the
  *  cursor). */
 const previewBand = ref<HTMLElement | null>(null)
-const previewHeight = ref(160)
+const previewHeight = ref(96)
 let previewDrag: { startY: number; startHeight: number } | null = null
 
 function onPreviewResizeStart(event: MouseEvent): void {
@@ -671,8 +576,6 @@ function copyPreview(): void {
 /** The preview's left anchor: the grid's first data cell border (the
  *  gutter's width), so the band's title and verbs line up with the
  *  table's own left edge. */
-const previewIndent = computed(() => gridEl.value?.gutterWidth ?? 24)
-
 // --- the row-verbs strip: a narrow column floating over the grid's
 // left edge (the insert editor's vocabulary — the eye lands there),
 // following the grid's vertical scroll. ---
@@ -981,14 +884,28 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
  *  reload/rebuild. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
 
-/** The strip's staged-delete paint and edit gate for a deleted
- *  selection — the main grid's dimmed-row mind on its one row. */
-const stripDeletedRows = computed(() =>
-  edit.selectedRow.value?.deleted ? new Set([0]) : new Set<number>(),
-)
-const stripEditable = computed(
-  () => !editLocked.value && edit.selectedRow.value?.deleted !== true,
-)
+/** The selected row's live column — the attribute form's untouched
+ *  baseline (fallback values and staged marks read it). */
+function liveColumnOf(row: { origin: string | null }): {
+  charset?: string
+  collation?: string
+  extra?: string
+} | null {
+  if (row.origin === null) return null
+  return edit.original.value.find((column) => column.name === row.origin) ?? null
+}
+
+/** The attribute form's stage: the same buffer every grid edit takes —
+ *  the plan channel's watch picks it up with the rest. */
+function onAttributeStage(
+  field: 'auto_increment' | 'invisible' | 'on_update' | 'charset',
+  value: string,
+): void {
+  if (editLocked.value) return
+  const row = edit.selectedRow.value
+  if (!row) return
+  edit.stageField(row.id, field, value)
+}
 </script>
 
 <template>
@@ -1008,10 +925,7 @@ const stripEditable = computed(
            revert-all seat — same geometry, no reflow). The row verbs
            (add, remove) live on the grid's left edge strip, where the
            eye already is -->
-      <div
-        class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border pr-2"
-        :style="{ paddingLeft: previewIndent + 'px' }"
-      >
+      <div class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border px-2">
         <UiButton
           class="h-6"
           :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
@@ -1047,7 +961,7 @@ const stripEditable = computed(
         </UiButton>
         <span
           v-if="edit.dirtyCount.value > 0"
-          class="ml-1.5 font-mono text-2xs text-foreground"
+          class="ml-1.5 font-mono text-2xs font-medium text-foreground"
         >
           {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
         </span>
@@ -1058,9 +972,8 @@ const stripEditable = computed(
            panel below the toolbar inert (pointer-events off, the
            cursor carries the progress word) -->
       <div
-        class="flex h-7 shrink-0 items-center gap-1 pr-1"
+        class="flex h-7 shrink-0 items-center gap-1 px-2"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
-        :style="{ paddingLeft: previewIndent + 'px' }"
       >
         <button
           v-for="section in sections"
@@ -1208,37 +1121,21 @@ const stripEditable = computed(
         </div>
       </div>
 
-      <!-- middle band: the selected column's attributes as a one-row
-           grid of its own — the second-grid pattern: its header
-           carries the attribute names, its row is the selection's, and
-           it shares the main grid's column space (one width map). Both
-           grids edit the same buffer. -->
-      <div
+      <!-- middle band: the selected column's rare attributes as a
+           vertical form — the strip band's new tenant (the mirror grid
+           retired: the common attributes' wide editor is the main
+           grid's own cells now). Blocks appear by the row's type
+           family; nothing selected renders nothing. Stages ride the
+           same buffer every grid edit takes, so the plan follows. -->
+      <StructureAttributeForm
         v-if="activeSection === 'fields' && edit.selectedRow.value"
         data-structure-strip
-        class="shrink-0 border-t border-border"
-      >
-        <DataTable
-          :columns="structureColumns"
-          :rows="[rowOf(edit.selectedRow.value)]"
-          :editable="stripEditable"
-          :cell-editor="structureCellEditor"
-          :cell-icon="structureCellIcon"
-          :header-labels="structureHeaderLabels"
-          :changed-cells="changedStripCells"
-          :deleted-rows="stripDeletedRows"
-          :data-epoch="edit.structureEpoch.value"
-          :width-overrides="widthOverrides"
-          :corner-menu="false"
-          @update-width-overrides="widthOverrides = $event"
-          @cell-edit="onStripEdit"
-          @cell-toggle="onStripToggle"
-          @cell-focus="onStripFocus"
-          @selection-fill="onStripSelectionFill"
-          @selection-clear="onStripSelectionClear"
-        />
-      </div>
-
+        class="shrink-0 border-t border-border bg-muted/40"
+        :row="edit.selectedRow.value"
+        :live="liveColumnOf(edit.selectedRow.value)"
+        :disabled="editLocked"
+        @stage="onAttributeStage"
+      />
       <!-- lower band: the staged-SQL preview — the plan as one
            highlighted document (selection crosses statements the way a
            code editor's does), risk counts riding under it. The panel
@@ -1254,10 +1151,7 @@ const stripEditable = computed(
           class="flex min-h-0 flex-col overflow-hidden"
           :style="{ height: previewHeight + 'px' }"
         >
-          <div
-            class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 pr-1"
-            :style="{ paddingLeft: previewIndent + 'px' }"
-          >
+          <div class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 px-2">
             <span class="text-2xs font-medium text-muted-foreground">
               {{ t('structure.shared.sqlPreview') }}
               <span v-if="edit.planning.value"> · {{ t('structure.updating') }}</span>
@@ -1277,15 +1171,17 @@ const stripEditable = computed(
           </p>
           <!-- The reader stays mounted across replans (the title's
                updating note is the busy word); swapping it for a
-               caption remounts CodeMirror on every debounced edit. -->
+               caption remounts CodeMirror on every debounced edit.
+               The host is the flex child that owns the height; the
+               reader itself must know its box (h-full) or its
+               scroller grows with the document and the band can
+               never scroll. -->
           <div v-else class="mx-3 mb-2 min-h-0 flex-1 overflow-hidden rounded border border-border bg-card">
-            <SqlTextView :text="previewSql" size-class="text-2xs font-medium text-foreground" />
+            <SqlTextView
+              :text="previewSql"
+              size-class="h-full text-2xs text-foreground"
+            />
           </div>
-          <!-- the implicit-commit statement rides the review surface
-               itself (PRINCIPLES §2.1); present when there is a plan -->
-          <p v-if="previewSql !== ''" class="px-3 pb-2 text-2xs text-muted-foreground">
-            {{ t('structure.noRollback') }}
-          </p>
         </div>
       </div>
     </div>
