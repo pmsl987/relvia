@@ -300,7 +300,9 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The keystroke published live; the rejection added nothing.
+    expect(events.cellEdit).toHaveBeenCalledTimes(1)
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'zzz' })
     expect(grid.editing.value).toBe(true)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 }) // not stepped down
   })
@@ -310,7 +312,8 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
     grid.cellKeydown(key('Tab'))
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The rejected draft never rides out: the withdrawal lands the baseline back.
+    expect(events.cellEdit).toHaveBeenLastCalledWith({ row: 1, column: 'name', text: 'b' })
     expect(grid.editing.value).toBe(false)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 2 }) // the move happened
   })
@@ -341,7 +344,8 @@ describe('edit session', () => {
     grid.editInput({ target: { value: 'zz' } } as unknown as Event)
     grid.cellKeydown(key('Escape'))
     expect(grid.editing.value).toBe(false)
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The withdrawal lands the baseline back (the keystroke trail unstages).
+    expect(events.cellEdit).toHaveBeenLastCalledWith({ row: 1, column: 'name', text: 'b' })
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
   })
 
@@ -375,7 +379,8 @@ describe('edit session', () => {
     grid.editInput({ target: { value: 'pin' } } as unknown as Event)
     grid.compositionStart()
     grid.pressCell(mouse(100, 100, 1100), 0, 0)
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The abort withdraws to the baseline; no composition text commits.
+    expect(events.cellEdit).toHaveBeenLastCalledWith({ row: 1, column: 'name', text: 'b' })
     expect(grid.editing.value).toBe(false)
   })
 
@@ -392,7 +397,9 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'bb' } } as unknown as Event)
     grid.editBlur({ relatedTarget: {} } as FocusEvent)
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // Only the live publication; the excused blur added nothing.
+    expect(events.cellEdit).toHaveBeenCalledTimes(1)
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
     expect(grid.editing.value).toBe(true)
     expect(grid.editDraft.value).toBe('bb')
   })
@@ -551,7 +558,8 @@ describe('keyboard navigation', () => {
     grid.cellKeydown(key('ArrowLeft'))
     expect(grid.editing.value).toBe(true)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The caret stroke added nothing beyond the live publication.
+    expect(events.cellEdit).toHaveBeenCalledTimes(1)
   })
 
   it('editing vertical arrows commit and walk (the caret never moves them)', () => {
@@ -1036,7 +1044,8 @@ describe('environment rules', () => {
     grid.editInput({ target: { value: 'b' } } as unknown as Event)
     h.props.dataEpoch++
     await nextTick()
-    expect(events.cellEdit).not.toHaveBeenCalled()
+    // The epoch aborts plainly: nothing publishes into stale coordinates.
+    expect(events.cellEdit).toHaveBeenCalledTimes(1)
     expect(grid.editing.value).toBe(false)
     expect(grid.focusedCell.value).toBeNull()
     expect(grid.selectionAnchor.value).toBeNull()

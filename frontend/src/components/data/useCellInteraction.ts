@@ -195,6 +195,9 @@ export function useCellInteraction(host: CellInteractionHost) {
   const editDraft = ref('')
   const editBaseline = ref('')
   const editDiverged = ref(false)
+  // The last draft the publication policy sent out; the dedupe guard
+  // for the per-keystroke publication (null = nothing published yet).
+  let publishedDraft: string | null = null
   /** The selection the edit session was opened on, captured before
    *  the visual spend (the tint would fight the editor ring): a
    *  commit fills every cell of it, an abort drops it. */
@@ -400,6 +403,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     editDraft.value = initial
     editBaseline.value = initial
     editDiverged.value = false
+    publishedDraft = null
     // Sync the DOM before returning: the typing entry's first keystroke
     // lands before Vue re-renders, so both the stale value and the
     // selected-state readonly must go now, or that keystroke is lost.
@@ -430,6 +434,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     editing.value = false
     editDiverged.value = false
+    publishedDraft = null
     // Entering edit without a keystroke changes nothing (a NULL cell's
     // empty draft would otherwise stage '' on a plain F2 + Enter).
     if (column && editDraft.value !== editBaseline.value) {
@@ -445,6 +450,41 @@ export function useCellInteraction(host: CellInteractionHost) {
     editing.value = false
     editDiverged.value = false
     editFill.value = null
+    publishedDraft = null
+  }
+
+  /** The publication policy in one address: every draft change lands in
+   *  the staging hosts live, so the toolbar surfaces and the cell washes
+   *  follow while typing. The raw draft goes out (an editor's
+   *  normalization belongs to the commit); a fill session holds its
+   *  broadcast for the commit, and IME composition text never leaves. */
+  function publishDraft(): void {
+    if (!editing.value || editFill.value || composing.value) return
+    if (editDraft.value === publishedDraft) return
+    const cell = focusedCell.value
+    const column = cell ? props.columns[cell.column] : undefined
+    if (!cell || !column) return
+    publishedDraft = editDraft.value
+    host.events.cellEdit({ row: cell.row, column: column.name, text: editDraft.value })
+  }
+
+  /** Kill the session and withdraw its keystroke trail: staging the
+   *  baseline back rides the staging engine's equality drop, so the
+   *  hosts land back where the session found them. Every user-facing
+   *  exit that a rejected draft can take routes here; the epoch abort
+   *  takes cancelEdit directly — the buffer is already gone and the
+   *  coordinates are stale. */
+  function abandonEdit(): void {
+    const cell = focusedCell.value
+    const column = cell ? props.columns[cell.column] : undefined
+    if (cell && column && !editFill.value && publishedDraft !== null) {
+      host.events.cellEdit({
+        row: cell.row,
+        column: column.name,
+        text: editBaseline.value,
+      })
+    }
+    cancelEdit()
   }
 
   /** The captured fill as identity keys, alive only while the session
@@ -486,7 +526,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // on the focus change, and a removed element never fires blur.
     // Mid-IME the draft holds pinyin, so the move aborts instead.
     if (editing.value) {
-      if (composing.value || !commitEdit()) cancelEdit()
+      if (composing.value || !commitEdit()) abandonEdit()
     }
     focusedCell.value = { row, column }
   }
@@ -496,7 +536,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  still valid here, unlike a data refresh, which aborts. */
   function clearFocus(): void {
     if (editing.value) {
-      if (composing.value || !commitEdit()) cancelEdit()
+      if (composing.value || !commitEdit()) abandonEdit()
     }
     focusedCell.value = null
   }
@@ -1037,7 +1077,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (composing.value && ['Enter', 'Escape', 'Tab'].includes(event.key)) return
     if (event.key === 'Escape') {
       event.preventDefault()
-      if (editing.value) cancelEdit()
+      if (editing.value) abandonEdit()
       else {
         clearFocus()
         clearSelection()
@@ -1079,7 +1119,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     if (event.key === 'Tab') {
       event.preventDefault() // grid navigation, not focus-chain walking
-      if (editing.value && !commitEdit()) cancelEdit()
+      if (editing.value && !commitEdit()) abandonEdit()
       clearSelection()
       moveFocus(0, event.shiftKey ? -1 : 1)
       return
@@ -1123,7 +1163,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       // the candidate list. Leaving edit commits first (Tab/Enter rule).
       if (editing.value && (composing.value || hasModifier(event))) return
       event.preventDefault()
-      if (editing.value && !commitEdit()) cancelEdit()
+      if (editing.value && !commitEdit()) abandonEdit()
       if (event.shiftKey) {
         ensureSelectionAnchor()
       } else {
@@ -1166,7 +1206,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       if (page <= 0) return
       if (editing.value && (composing.value || hasModifier(event))) return
       event.preventDefault()
-      if (editing.value && !commitEdit()) cancelEdit()
+      if (editing.value && !commitEdit()) abandonEdit()
       if (event.shiftKey) ensureSelectionAnchor()
       else clearSelection()
       moveFocus(event.key === 'PageDown' ? page : -page, 0)
@@ -1251,6 +1291,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   function editInput(event: Event): void {
     editDraft.value = (event.target as HTMLInputElement).value
     editDiverged.value = editDraft.value !== editBaseline.value
+    publishDraft()
   }
 
   function editBlur(event?: FocusEvent): void {
@@ -1260,7 +1301,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // it cancels back to the cell's stored value. A blur into the
     // session's own surfaces (an overlay input) keeps the session.
     if (event && host.editBlurExcused?.(event)) return
-    if (editing.value && !composing.value && !commitEdit()) cancelEdit()
+    if (editing.value && !composing.value && !commitEdit()) abandonEdit()
   }
 
   function compositionStart(): void {
@@ -1269,6 +1310,7 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   function compositionEnd(): void {
     composing.value = false
+    publishDraft()
   }
 
   /** Document-level keys while a column is picked — the pick cleared
