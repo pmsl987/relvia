@@ -854,10 +854,11 @@ async function applyDraft(): Promise<void> {
     cancelled = cause instanceof RpcError && cause.code === 'query.cancelled'
     reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
   }
-  // A stopped run reports nothing: the live table is the only record —
-  // the reload shows what landed, and the trailing replan shows what
-  // remains of the draft.
-  if (result !== null || cancelled) {
+  // Reload only when the live shape moved: an applied step changed it,
+  // and a stopped run's steps may have landed despite the kill. A
+  // failed run with nothing applied left the table as it was — the
+  // draft survives for the fix-and-retry.
+  if (cancelled || (result !== null && result.applied > 0)) {
     bumpApplied()
     void edit.reload()
   }
