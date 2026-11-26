@@ -6,6 +6,7 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 
 const field = ref('1000')
 const ghost = ref('utf8mb4')
+const micro = ref('asc')
 const fit = ref('500')
 const options = [
   { value: '200', label: '200' },
@@ -31,12 +32,16 @@ const options = [
       <div class="flex w-fit items-center gap-2 rounded bg-card px-2 py-1">
         <span class="text-3xs text-muted-foreground">toolbar →</span>
         <UiSelect v-model="ghost" variant="ghost" :options="[{ value: 'utf8mb4', label: 'utf8mb4' }, { value: 'latin1', label: 'latin1' }]" class="w-28" />
+        <UiSelect v-model="micro" variant="ghost" size="2xs" :options="[{ value: 'asc', label: 'ASC' }, { value: 'desc', label: 'DESC' }]" class="w-16" />
       </div>
       <template #notes>
         ghost surfaces no box: it reads as text until hovered, for toolbars
         and breadcrumbs where a boxed control would break the strip's rhythm.
         Its chevron hides with the same grammar — it appears only on hover,
         hugging the label; the field form keeps the chevron pinned right.
+        size 2xs retiers the trigger and its list for embedded micro
+        surfaces: the trigger sits at text-2xs, the option list a tier
+        below at text-3xs — the popover word lists' own tier.
       </template>
     </DocSection>
   </DocShell>

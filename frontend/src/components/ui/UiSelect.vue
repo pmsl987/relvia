@@ -25,8 +25,10 @@ const props = withDefaults(
     /** Fix the button width to the widest option: switching options
      *  never resizes the control. */
     fitContent?: boolean
-    /** md: modal forms (text-sm); sm: toolbars and dense panels. */
-    size?: 'sm' | 'md'
+    /** md: modal forms (text-sm); sm: toolbars and dense panels
+     *  (text-xs); 2xs: embedded micro surfaces — popover rows
+     *  (text-2xs). */
+    size?: '2xs' | 'sm' | 'md'
   }>(),
   { placeholder: '', compact: false, variant: 'field', fitContent: false, size: 'sm' },
 )
@@ -134,20 +136,24 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
       :style="buttonStyle"
       :class="[
         variant === 'ghost'
-          ? 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
+          ? size === '2xs'
+            ? 'justify-start px-1.5 py-0.5 text-2xs hover:bg-foreground/5'
+            : 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
           : 'justify-between border border-input bg-card focus:border-ring' +
               (compact
                 ? ' py-0.5 px-2 text-xs'
                 : size === 'md'
                   ? ' px-3 py-1.5 text-sm'
-                  : ' px-2 py-1 text-xs'),
+                  : size === '2xs'
+                    ? ' px-2 py-0.5 text-2xs'
+                    : ' px-2 py-1 text-xs'),
       ]"
       @click="toggle"
     >
       <span
         class="truncate"
         :class="[
-          variant === 'ghost' && selected ? 'font-medium' : '',
+          variant === 'ghost' && selected && size !== '2xs' ? 'font-medium' : '',
           selected ? '' : 'text-muted-foreground',
         ]"
       >
@@ -166,7 +172,10 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
 
     <div
       v-if="open"
-      class="absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 text-2xs shadow-2 backdrop-blur-md"
+      :class="[
+        'absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 shadow-2 backdrop-blur-md',
+        size === '2xs' ? 'text-3xs' : 'text-2xs',
+      ]"
     >
       <button
         v-for="(option, index) in options"
