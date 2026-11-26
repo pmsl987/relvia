@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -303,6 +304,21 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	if err := rows.Err(); err != nil {
 		return domain.TableInfo{}, conn.wrapQueryError(err)
 	}
+	// Definition order (SHOW CREATE's KEY clause order), not the
+	// alphabetical read order: adds and renames keep their position.
+	order, err := indexDefinitionOrder(ctx, conn.db, schema, table)
+	if err != nil {
+		return domain.TableInfo{}, conn.wrapQueryError(err)
+	}
+	rank := func(name string) int {
+		if position, ok := order[name]; ok {
+			return position
+		}
+		return len(order)
+	}
+	sort.SliceStable(info.Indexes, func(i, j int) bool {
+		return rank(info.Indexes[i].Name) < rank(info.Indexes[j].Name)
+	})
 	return info, nil
 }
 

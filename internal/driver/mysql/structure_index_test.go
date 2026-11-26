@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -11,8 +12,48 @@ func boolPointer(value bool) *bool { return &value }
 
 func intPointer(value int) *int { return &value }
 
-func TestModernStatisticsBanner(t *testing.T) {
-	cases := []struct {
+func TestIndexChangesRefusesExplicitlyClearedParts(t *testing.T) {
+	live := []indexDefinition{liveIndex("k_a", "BTREE", colPart("a"))}
+	liveColumns := []columnDefinition{{Name: "a"}}
+	// Present-but-empty parts: an explicit clear, refused.
+	draft := []domain.StructureIndex{
+		{Origin: "k_a", Name: "k_a", Parts: []domain.StructureIndexPart{}},
+	}
+	_, err := indexChanges(live, draft, "", liveColumns, nil, false)
+	if err == nil || !strings.Contains(err.Error(), "at least one key part") {
+		t.Fatalf("cleared parts must refuse, got %v", err)
+	}
+	// Absent parts carry the live list — the echo stays clause-free.
+	draft = []domain.StructureIndex{{Origin: "k_a", Name: "k_a"}}
+	plan, err := indexChanges(live, draft, "", liveColumns, nil, false)
+	if err != nil || !plan.empty() {
+		t.Fatalf("absent parts must carry live, got plan %v err %v", plan, err)
+	}
+}
+
+func TestIndexDefinitionOrderOf(t *testing.T) {
+	create := `CREATE TABLE ` + "`t`" + ` (
+` + "`" + `id` + "`" + ` int NOT NULL AUTO_INCREMENT,
+` + "`" + `label` + "`" + ` varchar(50) DEFAULT NULL,
+` + "`" + `grp` + "`" + ` int DEFAULT NULL,
+PRIMARY KEY (` + "`" + `id` + "`" + `),
+UNIQUE KEY ` + "`" + `k_uniq` + "`" + ` (` + "`" + `label` + "`" + `),
+KEY ` + "`" + `k_label` + "`" + ` (` + "`" + `label` + "`" + `),
+CONSTRAINT ` + "`" + `fk_t` + "`" + ` FOREIGN KEY (` + "`" + `grp` + "`" + `) REFERENCES ` + "`" + `g` + "`" + ` (` + "`" + `id` + "`" + `)
+) ENGINE=InnoDB`
+	order := indexDefinitionOrderOf(create)
+	want := []string{"PRIMARY", "k_uniq", "k_label", "fk_t"}
+	if len(order) != len(want) {
+		t.Fatalf("order holds %d names, want %d: %v", len(order), len(want), order)
+	}
+	for index, name := range want {
+		if order[name] != index {
+			t.Errorf("%s ranks %d, want %d", name, order[name], index)
+		}
+	}
+}
+
+func TestModernStatisticsBanner(t *testing.T) {	cases := []struct {
 		banner string
 		modern bool
 	}{

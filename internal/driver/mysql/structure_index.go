@@ -45,10 +45,64 @@ type indexDefinition struct {
 	Comment   string
 }
 
+// definitionOrderExecutor is the query surface shared by *sql.DB and
+// *sql.Conn.
+type definitionOrderExecutor interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// indexDefinitionOrder reads the table's index names in definition
+// order from SHOW CREATE TABLE: information_schema.statistics carries
+// no creation-order column, and the alphabetical read order would
+// reshuffle the grid on every add and rename. Names missing from the
+// body (a concurrent DDL between the two reads) rank to the end.
+func indexDefinitionOrder(ctx context.Context, exec definitionOrderExecutor, schema, table string) (map[string]int, error) {
+	row := exec.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
+	var tableName, create string
+	if err := row.Scan(&tableName, &create); err != nil {
+		return nil, err
+	}
+	return indexDefinitionOrderOf(create), nil
+}
+
+// indexDefinitionOrderOf extracts index names from a SHOW CREATE TABLE
+// body in definition order (the KEY clause lines' first appearance).
+func indexDefinitionOrderOf(create string) map[string]int {
+	order := make(map[string]int)
+	next := 0
+	for _, line := range strings.Split(create, "\n") {
+		line = strings.TrimSpace(line)
+		keyword := ""
+		for _, candidate := range []string{"PRIMARY KEY ", "UNIQUE KEY ", "FULLTEXT KEY ", "SPATIAL KEY ", "KEY ", "CONSTRAINT "} {
+			if strings.HasPrefix(line, candidate) {
+				keyword = candidate
+				break
+			}
+		}
+		if keyword == "" {
+			continue
+		}
+		start := strings.IndexByte(line, '`')
+		if start < 0 {
+			continue
+		}
+		end := strings.IndexByte(line[start+1:], '`')
+		if end < 0 {
+			continue
+		}
+		name := line[start+1 : start+1+end]
+		if _, seen := order[name]; !seen {
+			order[name] = next
+			next++
+		}
+	}
+	return order
+}
+
 // indexDefinitions reads the table's live indexes with every definition
-// attribute, ordered by name then key position — one statistics row per
-// key part, grouped under the repeated index name. Same pinned
-// connection discipline as columnDefinitions.
+// attribute, ordered by definition order then key position — one
+// statistics row per key part, grouped under the repeated index name.
+// Same pinned connection discipline as columnDefinitions.
 func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]indexDefinition, error) {
 	modern, err := conn.modernStatisticsColumns(ctx)
 	if err != nil {
@@ -112,6 +166,19 @@ func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema
 			Comment:   comment.String,
 		})
 	}
+	order, err := indexDefinitionOrder(ctx, pooled, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	rank := func(name string) int {
+		if position, ok := order[name]; ok {
+			return position
+		}
+		return len(order)
+	}
+	sort.SliceStable(definitions, func(i, j int) bool {
+		return rank(definitions[i].Name) < rank(definitions[j].Name)
+	})
 	return definitions, rows.Err()
 }
 
@@ -274,7 +341,14 @@ func indexChanges(
 		// Staged parts resolve through the column-side resolution too:
 		// renames pass through, and a dropped column leaves every part
 		// list (staged or carried) — an ADD naming a column the same
-		// ALTER drops would be an illegal statement.
+		// ALTER drops would be an illegal statement. Absent parts carry
+		// the live list; a present-but-empty list is an explicit clear
+		// and the plan refuses it (an index needs at least one part).
+		if row.Parts != nil && len(row.Parts) == 0 {
+			return indexPlan{}, planConflict("index_parts_empty",
+				"an index needs at least one key part: "+name,
+				map[string]any{"index": name})
+		}
 		var parts []indexPart
 		if len(row.Parts) > 0 {
 			parts = make([]indexPart, 0, len(row.Parts))

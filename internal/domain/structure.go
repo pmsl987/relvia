@@ -96,8 +96,11 @@ type StructureIndex struct {
 	// Unique is a pointer because both values are real edits: nil =
 	// untouched (carry the live flag), true/false staged. A flipped
 	// unique is a definition change.
-	Unique *bool                `json:"unique,omitempty"`
-	Parts  []StructureIndexPart `json:"parts,omitempty"`
+	Unique *bool `json:"unique,omitempty"`
+	// Parts stages the key list: absent (nil) = untouched (carry the
+	// live parts); present (empty included) = the staged target set —
+	// empty is refused (an index needs at least one key part).
+	Parts []StructureIndexPart `json:"parts"`
 	// Invisible stages the INVISIBLE attribute in the same three-state
 	// form as the column's.
 	Invisible string `json:"invisible,omitempty"`
