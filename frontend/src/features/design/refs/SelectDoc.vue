@@ -39,9 +39,10 @@ const options = [
         and breadcrumbs where a boxed control would break the strip's rhythm.
         Its chevron hides with the same grammar — it appears only on hover,
         hugging the label; the field form keeps the chevron pinned right.
-        size 2xs retiers the trigger and its list for embedded micro
-        surfaces: the trigger sits at text-2xs, the option list a tier
-        below at text-3xs — the popover word lists' own tier.
+        size 2xs is the embedded micro tier: a mono trigger at the
+        content size with an h-6 box (the popover inputs' own height),
+        its option list a tier below at text-3xs — the popover word
+        lists' own tier.
       </template>
     </DocSection>
   </DocShell>

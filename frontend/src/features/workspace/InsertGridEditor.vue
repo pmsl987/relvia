@@ -370,7 +370,7 @@ function onPaste(event: ClipboardEvent): void {
             :title="t('edit.removeRow')"
             @click="removeRows([index])"
           >
-            <Trash2 class="size-3.5" />
+            <Trash2 class="size-2.5" />
           </button>
         </div>
         <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
@@ -379,7 +379,7 @@ function onPaste(event: ClipboardEvent): void {
             :title="t('edit.addRow')"
             @click="growRow"
           >
-            <Plus class="size-3.5" />
+            <Plus class="size-2.5" />
           </button>
         </div>
       </div>

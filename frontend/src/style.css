@@ -115,9 +115,9 @@
   --color-error-text: var(--error-text);
   --color-info-text: var(--info-text);
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 16px;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 1rem;
 
   /* The one named easing: an entrance overshoot — an error lands with
      a tap, not a float. Ambient/attention loops stay as keyframes
@@ -139,7 +139,7 @@
      sizes — the CJK fonts' latin glyphs are not); CJK falls back to
      the platform stack. */
   --font-sans: system-ui, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', Consolas, monospace;
+  --font-mono: 'SF Mono', 'Fira Code', 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
 
   /* Density steps below the built-in text-xs (12px): data rows, status
      readouts, badges. */

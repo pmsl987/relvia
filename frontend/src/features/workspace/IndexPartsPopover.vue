@@ -45,7 +45,7 @@ interface PartRow {
   expression: string
 }
 
-const ROW_HEIGHT = 30
+const PART_ROW_HEIGHT = 30
 
 /** The field column's floor in ch: the longest vocabulary word (the
  *  word list fits the shell without truncation) plus input padding. */
@@ -233,7 +233,7 @@ function onGripPointerDown(event: PointerEvent, id: number): void {
     const index = rows.value.findIndex((row) => row.id === id)
     const target = Math.max(
       0,
-      Math.min(rows.value.length - 1, Math.round((moveEvent.clientY - startY) / ROW_HEIGHT) + startIndex),
+      Math.min(rows.value.length - 1, Math.round((moveEvent.clientY - startY) / PART_ROW_HEIGHT) + startIndex),
     )
     if (target !== index) {
       const before = new Map<number, number>()
@@ -286,7 +286,7 @@ function removeRow(id: number): void {
           :ref="(el) => setRowEl(row.id, el)"
           class="group flex items-center gap-1 rounded px-0.5"
           :class="dragId === row.id ? 'bg-accent' : ''"
-          :style="{ height: ROW_HEIGHT + 'px' }"
+          :style="{ height: PART_ROW_HEIGHT + 'px' }"
         >
           <!-- the gutter seat: the index strip's delete verb (Trash2,
                full-cell, the same icon vocabulary) -->
@@ -296,7 +296,7 @@ function removeRow(id: number): void {
               :title="t('structure.indexes.removePart')"
               @click="removeRow(row.id)"
             >
-              <Trash2 class="size-3" />
+              <Trash2 class="size-2.5" />
             </button>
           </div>
           <span
@@ -310,7 +310,7 @@ function removeRow(id: number): void {
             <div class="relative flex-1" :ref="(el) => setWordWrapEl(row.id, el)" :style="{ 'min-width': fieldMinCh + 'ch' }">
               <input
                 v-model="row.column"
-                class="h-6 w-full rounded border border-border bg-card px-1.5 font-mono text-2xs text-foreground outline-none"
+                class="h-6 w-full rounded border border-border bg-card px-1.5 font-mono text-2xs text-foreground outline-none placeholder:text-3xs placeholder:text-muted-foreground/60"
                 :placeholder="t('structure.indexes.columnPlaceholder')"
                 @focus="focusList(row)"
                 @input="focusList(row)"
@@ -327,7 +327,7 @@ function removeRow(id: number): void {
             </div>
             <input
               :value="row.prefix ?? ''"
-              class="h-6 w-12 rounded border border-border bg-card px-1 text-center text-2xs text-foreground outline-none"
+              class="h-6 w-12 rounded border border-border bg-card px-1 text-center font-mono text-2xs text-foreground outline-none placeholder:text-3xs placeholder:text-muted-foreground/60"
               :placeholder="row.prefix !== null ? '' : t('structure.indexes.wholeColumn')"
               :title="t('structure.indexes.prefixTitle')"
               @input="onPrefixInput(row, $event)"
@@ -350,14 +350,14 @@ function removeRow(id: number): void {
           </span>
         </div>
         <!-- the tail seat: the strip's tail Plus at the gutter column -->
-        <div class="flex items-center px-0.5" :style="{ height: ROW_HEIGHT + 'px' }">
+        <div class="flex items-center px-0.5" :style="{ height: PART_ROW_HEIGHT + 'px' }">
           <div class="flex w-6 shrink-0 items-center justify-center">
             <button
               class="rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
               :title="t('structure.indexes.addPart')"
               @click="addRow"
             >
-              <Plus class="size-3" />
+              <Plus class="size-2.5" />
             </button>
           </div>
         </div>

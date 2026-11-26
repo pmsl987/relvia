@@ -2124,7 +2124,7 @@ defineExpose({
           @mousedown.stop
           @click="tableMenu = tableMenu ? null : { x: $event.clientX, y: $event.clientY }"
         >
-          <MoreHorizontal class="size-3.5" />
+          <MoreHorizontal class="size-3" />
         </button>
       </div>
       <div
@@ -2646,7 +2646,7 @@ defineExpose({
             :title="rowGrip"
             @pointerdown="onGripDown($event, virtualRow.index)"
           >
-            <GripVertical class="size-3.5" />
+            <GripVertical class="size-3" />
           </button>
         </div>
         <!-- The scrolled band's selection: ONE box object (fill and

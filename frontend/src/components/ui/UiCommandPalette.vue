@@ -89,7 +89,7 @@ function onKeydown(event: KeyboardEvent): void {
       @mousedown.self="emit('close')"
     >
       <div
-        class="absolute top-[15%] left-1/2 w-[480px] max-w-[90vw] -translate-x-1/2 rounded-md border border-border bg-popover shadow-3"
+        class="absolute top-[15%] left-1/2 w-[30rem] max-w-[90vw] -translate-x-1/2 rounded-md border border-border bg-popover shadow-3"
       >
         <input
           ref="input"

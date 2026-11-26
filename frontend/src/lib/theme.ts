@@ -134,7 +134,10 @@ function applyFontPrefs(): void {
   else root.removeProperty('--font-sans')
   // Data surfaces only (the text-data utility) — the chrome keeps its
   // fixed steps; writing --text-2xs here used to resize the whole UI.
-  root.setProperty('--data-font-size', `${fontPrefs.value.dataFontSize}px`)
+  // Rem, not px: the pref is the size at 100% zoom, and the root
+  // font-size's scale carries it — the grid follows the zoom like every
+  // other surface.
+  root.setProperty('--data-font-size', `${(fontPrefs.value.dataFontSize / 16).toFixed(4)}rem`)
   localStorage.setItem(FONT_KEY, JSON.stringify(fontPrefs.value))
 }
 
