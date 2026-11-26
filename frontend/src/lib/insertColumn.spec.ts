@@ -31,6 +31,22 @@ describe('insertSeed', () => {
       ),
     ).toEqual([])
   })
+
+  it('never seeds a generated column — the server computes it and rejects a value', () => {
+    expect(
+      insertSeed(
+        [
+          {
+            name: 'event_date',
+            type: 'date',
+            nullable: true,
+            extra: 'VIRTUAL GENERATED',
+          },
+        ],
+        noon,
+      ),
+    ).toEqual([])
+  })
 })
 
 describe('stageInsertText', () => {
