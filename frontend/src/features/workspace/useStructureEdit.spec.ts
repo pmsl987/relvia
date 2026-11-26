@@ -502,15 +502,4 @@ describe('useStructureEdit index staging', () => {
     edit.stageIndexField(added.id, 'parts', 'user_id, slug')
     expect(edit.indexDraft.value[1].name).toBe('k_custom') // the touch retired the derivation
   })
-
-  it('reverts an index row to the live shape', async () => {
-    const edit = await indexHarness()
-    const rowId = edit.indexDraft.value[0].id
-    edit.stageIndexField(rowId, 'name', 'k_renamed')
-    edit.stageIndexField(rowId, 'parts', '`label`(5)')
-    expect(edit.dirtyCount.value).toBe(1) // one redefine change over the row
-    edit.revertIndexRow(rowId)
-    expect(edit.dirtyCount.value).toBe(0)
-    expect(edit.indexDraft.value[0]).toMatchObject({ name: 'k_label', partsText: 'label' })
-  })
 })

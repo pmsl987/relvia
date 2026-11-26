@@ -23,9 +23,12 @@ export function parseIndexParts(text: string): StructureIndexPartInput[] | null 
 
 /** Compose part rows back into the parts text — the parse's inverse.
  *  The structured popover composes through this on every edit; the
- *  pair (parse ∘ compose) is an identity on the popover's own rows. */
+ *  pair (parse ∘ compose) is an identity on the popover's own rows.
+ *  A row with no column and no expression is not a part yet (the
+ *  blank row waiting for input) — it contributes nothing. */
 export function composeIndexPartsText(parts: readonly StructureIndexPartInput[]): string {
   return parts
+    .filter((part) => (part.expression ?? '') !== '' || (part.column ?? '').trim() !== '')
     .map((part) => {
       const desc = part.desc ? ' DESC' : ''
       if (part.expression) return `(${part.expression})${desc}`

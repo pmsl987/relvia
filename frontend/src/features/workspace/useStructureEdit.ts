@@ -406,50 +406,22 @@ export function useStructureEdit(tab: {
     structureEpoch.value++
   }
 
-  /** Revert one row to the server's shape: a staged delete lifts
-   *  first, a live column's five attributes reset and the row goes
-   *  home to its original seat; a new row vanishes (it never existed
-   *  server-side). */
-  function revertRow(rowId: number): void {
-    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = draft.value[index]
-    if (row.deleted) {
-      unstageDelete(rowId)
-      return
-    }
-    if (row.origin === null) {
-      stageDelete(rowId)
-      return
-    }
+  /** One field's unstage for the columns face — the draft field
+   *  returns to the live column's value. False when there is nothing
+   *  to unstage (deleted or brand-new row, unknown field, already
+   *  live). */
+  function unstageField(rowId: number, field: string): boolean {
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted || row.origin === null) return false
     const live = original.value.find((column) => column.name === row.origin)
-    if (!live) return
-    paramStashByRow.delete(rowId) // the row goes home — its exploration memory goes with it
-    const [moved] = draft.value.splice(index, 1)
-    moved.name = live.name
-    moved.type = live.type
-    moved.nullable = live.nullable
-    moved.default = live.default ?? null
-    moved.comment = live.comment
-    moved.primary = livePrimaryKey.value.includes(live.name)
-    // Home seat: right after the nearest earlier original column still
-    // in the draft (a full revert restores the server's ordinal).
-    const homeIndex = original.value.findIndex((column) => column.name === row.origin)
-    let insertAt = 0
-    for (let scan = homeIndex - 1; scan >= 0; scan--) {
-      const prevSeat = draft.value.findIndex(
-        // The payload skips staged-deleted rows; anchoring on one would
-        // seat the row differently than the plan reads it.
-        (candidate) => candidate.origin === original.value[scan].name && !candidate.deleted,
-      )
-      if (prevSeat >= 0) {
-        insertAt = prevSeat + 1
-        break
-      }
-    }
-    draft.value.splice(insertAt, 0, moved)
-    selectedRowId.value = rowId
-    structureEpoch.value++
+    if (!live) return false
+    if (field === 'name') row.name = live.name
+    else if (field === 'type') row.type = live.type
+    else if (field === 'nullable') row.nullable = live.nullable
+    else if (field === 'default') row.default = live.default ?? null
+    else if (field === 'comment') row.comment = live.comment
+    else return false
+    return true
   }
 
   function resetAll(): void {
@@ -553,28 +525,23 @@ export function useStructureEdit(tab: {
     if (row) row.deleted = false
   }
 
-  /** Revert one index row: a staged delete lifts, a live row resets
-   *  to the server's shape, a new row vanishes. */
-  function revertIndexRow(rowId: number): void {
-    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = indexDraft.value[index]
-    if (row.deleted) {
-      unstageIndexDelete(rowId)
-      return
-    }
-    if (row.origin === null) {
-      stageIndexDelete(rowId)
-      return
-    }
+  /** One field's unstage — the draft field returns to the live value
+   *  (the three-state words fold to untouched; parts recomposes the
+   *  live list). False when there is nothing to unstage: a deleted or
+   *  brand-new row (nothing live to return to), an unknown field, or
+   *  a field already carrying the live value. */
+  function unstageIndexField(rowId: number, field: string): boolean {
+    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted || row.origin === null) return false
     const live = originalIndexes.value.find((candidate) => candidate.name === row.origin)
-    if (!live) return
-    row.name = live.name
-    row.kind = ''
-    row.unique = null
-    row.partsText = renderIndexParts(live)
-    row.invisible = ''
-    row.comment = null
+    if (!live) return false
+    if (field === 'name') row.name = live.name
+    else if (field === 'kind') row.kind = ''
+    else if (field === 'unique') row.unique = null
+    else if (field === 'parts') row.partsText = renderIndexParts(live)
+    else if (field === 'comment') row.comment = null
+    else return false
+    return true
   }
 
   // --- the local diff (editing marks) ----------------------------------
@@ -799,14 +766,14 @@ export function useStructureEdit(tab: {
     insertIndexBefore,
     stageIndexDelete,
     unstageIndexDelete,
-    revertIndexRow,
+    unstageIndexField,
     stageDelete,
     stageDeletes,
     unstageDelete,
     unstageDeletes,
     moveRow,
     moveRowTo,
-    revertRow,
+    unstageField,
     resetAll,
     changes,
     indexChanges,

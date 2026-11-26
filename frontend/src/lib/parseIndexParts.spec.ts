@@ -50,6 +50,16 @@ describe('composeIndexPartsText', () => {
     ])).toBe('(`a` + 1), (LOWER(name)) DESC')
   })
 
+  it('skips the blank row waiting for input — no trailing comma', () => {
+    expect(composeIndexPartsText([
+      { column: 'a' },
+      { column: '', prefix: undefined, desc: false, expression: '' },
+    ])).toBe('a')
+    expect(composeIndexPartsText([
+      { column: '', prefix: undefined, desc: false, expression: '' },
+    ])).toBe('')
+  })
+
   it('round-trips through parse as an identity', () => {
     const text = 'city, name(10) DESC, (`a` + 1)'
     expect(composeIndexPartsText(parseIndexParts(text) ?? [])).toBe(text)

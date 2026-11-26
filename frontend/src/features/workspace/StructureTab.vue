@@ -47,6 +47,13 @@ import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
+import {
+  INDEX_COLUMN_SPEC,
+  INDEX_FIELD_COLUMNS,
+  INDEX_SELECTION_CLEAR_TEXT,
+  INDEX_TEXT_COLUMNS,
+  indexRowValues,
+} from '@/lib/indexGridColumns'
 import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
 import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
 import { unsignedInHead, withUnsignedInHead } from '@/lib/mysqlTypes'
@@ -703,9 +710,13 @@ const menu = ref<{
   rowDeleted: boolean
   /** The row takes a null default (a NOT NULL column cannot). */
   nullable: boolean
-  canRevert: boolean
   canMoveUp: boolean
   canMoveDown: boolean
+  /** The focused cell's field staged away from live — the single
+   *  unstage verb; null keeps it off the menu. */
+  unstageCell: { rowId: number; field: string } | null
+  /** Every selected cell's staged-away field — the batch unstage. */
+  unstageCellBatch: Array<{ rowId: number; field: string }> | null
 } | null>(null)
 
 function onGridMenu(payload: {
@@ -749,20 +760,51 @@ function onGridMenu(payload: {
     // A null default needs a column the plan renders nullable — a
     // primary member renders NOT NULL whatever its flag says.
     nullable: row.nullable && !row.primary,
-    // Undo shows only when there is something to undo — a staged
-    // delete, a changed, moved, or brand-new row.
-    canRevert:
-      row.deleted === true ||
-      row.origin === null ||
-      (edit.changedFieldsByRow.value.get(row.id)?.size ?? 0) > 0,
     canMoveUp: payload.row > 0 && row.deleted !== true,
     canMoveDown: payload.row < edit.draft.value.length - 1 && row.deleted !== true,
+    // The cell-level unstage: the focused cell's field, or every
+    // selected cell's field — each included only when the diff says
+    // that field is currently staged away from its live value.
+    unstageCell: (() => {
+      const field = columnToField[payload.column]
+      if (!field || selectedRows || row.deleted || row.origin === null) return null
+      return edit.changedFieldsByRow.value.get(row.id)?.has(field)
+        ? { rowId: row.id, field }
+        : null
+    })(),
+    unstageCellBatch: (() => {
+      if (!payload.selection || payload.selection.cells.length === 0) return null
+      const batch: Array<{ rowId: number; field: string }> = []
+      for (const cell of payload.selection.cells) {
+        const field = columnToField[cell.column]
+        const scoped = edit.draft.value[cell.row]
+        // A brand-new row has no live value to return to — the row
+        // revert (stage-delete) is its undo, not the field unstage.
+        if (!field || !scoped || scoped.origin === null) continue
+        if (edit.changedFieldsByRow.value.get(scoped.id)?.has(field)) {
+          batch.push({ rowId: scoped.id, field })
+        }
+      }
+      return batch.length > 0 ? batch : null
+    })(),
   }
 }
 
 function menuCopy(): void {
   void navigator.clipboard.writeText(menu.value?.text ?? '')
   menu.value = null
+}
+
+function menuUnstageCell(): void {
+  const cell = menu.value?.unstageCell
+  menu.value = null
+  if (cell) edit.unstageField(cell.rowId, cell.field)
+}
+
+function menuUnstageCellBatch(): void {
+  const batch = menu.value?.unstageCellBatch ?? []
+  menu.value = null
+  for (const { rowId, field } of batch) edit.unstageField(rowId, field)
 }
 
 /** Stage a default state from the cell menu — null and the empty
@@ -783,11 +825,6 @@ async function menuPaste(): Promise<void> {
   } catch {
     // A refused clipboard read stages nothing; the cell keeps its value.
   }
-}
-
-function menuRevert(): void {
-  if (menu.value) withSeatSlide(() => edit.revertRow(menu.value?.rowId ?? 0))
-  menu.value = null
 }
 
 function menuAdd(): void {
@@ -870,15 +907,16 @@ async function applyDraft(): Promise<void> {
   }
   const failed = result?.statuses.find((status) => status.status !== 'applied')
   if (reason === '' && !failed) return
-  const detail =
-    failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown')
+  const detail = String(
+    failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown'),
+  )
   applyNotice.value = cancelled
     ? t('structure.applyCancelled')
     : result !== null && result.applied > 0
       ? t('structure.applyPartial', { applied: result.applied, reason: detail })
       : reason !== ''
         ? reason
-        : t('structure.applyFailed', { reason: detail })
+        : detail
   applyToast.value = true
 }
 
@@ -916,25 +954,16 @@ function onAttributeStage(
 }
 
 // --- the indexes facet: the secondary indexes as an editable grid -----
+// The grid's columns, slot maps, and the text verbs' mappings derive
+// from the spec in lib/indexGridColumns — one entry per column.
 
-/** The index grid's columns: the wire's five editable attributes.
- *  Unique toggles (a checkbox), the rest edit as text; Parts is the
- *  one editor for the key list (the wire's whole-form text). */
-const indexColumns: ResultColumn[] = [
-  { name: 'Name', type: 'text', nullable: true },
-  { name: 'Columns', type: 'text', nullable: true },
-  { name: 'Unique', type: 'text', nullable: true },
-  { name: 'Kind', type: 'text', nullable: true },
-  { name: 'Comment', type: 'text', nullable: true },
-]
+const indexColumns: ResultColumn[] = INDEX_COLUMN_SPEC.map(
+  ({ name }): ResultColumn => ({ name, type: 'text', nullable: true }),
+)
 
-const indexColumnToField: Record<string, string> = {
-  Name: 'name',
-  Kind: 'kind',
-  Unique: 'unique',
-  Columns: 'parts',
-  Comment: 'comment',
-}
+const indexColumnToField: Record<string, string> = Object.fromEntries(
+  INDEX_COLUMN_SPEC.map(({ name, field }) => [name, field]),
+)
 
 const INDEX_KIND_OPTIONS: readonly string[] = ['BTREE', 'HASH', 'FULLTEXT', 'SPATIAL']
 
@@ -958,14 +987,7 @@ const indexHeaderLabels = computed<Record<string, string>>(() => ({
 
 function indexRowOf(row: typeof edit.indexDraft.value[number]): unknown[] {
   const live = edit.originalIndexes.value.find((index) => index.name === row.origin)
-  const kind = row.kind !== '' ? row.kind.toUpperCase() : live?.kind ?? 'BTREE'
-  return [
-    row.name,
-    row.partsText,
-    row.unique ?? live?.unique ?? false,
-    kind,
-    row.comment ?? live?.comment ?? '',
-  ]
+  return indexRowValues(row, live)
 }
 
 const indexRows = computed(() => edit.indexDraft.value.map(indexRowOf))
@@ -978,16 +1000,6 @@ const indexDeletedRows = computed(
         .filter((index) => index >= 0),
     ),
 )
-
-/** The index grid's changed-cell marks: field→column one-to-one (the
- *  parts cell is the one editor for its field), new rows mark all. */
-const INDEX_FIELD_COLUMNS: Record<string, number> = {
-  name: 0,
-  parts: 1,
-  unique: 2,
-  kind: 3,
-  comment: 4,
-}
 
 const indexChangedCells = computed(() => {
   const changed = new Set<string>()
@@ -1061,6 +1073,65 @@ function onIndexRowDelete(payload: { row: number; selection: SelectionScope | nu
   else edit.stageIndexDelete(row.id)
 }
 
+/** The spanning-selection's text verbs mirror the fields facet's; the
+ *  column mappings and their clear semantics derive from the grid's
+ *  column spec (lib/indexGridColumns). */
+function stageIndexText(rowIndex: number, column: string, text: string): void {
+  const field = INDEX_TEXT_COLUMNS[column]
+  const row = edit.indexDraft.value[rowIndex]
+  if (!field || !row || row.deleted) return
+  edit.stageIndexField(row.id, field, text)
+}
+
+function onIndexSelectionFill(payload: {
+  text: string
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  for (const { row, column } of payload.selection.cells) {
+    stageIndexText(row, indexColumns[column]?.name ?? '', payload.text)
+  }
+}
+
+function onIndexSelectionClear(payload: {
+  selection: { cells: Array<{ row: number; column: number }> }
+}): void {
+  if (edit.applying.value) return
+  for (const { row, column } of payload.selection.cells) {
+    const name = indexColumns[column]?.name ?? ''
+    const text = INDEX_SELECTION_CLEAR_TEXT[name]
+    if (text !== undefined) stageIndexText(row, name, text)
+  }
+}
+
+function onIndexPaste(event: ClipboardEvent): void {
+  if (edit.applying.value) return
+  const text = event.clipboardData?.getData('text') ?? ''
+  if (!text.includes('\n') && !text.includes('\t')) return
+  event.preventDefault()
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
+  const anchorRow = indexGridEl.value?.focusedCell?.row ?? 0
+  const anchorColumn = indexGridEl.value?.focusedCell?.column ?? 0
+  for (const [rowOffset, line] of lines.entries()) {
+    let rowIndex = anchorRow + rowOffset
+    // The paste extends: lines past the draft's end create a new index
+    // each (the insert editor's anchor-paste mind), appended in order.
+    if (rowIndex >= edit.indexDraft.value.length) {
+      edit.addIndex()
+      rowIndex = edit.indexDraft.value.length - 1
+    }
+    const fields = line.split('\t')
+    for (let field = 0; field < fields.length; field++) {
+      const slot = anchorColumn + field
+      if (slot >= indexColumns.length) break
+      const column = indexColumns[slot].name
+      if (!INDEX_TEXT_COLUMNS[column]) continue
+      stageIndexText(rowIndex, column, fields[field])
+    }
+  }
+}
+
 // --- the index strip's verbs: the fields facet's left-edge vocabulary,
 // one delete verb per row plus the tail add; staged deletes restore. ---
 
@@ -1094,7 +1165,12 @@ const indexMenu = ref<{
   text: string
   rowId: number
   rowDeleted: boolean
-  canRevert: boolean
+  unstageCell: { rowId: number; field: string } | null
+  unstageCellBatch: Array<{ rowId: number; field: string }> | null
+  /** Draft row ids under a spanning selection, split by state — the
+   *  batch verbs ride each bucket (the fields menu's contract). */
+  removeBatchIds: number[] | null
+  restoreBatchIds: number[] | null
 } | null>(null)
 
 /** The key-parts popover: summoned from the cell menu over the Columns
@@ -1151,6 +1227,50 @@ function onIndexMenu(payload: {
   if (editLocked.value) return
   const row = edit.indexDraft.value[payload.row]
   if (!row) return
+  // The cell-level unstage: the focused cell's field, or every
+  // selected cell's field — each included only when the diff says
+  // that field is currently staged away from its live value (new
+  // rows have no live to return to).
+  const changedFieldsFor = (rowId: number): Set<string> => {
+    for (const change of edit.indexChanges.value) {
+      if ((change.kind === 'redefine' || change.kind === 'rename') && change.index.id === rowId) {
+        return new Set(change.kind === 'rename' ? ['name'] : change.fields)
+      }
+    }
+    return new Set()
+  }
+  const selectedRows =
+    payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
+  const unstageCellBatch: Array<{ rowId: number; field: string }> = []
+  if (payload.selection && payload.selection.cells.length > 0) {
+    for (const cell of payload.selection.cells) {
+      const field = INDEX_TEXT_COLUMNS[cell.column]
+      const scoped = edit.indexDraft.value[cell.row]
+      if (!field || !scoped || scoped.origin === null) continue
+      if (changedFieldsFor(scoped.id).has(field)) {
+        unstageCellBatch.push({ rowId: scoped.id, field })
+      }
+    }
+  }
+  const cellField = INDEX_TEXT_COLUMNS[payload.column]
+  const unstageCell =
+    cellField && !selectedRows && !row.deleted && row.origin !== null &&
+    changedFieldsFor(row.id).has(cellField)
+      ? { rowId: row.id, field: cellField }
+      : null
+  let removeBatchIds: number[] | null = null
+  let restoreBatchIds: number[] | null = null
+  if (selectedRows) {
+    const toDelete: number[] = []
+    const toRestore: number[] = []
+    for (const rowIndex of selectedRows) {
+      const scoped = edit.indexDraft.value[rowIndex]
+      if (!scoped) continue
+      ;(scoped.deleted ? toRestore : toDelete).push(scoped.id)
+    }
+    removeBatchIds = toDelete.length > 0 ? toDelete : null
+    restoreBatchIds = toRestore.length > 0 ? toRestore : null
+  }
   indexMenu.value = {
     x: payload.x,
     y: payload.y,
@@ -1159,20 +1279,40 @@ function onIndexMenu(payload: {
     text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
     rowId: row.id,
     rowDeleted: row.deleted === true,
-    canRevert:
-      row.deleted === true ||
-      row.origin === null ||
-      edit.indexChanges.value.some(
-        (change) =>
-          (change.kind === 'add' || change.kind === 'redefine' || change.kind === 'rename') &&
-          change.index.id === row.id,
-      ),
+    unstageCell,
+    unstageCellBatch: unstageCellBatch.length > 0 ? unstageCellBatch : null,
+    removeBatchIds,
+    restoreBatchIds,
   }
 }
 
 function indexMenuCopy(): void {
   void navigator.clipboard.writeText(indexMenu.value?.text ?? '')
   indexMenu.value = null
+}
+
+function indexMenuUnstageCell(): void {
+  const cell = indexMenu.value?.unstageCell
+  indexMenu.value = null
+  if (cell) edit.unstageIndexField(cell.rowId, cell.field)
+}
+
+function indexMenuUnstageCellBatch(): void {
+  const batch = indexMenu.value?.unstageCellBatch ?? []
+  indexMenu.value = null
+  for (const { rowId, field } of batch) edit.unstageIndexField(rowId, field)
+}
+
+function indexMenuRemoveBatch(): void {
+  const ids = indexMenu.value?.removeBatchIds ?? []
+  indexMenu.value = null
+  for (const id of ids) edit.stageIndexDelete(id)
+}
+
+function indexMenuRestoreBatch(): void {
+  const ids = indexMenu.value?.restoreBatchIds ?? []
+  indexMenu.value = null
+  for (const id of ids) edit.unstageIndexDelete(id)
 }
 
 async function indexMenuPaste(): Promise<void> {
@@ -1187,11 +1327,6 @@ async function indexMenuPaste(): Promise<void> {
   } catch {
     // A refused clipboard read stages nothing; the cell keeps its value.
   }
-}
-
-function indexMenuRevert(): void {
-  if (indexMenu.value) edit.revertIndexRow(indexMenu.value.rowId)
-  indexMenu.value = null
 }
 
 function indexMenuAdd(): void {
@@ -1264,7 +1399,7 @@ function indexMenuRestore(): void {
           :disabled="surfaceLocked || edit.dirtyCount.value === 0"
           @click="edit.resetAll()"
         >
-          <Undo2 class="size-3" />
+          <Undo2 class="size-2.5" />
           {{ t('edit.discard') }}
         </UiButton>
         <span
@@ -1390,8 +1525,8 @@ function indexMenuRestore(): void {
                   "
                   @click="row.deleted ? edit.unstageDelete(row.id) : edit.stageDelete(row.id)"
                 >
-                  <Undo2 v-if="row.deleted" class="size-3.5" />
-                  <Trash2 v-else class="size-3.5" />
+                  <Undo2 v-if="row.deleted" class="size-2.5" />
+                  <Trash2 v-else class="size-2.5" />
                 </button>
               </div>
               <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
@@ -1401,7 +1536,7 @@ function indexMenuRestore(): void {
                   :title="t('structure.addColumn')"
                   @click="onAddColumn"
                 >
-                  <Plus class="size-3.5" />
+                  <Plus class="size-2.5" />
                 </button>
               </div>
             </div>
@@ -1453,6 +1588,9 @@ function indexMenuRestore(): void {
             @cell-action="onIndexAction"
             @cell-menu="onIndexMenu"
             @row-delete="onIndexRowDelete"
+            @selection-fill="onIndexSelectionFill"
+            @selection-clear="onIndexSelectionClear"
+            @paste="onIndexPaste"
           />
           <!-- the index strip: same geometry and vocabulary as the
                fields facet's (Trash2 stages the delete, Undo2
@@ -1482,8 +1620,8 @@ function indexMenuRestore(): void {
                   "
                   @click="row.deleted ? edit.unstageIndexDelete(row.id) : edit.stageIndexDelete(row.id)"
                 >
-                  <Undo2 v-if="row.deleted" class="size-3.5" />
-                  <Trash2 v-else class="size-3.5" />
+                  <Undo2 v-if="row.deleted" class="size-2.5" />
+                  <Trash2 v-else class="size-2.5" />
                 </button>
               </div>
               <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
@@ -1493,7 +1631,7 @@ function indexMenuRestore(): void {
                   :title="t('structure.addIndex')"
                   @click="onAddIndex"
                 >
-                  <Plus class="size-3.5" />
+                  <Plus class="size-2.5" />
                 </button>
               </div>
             </div>
@@ -1605,9 +1743,13 @@ function indexMenuRestore(): void {
           <Quote class="size-2.5 shrink-0" />
           {{ t('cellMenu.setEmptyString') }}
         </UiPopoverItem>
-        <UiPopoverItem v-if="menu.canRevert" @click="menuRevert">
+        <UiPopoverItem v-if="menu.unstageCell" @click="menuUnstageCell">
           <Undo2 class="size-2.5 shrink-0" />
-          {{ menu.rowDeleted ? t('structure.undeleteField') : t('structure.revertRow') }}
+          {{ t('structure.menu.revertCell') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="menu.unstageCellBatch" @click="menuUnstageCellBatch">
+          <Undo2 class="size-2.5 shrink-0" />
+          {{ t('structure.menu.revertCells', { count: menu.unstageCellBatch.length }) }}
         </UiPopoverItem>
         <UiPopoverItem @click="menuAdd">
           <Plus class="size-2.5 shrink-0" />
@@ -1652,9 +1794,21 @@ function indexMenuRestore(): void {
           <ClipboardPaste class="size-2.5 shrink-0" />
           {{ t('structure.menu.paste') }}
         </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.canRevert" @click="indexMenuRevert">
+        <UiPopoverItem v-if="indexMenu.unstageCell" @click="indexMenuUnstageCell">
           <Undo2 class="size-2.5 shrink-0" />
-          {{ indexMenu.rowDeleted ? t('structure.undeleteIndex') : t('structure.revertIndexRow') }}
+          {{ t('structure.menu.revertCell') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="indexMenu.unstageCellBatch" @click="indexMenuUnstageCellBatch">
+          <Undo2 class="size-2.5 shrink-0" />
+          {{ t('structure.menu.revertCells', { count: indexMenu.unstageCellBatch.length }) }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="indexMenu.removeBatchIds" @click="indexMenuRemoveBatch">
+          <Trash2 class="size-2.5 shrink-0" />
+          {{ t('structure.menu.removeIndexes', { count: indexMenu.removeBatchIds.length }) }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="indexMenu.restoreBatchIds" @click="indexMenuRestoreBatch">
+          <Undo2 class="size-2.5 shrink-0" />
+          {{ t('structure.menu.restoreIndexes', { count: indexMenu.restoreBatchIds.length }) }}
         </UiPopoverItem>
         <UiPopoverItem @click="indexMenuAdd">
           <Plus class="size-2.5 shrink-0" />
