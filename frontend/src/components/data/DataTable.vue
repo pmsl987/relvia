@@ -35,7 +35,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { dateYmd, parseDateInput, type DateInputKind } from '@/lib/dateInput'
-import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, type CellEditorFn } from './cellEditor'
+import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './cellEditor'
 import { locateComboOption, moveComboHighlight } from './comboBoxList'
 import ComboCellList from './ComboCellList.vue'
 import {
@@ -153,8 +153,19 @@ const props = withDefaults(defineProps<{
   /** Rows whose seat moved from the source order, by row index — the
    *  grip verb's standing mark on the row tint. */
   movedRows?: Set<number>
+  /** Instance pin for the row-number gutter — absent follows the
+   *  global settings store; pinned hosts decouple from its flips. */
+  rowNumbers?: boolean
+  /** Instance pins for the header's type and comment lines — absent
+   *  follows the global settings store; pinned hosts decouple from
+   *  its flips. */
+  headerTypes?: boolean
+  headerComments?: boolean
 }>(), {
   cornerMenu: true,
+  rowNumbers: undefined,
+  headerTypes: undefined,
+  headerComments: undefined,
 })
 
 const emit = defineEmits<{
@@ -186,6 +197,18 @@ const emit = defineEmits<{
   /** A committed cell edit; the host maps empty text to '' or NULL by
    *  the column's type. */
   cellEdit: [payload: { row: number; column: string; text: string }]
+  /** The text editor's trailing action button was pressed (the
+   *  calendar entry's decoration slot); the host summons its overlay.
+   *  The payload carries the CELL's box (the overlay aligns to the
+   *  cell — the combobox list's anchoring mind), not the button's.
+   *  The edit session stays open — the press never takes focus. */
+  cellAction: [
+    payload: {
+      cell: { left: number; top: number; right: number; bottom: number }
+      row: number
+      column: string
+    },
+  ]
   /** A direct activation on a no-edit column's cell (the checkbox
    *  editor's toggle); the host stages the flip. */
   cellToggle: [payload: { row: number; column: string }]
@@ -220,14 +243,20 @@ const fkSet = computed(() => new Set(props.fkColumns ?? []))
 // apart from an empty string).
 const settings = useSettingsStore()
 
+// The three display toggles: a host pin wins over the global store —
+// the structure grids' chrome is not a browsing preference.
+const showRowNumbers = computed(() => props.rowNumbers ?? settings.rowNumbers)
+const showHeaderTypes = computed(() => props.headerTypes ?? settings.headerTypes)
+const showHeaderComments = computed(() => props.headerComments ?? settings.headerComments)
+
 // The header's height rides the same rem units as its line utilities
 // (h-5 / h-4) so the chrome zooms with the UI scale — unlike the data
 // rows, which are px-locked (ROW_HEIGHT and the data font are px).
 const headerHeight = computed(() => {
-  if (!settings.headerTypes && !settings.headerComments) return '1.75rem'
-  return `${1.25 + (settings.headerTypes ? 1 : 0) + (settings.headerComments ? 1 : 0)}rem`
+  if (!showHeaderTypes.value && !showHeaderComments.value) return '1.75rem'
+  return `${1.25 + (showHeaderTypes.value ? 1 : 0) + (showHeaderComments.value ? 1 : 0)}rem`
 })
-const headerLines = computed(() => settings.headerTypes || settings.headerComments)
+const headerLines = computed(() => showHeaderTypes.value || showHeaderComments.value)
 
 function isNullish(value: unknown): boolean {
   return value === null || value === undefined
@@ -489,6 +518,27 @@ const comboOptions = computed<readonly string[] | null>(() => {
   return comboOptionsOf(props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()))
 })
 
+// The text editor's trailing action entry (the calendar button's
+// decoration slot on a plain text editor), null on every other editor.
+const textAction = computed(() => {
+  if (!focusedCell.value || !editing.value) return null
+  return textActionOf(props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()))
+})
+
+/** The action entry's press: report the cell's box (the host's overlay
+ *  aligns to it — the combobox list's anchoring mind) with the cell's
+ *  address. The button's positioned ancestor is the cell box. */
+function onActionClick(event: MouseEvent): void {
+  if (!focusedCell.value) return
+  const box = (event.currentTarget as HTMLElement).offsetParent?.getBoundingClientRect()
+  if (!box) return
+  emit('cellAction', {
+    cell: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+    row: focusedCell.value.row,
+    column: props.columns[focusedCell.value.column].name,
+  })
+}
+
 // The panel's open state outlives nothing: any session or focus
 // change closes it (its anchor cell is gone) — the option list rides
 // the same lifecycle.
@@ -541,6 +591,16 @@ function onComboPick(option: string): void {
     input.focus()
     input.setSelectionRange(input.value.length, input.value.length)
   }
+}
+
+/** The edit input's own press closes the open option list (the
+ *  key-parts popover's field-input mind); any other press is
+ *  untouched — opening rides the chevron entry alone. */
+function onEditMousedown(event: MouseEvent): void {
+  if (!comboOpen.value) return
+  if (document.activeElement !== event.target) return
+  event.preventDefault()
+  closeCombo()
 }
 
 /** The edit input's key router — one key, layered exits, innermost
@@ -1550,7 +1610,7 @@ const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 75%, var(--card))'
  *  width breathes with its content: 40px carries the row count, the
  *  blank handle state takes a slim 24px — the corner button fills
  *  whatever slot it gets, so it never binds the width. */
-const gutterWidth = computed(() => (settings.rowNumbers ? 40 : 24))
+const gutterWidth = computed(() => (showRowNumbers.value ? 40 : 24))
 const gutterInner = ref<HTMLElement | null>(null)
 /** The corner menu (top-left slot, beside the header): the table's own
  *  controls — select all (its own toggle: whole table, then nothing),
@@ -2147,13 +2207,13 @@ defineExpose({
                vocabulary, mono) and the comment (human language, sans —
                the mono stack has no CJK glyphs to fall back on) -->
           <div
-            v-if="settings.headerTypes"
+            v-if="showHeaderTypes"
             class="h-4 truncate font-normal text-3xs leading-4 text-muted-foreground"
           >
             {{ view.column.type }}
           </div>
           <div
-            v-if="settings.headerComments"
+            v-if="showHeaderComments"
             class="h-4 truncate font-sans text-3xs font-normal leading-4 text-muted-foreground"
           >
             {{ columnComments?.[view.column.name] ?? '' }}
@@ -2161,7 +2221,7 @@ defineExpose({
           <!-- resize handle: drag to resize (double-click anywhere on
                the header fits the column — see the header's own binding) -->
           <span
-            class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-primary/50"
+            class="absolute inset-y-0 right-0 z-10 w-1.5 cursor-col-resize hover:bg-muted-foreground/60"
             @click.stop
             @mousedown="beginResize(view.column, $event)"
           />
@@ -2208,7 +2268,7 @@ defineExpose({
           >
             <!-- numbers only when asked for: the gutter's real job is
                  the whole-row handle; the count is an option -->
-            <span v-if="settings.rowNumbers">{{ virtualRow.index + 1 }}</span>
+            <span v-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
           </button>
           <!-- the row selection's gutter segment — the chase's third
                projection, above the row-number tints like its siblings
@@ -2446,7 +2506,8 @@ defineExpose({
                 // columns keep the plain cell's right alignment; the
                 // calendar and chevron entries reserve the right edge
                 isNumericColumn(view.column.type) ? 'text-right' : '',
-                editing && ((dateKind && dateKind !== 'time') || comboOptions !== null)
+                editing &&
+                  ((dateKind && dateKind !== 'time') || comboOptions !== null || textAction)
                   ? 'pr-6'
                   : '',
               ]"
@@ -2454,6 +2515,7 @@ defineExpose({
               @beforeinput="editing || $event.preventDefault()"
               @input="editInput"
               @keydown="onEditKeydown"
+              @mousedown="onEditMousedown"
               @blur="editBlur"
               @dblclick="doubleClickCell"
               @compositionstart="compositionStart"
@@ -2491,6 +2553,23 @@ defineExpose({
               @dblclick.stop.prevent
             >
               <ChevronDown class="size-2.5" />
+            </button>
+            <!-- the text editor's action entry: the host's declared
+                 button (the calendar slot's decoration vocabulary); the
+                 press never takes focus — the edit session owns it —
+                 and reports cell-action with the button's coordinates
+                 (the host's overlay anchors there). -->
+            <button
+              v-if="editing && textAction"
+              type="button"
+              tabindex="-1"
+              class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              :title="textAction.title"
+              @mousedown.prevent
+              @click="onActionClick($event)"
+              @dblclick.stop.prevent
+            >
+              <component :is="textAction.icon" class="size-2.5" />
             </button>
             <!-- the editor's normalization chip: the exact text Enter
                  will send, shown only while it differs from what is

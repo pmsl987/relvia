@@ -109,8 +109,12 @@
 - 一次变更渲染为**一条 ALTER**：全部子句（改列/换名/加列/删列、键子句、表注释）合并进同一条语句，服务器对一条内的子句整体求值——要么完整生效要么整体拒绝，不存在部分应用；子句 tier 取并集最坏，data_loss 子句的风险计数挂在这一条上。无变更时语句为空。
 - `structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据）；plan 是纯审查通道，只读元数据，不执行任何语句、不读表数据。
 - `structure.apply` 携带与所审计划相同的草稿与 `confirm_hash`：只读连接直接拒绝（`conn.read_only`——服务器侧开关不约束 DDL）；服务端基于当前表状态重新 plan，哈希不一致返回 `structure.drifted`（表在审查后已变动，需重新生成计划）；一致则按序执行，第一条失败即停，结果逐条上报（`applied` / `failed` / `skipped`），失败条带编码错误载荷（`reason`、`err_code`、`where`——语句位次）。执行结果按数据返回，不按错误——DDL 隐式提交，已执行语句不可回滚。
-- 错误码：`structure.plan_failed`（无法基于当前表状态生成计划：非基表、表不存在等）、`structure.plan_conflict`（草稿与当前表冲突：origin 列消失、改名重名、名称演化冲突、类型修饰词越族 `modifier_invalid`（UNSIGNED/ZEROFILL 仅数值族）、自增列去键 `pk_auto_increment`，以 reason_code 区分）、`structure.drifted`（见上）。
+- 错误码：`structure.plan_failed`（无法基于当前表状态生成计划：非基表、表不存在等）、`structure.plan_conflict`（草稿与当前表冲突：origin 列消失、改名重名、名称演化冲突、类型修饰词越族 `modifier_invalid`（UNSIGNED/ZEROFILL 仅数值族）、自增列去键 `pk_auto_increment`，索引面冲突见下，以 reason_code 区分）、`structure.drifted`（见上）。
 - 生成列（`extra` 含 GENERATED）按普通列编辑：其表达式由服务端原样携带进语句，执行前的计划审查是守门。
+- 索引面：`indexes[]` 每行带 `origin`（所编辑的现有索引名；空 = 新索引；改名 = `name` 与 `origin` 不同）、`name`、`kind`（缺省 = 携带活值；btree / hash / fulltext / spatial）、`unique`（缺省 = 携带活值；翻转为定义变更）、`parts[]`（`column` / `prefix`（0 = 整列）/ `desc` / `expression` 四字段，表达式部分 `column` 为空）、`invisible`（三态同列）、`comment`（缺省 = 不动，出现即生效值）。仅二级索引：PRIMARY 归字段面的键标记（草稿行认领 PRIMARY 拒绝）。整面语义同字段面：未被认领的活二级索引渲染 DROP。
+- 索引子句分类：仅改名 → `RENAME INDEX old TO new`；定义或装饰变更（kind / unique / parts / invisible / comment）→ `DROP INDEX` + `ADD [UNIQUE] INDEX name (parts) [USING HASH] [COMMENT] [INVISIBLE]` 一对；全档 instant。BTREE 为默认不拼写；HASH 仅 MEMORY/NDB 引擎接受新置（其余引擎静默存 BTREE，计划期拒绝 `index_kind_unsupported`）；FULLTEXT/SPATIAL 不可唯一（`index_kind_unique`）。键列拼写：`` `col` ``、`` `col`(N) ``、`` `col` DESC ``、`(expr)`；子句按名排序发射（confirm_hash 稳定）。
+- 索引与列编辑联动：列改名穿过键列（未编辑索引零子句——服务器自动重写）；删列收缩未被编辑索引的键列（投影后同形则零子句；收缩至空渲染显式 DROP）；显式编辑的键列引用不存在列拒绝（`index_column_missing`）。自增列守卫扩为「主键 ∪ 全部存活二级索引键列」席位并集。
+- 索引面冲突 reason_code：`index_name_empty` / `index_name_exists` / `index_rename_collision` / `index_origin_missing` / `index_primary_reserved` / `index_parts_empty` / `index_column_missing` / `index_kind_invalid` / `index_kind_unique` / `index_kind_unsupported`。FK 依赖索引的删除由服务器裁决（1553，apply 逐条上报承载）。
 
 ## 8. 连接生命周期（实现约定）
 

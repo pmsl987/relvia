@@ -58,12 +58,27 @@ export interface FK {
   ref_column: string
 }
 
+export interface IndexPartMeta {
+  /** '' = a functional expression part. */
+  column?: string
+  /** The key-part length; 0 = the whole column. */
+  prefix?: number
+  desc?: boolean
+  /** Verbatim server text; '' for a column part. */
+  expression?: string
+}
+
 export interface IndexMeta {
   name: string
   columns: string[]
   unique: boolean
   kind: string
   cardinality?: number
+  /** Each key part in key order (Parts[i] ↔ Columns[i] for a
+   *  plain-column index). Invisible/Comment are 8.0+ display fields. */
+  parts?: IndexPartMeta[]
+  invisible?: boolean
+  comment?: string
 }
 
 /** One named statistic as the server reports it (display name and raw

@@ -165,10 +165,13 @@ func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, 
 // carries its final name, a dropped member leaves with its column —
 // are the key it would replace. Equal member lists need no clause;
 // one ALTER carries the key clauses and the column clauses together,
-// so placement is the clause order's only concern.
+// so placement is the clause order's only concern. Seats is the key's
+// final membership either way (the auto_increment seat union reads it
+// whether or not the key itself changes).
 type pkPlan struct {
-	drop bool     // a DROP PRIMARY KEY clause is part of the ALTER
-	add  []string // the new key's member columns, draft order; nil = no clause
+	drop  bool     // a DROP PRIMARY KEY clause is part of the ALTER
+	add   []string // the new key's member columns, draft order; nil = no clause
+	seats []string // the key's final members (the draft's intended key)
 }
 
 // primaryKeyChange resolves the draft's key intent against the live
@@ -195,7 +198,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		}
 	}
 	if sameStrings(surviving, add) {
-		return pkPlan{}, nil
+		return pkPlan{seats: add}, nil
 	}
 
 	member := make(map[string]bool, len(livePK))
@@ -218,7 +221,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 	}
 
 	drop := len(livePK) > 0 && len(surviving) > 0
-	return pkPlan{drop: drop, add: add}, nil
+	return pkPlan{drop: drop, add: add, seats: add}, nil
 }
 
 func sameStrings(one, other []string) bool {
@@ -280,12 +283,13 @@ func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string,
 
 func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	backslashEscapes := conn.backslashEscapes(ctx, pooled)
-	var tableType, tableComment string
+	var tableType string
+	var tableComment, engine sql.NullString // NULL on a view row
 	err := pooled.QueryRowContext(ctx, `
-		SELECT table_type, table_comment
+		SELECT table_type, table_comment, engine
 		FROM information_schema.tables
 		WHERE table_schema = ? AND table_name = ?`, schema, table).
-		Scan(&tableType, &tableComment)
+		Scan(&tableType, &tableComment, &engine)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.StructurePlan{}, planFailed("table_missing",
 			"table not found: "+table, map[string]any{"table": table})
@@ -306,8 +310,12 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	indexes, err := conn.indexDefinitions(ctx, pooled, schema, table)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 
-	steps, commentValue, err := structureSteps(live, draft, tableComment)
+	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -317,6 +325,16 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 
 	pk, err := primaryKeyChange(live, primaryKey, draft)
 	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	indexChangePlan, err := indexChanges(indexes, draft.Indexes, engine.String, live, steps, backslashEscapes)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
+		return domain.StructurePlan{}, err
+	}
+	if err := autoIncrementSeatCheck(live, pk, indexes, draft.Indexes, steps); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
@@ -379,6 +397,14 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 			kind = domain.StructureKindAdd
 		}
 	}
+	// Secondary-index clauses: all instant (online, reversible, no
+	// rebuild) — drops, then renames, then adds.
+	if indexClauses := indexChangePlan.clauses(); len(indexClauses) > 0 {
+		clauses = append(clauses, indexClauses...)
+		if kind == "" {
+			kind = domain.StructureKindModify
+		}
+	}
 	if commentValue != nil {
 		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
 		if kind == "" {
@@ -398,7 +424,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 			body = "\n  " + strings.Join(clauses, ",\n  ")
 		}
 		column := table
-		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 {
+		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 && indexChangePlan.empty() {
 			column = steps[0].column
 		}
 		statements = append(statements, domain.StructureStatement{

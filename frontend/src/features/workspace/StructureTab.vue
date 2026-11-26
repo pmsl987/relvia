@@ -23,6 +23,7 @@ import {
   Fingerprint,
   Key,
   Layers,
+  ListTree,
   Plus,
   Quote,
   CircleStop,
@@ -30,6 +31,7 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
+import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
 import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
@@ -912,6 +914,306 @@ function onAttributeStage(
   if (!row) return
   edit.stageField(row.id, field, value)
 }
+
+// --- the indexes facet: the secondary indexes as an editable grid -----
+
+/** The index grid's columns: the wire's five editable attributes.
+ *  Unique toggles (a checkbox), the rest edit as text; Parts is the
+ *  one editor for the key list (the wire's whole-form text). */
+const indexColumns: ResultColumn[] = [
+  { name: 'Name', type: 'text', nullable: true },
+  { name: 'Columns', type: 'text', nullable: true },
+  { name: 'Unique', type: 'text', nullable: true },
+  { name: 'Kind', type: 'text', nullable: true },
+  { name: 'Comment', type: 'text', nullable: true },
+]
+
+const indexColumnToField: Record<string, string> = {
+  Name: 'name',
+  Kind: 'kind',
+  Unique: 'unique',
+  Columns: 'parts',
+  Comment: 'comment',
+}
+
+const INDEX_KIND_OPTIONS: readonly string[] = ['BTREE', 'HASH', 'FULLTEXT', 'SPATIAL']
+
+/** Fixed widths for the narrow columns (a kind word, a yes/no flag,
+ *  a key-parts list); Name and Comment keep the text default. Local
+ *  map, not persisted — dragging a header still adjusts it. */
+const indexWidthOverrides = ref<Record<string, number>>({
+  Kind: 90,
+  Unique: 70,
+  Columns: 220,
+})
+
+/** Header labels — the structure.fields vocabulary's index siblings. */
+const indexHeaderLabels = computed<Record<string, string>>(() => ({
+  Name: t('structure.indexes.name'),
+  Kind: t('structure.indexes.kind'),
+  Unique: t('structure.indexes.unique'),
+  Columns: t('structure.indexes.columns'),
+  Comment: t('structure.fields.comment'),
+}))
+
+function indexRowOf(row: typeof edit.indexDraft.value[number]): unknown[] {
+  const live = edit.originalIndexes.value.find((index) => index.name === row.origin)
+  const kind = row.kind !== '' ? row.kind.toUpperCase() : live?.kind ?? 'BTREE'
+  return [
+    row.name,
+    row.partsText,
+    row.unique ?? live?.unique ?? false,
+    kind,
+    row.comment ?? live?.comment ?? '',
+  ]
+}
+
+const indexRows = computed(() => edit.indexDraft.value.map(indexRowOf))
+
+const indexDeletedRows = computed(
+  () =>
+    new Set(
+      edit.indexDraft.value
+        .map((row, index) => (row.deleted ? index : -1))
+        .filter((index) => index >= 0),
+    ),
+)
+
+/** The index grid's changed-cell marks: field→column one-to-one (the
+ *  parts cell is the one editor for its field), new rows mark all. */
+const INDEX_FIELD_COLUMNS: Record<string, number> = {
+  name: 0,
+  parts: 1,
+  unique: 2,
+  kind: 3,
+  comment: 4,
+}
+
+const indexChangedCells = computed(() => {
+  const changed = new Set<string>()
+  edit.indexDraft.value.forEach((row, rowIndex) => {
+    const change = edit.indexChanges.value.find(
+      (candidate) =>
+        (candidate.kind === 'add' && candidate.index.id === row.id) ||
+        ((candidate.kind === 'redefine' || candidate.kind === 'rename') &&
+          candidate.index.id === row.id),
+    )
+    if (change && change.kind === 'add') {
+      for (let column = 0; column < indexColumns.length; column++) changed.add(`${rowIndex},${column}`)
+      return
+    }
+    if (change && change.kind === 'rename') {
+      changed.add(`${rowIndex},0`) // the rename's own cell
+      return
+    }
+    if (change && change.kind === 'redefine') {
+      for (const field of change.fields) {
+        const column = INDEX_FIELD_COLUMNS[field]
+        if (column !== undefined) changed.add(`${rowIndex},${column}`)
+      }
+    }
+  })
+  return changed
+})
+
+const indexCellEditor: CellEditorFn = (column) => {
+  if (column.name === 'Kind') return { kind: 'combobox', options: INDEX_KIND_OPTIONS }
+  if (column.name === 'Unique') return { kind: 'checkbox' }
+  // The parts cell: a plain text editor with the key-parts popover's
+  // action entry (the calendar button's decoration vocabulary).
+  if (column.name === 'Columns') {
+    return { kind: 'text', action: { icon: ListTree, title: t('structure.indexes.editParts') } }
+  }
+  return null
+}
+
+function onIndexEdit(payload: { row: number; column: string; text: string }): void {
+  if (editLocked.value) return
+  const row = edit.indexDraft.value[payload.row]
+  if (!row) return
+  const field = indexColumnToField[payload.column]
+  if (field) edit.stageIndexField(row.id, field, payload.text)
+}
+
+function onIndexToggle(payload: { row: number; column: string }): void {
+  if (editLocked.value) return
+  const row = edit.indexDraft.value[payload.row]
+  if (!row) return
+  if (payload.column === 'Unique') {
+    const live = edit.originalIndexes.value.find((index) => index.name === row.origin)
+    const current = row.unique ?? live?.unique ?? false
+    edit.stageIndexField(row.id, 'unique', !current)
+  }
+}
+
+function onIndexRowDelete(payload: { row: number; selection: SelectionScope | null }): void {
+  if (edit.applying.value) return
+  if (payload.selection && payload.selection.rows.length > 1) {
+    for (const rowIndex of payload.selection.rows) {
+      const row = edit.indexDraft.value[rowIndex]
+      if (row) edit.stageIndexDelete(row.id)
+    }
+    return
+  }
+  const row = edit.indexDraft.value[payload.row]
+  if (!row) return
+  if (row.deleted) edit.unstageIndexDelete(row.id)
+  else edit.stageIndexDelete(row.id)
+}
+
+// --- the index strip's verbs: the fields facet's left-edge vocabulary,
+// one delete verb per row plus the tail add; staged deletes restore. ---
+
+const indexGridEl = ref<InstanceType<typeof DataTable> | null>(null)
+const indexRowScrollTop = ref(0)
+
+watch(
+  () => indexGridEl.value?.viewport,
+  (el, _, onCleanup) => {
+    if (!el) return
+    const sync = (): void => {
+      indexRowScrollTop.value = el.scrollTop
+    }
+    el.addEventListener('scroll', sync, { passive: true })
+    onCleanup(() => el.removeEventListener('scroll', sync))
+  },
+  { immediate: true },
+)
+
+function onAddIndex(): void {
+  if (!editLocked.value) edit.addIndex()
+}
+
+/** The index grid's own cell menu: copy, paste, revert, add, insert,
+ *  remove, restore — the fields facet's verbs at index vocabulary. */
+const indexMenu = ref<{
+  x: number
+  y: number
+  rowIndex: number
+  column: string
+  text: string
+  rowId: number
+  rowDeleted: boolean
+  canRevert: boolean
+} | null>(null)
+
+/** The key-parts popover: summoned from the cell menu over the Columns
+ *  cell; every compose stages into the draft (the plan follows). */
+const partsPopover = ref<{
+  rowId: number
+  cell: { left: number; top: number; right: number; bottom: number }
+  text: string
+} | null>(null)
+
+/** The parts cell's action entry: the popover summons anchored to the
+ *  cell (the combobox list's anchoring mind); every compose stages
+ *  into the draft (the plan follows). The entry toggles: the popover's
+ *  outside-press guard runs on pointerdown — before this click — so a
+ *  short suppression window recognizes "this press just closed it" and
+ *  keeps it closed. */
+let partsSuppressUntil = 0
+
+function onIndexAction(payload: {
+  cell: { left: number; top: number; right: number; bottom: number }
+  row: number
+  column: string
+}): void {
+  if (payload.column !== 'Columns') return
+  if (partsPopover.value) {
+    partsPopover.value = null
+    return
+  }
+  if (performance.now() < partsSuppressUntil) return
+  const row = edit.indexDraft.value[payload.row]
+  if (!row || row.deleted) return
+  partsPopover.value = { rowId: row.id, cell: payload.cell, text: row.partsText }
+}
+
+function onPartsCompose(text: string): void {
+  const popover = partsPopover.value
+  if (popover) edit.stageIndexField(popover.rowId, 'parts', text)
+}
+
+function onPartsClose(): void {
+  partsPopover.value = null
+  partsSuppressUntil = performance.now() + 150
+}
+
+function onIndexMenu(payload: {
+  x: number
+  y: number
+  row: number
+  column: string
+  value: unknown
+  selectionText: string | null
+  selection: SelectionScope | null
+}): void {
+  if (editLocked.value) return
+  const row = edit.indexDraft.value[payload.row]
+  if (!row) return
+  indexMenu.value = {
+    x: payload.x,
+    y: payload.y,
+    rowIndex: payload.row,
+    column: payload.column,
+    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
+    rowId: row.id,
+    rowDeleted: row.deleted === true,
+    canRevert:
+      row.deleted === true ||
+      row.origin === null ||
+      edit.indexChanges.value.some(
+        (change) =>
+          (change.kind === 'add' || change.kind === 'redefine' || change.kind === 'rename') &&
+          change.index.id === row.id,
+      ),
+  }
+}
+
+function indexMenuCopy(): void {
+  void navigator.clipboard.writeText(indexMenu.value?.text ?? '')
+  indexMenu.value = null
+}
+
+async function indexMenuPaste(): Promise<void> {
+  const target = indexMenu.value
+  indexMenu.value = null
+  if (!target) return
+  try {
+    const text = await navigator.clipboard.readText()
+    const row = edit.indexDraft.value[target.rowIndex]
+    const field = indexColumnToField[target.column]
+    if (row && field) edit.stageIndexField(row.id, field, text)
+  } catch {
+    // A refused clipboard read stages nothing; the cell keeps its value.
+  }
+}
+
+function indexMenuRevert(): void {
+  if (indexMenu.value) edit.revertIndexRow(indexMenu.value.rowId)
+  indexMenu.value = null
+}
+
+function indexMenuAdd(): void {
+  if (!editLocked.value) edit.addIndex()
+  indexMenu.value = null
+}
+
+function indexMenuInsert(): void {
+  if (indexMenu.value && !editLocked.value) edit.insertIndexBefore(indexMenu.value.rowId)
+  indexMenu.value = null
+}
+
+function indexMenuRemove(): void {
+  if (indexMenu.value) edit.stageIndexDelete(indexMenu.value.rowId)
+  indexMenu.value = null
+}
+
+function indexMenuRestore(): void {
+  if (indexMenu.value) edit.unstageIndexDelete(indexMenu.value.rowId)
+  indexMenu.value = null
+}
+
 </script>
 
 <template>
@@ -1027,6 +1329,9 @@ function onAttributeStage(
             :cell-icon="structureCellIcon"
             :header-labels="structureHeaderLabels"
             :corner-menu="false"
+            :row-numbers="false"
+            :header-types="false"
+            :header-comments="false"
             :changed-cells="changedCells"
             :deleted-rows="deletedRows"
             :moved-rows="movedRows"
@@ -1120,6 +1425,79 @@ function onAttributeStage(
             />
           </div>
           <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
+        </div>
+        <!-- the indexes facet: the secondary indexes as an editable
+             grid — the fields facet's verbs at index vocabulary (the
+             left-edge delete/tail-add, the cell menu); PRIMARY is not
+             a row here (the fields face's key marks carry it) -->
+        <div v-else-if="activeSection === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
+          <DataTable
+            ref="indexGridEl"
+            :columns="indexColumns"
+            :rows="indexRows"
+            :editable="!editLocked"
+            :cell-editor="indexCellEditor"
+            :header-labels="indexHeaderLabels"
+            :corner-menu="false"
+            :row-numbers="false"
+            :header-types="false"
+            :header-comments="false"
+            :changed-cells="indexChangedCells"
+            :deleted-rows="indexDeletedRows"
+            :data-epoch="edit.structureEpoch.value"
+            :width-overrides="indexWidthOverrides"
+            :bottom-pad="ROW_HEIGHT"
+            @update-width-overrides="indexWidthOverrides = $event"
+            @cell-edit="onIndexEdit"
+            @cell-toggle="onIndexToggle"
+            @cell-action="onIndexAction"
+            @cell-menu="onIndexMenu"
+            @row-delete="onIndexRowDelete"
+          />
+          <!-- the index strip: same geometry and vocabulary as the
+               fields facet's (Trash2 stages the delete, Undo2
+               restores, the tail Plus adds) -->
+          <div
+            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
+            :style="{ marginTop: indexGridEl?.headerHeight ?? '1.75rem' }"
+          >
+            <div
+              class="flex flex-col bg-card"
+              :style="{ transform: `translateY(${-indexRowScrollTop}px)` }"
+            >
+              <div
+                v-for="row in edit.indexDraft.value"
+                :key="row.id"
+                class="flex items-center justify-center"
+                :style="{ height: ROW_HEIGHT + 'px' }"
+              >
+                <button
+                  class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
+                  :class="row.deleted ? 'text-warning-text/70' : ''"
+                  :disabled="editLocked"
+                  :title="
+                    row.deleted
+                      ? t('structure.undeleteIndex')
+                      : t('structure.menu.removeIndex')
+                  "
+                  @click="row.deleted ? edit.unstageIndexDelete(row.id) : edit.stageIndexDelete(row.id)"
+                >
+                  <Undo2 v-if="row.deleted" class="size-3.5" />
+                  <Trash2 v-else class="size-3.5" />
+                </button>
+              </div>
+              <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
+                <button
+                  class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
+                  :disabled="editLocked"
+                  :title="t('structure.addIndex')"
+                  @click="onAddIndex"
+                >
+                  <Plus class="size-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
         <!-- the other facets are placeholders until their batches land -->
         <div v-else class="flex flex-1 items-center justify-center">
@@ -1261,6 +1639,52 @@ function onAttributeStage(
         </UiPopoverItem>
       </template>
     </UiPopoverMenu>
+
+    <!-- the index grid's cell verbs: the fields menu's shared vocabulary
+         (clipboard, revert, add/insert/remove/restore) at index words -->
+    <UiPopoverMenu :open="!!indexMenu" :x="indexMenu?.x ?? 0" :y="indexMenu?.y ?? 0" @close="indexMenu = null">
+      <template v-if="indexMenu">
+        <UiPopoverItem @click="indexMenuCopy">
+          <Copy class="size-2.5 shrink-0" />
+          {{ t('cellMenu.copy') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="indexMenuPaste">
+          <ClipboardPaste class="size-2.5 shrink-0" />
+          {{ t('structure.menu.paste') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="indexMenu.canRevert" @click="indexMenuRevert">
+          <Undo2 class="size-2.5 shrink-0" />
+          {{ indexMenu.rowDeleted ? t('structure.undeleteIndex') : t('structure.revertIndexRow') }}
+        </UiPopoverItem>
+        <UiPopoverItem @click="indexMenuAdd">
+          <Plus class="size-2.5 shrink-0" />
+          {{ t('structure.menu.addIndex') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="!indexMenu.rowDeleted" @click="indexMenuInsert">
+          <CornerDownRight class="size-2.5 shrink-0" />
+          {{ t('structure.menu.insertIndex') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="!indexMenu.rowDeleted" @click="indexMenuRemove">
+          <Trash2 class="size-2.5 shrink-0" />
+          {{ t('structure.menu.removeIndex') }}
+        </UiPopoverItem>
+        <UiPopoverItem v-if="indexMenu.rowDeleted" @click="indexMenuRestore">
+          <Undo2 class="size-2.5 shrink-0" />
+          {{ t('structure.undeleteIndex') }}
+        </UiPopoverItem>
+      </template>
+    </UiPopoverMenu>
+
+    <!-- the key-parts popover: composes straight into the draft (the
+         plan follows); closed by an outside press or Escape -->
+    <IndexPartsPopover
+      v-if="partsPopover"
+      :text="partsPopover.text"
+      :columns="edit.original.value.map((candidate) => candidate.name)"
+      :anchor="partsPopover.cell"
+      @compose="onPartsCompose"
+      @close="onPartsClose"
+    />
 
     <!-- apply failure: transient announcement; the reload keeps the
          grid on what actually landed -->

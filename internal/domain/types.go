@@ -171,6 +171,17 @@ type ColumnMeta struct {
 	Collation string `json:"collation,omitempty"`
 }
 
+// IndexPartMeta is one key part of an index as the server reports it:
+// a column reference (Column non-empty, optional prefix length and
+// direction) or a functional expression (Expression verbatim).
+type IndexPartMeta struct {
+	Column     string `json:"column,omitempty"`
+	// Prefix is the key-part length: 0 = the whole column.
+	Prefix     int    `json:"prefix,omitempty"`
+	Desc       bool   `json:"desc,omitempty"`
+	Expression string `json:"expression,omitempty"`
+}
+
 // IndexMeta describes one index of a table: its columns in key order.
 type IndexMeta struct {
 	Name    string   `json:"name"`
@@ -180,6 +191,12 @@ type IndexMeta struct {
 	// Cardinality is the distinct-value estimate of the leading column;
 	// nil when the server reports none (e.g. views, unfresh stats).
 	Cardinality *int64 `json:"cardinality,omitempty"`
+	// Parts spells each key part in key order; for a plain-column
+	// index Parts[i] corresponds to Columns[i]. Invisible/Comment are
+	// additive display fields (8.0+).
+	Parts     []IndexPartMeta `json:"parts,omitempty"`
+	Invisible bool            `json:"invisible,omitempty"`
+	Comment   string          `json:"comment,omitempty"`
 }
 
 // Property is one named table statistic as the server reports it:

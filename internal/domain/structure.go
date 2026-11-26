@@ -70,13 +70,54 @@ type StructureColumn struct {
 	Invisible string `json:"invisible,omitempty"`
 }
 
+// StructureIndexPart is one key part of a draft index: either a
+// column reference (Column non-empty, optional prefix length and
+// direction) or a functional expression (Expression verbatim, the
+// server's own spelling).
+type StructureIndexPart struct {
+	Column     string `json:"column,omitempty"`
+	// Prefix is the key-part length: 0 = the whole column.
+	Prefix     int    `json:"prefix,omitempty"`
+	Desc       bool   `json:"desc,omitempty"`
+	Expression string `json:"expression,omitempty"`
+}
+
+// StructureIndex is one row of the draft's index face, secondary
+// indexes only: PRIMARY is the columns face's key marks, never a row
+// here. Origin is the live index name this row edits ("" means a new
+// index; a rename is Name differing from a non-empty Origin).
+type StructureIndex struct {
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	// Kind stages the index type in the wire's three-state form:
+	// "" = untouched (carry the live kind), "btree"/"hash"/"fulltext"/
+	// "spatial" = staged.
+	Kind string `json:"kind,omitempty"`
+	// Unique is a pointer because both values are real edits: nil =
+	// untouched (carry the live flag), true/false staged. A flipped
+	// unique is a definition change.
+	Unique *bool                `json:"unique,omitempty"`
+	Parts  []StructureIndexPart `json:"parts,omitempty"`
+	// Invisible stages the INVISIBLE attribute in the same three-state
+	// form as the column's.
+	Invisible string `json:"invisible,omitempty"`
+	// Comment stages the index comment: nil = untouched, non-nil = the
+	// staged value ("" clears it — the pointer form, the column
+	// Default's shape).
+	Comment *string `json:"comment,omitempty"`
+}
+
 // StructureDraft carries a whole-table draft against one live table:
-// the column rows, plus the table comment when the draft edits it
-// (nil = untouched). The client never sends SQL; the server re-reads
-// the live table and renders the statements itself.
+// the column rows, the index rows, plus the table comment when the
+// draft edits it (nil = untouched). The client never sends SQL; the
+// server re-reads the live table and renders the statements itself.
 type StructureDraft struct {
 	TableComment *string            `json:"table_comment,omitempty"`
 	Columns      []StructureColumn `json:"columns"`
+	// Indexes is additive. Absent (nil) = no index edits; a non-nil
+	// slice is the target set — a live index it never claims is
+	// dropped (whole-face semantics, guarded by the bill review).
+	Indexes []StructureIndex `json:"indexes"`
 }
 
 // StructureStatement is one ALTER of a plan: the rendered SQL, its

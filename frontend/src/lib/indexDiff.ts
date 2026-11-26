@@ -1,0 +1,176 @@
+/** Index-draft diff: the index face's editing-state view of what
+ *  changed — the sibling of structureDiff for the index grid.
+ *
+ *  The authoritative statements come from the server's plan; this diff
+ *  drives the changed-cell marks and the staged count while editing.
+ *  Its comparison rules mirror the server's indexChanges (kind folding,
+ *  the parts fold, prefix 0 ≡ whole, decorations outside the
+ *  definition) so the marks and the bill agree.
+ *
+ *  Purview: display state. Structure review (tiers, SQL) belongs to
+ *  the plan channel, never here. */
+
+import type { IndexMeta, IndexPartMeta } from '@/api/metadata'
+import { parseIndexParts } from '@/lib/parseIndexParts'
+
+/** One draft row. Same identity mind as the column draft: `id` is the
+ *  stable row identity, `origin` names the live index (null = new). */
+export interface StructureDraftIndex {
+  id: number
+  origin: string | null
+  name: string
+  /** 'btree' | 'hash' | 'fulltext' | 'spatial' | '' (untouched). */
+  kind: string
+  /** null = untouched (carry the live flag). */
+  unique: boolean | null
+  /** The parts cell's free text — the single editor for all parts. */
+  partsText: string
+  /** 'on' | 'off' | '' (untouched). */
+  invisible: 'on' | 'off' | ''
+  /** null = untouched; '' stages a clear. */
+  comment: string | null
+  /** A staged delete (the data grid's staged-delete mind); a
+   *  brand-new row is deleted outright instead. */
+  deleted?: boolean
+}
+
+export type IndexField = 'name' | 'kind' | 'unique' | 'parts' | 'invisible' | 'comment'
+
+export type IndexChange =
+  | { kind: 'add'; index: StructureDraftIndex }
+  | { kind: 'drop'; origin: string }
+  | { kind: 'rename'; origin: string; index: StructureDraftIndex }
+  | { kind: 'redefine'; origin: string; index: StructureDraftIndex; fields: IndexField[] }
+
+/** Fold an index kind's staged word onto the live one: '' carries the
+ *  live kind (or 'BTREE' — the server default). The kinds speak the
+ *  wire's lowercase words; the live kind arrives already folded by the
+ *  server's read path (RTREE never reaches the client). */
+function effectiveKind(staged: string, live: string): string {
+  if (staged !== '') return staged.toUpperCase()
+  if (live !== '') return live
+  return 'BTREE'
+}
+
+/** Fold one parts text into comparable part rows; null when the text
+ *  does not parse (the plan channel judges — a null compares as
+ *  changed, which is honest: the cell is mid-edit). */
+function parseForCompare(draft: StructureDraftIndex): IndexPartMeta[] | null {
+  const parsed = parseIndexParts(draft.partsText)
+  if (parsed === null) return null
+  return parsed.map((part) => ({
+    column: part.column ?? '',
+    prefix: part.prefix ?? 0,
+    desc: part.desc ?? false,
+    expression: part.expression ?? '',
+  }))
+}
+
+/** Compare two part lists under the plan's folds: prefix 0 ≡ whole,
+ *  the wire's omitted zero fields (desc/prefix/expression) fold to
+ *  their defaults, expression text through the quote-aware fold (the
+ *  same fold the server reuses from its type comparison). */
+function sameParts(live: readonly IndexPartMeta[], draft: readonly IndexPartMeta[]): boolean {
+  if (live.length !== draft.length) return false
+  return live.every((part, index) => {
+    const other = draft[index]
+    if ((part.desc ?? false) !== (other.desc ?? false)) return false
+    if ((part.expression ?? '') !== '' || (other.expression ?? '') !== '') {
+      return foldText(part.expression ?? '') === foldText(other.expression ?? '')
+    }
+    if ((part.column ?? '') !== (other.column ?? '')) return false
+    return (part.prefix ?? 0) === (other.prefix ?? 0)
+  })
+}
+
+/** The quote-aware lowercase fold — structureDiff's foldType reused
+ *  (the server folds expression text with its type normalizer; the
+ *  mirrors must not drift apart, so they share one implementation). */
+function foldText(text: string): string {
+  const lowered = text.toLowerCase()
+  let folded = ''
+  let inQuote = false
+  for (let index = 0; index < lowered.length; index++) {
+    const ch = lowered[index]
+    if (inQuote) {
+      folded += ch
+      if (ch === "'") {
+        if (lowered[index + 1] === "'") {
+          folded += "'"
+          index++
+        } else {
+          inQuote = false
+        }
+      }
+      continue
+    }
+    if (ch === "'") {
+      inQuote = true
+      folded += ch
+      continue
+    }
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue
+    folded += ch
+  }
+  return folded
+}
+
+/** Fields of one draft row that differ from its live index. The
+ *  name-only case never lands here (the caller classifies the rename
+ *  separately). */
+export function changedIndexFields(live: IndexMeta, draft: StructureDraftIndex): IndexField[] {
+  const fields: IndexField[] = []
+  if (effectiveKind(draft.kind, live.kind) !== live.kind) fields.push('kind')
+  if ((draft.unique ?? live.unique) !== live.unique) fields.push('unique')
+  const draftParts = parseForCompare(draft)
+  if (draftParts === null || !sameParts(live.parts ?? [], draftParts)) fields.push('parts')
+  if ((draft.invisible === 'on') !== (live.invisible ?? false) && draft.invisible !== '') {
+    fields.push('invisible')
+  }
+  if (draft.comment !== null && draft.comment !== (live.comment ?? '')) {
+    fields.push('comment')
+  }
+  return fields
+}
+
+/** The index draft's change list: adds, drops (live indexes no row
+ *  claims), renames (name-only), and redefines (definition or
+ *  decoration changes, with their changed fields). PRIMARY never
+ *  appears — the caller builds the draft from the secondary indexes. */
+export function diffIndexes(
+  original: IndexMeta[],
+  draft: StructureDraftIndex[],
+): IndexChange[] {
+  const liveByName = new Map(original.map((index) => [index.name, index]))
+  const changes: IndexChange[] = []
+  const claimed = new Set<string>()
+
+  for (const row of draft) {
+    if (row.origin === null) {
+      changes.push({ kind: 'add', index: row })
+      continue
+    }
+    const live = liveByName.get(row.origin)
+    if (!live) continue // a vanished origin is the plan channel's error to raise
+    claimed.add(row.origin)
+    if (row.name.trim() !== row.origin) {
+      const fields = changedIndexFields(live, row)
+      changes.push(
+        fields.length > 0
+          ? { kind: 'redefine', origin: row.origin, index: row, fields: ['name', ...fields] }
+          : { kind: 'rename', origin: row.origin, index: row },
+      )
+      continue
+    }
+    const fields = changedIndexFields(live, row)
+    if (fields.length > 0) {
+      changes.push({ kind: 'redefine', origin: row.origin, index: row, fields })
+    }
+  }
+  for (const index of original) {
+    if (index.name !== 'PRIMARY' && !claimed.has(index.name)) {
+      changes.push({ kind: 'drop', origin: index.name })
+    }
+  }
+  return changes
+}

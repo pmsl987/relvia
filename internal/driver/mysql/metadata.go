@@ -224,26 +224,61 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		}
 	}
 
-	rows, err := conn.db.QueryContext(ctx, `
-		SELECT index_name, non_unique, index_type, column_name, cardinality
+	modern, err := conn.modernStatisticsColumns(ctx)
+	if err != nil {
+		return domain.TableInfo{}, err
+	}
+	// The 8.0-only columns (is_visible, expression) seat their defaults
+	// on the legacy read (5.7 / MariaDB: always visible, no functional
+	// parts) so one scan shape serves both versions.
+	statsQuery := `SELECT index_name, non_unique, index_type, column_name, cardinality,
+		       sub_part, collation, NULL, 'YES', index_comment
 		FROM information_schema.statistics
 		WHERE table_schema = ? AND table_name = ?
-		ORDER BY index_name, seq_in_index`, schema, table)
+		ORDER BY index_name, seq_in_index`
+	if modern {
+		statsQuery = `SELECT index_name, non_unique, index_type, column_name, cardinality,
+		       sub_part, collation, expression, is_visible, index_comment
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY index_name, seq_in_index`
+	}
+	rows, err := conn.db.QueryContext(ctx, statsQuery, schema, table)
 	if err != nil {
 		return domain.TableInfo{}, conn.wrapQueryError(err)
 	}
 	defer rows.Close()
 
 	for rows.Next() {
-		var name, indexType, column string
+		var name, indexType, visible string
+		var column sql.NullString
 		var nonUnique int
 		var cardinality sql.NullInt64
-		if err := rows.Scan(&name, &nonUnique, &indexType, &column, &cardinality); err != nil {
+		var subPart sql.NullInt64
+		var direction, expression, comment sql.NullString
+		if err := rows.Scan(&name, &nonUnique, &indexType, &column, &cardinality,
+			&subPart, &direction, &expression, &visible, &comment); err != nil {
 			return domain.TableInfo{}, fmt.Errorf("mysql: scan index column: %w", err)
+		}
+		// A functional key part reports no column (true NULL or the
+		// string "NULL" depending on the build) — it contributes no
+		// Columns entry.
+		part := domain.IndexPartMeta{Desc: direction.Valid && direction.String == "D"}
+		if column.Valid && column.String != "NULL" && column.String != "" {
+			part.Column = column.String
+			if subPart.Valid && subPart.Int64 != 0 {
+				part.Prefix = int(subPart.Int64)
+			}
+		} else {
+			part.Expression = expression.String
 		}
 		// One row per indexed column; the leading column's cardinality
 		// (the first row, seq 1) is the index-level estimate shown by
 		// SHOW INDEX — keep it only once, on the group's first row.
+		columns := make([]string, 0, 2)
+		if part.Column != "" {
+			columns = append(columns, part.Column)
+		}
 		if len(info.Indexes) == 0 || info.Indexes[len(info.Indexes)-1].Name != name {
 			var leading *int64
 			if cardinality.Valid {
@@ -251,13 +286,19 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 				leading = &value
 			}
 			info.Indexes = append(info.Indexes, domain.IndexMeta{
-				Name: name, Columns: []string{column}, Unique: nonUnique == 0,
-				Kind: indexType, Cardinality: leading,
+				Name: name, Columns: columns, Unique: nonUnique == 0,
+				Kind: indexKindWord(indexType), Cardinality: leading,
+				Parts:     []domain.IndexPartMeta{part},
+				Invisible: visible == "NO",
+				Comment:   comment.String,
 			})
 			continue
 		}
 		index := &info.Indexes[len(info.Indexes)-1]
-		index.Columns = append(index.Columns, column)
+		if part.Column != "" {
+			index.Columns = append(index.Columns, part.Column)
+		}
+		index.Parts = append(index.Parts, part)
 	}
 	if err := rows.Err(); err != nil {
 		return domain.TableInfo{}, conn.wrapQueryError(err)

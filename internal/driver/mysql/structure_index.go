@@ -1,0 +1,701 @@
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/ykan821/kingfisher/internal/domain"
+)
+
+// indexKindWord folds statistics' index_type into DDL vocabulary:
+// statistics reports RTREE for SPATIAL indexes while DDL (and SHOW
+// CREATE) spell SPATIAL. Folded once at the read path so the plan
+// compare, the display echo, and the render all speak one word.
+func indexKindWord(kind string) string {
+	if kind == "RTREE" {
+		return "SPATIAL"
+	}
+	return kind
+}
+
+// indexPart is one key part of a live index: either a column (possibly
+// prefix-length, possibly descending) or a functional expression
+// (8.0 functional index, read verbatim).
+type indexPart struct {
+	Column     string // "" for a functional part
+	Prefix     *int   // sub_part; nil = whole column
+	Desc       bool   // collation == "D"
+	Expression string // verbatim server text; "" for a column part
+}
+
+// indexDefinition is one live index read whole: every attribute a
+// DROP+ADD redefine must re-name to survive (the same mind as
+// columnDefinition for MODIFY).
+type indexDefinition struct {
+	Name      string
+	Primary   bool
+	Unique    bool
+	Kind      string // indexKindWord(statistics index_type): BTREE/HASH/FULLTEXT/SPATIAL
+	Parts     []indexPart
+	Invisible bool
+	Comment   string
+}
+
+// indexDefinitions reads the table's live indexes with every definition
+// attribute, ordered by name then key position — one statistics row per
+// key part, grouped under the repeated index name. Same pinned
+// connection discipline as columnDefinitions.
+func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]indexDefinition, error) {
+	modern, err := conn.modernStatisticsColumns(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The 8.0-only columns (is_visible, expression) seat their defaults
+	// on the legacy read (5.7 / MariaDB: always visible, no functional
+	// parts) so one scan shape serves both versions.
+	statsQuery := `SELECT index_name, non_unique, index_type, column_name, sub_part,
+		       collation, NULL, 'YES', index_comment
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY index_name, seq_in_index`
+	if modern {
+		statsQuery = `SELECT index_name, non_unique, index_type, column_name, sub_part,
+		       collation, expression, is_visible, index_comment
+		FROM information_schema.statistics
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY index_name, seq_in_index`
+	}
+	rows, err := pooled.QueryContext(ctx, statsQuery, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	definitions := make([]indexDefinition, 0)
+	for rows.Next() {
+		var name, indexType, visible string
+		var nonUnique int
+		var column sql.NullString
+		var subPart sql.NullInt64
+		var direction sql.NullString
+		var expression sql.NullString
+		var comment sql.NullString
+		if err := rows.Scan(&name, &nonUnique, &indexType, &column, &subPart,
+			&direction, &expression, &visible, &comment); err != nil {
+			return nil, fmt.Errorf("mysql: scan index definition: %w", err)
+		}
+		// A functional key part reports no column: true SQL NULL on some
+		// builds, the four-character string "NULL" on others — both mean
+		// the part is an expression.
+		part := indexPart{Desc: direction.Valid && direction.String == "D"}
+		if column.Valid && column.String != "NULL" {
+			part.Column = column.String
+			part.Prefix = prefixLength(subPart)
+		} else {
+			part.Expression = expression.String
+		}
+		if last := len(definitions) - 1; last >= 0 && definitions[last].Name == name {
+			definitions[last].Parts = append(definitions[last].Parts, part)
+			continue
+		}
+		definitions = append(definitions, indexDefinition{
+			Name:      name,
+			Primary:   name == "PRIMARY",
+			Unique:    nonUnique == 0,
+			Kind:      indexKindWord(indexType),
+			Parts:     []indexPart{part},
+			Invisible: visible == "NO",
+			Comment:   comment.String,
+		})
+	}
+	return definitions, rows.Err()
+}
+
+// prefixLength folds sub_part into a pointer: NULL and 0 both mean the
+// whole column.
+func prefixLength(subPart sql.NullInt64) *int {
+	if !subPart.Valid || subPart.Int64 == 0 {
+		return nil
+	}
+	value := int(subPart.Int64)
+	return &value
+}
+
+// --- planning ---------------------------------------------------------
+
+// indexPlan is the secondary-index change the draft asks for, as
+// rendered clause text. Emission order: drops, renames, adds (each
+// sorted by name) — deterministic, so confirm_hash stays stable across
+// unrelated draft touches.
+type indexPlan struct {
+	rename []string
+	drop   []string
+	add    []string
+}
+
+func (plan indexPlan) clauses() []string {
+	clauses := make([]string, 0, len(plan.drop)+len(plan.rename)+len(plan.add))
+	clauses = append(clauses, plan.drop...)
+	clauses = append(clauses, plan.rename...)
+	clauses = append(clauses, plan.add...)
+	return clauses
+}
+
+func (plan indexPlan) empty() bool {
+	return len(plan.drop) == 0 && len(plan.rename) == 0 && len(plan.add) == 0
+}
+
+// indexKindValues are the staged kinds the wire accepts, folded to the
+// DDL words. BTREE is the default and never spells out.
+var indexKindValues = map[string]string{
+	"btree": "BTREE", "hash": "HASH", "fulltext": "FULLTEXT", "spatial": "SPATIAL",
+}
+
+// hashKindEngines are the engines that actually store a HASH index;
+// elsewhere the parser accepts USING HASH and silently stores BTREE —
+// a phantom diff on the next plan, so the plan refuses up front.
+var hashKindEngines = map[string]bool{"MEMORY": true, "NDB": true}
+
+// indexChanges resolves the draft's index rows against the live
+// secondary indexes. Whole-face semantics: a live index no draft row
+// claims is dropped; a claimed row whose definition changed renders a
+// DROP+ADD pair; a name-only change renders RENAME INDEX. Column
+// renames pass through key parts (MySQL rewrites them on column
+// rename), a dropped column shrinks untouched indexes the way the
+// server would, and an explicitly edited part naming a missing column
+// is refused.
+func indexChanges(
+	live []indexDefinition,
+	draft []domain.StructureIndex,
+	engine string,
+	liveColumns []columnDefinition,
+	steps []structureStep,
+	backslashEscapes bool,
+) (indexPlan, error) {
+	// A nil draft carries no index edits at all (the field's absent
+	// form); a non-nil slice is the target set, empty included.
+	if draft == nil {
+		return indexPlan{}, nil
+	}
+	if len(draft) == 0 && len(live) == 0 {
+		return indexPlan{}, nil
+	}
+
+	// Column-side resolution: renames pass through key parts, drops
+	// shrink them.
+	renameMap := make(map[string]string, len(steps))
+	dropped := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		switch step.kind {
+		case domain.StructureKindRename:
+			renameMap[step.draft.Origin] = strings.TrimSpace(step.draft.Name)
+		case domain.StructureKindDrop:
+			dropped[step.column] = true
+		}
+	}
+	liveColumnNames := make(map[string]bool, len(liveColumns))
+	for _, column := range liveColumns {
+		liveColumnNames[column.Name] = true
+	}
+	// The columns face's final state: a renamed member's final name is
+	// also a valid key-part target, a dropped member is not.
+	for _, final := range renameMap {
+		liveColumnNames[final] = true
+	}
+	for _, step := range steps {
+		if step.kind == domain.StructureKindDrop {
+			delete(liveColumnNames, step.column)
+		}
+	}
+
+	liveByName := make(map[string]*indexDefinition, len(live))
+	for index := range live {
+		liveByName[live[index].Name] = &live[index]
+	}
+	claimed := make(map[string]bool, len(draft))
+	for _, row := range draft {
+		if row.Origin != "" {
+			claimed[row.Origin] = true
+		}
+	}
+
+	plan := indexPlan{}
+	seen := make(map[string]bool, len(draft))
+	for _, row := range draft {
+		name := strings.TrimSpace(row.Name)
+		if row.Origin == "PRIMARY" {
+			return indexPlan{}, planConflict("index_primary_reserved",
+				"PRIMARY is the columns face's key marks, not an index row: "+name,
+				map[string]any{"index": name})
+		}
+		if name == "" {
+			return indexPlan{}, planConflict("index_name_empty",
+				"index name is empty", nil)
+		}
+		if seen[name] {
+			return indexPlan{}, planConflict("index_name_exists",
+				"duplicate index name in the draft: "+name,
+				map[string]any{"index": name})
+		}
+		seen[name] = true
+		liveRow := liveByName[row.Origin]
+
+		// --- validation gates ---------------------------------------
+
+		// Kind: staged text folds to the DDL word; "" means untouched.
+		stagedKind := indexKindValues[strings.ToLower(strings.TrimSpace(row.Kind))]
+		if row.Kind != "" && stagedKind == "" {
+			return indexPlan{}, planConflict("index_kind_invalid",
+				"unknown index kind: "+row.Kind, map[string]any{"index": name})
+		}
+
+		// FULLTEXT/SPATIAL cannot be unique; HASH only stores on the
+		// engines that have it (elsewhere USING HASH silently stores
+		// BTREE — a phantom diff on the next plan). A live HASH index
+		// proves its engine already stores one.
+		if uniqueStaged(row.Unique) && (stagedKind == "FULLTEXT" || stagedKind == "SPATIAL") {
+			return indexPlan{}, planConflict("index_kind_unique",
+				"a FULLTEXT/SPATIAL index cannot be unique: "+name,
+				map[string]any{"index": name})
+		}
+		if stagedKind == "HASH" && engine != "" && !hashKindEngines[engine] &&
+			(liveRow == nil || liveRow.Kind != "HASH") {
+			return indexPlan{}, planConflict("index_kind_unsupported",
+				"HASH indexes store only on MEMORY/NDB: "+name,
+				map[string]any{"index": name, "engine": engine})
+		}
+
+		// --- part resolution ----------------------------------------
+
+		// Staged parts resolve through the column-side resolution too:
+		// renames pass through, and a dropped column leaves every part
+		// list (staged or carried) — an ADD naming a column the same
+		// ALTER drops would be an illegal statement.
+		var parts []indexPart
+		if len(row.Parts) > 0 {
+			parts = make([]indexPart, 0, len(row.Parts))
+			for _, wire := range row.Parts {
+				if wire.Expression != "" {
+					parts = append(parts, indexPart{
+						Expression: wire.Expression, Desc: wire.Desc,
+					})
+					continue
+				}
+				column := strings.TrimSpace(wire.Column)
+				if dropped[column] {
+					continue
+				}
+				if resolved := renameMap[column]; resolved != "" {
+					column = resolved
+				}
+				if !liveColumnNames[column] {
+					return indexPlan{}, planConflict("index_column_missing",
+						"index part names a missing column: "+wire.Column,
+						map[string]any{"index": name, "column": wire.Column})
+				}
+				var prefixPtr *int
+				if wire.Prefix > 0 {
+					value := wire.Prefix
+					prefixPtr = &value
+				}
+				parts = append(parts, indexPart{Column: column, Prefix: prefixPtr, Desc: wire.Desc})
+			}
+		}
+
+		// --- classification -----------------------------------------
+
+		if row.Origin == "" {
+			// A new index: the staged parts (or the BTREE default) are
+			// the whole definition.
+			if len(parts) == 0 {
+				return indexPlan{}, planConflict("index_parts_empty",
+					"an index needs at least one key part: "+name,
+					map[string]any{"index": name})
+			}
+			plan.add = append(plan.add, renderAddIndexClause(
+				row, name, effectiveKind(row.Kind, ""), effectiveUnique(row.Unique, false),
+				nil, parts, backslashEscapes))
+			continue
+		}
+		if liveRow == nil {
+			return indexPlan{}, planConflict("index_origin_missing",
+				"index no longer exists: "+row.Origin,
+				map[string]any{"index": row.Origin})
+		}
+
+		// Effective definition: untouched fields carry the live ones;
+		// the comparison baseline is the live parts after the
+		// column-side projection (a renamed member or a shrunk list is
+		// not the draft's edit — MySQL rewrites those parts itself).
+		kind := effectiveKind(row.Kind, liveRow.Kind)
+		unique := effectiveUnique(row.Unique, liveRow.Unique)
+		if len(parts) == 0 {
+			parts = shrinkParts(liveRow.Parts, dropped, renameMap)
+			if len(parts) == 0 {
+				// Every part left with its column: the server would
+				// drop the index implicitly — spell the drop in the
+				// bill instead of leaving it invisible.
+				plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
+				continue
+			}
+		}
+
+		definitionSame := kind == liveRow.Kind && unique == liveRow.Unique &&
+			sameParts(shrinkParts(liveRow.Parts, dropped, renameMap), parts)
+		nameChanged := name != row.Origin
+		decorationsChanged := commentChanged(row, liveRow) || invisibleChanged(row, liveRow)
+		switch {
+		case definitionSame && !decorationsChanged && !nameChanged:
+			// untouched
+		case definitionSame && !decorationsChanged:
+			// A rename rides the definition; MySQL rewrites the DDL.
+			plan.rename = append(plan.rename,
+				"RENAME INDEX "+quoteIdent(row.Origin)+" TO "+quoteIdent(name))
+		default:
+			// A definition or decoration change: MySQL has no in-place
+			// rewrite for key parts, the kind, or the decorations —
+			// the redefinition is a DROP+ADD pair, and the ADD carries
+			// the final name and the full definition (decorations
+			// included, live ones carried).
+			plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
+			plan.add = append(plan.add,
+				renderAddIndexClause(row, name, kind, unique, liveRow, parts, backslashEscapes))
+		}
+	}
+
+	// Whole-face semantics: a live secondary index no draft row claims
+	// is dropped (the bill review is the guard).
+	for _, definition := range live {
+		if definition.Primary || claimed[definition.Name] {
+			continue
+		}
+		plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(definition.Name))
+	}
+
+	sort.Strings(plan.drop)
+	sort.Strings(plan.rename)
+	sort.Strings(plan.add)
+	return plan, nil
+}
+
+// effectiveKind folds the staged kind onto the live one: "" carries the
+// live kind (or BTREE on an add — the server default). The staged text
+// folds through indexKindValues; the unknown-word case was already
+// refused in the validation gates.
+func effectiveKind(staged, live string) string {
+	if staged != "" {
+		if folded := indexKindValues[strings.ToLower(strings.TrimSpace(staged))]; folded != "" {
+			return folded
+		}
+	}
+	if live != "" {
+		return live
+	}
+	return "BTREE"
+}
+
+// effectiveUnique folds the staged unique onto the live one.
+func effectiveUnique(staged *bool, live bool) bool {
+	if staged != nil {
+		return *staged
+	}
+	return live
+}
+
+// uniqueStaged reports a staged unique flip (nil = untouched).
+func uniqueStaged(staged *bool) bool {
+	return staged != nil && *staged
+}
+
+// shrinkParts projects a live part list through the column-side
+// resolution: renamed members take their final names, dropped members
+// leave the list.
+func shrinkParts(parts []indexPart, dropped map[string]bool, renameMap map[string]string) []indexPart {
+	shrunk := make([]indexPart, 0, len(parts))
+	for _, part := range parts {
+		if part.Expression != "" {
+			shrunk = append(shrunk, part)
+			continue
+		}
+		if dropped[part.Column] {
+			continue
+		}
+		if resolved := renameMap[part.Column]; resolved != "" {
+			part.Column = resolved
+		}
+		shrunk = append(shrunk, part)
+	}
+	return shrunk
+}
+
+// sameParts compares two part lists under the plan's folds: prefix
+// nil≡0, and expression text through the quote-aware type fold.
+func sameParts(live []indexPart, draft []indexPart) bool {
+	if len(live) != len(draft) {
+		return false
+	}
+	for index := range live {
+		if live[index].Desc != draft[index].Desc {
+			return false
+		}
+		if live[index].Expression != "" || draft[index].Expression != "" {
+			if normalizeTypeText(live[index].Expression) != normalizeTypeText(draft[index].Expression) {
+				return false
+			}
+			continue
+		}
+		if live[index].Column != draft[index].Column {
+			return false
+		}
+		livePrefix, draftPrefix := 0, 0
+		if live[index].Prefix != nil {
+			livePrefix = *live[index].Prefix
+		}
+		if draft[index].Prefix != nil {
+			draftPrefix = *draft[index].Prefix
+		}
+		if livePrefix != draftPrefix {
+			return false
+		}
+	}
+	return true
+}
+
+// commentChanged/invisibleChanged report staged decoration edits.
+func commentChanged(row domain.StructureIndex, live *indexDefinition) bool {
+	if row.Comment == nil {
+		return false
+	}
+	return *row.Comment != live.Comment
+}
+
+func invisibleChanged(row domain.StructureIndex, live *indexDefinition) bool {
+	_, on, off := stageState(row.Invisible)
+	if on {
+		return !live.Invisible
+	}
+	if off {
+		return live.Invisible
+	}
+	return false
+}
+
+// renderAddIndexClause spells one ADD INDEX clause: the UNIQUE prefix
+// (the effective unique on a non-FULLTEXT/SPATIAL kind), the parts,
+// then USING HASH only when the kind is HASH (BTREE is the default and
+// FULLTEXT/SPATIAL take no USING), then COMMENT and INVISIBLE in the
+// SHOW CREATE order. Untouched decorations carry the live ones (nil
+// live on an add) — a DROP+ADD redefine that dropped the comment or
+// the INVISIBLE flag would silently reset them, the very reset the
+// full-definition render exists to prevent.
+func renderAddIndexClause(
+	row domain.StructureIndex,
+	name, kind string,
+	unique bool,
+	live *indexDefinition,
+	parts []indexPart,
+	backslashEscapes bool,
+) string {
+	head := "ADD "
+	if unique && kind != "FULLTEXT" && kind != "SPATIAL" {
+		head = "ADD UNIQUE "
+	}
+	switch kind {
+	case "FULLTEXT":
+		head += "FULLTEXT "
+	case "SPATIAL":
+		head += "SPATIAL "
+	}
+	head += "INDEX "
+	body := make([]string, 0, len(parts))
+	for _, part := range parts {
+		body = append(body, renderIndexPart(part))
+	}
+	clause := head + quoteIdent(name) + " (" + strings.Join(body, ", ") + ")"
+	if kind == "HASH" {
+		clause += " USING HASH"
+	}
+	comment := ""
+	if row.Comment != nil {
+		comment = *row.Comment
+	} else if live != nil {
+		comment = live.Comment
+	}
+	if comment != "" {
+		clause += " COMMENT " + quoteString(comment, backslashEscapes)
+	}
+	on, _, off := false, false, false
+	if row.Invisible != "" {
+		_, on, off = stageState(row.Invisible)
+	} else if live != nil {
+		on = live.Invisible
+	}
+	if on && !off {
+		clause += " INVISIBLE"
+	}
+	return clause
+}
+
+// renderIndexPart spells one key part: `col`, `col`(10), `col` DESC,
+// or the functional expression parenthesized once (the server's own
+// verbatim text, GenerationExpression's precedent).
+func renderIndexPart(part indexPart) string {
+	if part.Expression != "" {
+		text := "(" + part.Expression + ")"
+		if part.Desc {
+			text += " DESC"
+		}
+		return text
+	}
+	text := quoteIdent(part.Column)
+	if part.Prefix != nil {
+		text += "(" + strconv.Itoa(*part.Prefix) + ")"
+	}
+	if part.Desc {
+		text += " DESC"
+	}
+	return text
+}
+
+// autoIncrementSeatCheck refuses a draft that would leave an
+// auto_increment column without a key seat: the column needs a seat in
+// the primary key or any surviving secondary index, in the run's final
+// state (the 1075 refusal, locally provable). This is the union guard —
+// primaryKeyChange's own check only sees PK seats.
+func autoIncrementSeatCheck(
+	live []columnDefinition,
+	pk pkPlan,
+	indexes []indexDefinition,
+	draft []domain.StructureIndex,
+	steps []structureStep,
+) error {
+	// The primary key's final membership — the draft's intended key,
+	// whether or not the key itself changes (an unchanged key still
+	// seats its members).
+	pkSeats := make(map[string]bool, len(pk.seats))
+	for _, name := range pk.seats {
+		pkSeats[name] = true
+	}
+
+	// Index seats: each surviving index's effective parts, through the
+	// column-side resolution (renames pass through, drops shrink).
+	renameMap := make(map[string]string, len(steps))
+	dropped := make(map[string]bool, len(steps))
+	for _, step := range steps {
+		switch step.kind {
+		case domain.StructureKindRename:
+			renameMap[step.draft.Origin] = strings.TrimSpace(step.draft.Name)
+		case domain.StructureKindDrop:
+			dropped[step.column] = true
+		}
+	}
+	indexSeats := make(map[string]bool)
+	for _, definition := range indexes {
+		if definition.Primary {
+			continue
+		}
+		if !indexSurvives(definition, draft) {
+			continue
+		}
+		for _, part := range definition.Parts {
+			if part.Expression != "" || dropped[part.Column] {
+				continue
+			}
+			name := part.Column
+			if resolved := renameMap[name]; resolved != "" {
+				name = resolved
+			}
+			indexSeats[name] = true
+		}
+	}
+	for _, row := range draft {
+		for _, part := range row.Parts {
+			if part.Expression != "" {
+				continue
+			}
+			name := strings.TrimSpace(part.Column)
+			if resolved := renameMap[name]; resolved != "" {
+				name = resolved
+			}
+			indexSeats[name] = true
+		}
+	}
+
+	for index := range live {
+		if !strings.Contains(live[index].Extra, "auto_increment") {
+			continue
+		}
+		name := live[index].Name
+		if resolved := renameMap[name]; resolved != "" {
+			name = resolved
+		}
+		if dropped[name] || dropped[live[index].Name] {
+			continue // the column drops with its seat
+		}
+		if pkSeats[name] || indexSeats[name] {
+			continue
+		}
+		return planConflict("pk_auto_increment",
+			"the auto_increment column must stay a key column: "+name,
+			map[string]any{"column": name})
+	}
+	return nil
+}
+
+// indexSurvives reports whether any draft row claims this index (whole-
+// face semantics: unclaimed = dropped). A nil draft edits no indexes —
+// every live index survives.
+func indexSurvives(definition indexDefinition, draft []domain.StructureIndex) bool {
+	if draft == nil {
+		return true
+	}
+	for _, row := range draft {
+		if row.Origin == definition.Name {
+			return true
+		}
+	}
+	return false
+}
+
+// simulateIndexNameEvolution walks the draft's index rows in order and
+// refuses name collisions the run would hit. A DROP+ADD of one name in
+// one ALTER is legal (the redefine's own shape); a rename or add onto
+// a still-living other index is not.
+func simulateIndexNameEvolution(live []indexDefinition, draft []domain.StructureIndex) error {
+	names := make(map[string]bool, len(live))
+	for _, definition := range live {
+		if !definition.Primary {
+			names[definition.Name] = true
+		}
+	}
+	claimedDrops := make(map[string]bool, len(draft))
+	for _, row := range draft {
+		if row.Origin != "" && strings.TrimSpace(row.Name) != row.Origin {
+			claimedDrops[row.Origin] = true
+		}
+	}
+	for _, row := range draft {
+		name := strings.TrimSpace(row.Name)
+		switch {
+		case row.Origin == "":
+			if names[name] {
+				return planConflict("index_name_exists",
+					"index already exists: "+name, map[string]any{"index": name})
+			}
+			names[name] = true
+		case name != row.Origin:
+			if names[name] && !claimedDrops[name] {
+				return planConflict("index_rename_collision",
+					"renamed index collides with an existing one: "+name,
+					map[string]any{"index": name})
+			}
+			delete(names, row.Origin)
+			names[name] = true
+		}
+	}
+	return nil
+}

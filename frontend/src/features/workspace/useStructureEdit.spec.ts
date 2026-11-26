@@ -417,3 +417,100 @@ describe('useStructureEdit apply', () => {
     expect(edit.applying.value).toBe(false)
   })
 })
+
+describe('useStructureEdit index staging', () => {
+  /** A harness with a secondary index on the wire. */
+  async function indexHarness() {
+    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [{ name: 'Comment', value: 'the table' }],
+      indexes: [
+        { name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' },
+        {
+          name: 'k_label',
+          columns: ['label'],
+          unique: false,
+          kind: 'BTREE',
+          parts: [{ column: 'label', prefix: 0, desc: false, expression: '' }],
+        },
+      ],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    return edit
+  }
+
+  it('stages the index draft from the live secondary indexes; PRIMARY excluded', async () => {
+    const edit = await indexHarness()
+    expect(edit.indexDraft.value).toHaveLength(1)
+    expect(edit.indexDraft.value[0]).toMatchObject({ origin: 'k_label', name: 'k_label' })
+    expect(edit.indexDraft.value[0].partsText).toBe('label')
+    expect(edit.dirtyCount.value).toBe(0) // a clean draft, index face included
+  })
+
+  it('plans an index edit: the staged parts ride the payload, untouched rows echo', async () => {
+    vi.useFakeTimers()
+    const edit = await indexHarness()
+    edit.stageIndexField(edit.indexDraft.value[0].id, 'parts', '`label`(10) DESC')
+    await vi.advanceTimersByTimeAsync(500)
+
+    const payload = draftPayloadOf()
+    expect(payload?.indexes).toHaveLength(1)
+    expect(payload?.indexes?.[0]).toMatchObject({
+      origin: 'k_label',
+      name: 'k_label',
+      parts: [{ column: 'label', prefix: 10, desc: true }],
+    })
+    vi.useRealTimers()
+  })
+
+  it('counts index edits dirty and clears them on reset', async () => {
+    const edit = await indexHarness()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageIndexField(edit.indexDraft.value[0].id, 'comment', 'lookup')
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.resetAll()
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('stages an index delete reversibly; a brand-new index leaves outright', async () => {
+    const edit = await indexHarness()
+    const rowId = edit.indexDraft.value[0].id
+    edit.stageIndexDelete(rowId)
+    expect(edit.indexDraft.value[0].deleted).toBe(true)
+    expect(edit.dirtyCount.value).toBe(1) // the drop
+    edit.unstageIndexDelete(rowId)
+    expect(edit.dirtyCount.value).toBe(0)
+
+    edit.addIndex()
+    const added = edit.indexDraft.value[1]
+    edit.stageIndexDelete(added.id)
+    expect(edit.indexDraft.value).toHaveLength(1) // gone, not dimmed
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('derives a new index name from its key parts until the name is touched', async () => {
+    const edit = await indexHarness()
+    edit.addIndex()
+    const added = edit.indexDraft.value[1]
+    edit.stageIndexField(added.id, 'parts', 'user_id, created_at(10) DESC')
+    expect(edit.indexDraft.value[1].name).toBe('idx_user_id_created_at')
+    edit.stageIndexField(added.id, 'parts', 'user_id')
+    expect(edit.indexDraft.value[1].name).toBe('idx_user_id') // re-derives while untouched
+    edit.stageIndexField(added.id, 'name', 'k_custom')
+    edit.stageIndexField(added.id, 'parts', 'user_id, slug')
+    expect(edit.indexDraft.value[1].name).toBe('k_custom') // the touch retired the derivation
+  })
+
+  it('reverts an index row to the live shape', async () => {
+    const edit = await indexHarness()
+    const rowId = edit.indexDraft.value[0].id
+    edit.stageIndexField(rowId, 'name', 'k_renamed')
+    edit.stageIndexField(rowId, 'parts', '`label`(5)')
+    expect(edit.dirtyCount.value).toBe(1) // one redefine change over the row
+    edit.revertIndexRow(rowId)
+    expect(edit.dirtyCount.value).toBe(0)
+    expect(edit.indexDraft.value[0]).toMatchObject({ name: 'k_label', partsText: 'label' })
+  })
+})

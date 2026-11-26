@@ -13,6 +13,7 @@ import {
   fetchTableInfo,
   invalidateColumns,
   type ColumnMeta,
+  type IndexMeta,
 } from '@/api/metadata'
 import {
   applyStructure,
@@ -23,6 +24,11 @@ import {
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
 import { uuid } from '@/lib/id'
+import { parseIndexParts } from '@/lib/parseIndexParts'
+import {
+  diffIndexes,
+  type StructureDraftIndex,
+} from '@/lib/indexDiff'
 import {
   diffStructure,
   type StructureDraftColumn,
@@ -50,9 +56,18 @@ export function useStructureEdit(tab: {
   /** The live primary key's member columns in key order, resolved
    *  from the table's indexes; empty when the table has none. */
   const livePrimaryKey = ref<string[]>([])
+  /** The live secondary indexes (PRIMARY excluded — the columns face's
+   *  key marks carry it); the index face's diff baseline. */
+  const originalIndexes = ref<IndexMeta[]>([])
   const draft = ref<StructureDraftColumn[]>([])
+  const indexDraft = ref<StructureDraftIndex[]>([])
   const tableComment = ref('')
   const nextRowId = ref(1)
+  const nextIndexRowId = ref(1)
+  /** New index rows whose name still rides the derived suggestion —
+   *  the first user edit of the name retires it; a parts edit
+   *  re-derives while the row stays untouched. */
+  const derivedIndexNames = new Set<number>()
 
   const loading = ref(true)
   const error = ref('')
@@ -90,6 +105,59 @@ export function useStructureEdit(tab: {
     structureEpoch.value++
   }
 
+  /** The index face's draft staged from the live secondary indexes
+   *  (PRIMARY excluded). The parts cell stages as free text — the
+   *  parts' rendered spelling (column, prefix, desc, expression). */
+  function draftFromIndexes(indexes: IndexMeta[]): StructureDraftIndex[] {
+    return indexes
+      .filter((index) => index.name !== 'PRIMARY')
+      .map((index) => ({
+        id: nextIdForIndex(index.name),
+        origin: index.name,
+        name: index.name,
+        kind: '', // untouched — the live kind carries
+        unique: null,
+        partsText: renderIndexParts(index),
+        invisible: '',
+        comment: null,
+      }))
+  }
+
+  /** Render one live index's parts into the parts cell's text form.
+   *  Bare column names — the grid's value convention (Field, Type,
+   *  and Default all render bare); the quoted spelling is the SQL
+   *  preview's business. */
+  function renderIndexParts(index: IndexMeta): string {
+    const parts: Array<{ column?: string; prefix?: number; desc?: boolean; expression?: string }> =
+      index.parts ?? index.columns.map((column) => ({ column, prefix: 0, desc: false }))
+    return parts
+      .map((part) => {
+        const desc = part.desc ? ' DESC' : ''
+        if (part.expression) return `(${part.expression})${desc}`
+        const prefix = part.prefix ? `(${part.prefix})` : ''
+        return `${part.column ?? ''}${prefix}${desc}`
+      })
+      .join(', ')
+  }
+
+  /** Stable ids across reloads: name-keyed when possible, falls back
+   *  to the running counter. */
+  const indexRowIdByName = new Map<string, number>()
+  function nextIdForIndex(name: string): number {
+    const known = indexRowIdByName.get(name)
+    if (known !== undefined) return known
+    const id = nextIndexRowId.value++
+    indexRowIdByName.set(name, id)
+    return id
+  }
+
+  function rebuildIndexDraft(): void {
+    indexDraft.value = draftFromIndexes(originalIndexes.value)
+    indexRowIdByName.clear()
+    for (const row of indexDraft.value) indexRowIdByName.set(row.name, row.id)
+    derivedIndexNames.clear()
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     error.value = ''
@@ -105,7 +173,9 @@ export function useStructureEdit(tab: {
         info.properties.find((property) => property.name === 'Comment')?.value ?? ''
       const pkIndex = info.indexes.find((index) => index.name === 'PRIMARY')
       livePrimaryKey.value = pkIndex ? pkIndex.columns : []
+      originalIndexes.value = info.indexes
       rebuildDraft()
+      rebuildIndexDraft()
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -384,6 +454,127 @@ export function useStructureEdit(tab: {
 
   function resetAll(): void {
     rebuildDraft()
+    rebuildIndexDraft()
+  }
+
+  // --- index-face staging verbs -----------------------------------------
+
+  /** The name suggestion: the key list's column names joined under the
+   *  idx_ prefix; a parts text with no plain column parts derives
+   *  nothing (the database adjudicates those). */
+  function deriveIndexName(partsText: string): string {
+    const columns = (parseIndexParts(partsText) ?? [])
+      .map((part) => part.column ?? '')
+      .filter(Boolean)
+    return columns.length > 0 ? `idx_${columns.join('_')}` : ''
+  }
+
+  /** Stage one index field. The fields mirror the wire: name/kind are
+   *  text (kind folds to lowercase on stage — the wire's vocabulary),
+   *  unique toggles through null (first flip stages the live flag's
+   *  opposite), parts stage as the cell's free text, invisible walks
+   *  the three-state words, comment stages a string over null. */
+  function stageIndexField(rowId: number, field: string, value: string | boolean): void {
+    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    if (field === 'name') {
+      row.name = String(value).trim()
+      derivedIndexNames.delete(rowId)
+    } else if (field === 'kind') {
+      row.kind = String(value).trim().toLowerCase()
+    } else if (field === 'unique') {
+      if (typeof value !== 'boolean') return
+      row.unique = value
+    } else if (field === 'parts') {
+      row.partsText = String(value)
+      if (derivedIndexNames.has(rowId)) {
+        const derived = deriveIndexName(row.partsText)
+        if (derived !== '') row.name = derived
+      }
+    } else if (field === 'invisible') {
+      if (value === 'on' || value === 'off') row.invisible = value
+    } else if (field === 'comment') {
+      row.comment = String(value)
+    }
+  }
+
+  function addIndex(): void {
+    const row: StructureDraftIndex = {
+      id: nextIndexRowId.value++,
+      origin: null,
+      name: '',
+      kind: '',
+      unique: false,
+      partsText: '',
+      invisible: '',
+      comment: null,
+    }
+    indexDraft.value.push(row)
+    derivedIndexNames.add(row.id)
+    selectedRowId.value = row.id
+  }
+
+  function insertIndexBefore(rowId: number): void {
+    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row: StructureDraftIndex = {
+      id: nextIndexRowId.value++,
+      origin: null,
+      name: '',
+      kind: '',
+      unique: false,
+      partsText: '',
+      invisible: '',
+      comment: null,
+    }
+    indexDraft.value.splice(index, 0, row)
+    derivedIndexNames.add(row.id)
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** Same mind as the column face: a live index stays dimmed and
+   *  reversible until the apply; a brand-new row is deleted outright. */
+  function stageIndexDelete(rowId: number): void {
+    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = indexDraft.value[index]
+    if (row.deleted) return
+    if (row.origin === null) {
+      indexDraft.value.splice(index, 1)
+      structureEpoch.value++
+      return
+    }
+    row.deleted = true
+  }
+
+  function unstageIndexDelete(rowId: number): void {
+    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+    if (row) row.deleted = false
+  }
+
+  /** Revert one index row: a staged delete lifts, a live row resets
+   *  to the server's shape, a new row vanishes. */
+  function revertIndexRow(rowId: number): void {
+    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = indexDraft.value[index]
+    if (row.deleted) {
+      unstageIndexDelete(rowId)
+      return
+    }
+    if (row.origin === null) {
+      stageIndexDelete(rowId)
+      return
+    }
+    const live = originalIndexes.value.find((candidate) => candidate.name === row.origin)
+    if (!live) return
+    row.name = live.name
+    row.kind = ''
+    row.unique = null
+    row.partsText = renderIndexParts(live)
+    row.invisible = ''
+    row.comment = null
   }
 
   // --- the local diff (editing marks) ----------------------------------
@@ -392,12 +583,18 @@ export function useStructureEdit(tab: {
    *  staged for delete leave it (as drops), their draft rows stay for
    *  the eye only. */
   const liveDraft = computed(() => draft.value.filter((row) => !row.deleted))
+  const liveIndexDraft = computed(() => indexDraft.value.filter((row) => !row.deleted))
 
   const changes = computed(() =>
   diffStructure(original.value, liveDraft.value, livePrimaryKey.value),
 )
+  const indexChanges = computed(() =>
+    diffIndexes(originalIndexes.value, liveIndexDraft.value),
+  )
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
-  const dirtyCount = computed(() => changes.value.length + (tableCommentChanged.value ? 1 : 0))
+  const dirtyCount = computed(
+    () => changes.value.length + indexChanges.value.length + (tableCommentChanged.value ? 1 : 0),
+  )
 
   /** Changed fields per draft row id — new rows mark all five fields
    *  (nothing of them is on the server yet). */
@@ -441,6 +638,18 @@ export function useStructureEdit(tab: {
       charset: row.charset,
       collation: row.collation,
       invisible: row.invisible === 'on' ? 'on' : 'off',
+    })),
+    indexes: liveIndexDraft.value.map((row) => ({
+      origin: row.origin ?? '',
+      name: row.name,
+      kind: row.kind,
+      unique: row.unique ?? undefined,
+      // Unparsable text rides as a bare column name: the server's
+      // index_column_missing shows it back in the plan — the cell's
+      // text and the bill never disagree silently.
+      parts: parseIndexParts(row.partsText) ?? [{ column: row.partsText.trim() }],
+      invisible: row.invisible === '' ? undefined : row.invisible,
+      comment: row.comment ?? undefined,
     })),
   }))
 
@@ -514,7 +723,7 @@ export function useStructureEdit(tab: {
     planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
   }
 
-  watch([draft, tableComment], () => {
+  watch([draft, indexDraft, tableComment], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
       planError.value = null
@@ -577,12 +786,20 @@ export function useStructureEdit(tab: {
     draft,
     original,
     tableComment,
+    indexDraft,
+    originalIndexes,
     selectedRowId,
     selectedRow,
     stageField,
     stageTypeParams,
+    stageIndexField,
     addColumn,
     insertColumnBefore,
+    addIndex,
+    insertIndexBefore,
+    stageIndexDelete,
+    unstageIndexDelete,
+    revertIndexRow,
     stageDelete,
     stageDeletes,
     unstageDelete,
@@ -592,6 +809,7 @@ export function useStructureEdit(tab: {
     revertRow,
     resetAll,
     changes,
+    indexChanges,
     dirtyCount,
     changedFieldsByRow,
     keyMarkByRow,

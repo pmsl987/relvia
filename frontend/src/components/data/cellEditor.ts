@@ -8,11 +8,16 @@
 
 import type { DateInputKind } from '@/lib/dateInput'
 import type { ResultColumn } from '@/api/query'
+import type { Component } from 'vue'
 
 export type CellEditor =
   | DateInputKind
   | { kind: 'combobox'; options: readonly string[] }
   | { kind: 'checkbox'; disabled?: boolean }
+  /** A plain text editor with a trailing action entry (the calendar
+   *  button's decoration slot): the press never takes focus — the
+   *  edit session owns it — and reports `cell-action` to the host. */
+  | { kind: 'text'; action?: { icon: Component; title: string } }
 
 /** The host's per-cell mapping (its dialect's vocabulary); null keeps
  *  the plain text input. The focused row's values ride along for
@@ -39,6 +44,19 @@ export function comboOptionsOf(
 
 export function isCheckboxEditor(editor: CellEditor | null | undefined): boolean {
   return editor !== null && editor !== undefined && typeof editor !== 'string' && editor.kind === 'checkbox'
+}
+
+/** The text editor's trailing action entry, declared by the host. */
+export function textActionOf(
+  editor: CellEditor | null | undefined,
+): { icon: Component; title: string } | null {
+  if (
+    editor !== null && editor !== undefined && typeof editor !== 'string' &&
+    editor.kind === 'text' && editor.action !== undefined
+  ) {
+    return editor.action
+  }
+  return null
 }
 
 /** Whether the row's checkbox cell is a display, not a verb — the

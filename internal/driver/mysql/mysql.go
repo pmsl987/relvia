@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,6 +71,10 @@ type Conn struct {
 	schemaMutex sync.Mutex
 	schemaPools map[string]*sql.DB
 	closed      bool // under schemaMutex: no pool may appear after Close
+
+	statsMutex         sync.Mutex
+	statsColumnsProbed bool // under statsMutex: the VERSION() probe ran once
+	modernStatsColumns bool // under statsMutex: statistics carries the 8.0 columns
 }
 
 // Ping performs the dial (on a fresh pool) or verifies liveness.
@@ -77,6 +83,42 @@ func (conn *Conn) Ping(ctx context.Context) error {
 		return domain.NewError(domain.ErrCodeDriverPing, nil, err.Error())
 	}
 	return nil
+}
+
+// modernStatisticsColumns reports whether information_schema.statistics
+// carries the 8.0 columns (is_visible, expression): MySQL 8+ only —
+// 5.7 and MariaDB lack both at every version, and a SELECT naming them
+// dies as an unknown column. Probed once from VERSION() and cached for
+// the connection's life. TiDB's 5.7-style banner degrades to the
+// legacy read: columns it actually has go unread — the safe direction.
+func (conn *Conn) modernStatisticsColumns(ctx context.Context) (bool, error) {
+	conn.statsMutex.Lock()
+	defer conn.statsMutex.Unlock()
+	if conn.statsColumnsProbed {
+		return conn.modernStatsColumns, nil
+	}
+	var banner string
+	if err := conn.db.QueryRowContext(ctx, "SELECT VERSION()").Scan(&banner); err != nil {
+		return false, conn.wrapQueryError(err)
+	}
+	conn.statsColumnsProbed = true
+	conn.modernStatsColumns = modernStatisticsBanner(banner)
+	return conn.modernStatsColumns, nil
+}
+
+// modernStatisticsBanner parses the VERSION() banner: MySQL 8+ carries
+// the 8.0 statistics columns; a MariaDB banner carries neither column
+// at any version.
+func modernStatisticsBanner(banner string) bool {
+	if strings.Contains(banner, "MariaDB") {
+		return false
+	}
+	dot := strings.IndexByte(banner, '.')
+	if dot <= 0 {
+		return false
+	}
+	major, err := strconv.Atoi(banner[:dot])
+	return err == nil && major >= 8
 }
 
 // Close releases the pools — the schema pools outside the lock, so a

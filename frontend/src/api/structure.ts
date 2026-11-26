@@ -43,9 +43,45 @@ export interface StructureColumnInput {
   invisible?: 'on' | 'off'
 }
 
+/** One key part of a draft index row: a column reference (column
+ *  non-empty, optional prefix length and direction) or a functional
+ *  expression (verbatim server text). */
+export interface StructureIndexPartInput {
+  column?: string
+  /** The key-part length; 0 = the whole column. */
+  prefix?: number
+  desc?: boolean
+  expression?: string
+}
+
+/** One row of the draft's index face, secondary indexes only: PRIMARY
+ *  is the columns face's key marks, never a row here. */
+export interface StructureIndexInput {
+  /** The live index name this row edits; '' = a new index; a rename
+   *  is name differing from a non-empty origin. */
+  origin: string
+  name: string
+  /** Three-state: absent = untouched (carry the live kind);
+   *  'btree'/'hash'/'fulltext'/'spatial' staged. */
+  kind?: string
+  /** Pointer because both values are real edits: absent = untouched
+   *  (carry the live flag); a flip is a definition change. */
+  unique?: boolean
+  parts?: StructureIndexPartInput[]
+  /** Three-state, same words as the column's invisible. */
+  invisible?: 'on' | 'off'
+  /** Pointer: absent = untouched, present = the staged value (''
+   *  clears it). */
+  comment?: string
+}
+
 export interface StructureDraftInput {
   table_comment?: string
   columns: StructureColumnInput[]
+  /** Additive; absent = no index edits. Indexes the draft never
+   *  claims are dropped — whole-face semantics, guarded by the bill
+   *  review. */
+  indexes?: StructureIndexInput[]
 }
 
 export interface StructureStatement {
