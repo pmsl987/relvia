@@ -13,8 +13,10 @@ const SRC = 'src'
 // selection / relation semantics / primary actions. The budget leaves
 // room for legitimate growth and flags runaway decoration. +2 (2026-11):
 // the checkbox editor cell's focused wash and the icon mark cell's
-// focused wash — selection-state semantics.
-const PRIMARY_BUDGET = 52
+// focused wash — selection-state semantics. +1 (2026-11-26): the
+// checkbox primitive's checked fill (border + fill + icon count as one
+// control) — the checked state is the selection indicator's own family.
+const PRIMARY_BUDGET = 53
 // Semantic spacing (padding/margin/gap) may only use these steps
 // (2/4/6/8/12/16/24px on Tailwind's 4px base). 0 stays free (resets).
 // Functional reserves (an input padding aside for inline overlay
@@ -79,7 +81,7 @@ for (const path of walk(SRC)) {
     }
 
     if (!isStudio(path)) {
-      primaryCount += (line.match(/\b(?:text|bg|border)-primary\b/g) ?? []).length
+      primaryCount += (line.match(/\b(?:text|bg|border|ring)-primary\b/g) ?? []).length
     }
 
     // Hardcoded colors are allowed only as CSS-var read fallbacks.
