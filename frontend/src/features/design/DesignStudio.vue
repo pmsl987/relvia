@@ -27,6 +27,7 @@ import StatePanelDoc from './refs/StatePanelDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
+import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
 
@@ -66,6 +67,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'settings', label: 'Settings page', component: SettingsShape },
       { key: 'density', label: 'Density scale', component: DensityRuler },
       { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
+      { key: 'index-parts', label: 'Index parts editor', component: IndexPartsShape },
     ],
   },
 ]

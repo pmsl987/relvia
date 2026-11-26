@@ -233,8 +233,8 @@ function copyTabName(): void {
         @mousedown.middle.prevent
         @auxclick="onTabAuxClick($event, tab.id)"
       >
-        <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-primary" />
-        <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-primary" />
+        <SquareCode v-if="tab.kind === 'query'" class="size-2.5 shrink-0 text-muted-foreground" />
+        <Network v-else-if="tab.kind === 'canvas'" class="size-2.5 shrink-0 text-muted-foreground" />
         <!-- muted, not primary: the structure tab is a tool view beside
              its data tab — the icon exists to tell the two apart -->
         <PencilRuler v-else-if="tab.kind === 'structure'" class="size-2.5 shrink-0 text-muted-foreground" />
