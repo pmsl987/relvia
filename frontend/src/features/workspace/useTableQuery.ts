@@ -188,11 +188,12 @@ export function useTableQuery(params: () => TableQueryParams) {
   /** Jump to another page (a position window under the current
    *  order); no-op while busy, below one, or already there. Without a
    *  total there is no upper bound — a jump past the end lands on an
-   *  empty page and walks back. */
+   *  empty page and walks back. The row order and the column window
+   *  survive the flip, so the scroll does too (no requery). */
   function gotoPage(target: number): void {
     const bounded = Math.max(1, target)
     if (loading.value || bounded === page.value) return
-    fetchPage(bounded, true)
+    fetchPage(bounded, false)
   }
 
   /** Jump to the last page: the total is bought with one COUNT, only
@@ -220,7 +221,7 @@ export function useTableQuery(params: () => TableQueryParams) {
       const total = counted.total
       if (total === undefined) return
       const last = Math.max(1, Math.ceil(total / settings.pageSize))
-      if (last !== page.value) fetchPage(last, true)
+      if (last !== page.value) fetchPage(last, false)
     } catch {
       // a failed or stopped count leaves the page where it is
     } finally {

@@ -143,6 +143,32 @@ describe('useTableQuery paging', () => {
     expect(query.hasNext.value).toBe(false) // a short page is the end
   })
 
+  it('a page flip keeps the scroll (no requery); a refresh keeps it too', async () => {
+    mockedExec.mockResolvedValueOnce(page([['a', 1], ['b', 2]]))
+    mockedExec.mockResolvedValueOnce(page([['c', 3]]))
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+    expect(query.scrollEpoch.value).toBe(1) // the initial load snaps to the top
+
+    query.gotoPage(2)
+    await settled()
+    // The row order and the column window survive the flip — the
+    // viewport must not snap back to the top-left.
+    expect(query.pageEpoch.value).toBe(2)
+    expect(query.scrollEpoch.value).toBe(1)
+
+    query.refresh()
+    await settled()
+    expect(query.scrollEpoch.value).toBe(1) // same window, scroll kept
+  })
+
   it('the last-page verb buys the total with one count, then jumps', async () => {
     mockedExec
       .mockResolvedValueOnce(page([['a', 1]])) // page 1

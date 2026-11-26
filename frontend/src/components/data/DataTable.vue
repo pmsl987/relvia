@@ -1984,14 +1984,20 @@ function cellClasses(column: string, value: unknown): string[] {
 }
 
 // A requery (new filter/sort): the result set is different, so the
-// viewport goes back to the top-left.
+// viewport goes back to the top-left. Both axes write the DOM — the
+// browser dispatches real scroll events and the whole follow chain
+// (the column window, the header mirror, the pane stick) re-derives
+// through the one funnel. Writing the scrollLeft ref alone would
+// desync it from the element: the rendered window would point at
+// column zero while the element still sits scrolled — the blank page
+// a flip from a scrolled position used to paint.
 watch(
   () => props.scrollResetEpoch,
   () => {
-    if (viewport.value) viewport.value.scrollTop = 0
-    scrollLeft.value = 0
-    if (headerScroll.value) headerScroll.value.scrollLeft = 0
-    stickPaneBox()
+    const element = viewport.value
+    if (!element) return
+    element.scrollTop = 0
+    element.scrollLeft = 0
   },
 )
 
