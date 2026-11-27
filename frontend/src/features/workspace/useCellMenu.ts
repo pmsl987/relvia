@@ -12,6 +12,7 @@ import { useI18n } from 'vue-i18n'
 import { Copy, FileSpreadsheet, Filter, FilterX } from 'lucide-vue-next'
 import type { SelectionScope } from '@/components/data/useCellInteraction'
 import { copyText } from '@/lib/clipboard'
+import { useDraftRowDelete } from '@/components/data/draft-grid/verbs'
 import { useEndpointJump } from './useEndpointJump'
 import { useTableEdit } from './useTableEdit'
 
@@ -108,15 +109,16 @@ export function useCellMenu(
    *  primitives. The key batch-stages a spanning selection
    *  (idempotent — the menu's undo-delete is the way back), toggles a
    *  single row; the bare Delete clears cell values instead. */
-  function onRowDelete({ row, selection }: { row: number; selection: SelectionScope | null }): void {
+  const onRowDelete = useDraftRowDelete(() => {
     const { edit } = context()
-    if (selection && selection.rows.length > 1) {
-      edit.stageDeletes(selection.rows)
-      return
+    return {
+      rowIdAt: (rowIndex) => rowIndex,
+      deleteOne: (row) => edit.stageDelete(row),
+      restoreOne: (row) => edit.unstageDelete(row),
+      deletedOf: (row) => edit.deletedRows.value.has(row),
+      deleteMany: (rows) => edit.stageDeletes(rows),
     }
-    if (edit.deletedRows.value.has(row)) edit.unstageDelete(row)
-    else edit.stageDelete(row)
-  }
+  })
 
   function deleteMenuRows(): void {
     if (menuScope.value) context().edit.stageDeletes(menuScope.value.deletableRows)

@@ -14,14 +14,15 @@ import { useI18n } from 'vue-i18n'
 import { CircleOff, Copy, GripHorizontal, Plus, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
-import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
+import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
+import { useDraftMenu, type MenuIO, type MenuItem } from '@/components/data/draft-grid/menu'
+import { useDraftClear, useDraftFill, useDraftRowDelete } from '@/components/data/draft-grid/verbs'
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
 import { insertSeed, stageInsertText } from '@/lib/insertColumn'
 import { mysqlDateKind } from '@/lib/dateInput'
-import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import type { useTableEdit } from './useTableEdit'
 
 const { t } = useI18n()
@@ -180,84 +181,108 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   if (id) stageTyped(id, payload.column, payload.text)
 }
 
-/** A committed edit that began on a spanning selection: the value
- *  lands in every selected insert cell, staged like typing it. */
-function onSelectionFill(payload: {
-  text: string
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  for (const { row, column } of payload.selection.cells) {
-    const id = props.edit.inserts.value[row]?.id
-    const name = displayColumns.value.find((entry) => entry.index === column)?.column.name
-    if (id && name) stageTyped(id, name, payload.text)
-  }
+const insertChannel = createDraftChannel()
+
+const insertRowRef = (rowIndex: number): IdentityRowRef<string> | null => {
+  const id = props.edit.inserts.value[rowIndex]?.id
+  return id ? { kind: 'identity', rowId: id } : null
 }
 
-function onRowDelete(payload: { row: number; selection: { rows: number[] } | null }): void {
-  const rows = payload.selection?.rows?.length ? payload.selection.rows : [payload.row]
-  removeRows(rows)
-}
+const insertColumnName = (column: number): string | null =>
+  displayColumns.value.find((entry) => entry.index === column)?.column.name ?? null
+
+/** A committed edit that began on a spanning selection: the value
+ *  lands in every selected insert cell, staged like typing it. */
+const runInsertFill = useDraftFill(
+  () => ({
+    resolveRow: insertRowRef,
+    fieldAt: insertColumnName,
+    stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
+  }),
+  insertChannel,
+)
+
+const runInsertRowDelete = useDraftRowDelete(() => ({
+  rowIdAt: (rowIndex) => props.edit.inserts.value[rowIndex]?.id ?? null,
+  deleteOne: (id) => props.edit.removeInsert(id),
+  deletedOf: () => false,
+  deleteMany: (ids) => {
+    for (const id of ids) props.edit.removeInsert(id)
+  },
+}))
 
 /** The bare Delete key on a selection: every selected insert cell
  *  clears — the empty-text rule runs per column, same as a committed
  *  empty edit ('' on strings, back to untouched elsewhere). */
-function onSelectionClear(payload: {
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  for (const { row, column } of payload.selection.cells) {
-    const id = props.edit.inserts.value[row]?.id
-    const name = displayColumns.value.find((entry) => entry.index === column)?.column.name
-    if (id && name) stageTyped(id, name, '')
-  }
-}
+const runInsertClear = useDraftClear(
+  () => ({
+    resolveRow: insertRowRef,
+    fieldAt: insertColumnName,
+    clearAt: () => '',
+    stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
+  }),
+  insertChannel,
+)
 
 // --- the insert menu: the editor's own cell verbs ----------------------
 
-const menu = ref<{
-  x: number
-  y: number
-  row: number
-  column: string
-  text: string
-  rows: number[]
-} | null>(null)
-
-function onCellMenu(payload: {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: { rows: number[] } | null
-}): void {
-  const rows = payload.selection?.rows?.length ? payload.selection.rows : [payload.row]
-  menu.value = {
-    x: payload.x,
-    y: payload.y,
-    row: payload.row,
-    column: payload.column,
-    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
-    rows,
-  }
+const insertMenuIO: MenuIO<string> = {
+  rowAt: (rowIndex) => {
+    const row = props.edit.inserts.value[rowIndex]
+    return row ? { id: row.id, deleted: false, isNew: true } : null
+  },
+  columnNameAt: insertColumnName,
+  fieldOf: (column) => column,
+  stagedFieldsOf: () => new Set(),
 }
 
-function menuCopy(): void {
-  void navigator.clipboard.writeText(menu.value?.text ?? '')
-  menu.value = null
-}
+const { scope: menu, open: onCellMenu } = useDraftMenu(insertMenuIO)
 
-function menuNull(): void {
-  if (!menu.value) return
-  const id = props.edit.inserts.value[menu.value.row]?.id
-  if (id) props.edit.stageInsertCell(id, menu.value.column, null)
-  menu.value = null
-}
-
-function menuRemove(): void {
-  if (menu.value) removeRows(menu.value.rows)
-  menu.value = null
-}
+/** The editor's own cell verbs; the data grid's filter/jump verbs
+ *  have no meaning over rows that do not exist yet. The batch null
+ *  rides a spanning selection — the paste-then-prepare flow stages
+ *  the key columns NULL in one verb. */
+const insertMenuItems: MenuItem<string>[] = [
+  {
+    verb: 'cellMenu.copy',
+    icon: Copy,
+    label: () => t('cellMenu.copy'),
+    run: (scope) => {
+      void navigator.clipboard.writeText(scope.text)
+    },
+  },
+  {
+    verb: 'cellMenu.setNull',
+    icon: CircleOff,
+    visible: (scope) => scope.selectedCells.length <= 1,
+    label: () => t('cellMenu.setNull'),
+    run: (scope) => props.edit.stageInsertCell(scope.rowId, scope.column, null),
+  },
+  {
+    verb: 'cellMenu.setNulls',
+    icon: CircleOff,
+    visible: (scope) => scope.selectedCells.length > 1,
+    label: (scope) => t('cellMenu.setNulls', { count: scope.selectedCells.length }),
+    run: (scope) => {
+      for (const cell of scope.selectedCells) {
+        const id = props.edit.inserts.value[cell.row]?.id
+        if (id) props.edit.stageInsertCell(id, cell.column, null)
+      }
+    },
+  },
+  {
+    verb: 'edit.removeRow',
+    icon: Trash2,
+    label: (scope) =>
+      scope.removeBatchIds
+        ? t('edit.removeRows', { count: scope.removeBatchIds.length })
+        : t('edit.removeRow'),
+    run: (scope) => {
+      if (scope.removeBatchIds) for (const id of scope.removeBatchIds) props.edit.removeInsert(id)
+      else props.edit.removeInsert(scope.rowId)
+    },
+  },
+]
 
 // --- paste: the batch entry -------------------------------------------
 
@@ -273,8 +298,6 @@ const displayColumns = computed(() => {
   const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
   return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
-
-const insertChannel = createDraftChannel()
 
 const runInsertPaste = useDraftPaste(
   () => ({
@@ -348,9 +371,9 @@ function onPaste(event: ClipboardEvent): void {
       @update-width-overrides="emit('updateWidthOverrides', $event)"
       @reorder="(name, before) => emit('reorder', name, before)"
       @cell-edit="onCellEdit"
-      @selection-fill="onSelectionFill"
-      @selection-clear="onSelectionClear"
-      @row-delete="onRowDelete"
+      @selection-fill="runInsertFill"
+      @selection-clear="runInsertClear"
+      @row-delete="runInsertRowDelete"
       @cell-menu="onCellMenu"
       @cell-focus="onCellFocus"
     />
@@ -394,25 +417,6 @@ function onPaste(event: ClipboardEvent): void {
 
     <!-- the editor's own cell verbs; the data grid's filter/jump verbs
          have no meaning over rows that do not exist yet -->
-    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
-      <template v-if="menu">
-        <UiPopoverItem @click="menuCopy">
-          <Copy class="size-2.5 shrink-0" />
-          {{ t('cellMenu.copy') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="menuNull">
-          <CircleOff class="size-2.5 shrink-0" />
-          {{ t('cellMenu.setNull') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="menuRemove">
-          <Trash2 class="size-2.5 shrink-0" />
-          {{
-            menu.rows.length > 1
-              ? t('edit.removeRows', { count: menu.rows.length })
-              : t('edit.removeRow')
-          }}
-        </UiPopoverItem>
-      </template>
-    </UiPopoverMenu>
+    <DraftCellMenu :items="insertMenuItems" :scope="menu" @close="menu = null" />
   </div>
 </template>

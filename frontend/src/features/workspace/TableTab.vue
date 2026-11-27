@@ -39,8 +39,9 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
-import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { createDraftChannel, type CoordinateRowRef } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
+import { useDraftClear, useDraftFill } from '@/components/data/draft-grid/verbs'
 import { findGridMatches } from '@/lib/gridFind'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
@@ -182,18 +183,33 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
 }
 
+const dataChannel = createDraftChannel()
+
+/** The cell staging the selection verbs and the paste share — the
+ *  empty-value fold, then the buffer write. */
+function dataStageCell(rowIndex: number, field: string, text: string): string | null {
+  const value = emptyValue(text, field)
+  edit.stageCell(rowIndex, field, value)
+  return value
+}
+
+const dataRowRef = (row: number): CoordinateRowRef => ({
+  kind: 'coordinate',
+  index: row,
+  pageEpoch: pageEpoch.value,
+})
+
 /** A committed edit that began on a spanning selection: one value
  *  staged into every selected cell — the batch entry typing already
  *  knows (the spreadsheet fill rule). */
-function onSelectionFill(payload: { text: string; selection: { cells: Array<{ row: number; column: number }> } }): void {
-  const names = result.value?.columns ?? []
-  edit.stageCells(
-    payload.selection.cells.flatMap(({ row, column }) => {
-      const name = names[column]?.name
-      return name ? [{ row, column: name, value: emptyValue(payload.text, name) }] : []
-    }),
-  )
-}
+const runDataFill = useDraftFill(
+  () => ({
+    resolveRow: dataRowRef,
+    fieldAt: (column) => result.value?.columns[column]?.name ?? null,
+    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
+  }),
+  dataChannel,
+)
 
 /** The bare Delete key on a selection: every scope cell clears to its
  *  column's empty value — the same rule a committed empty edit runs
@@ -201,19 +217,18 @@ function onSelectionFill(payload: { text: string; selection: { cells: Array<{ ro
  *  primary key drops out (read-only by contract, and a whole-row
  *  selection always spans it); the row delete rides Ctrl/Cmd+Delete,
  *  one modifier heavier. */
-function onSelectionClear(payload: {
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  const names = result.value?.columns ?? []
-  edit.stageCells(
-    payload.selection.cells.flatMap(({ row, column }) => {
-      const name = names[column]?.name
-      return name && name !== primaryKey.value
-        ? [{ row, column: name, value: emptyValue('', name) }]
-        : []
-    }),
-  )
-}
+const runDataClear = useDraftClear(
+  () => ({
+    resolveRow: dataRowRef,
+    fieldAt: (column) => result.value?.columns[column]?.name ?? null,
+    clearAt: (column) => {
+      const name = result.value?.columns[column]?.name
+      return name !== undefined && name !== primaryKey.value ? '' : null
+    },
+    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
+  }),
+  dataChannel,
+)
 
 // --- paste into the data grid: a TSV block stages cell edits --------
 
@@ -226,22 +241,13 @@ const displayColumns = computed(() => {
   return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
 
-const dataChannel = createDraftChannel()
-
 const runDataPaste = useDraftPaste(
   () => ({
     columnCount: displayColumns.value.length,
     // The loaded page cannot grow — updates stop at its last row.
-    resolveRow: (index) =>
-      index < displayRows.value.length
-        ? { kind: 'coordinate', index, pageEpoch: pageEpoch.value }
-        : null,
+    resolveRow: (index) => (index < displayRows.value.length ? dataRowRef(index) : null),
     textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
-    stage: (_row, rowIndex, field, text) => {
-      const value = emptyValue(text, field)
-      edit.stageCell(rowIndex, field, value)
-      return value
-    },
+    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
   }),
   dataChannel,
   () => {
@@ -1188,8 +1194,8 @@ onMounted(async () => {
           @reorder="onPanelReorder"
           @cell-focus="onCellFocus"
           @cell-edit="onCellEdit"
-          @selection-fill="onSelectionFill"
-          @selection-clear="onSelectionClear"
+          @selection-fill="runDataFill"
+          @selection-clear="runDataClear"
           @row-delete="onRowDelete"
         />
         <!-- user aborted: quiet state, not the red error panel -->

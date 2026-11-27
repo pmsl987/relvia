@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="Id extends number | string">
 /**
  * The draft grid's cell menu renderer: the declared items in order,
  * visibility filtered against the open scope. A verb runs against the
@@ -9,7 +9,7 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import type { MenuItem, MenuScope } from './menu'
 
-const props = defineProps<{ items: MenuItem[]; scope: MenuScope | null }>()
+const props = defineProps<{ items: MenuItem<Id>[]; scope: MenuScope<Id> | null }>()
 
 const emit = defineEmits<{ close: [] }>()
 
@@ -19,7 +19,7 @@ const visibleItems = computed(() => {
   return props.items.filter((item) => (item.visible ? item.visible(open) : true))
 })
 
-function run(item: MenuItem): void {
+function run(item: MenuItem<Id>): void {
   const open = props.scope
   if (!open) return
   emit('close')

@@ -31,15 +31,22 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
-import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
 import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/data/draft-grid/menu'
+import {
+  useDraftClear,
+  useDraftFill,
+  useDraftRowDelete,
+  type ClearPayload,
+  type FillPayload,
+  type RowDeletePayload,
+} from '@/components/data/draft-grid/verbs'
 import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
 import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
-import type { SelectionScope } from '@/components/data/useCellInteraction'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
@@ -375,34 +382,33 @@ function onGridToggle(payload: { row: number; column: string }): void {
   }
 }
 
+const draftChannel = createDraftChannel()
+
+const fieldsRowRef = (rowIndex: number): IdentityRowRef<number> | null => {
+  const row = edit.draft.value[rowIndex]
+  return row ? { kind: 'identity', rowId: row.id } : null
+}
+
 /** Ctrl/Cmd+Delete and the menu's delete share this — the keyboard
  *  batch-stages a spanning selection; on a single row it toggles
  *  (the data grid's mind: the second press undoes). */
-function onGridRowDelete(payload: { row: number; selection: SelectionScope | null }): void {
-  if (edit.applying.value) return
-  if (payload.selection && payload.selection.rows.length > 1) {
-    edit.stageDeletes(
-      payload.selection.rows
-        .map((rowIndex) => edit.draft.value[rowIndex]?.id)
-        .filter((id): id is number => id !== undefined),
-    )
-    return
-  }
-  const row = edit.draft.value[payload.row]
-  if (!row) return
-  if (row.deleted) edit.unstageDelete(row.id)
-  else edit.stageDelete(row.id)
-}
+const runFieldsRowDelete = useDraftRowDelete(() => ({
+  rowIdAt: (rowIndex) => fieldsRowRef(rowIndex)?.rowId ?? null,
+  deleteOne: (id) => edit.stageDelete(id),
+  restoreOne: (id) => edit.unstageDelete(id),
+  deletedOf: (id) => edit.draft.value.find((row) => row.id === id)?.deleted === true,
+  deleteMany: (ids) => edit.stageDeletes(ids),
+}))
 
-const draftChannel = createDraftChannel()
+function onGridRowDelete(payload: RowDeletePayload): void {
+  if (edit.applying.value) return
+  runFieldsRowDelete(payload)
+}
 
 const runFieldsPaste = useDraftPaste(
   () => ({
     columnCount: structureColumns.length,
-    resolveRow: (index) => {
-      const row = edit.draft.value[index]
-      return row ? { kind: 'identity', rowId: row.id } : null
-    },
+    resolveRow: fieldsRowRef,
     textFieldAt: (slot) => {
       const column = structureColumns[slot]?.name
       return column !== undefined && columnToField[column] !== undefined ? column : null
@@ -442,34 +448,36 @@ const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
   Comment: '',
 }
 
-function stageSelectionEdits(edits: Array<{ row: number; column: string; text: string }>): void {
-  for (const { row, column, text } of edits) stageText(row, column, text)
+const runFieldsFill = useDraftFill(
+  () => ({
+    resolveRow: fieldsRowRef,
+    fieldAt: (column) => structureColumns[column]?.name ?? null,
+    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
+  }),
+  draftChannel,
+)
+
+const runFieldsClear = useDraftClear(
+  () => ({
+    resolveRow: fieldsRowRef,
+    fieldAt: (column) => structureColumns[column]?.name ?? null,
+    clearAt: (column) => {
+      const name = structureColumns[column]?.name
+      return name !== undefined && SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+    },
+    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
+  }),
+  draftChannel,
+)
+
+function onGridSelectionFill(payload: FillPayload): void {
+  if (edit.applying.value) return
+  runFieldsFill(payload)
 }
 
-function onGridSelectionFill(payload: {
-  text: string
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
+function onGridSelectionClear(payload: ClearPayload): void {
   if (edit.applying.value) return
-  stageSelectionEdits(
-    payload.selection.cells.flatMap(({ row, column }) => {
-      const name = structureColumns[column]?.name
-      return name ? [{ row, column: name, text: payload.text }] : []
-    }),
-  )
-}
-
-function onGridSelectionClear(payload: {
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
-  if (edit.applying.value) return
-  stageSelectionEdits(
-    payload.selection.cells.flatMap(({ row, column }) => {
-      const name = structureColumns[column]?.name
-      const text = name ? SELECTION_CLEAR_TEXT[name] : undefined
-      return name && text !== undefined ? [{ row, column: name, text }] : []
-    }),
-  )
+  runFieldsClear(payload)
 }
 
 // --- the bottom-dock mirror: the text-semantic cells project into
@@ -1042,19 +1050,24 @@ function onIndexToggle(payload: { row: number; column: string }): void {
   }
 }
 
-function onIndexRowDelete(payload: { row: number; selection: SelectionScope | null }): void {
+const indexRowRef = (rowIndex: number): IdentityRowRef<number> | null => {
+  const row = edit.indexDraft.value[rowIndex]
+  return row ? { kind: 'identity', rowId: row.id } : null
+}
+
+const runIndexRowDelete = useDraftRowDelete(() => ({
+  rowIdAt: (rowIndex) => indexRowRef(rowIndex)?.rowId ?? null,
+  deleteOne: (id) => edit.stageIndexDelete(id),
+  restoreOne: (id) => edit.unstageIndexDelete(id),
+  deletedOf: (id) => edit.indexDraft.value.find((row) => row.id === id)?.deleted === true,
+  deleteMany: (ids) => {
+    for (const id of ids) edit.stageIndexDelete(id)
+  },
+}))
+
+function onIndexRowDelete(payload: RowDeletePayload): void {
   if (edit.applying.value) return
-  if (payload.selection && payload.selection.rows.length > 1) {
-    for (const rowIndex of payload.selection.rows) {
-      const row = edit.indexDraft.value[rowIndex]
-      if (row) edit.stageIndexDelete(row.id)
-    }
-    return
-  }
-  const row = edit.indexDraft.value[payload.row]
-  if (!row) return
-  if (row.deleted) edit.unstageIndexDelete(row.id)
-  else edit.stageIndexDelete(row.id)
+  runIndexRowDelete(payload)
 }
 
 /** The spanning-selection's text verbs mirror the fields facet's; the
@@ -1067,25 +1080,42 @@ function stageIndexText(rowIndex: number, column: string, text: string): void {
   edit.stageIndexField(row.id, field, text)
 }
 
-function onIndexSelectionFill(payload: {
-  text: string
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
+const runIndexFill = useDraftFill(
+  () => ({
+    resolveRow: indexRowRef,
+    fieldAt: (column) => {
+      const name = indexColumns[column]?.name
+      return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
+    },
+    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+  }),
+  draftChannel,
+)
+
+const runIndexClear = useDraftClear(
+  () => ({
+    resolveRow: indexRowRef,
+    fieldAt: (column) => {
+      const name = indexColumns[column]?.name
+      return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
+    },
+    clearAt: (column) => {
+      const name = indexColumns[column]?.name
+      return name !== undefined && INDEX_SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+    },
+    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+  }),
+  draftChannel,
+)
+
+function onIndexSelectionFill(payload: FillPayload): void {
   if (edit.applying.value) return
-  for (const { row, column } of payload.selection.cells) {
-    stageIndexText(row, indexColumns[column]?.name ?? '', payload.text)
-  }
+  runIndexFill(payload)
 }
 
-function onIndexSelectionClear(payload: {
-  selection: { cells: Array<{ row: number; column: number }> }
-}): void {
+function onIndexSelectionClear(payload: ClearPayload): void {
   if (edit.applying.value) return
-  for (const { row, column } of payload.selection.cells) {
-    const name = indexColumns[column]?.name ?? ''
-    const text = INDEX_SELECTION_CLEAR_TEXT[name]
-    if (text !== undefined) stageIndexText(row, name, text)
-  }
+  runIndexClear(payload)
 }
 
 const runIndexPaste = useDraftPaste(
