@@ -8,7 +8,7 @@
 
 import { shallowRef, type Ref } from 'vue'
 import type { Component } from 'vue'
-import type { SelectionScope } from '@/components/data/useCellInteraction'
+import type { CellMenuPayload } from '@/components/data/useCellInteraction'
 
 /** The selection's cells arrive as row + raw column slot; the
  *  mechanism exchanges the slot for the column's name once at entry. */
@@ -60,32 +60,24 @@ export interface MenuIO<Id = number> {
   /** The staging gate — a locked surface keeps the menu from opening.
    *  Absent on planes without a lock. */
   locked?: () => boolean
-  rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew: boolean } | null
+  rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
   columnNameAt: (slot: number) => string | null
-  /** The column's draft field; null = the column carries no field
-   *  (read-only marks and toggles). */
-  fieldOf: (column: string) => string | null
-  /** The row's fields currently staged away from their live values. */
-  stagedFieldsOf: (rowId: Id) => Set<string>
-}
-
-export interface MenuOpenPayload {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
+  /** The revert capability — the column's draft field plus the row's
+   *  fields currently staged away from their live values. Absent: the
+   *  revert entries never appear (the face stages no diff to revert). */
+  revert?: {
+    fieldOf: (column: string) => string | null
+    stagedFieldsOf: (rowId: Id) => Set<string>
+  }
 }
 
 export function useDraftMenu<Id = number>(
   io: MenuIO<Id>,
-): { scope: Ref<MenuScope<Id> | null>; open: (payload: MenuOpenPayload) => void } {
+): { scope: Ref<MenuScope<Id> | null>; open: (payload: CellMenuPayload) => void } {
   // A snapshot replaced whole — shallow keeps the generic id type.
   const scope = shallowRef<MenuScope<Id> | null>(null)
 
-  function open(payload: MenuOpenPayload): void {
+  function open(payload: CellMenuPayload): void {
     if (io.locked?.()) return
     const row = io.rowAt(payload.row)
     if (!row) return
@@ -123,18 +115,20 @@ export function useDraftMenu<Id = number>(
     // rows have no live value to return to; the row revert is their
     // undo).
     const unstageCell: MenuCellTarget<Id> | null = (() => {
-      const field = io.fieldOf(payload.column)
+      const revert = io.revert
+      if (!revert) return null
+      const field = revert.fieldOf(payload.column)
       if (!field || spanningRows || row.deleted || row.isNew) return null
-      return io.stagedFieldsOf(row.id).has(field) ? { rowId: row.id, field } : null
+      return revert.stagedFieldsOf(row.id).has(field) ? { rowId: row.id, field } : null
     })()
     const unstageCellBatch: MenuCellTarget<Id>[] = []
-    if (payload.selection && payload.selection.cells.length > 0) {
+    if (io.revert && payload.selection && payload.selection.cells.length > 0) {
       for (const cell of payload.selection.cells) {
         const column = io.columnNameAt(cell.column)
-        const field = column === null ? null : io.fieldOf(column)
+        const field = column === null ? null : io.revert.fieldOf(column)
         const scoped = io.rowAt(cell.row)
         if (!field || !scoped || scoped.isNew) continue
-        if (io.stagedFieldsOf(scoped.id).has(field)) unstageCellBatch.push({ rowId: scoped.id, field })
+        if (io.revert.stagedFieldsOf(scoped.id).has(field)) unstageCellBatch.push({ rowId: scoped.id, field })
       }
     }
     scope.value = {

@@ -39,9 +39,10 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
+import { cellSet, cellSetAdd } from '@/components/data/cellSelection'
 import { type CellChange, type CoordinateRowRef } from '@/components/data/draft-grid/refs'
-import { useDraftPaste } from '@/components/data/draft-grid/paste'
-import { useDraftClear, useDraftFill } from '@/components/data/draft-grid/verbs'
+import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
+import { useDraftClear, useDraftFill, type SelectionIO } from '@/components/data/draft-grid/verbs'
 import { findGridMatches } from '@/lib/gridFind'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
@@ -175,13 +176,13 @@ const displayRows = computed(() => {
 })
 
 const changedCells = computed(() => {
-  const changed = new Set<string>()
+  const changed = cellSet()
   const page = result.value
   if (!page) return changed
   for (const [row, cells] of edit.buffer.value) {
     for (const column of cells.keys()) {
       const columnIndex = columnIndexOf(column)
-      if (columnIndex >= 0) changed.add(`${row},${columnIndex}`)
+      if (columnIndex >= 0) cellSetAdd(changed, row, columnIndex)
     }
   }
   return changed
@@ -211,15 +212,19 @@ const dataCellApply = (changes: CellChange<CoordinateRowRef>[]): void =>
     changes.map((change) => ({ row: change.row.index, column: change.field, value: change.after })),
   )
 
-/** A committed edit that began on a spanning selection: one value
- *  staged into every selected cell — the batch entry typing already
- *  knows (the spreadsheet fill rule). */
-const runDataFill = useDraftFill(() => ({
+/** The selection verbs' shared injections: resolve, field, stage and
+ *  the one write entry; the clear verb adds its column's empty text. */
+const dataWalkIO: SelectionIO<CoordinateRowRef> = {
   resolveRow: dataRowRef,
   fieldAt: (column) => result.value?.columns[column]?.name ?? null,
   stage: dataCellFold,
   apply: dataCellApply,
-}))
+}
+
+/** A committed edit that began on a spanning selection: one value
+ *  staged into every selected cell — the batch entry typing already
+ *  knows (the spreadsheet fill rule). */
+const runDataFill = useDraftFill(() => ({ ...dataWalkIO }))
 
 /** The bare Delete key on a selection: every scope cell clears to its
  *  column's empty value — the same rule a committed empty edit runs
@@ -227,18 +232,13 @@ const runDataFill = useDraftFill(() => ({
  *  primary key drops out (read-only by contract, and a whole-row
  *  selection always spans it); the row delete rides Ctrl/Cmd+Delete,
  *  one modifier heavier. */
-const runDataClear = useDraftClear(
-  () => ({
-    resolveRow: dataRowRef,
-    fieldAt: (column) => result.value?.columns[column]?.name ?? null,
-    clearAt: (column) => {
-      const name = result.value?.columns[column]?.name
-      return name !== undefined && !primaryKeys.value.includes(name) ? '' : null
-    },
-    stage: dataCellFold,
-    apply: dataCellApply,
-  }),
-)
+const runDataClear = useDraftClear(() => ({
+  ...dataWalkIO,
+  clearAt: (column) => {
+    const name = result.value?.columns[column]?.name
+    return name !== undefined && !primaryKeys.value.includes(name) ? '' : null
+  },
+}))
 
 // --- paste into the data grid: a TSV block stages cell edits --------
 
@@ -260,17 +260,9 @@ const runDataPaste = useDraftPaste(
     stage: dataCellFold,
     apply: dataCellApply,
   }),
-  () => {
-    const focused = dataTableEl.value?.focusedCell ?? null
-    const anchorColumn = focused?.column ?? dataTableEl.value?.selectedColumn ?? 0
-    return {
-      row: focused?.row ?? 0,
-      slot: Math.max(
-        0,
-        displayColumns.value.findIndex((column) => column.index === anchorColumn),
-      ),
-    }
-  },
+  () => focusedAnchor(dataTableEl.value, (column) =>
+    displayColumns.value.findIndex((entry) => entry.index === column),
+  ),
 )
 
 /** A paste with structure (tab or newline) stages cell by cell from
@@ -360,14 +352,14 @@ function onInsertToggle(): void {
   insertPanelOpen.value = true
 }
 
-/** The data rows the grid holds selected (or the focused row alone) —
- *  the − verb's targets. */
+/** The data rows the grid holds selected — the − verb's targets. A
+ *  picked column spans every loaded row; an empty selection falls
+ *  back to the focused row. */
 const selectedDataRows = computed(() => {
   const grid = dataTableEl.value
   if (!grid) return []
-  const rows = new Set<number>()
-  for (const key of grid.selectedCells ?? []) rows.add(Number(key.split(',')[0]))
-  if (rows.size === 0 && grid.focusedCell) rows.add(grid.focusedCell.row)
+  const rows = grid.selectedRows ?? []
+  if (rows.length === 0 && grid.focusedCell) return [grid.focusedCell.row]
   return [...rows]
 })
 
@@ -748,6 +740,11 @@ const hiddenColumns = ref<Set<string>>(new Set())
  *  (a pin pulls its column to the pane, it never freezes a prefix).
  *  View state like the widths, owned here and handed to the grid. */
 const pinnedColumns = ref<Set<string>>(new Set())
+/** Prop-ready arrays — the computed identity changes only when the set
+ *  changes; a template spread would hand children a fresh array per
+ *  patch and invalidate their derivations on every parent render. */
+const hiddenColumnsList = computed(() => [...hiddenColumns.value])
+const pinnedColumnsList = computed(() => [...pinnedColumns.value])
 
 /** The user's arranged column order (names), null for the table's
  *  own — dragged in the column panel. View state like the pins:
@@ -1189,8 +1186,8 @@ onMounted(async () => {
       <ColumnPanel
         v-if="columnsPanel && result"
         :columns="columnsMeta"
-        :hidden-columns="[...hiddenColumns]"
-        :pinned-columns="[...pinnedColumns]"
+        :hidden-columns="hiddenColumnsList"
+        :pinned-columns="pinnedColumnsList"
         :column-order="columnOrder"
         :relation-columns="fkColumns"
         :sort="sort"
@@ -1214,8 +1211,8 @@ onMounted(async () => {
           :fk-columns="fkColumns"
           :cell-editor="dateCellEditor"
           :sort="sort"
-          :hidden-columns="[...hiddenColumns]"
-          :pinned-columns="[...pinnedColumns]"
+          :hidden-columns="hiddenColumnsList"
+          :pinned-columns="pinnedColumnsList"
           :column-order="columnOrder"
           :data-epoch="pageEpoch"
           :scroll-reset-epoch="scrollEpoch"
@@ -1281,8 +1278,8 @@ onMounted(async () => {
             :columns="result.columns"
             :columns-meta="columnsMeta"
             :column-order="columnOrder"
-            :hidden-columns="[...hiddenColumns]"
-            :pinned-columns="[...pinnedColumns]"
+            :hidden-columns="hiddenColumnsList"
+            :pinned-columns="pinnedColumnsList"
             :column-comments="columnComments"
             :width-overrides="widthOverrides"
             @update-width-overrides="widthOverrides = $event"

@@ -10,6 +10,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import DataTable from '@/components/data/DataTable.vue'
+import { cellSet, cellSetAdd, cellSetClone, type CellSet } from '@/components/data/cellSelection'
 import type { ResultColumn } from '@/api/query'
 
 const loadedAt = new Date().toLocaleTimeString()
@@ -61,7 +62,7 @@ const rows = ref(
   }),
 )
 
-const changedCells = ref(new Set<string>())
+const changedCells = ref<CellSet>(cellSet())
 
 // Frozen-pane control: the pane's geometry (sticky pinning, occluded
 // window, selection twin) is testable without a database. The slider
@@ -83,7 +84,8 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
     const next = [...rows.value[payload.row]]
     next[index] = payload.text === '' ? null : payload.text
     rows.value[payload.row] = next
-    changedCells.value = new Set(changedCells.value).add(`${payload.row},${index}`)
+    changedCells.value = cellSetClone(changedCells.value)
+    cellSetAdd(changedCells.value, payload.row, index)
   }
   log(`cellEdit ${payload.row},${payload.column} = ${JSON.stringify(payload.text)}`)
 }
@@ -105,21 +107,23 @@ function fmt(cell: { row: number; column?: number; slot?: number } | null): stri
   return `${cell.row},${column ?? '—'}`
 }
 
+const debug = computed(() => grid.value?.debugState ?? null)
+
 const range = computed(() => {
-  const size = grid.value?.selectedCells?.size ?? 0
+  const size = debug.value?.selectedCellsSize ?? 0
   if (size === 0) return '—'
   return `${size} cells`
 })
 
 const state = computed(() => [
   ['focused', fmt(grid.value?.focusedCell ?? null)],
-  ['editing', String(!!grid.value?.editing)],
-  ['composing (IME)', String(!!grid.value?.composing)],
-  ['draft', JSON.stringify(grid.value?.editDraft ?? '')],
-  ['selection anchor', fmt(grid.value?.selectionAnchor ?? null)],
+  ['editing', String(!!debug.value?.editing)],
+  ['composing (IME)', String(!!debug.value?.composing)],
+  ['draft', JSON.stringify(debug.value?.editDraft ?? '')],
+  ['selection anchor', fmt(debug.value?.selectionAnchor ?? null)],
   ['selection range', range.value],
-  ['drag armed', String(!!grid.value?.dragArmed)],
-  ['drag started', String(!!grid.value?.dragStarted)],
+  ['drag armed', String(!!debug.value?.dragArmed)],
+  ['drag started', String(!!debug.value?.dragStarted)],
   ['selected column', String(grid.value?.selectedColumn ?? '—')],
 ])
 </script>

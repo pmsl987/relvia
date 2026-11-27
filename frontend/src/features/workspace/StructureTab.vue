@@ -31,8 +31,8 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
-import { type IdentityRowRef } from '@/components/data/draft-grid/refs'
-import { useDraftPaste } from '@/components/data/draft-grid/paste'
+import { identityRowAt, type IdentityRowRef } from '@/components/data/draft-grid/refs'
+import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
 import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
 import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/data/draft-grid/menu'
@@ -43,10 +43,12 @@ import {
   type ClearPayload,
   type FillPayload,
   type RowDeletePayload,
+  type SelectionIO,
 } from '@/components/data/draft-grid/verbs'
 import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
+import { cellSet, cellSetAdd, type CellSet } from '@/components/data/cellSelection'
 import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -275,40 +277,41 @@ const deletedRows = computed(
  *  display: the family word (Type), the parameters (Value), the
  *  unsigned modifier (Unsigned) — one toggle must not paint the two
  *  cells it never touched. */
-function addTypeMarks(changed: Set<string>, rowPrefix: string, row: typeof edit.draft.value[number]): void {
-  const live = edit.original.value.find((column) => column.name === row.origin)
+function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.value[number]): void {
+  const live = edit.original.value.find((column) => column.name === row2.origin)
   if (!live) return
   const liveParts = splitTypeText(live.type)
-  const rowParts = splitTypeText(row.type)
+  const rowParts = splitTypeText(row2.type)
   if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(liveParts.head, false)) {
-    changed.add(`${rowPrefix},1`)
+    cellSetAdd(changed, row, 1)
   }
-  if (typeValueText(row.type) !== typeValueText(live.type)) {
-    changed.add(`${rowPrefix},2`)
+  if (typeValueText(row2.type) !== typeValueText(live.type)) {
+    cellSetAdd(changed, row, 2)
   }
   if (unsignedInHead(rowParts.head) !== unsignedInHead(liveParts.head)) {
-    changed.add(`${rowPrefix},3`)
+    cellSetAdd(changed, row, 3)
   }
 }
 
-/** The unsaved mark on edited cells ("row,col" pairs, the grid's
- *  contract); a new row marks all five fields. A seat move carries no
- *  tint — the grip's own standing mark is its one language. Mid-drag
- *  the set is empty: the live reordering's intermediate states are not
- *  intent, marks appear where the row lands. */
-const changedCells = computed(() => {
-  if (dragRowId.value !== null) return new Set<string>()
-  const changed = new Set<string>()
+/** The unsaved mark on edited cells (rows mapped to the grid's
+ *  data-column indexes, the grid's contract); a new row marks all
+ *  five fields. A seat move carries no tint — the grip's own standing
+ *  mark is its one language. Mid-drag the set is empty: the live
+ *  reordering's intermediate states are not intent, marks appear
+ *  where the row lands. */
+const changedCells = computed((): CellSet => {
+  if (dragRowId.value !== null) return cellSet()
+  const changed = cellSet()
   edit.draft.value.forEach((row, rowIndex) => {
     const fields = row.origin === null
       ? ['name', 'type', 'nullable', 'default', 'comment'] as StructureField[]
       : [...(edit.changedFieldsByRow.value.get(row.id) ?? [])]
     for (const field of fields) {
       if (field === 'type' && row.origin !== null) {
-        addTypeMarks(changed, String(rowIndex), row)
+        addTypeMarks(changed, rowIndex, row)
         continue
       }
-      for (const column of fieldColumns[field] ?? []) changed.add(`${rowIndex},${column}`)
+      for (const column of fieldColumns[field] ?? []) cellSetAdd(changed, rowIndex, column)
     }
   })
   return changed
@@ -384,10 +387,7 @@ function onGridToggle(payload: { row: number; column: string }): void {
   }
 }
 
-const fieldsRowRef = (rowIndex: number): IdentityRowRef<number> | null => {
-  const row = edit.draft.value[rowIndex]
-  return row ? { kind: 'identity', rowId: row.id } : null
-}
+const fieldsRowRef = (rowIndex: number) => identityRowAt(edit.draft.value, rowIndex)
 
 /** Ctrl/Cmd+Delete and the menu's delete share this — the keyboard
  *  batch-stages a spanning selection; on a single row it toggles
@@ -415,10 +415,7 @@ const runFieldsPaste = useDraftPaste(
     },
     stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
   }),
-  () => ({
-    row: gridEl.value?.focusedCell?.row ?? 0,
-    slot: gridEl.value?.focusedCell?.column ?? 0,
-  }),
+  () => focusedAnchor(gridEl.value),
 )
 
 /** Structured paste — the data grid's contract: text carrying tabs or
@@ -447,20 +444,20 @@ const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
   Comment: '',
 }
 
-const runFieldsFill = useDraftFill(() => ({
+const fieldsWalkIO: SelectionIO<IdentityRowRef<number>> = {
   resolveRow: fieldsRowRef,
   fieldAt: (column) => structureColumns[column]?.name ?? null,
   stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
-}))
+}
+
+const runFieldsFill = useDraftFill(() => ({ ...fieldsWalkIO }))
 
 const runFieldsClear = useDraftClear(() => ({
-  resolveRow: fieldsRowRef,
-  fieldAt: (column) => structureColumns[column]?.name ?? null,
+  ...fieldsWalkIO,
   clearAt: (column) => {
     const name = structureColumns[column]?.name
     return name !== undefined && SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
   },
-  stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
 }))
 
 function onGridSelectionFill(payload: FillPayload): void {
@@ -691,8 +688,10 @@ const fieldsMenuIO: MenuIO = {
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
   },
   columnNameAt: (slot) => structureColumns[slot]?.name ?? null,
-  fieldOf: (column) => columnToField[column] ?? null,
-  stagedFieldsOf: (rowId) => edit.changedFieldsByRow.value.get(rowId) ?? new Set(),
+  revert: {
+    fieldOf: (column) => columnToField[column] ?? null,
+    stagedFieldsOf: (rowId) => edit.changedFieldsByRow.value.get(rowId) ?? new Set(),
+  },
 }
 
 const { scope: menu, open: onGridMenu } = useDraftMenu(fieldsMenuIO)
@@ -972,8 +971,8 @@ const indexDeletedRows = computed(
     ),
 )
 
-const indexChangedCells = computed(() => {
-  const changed = new Set<string>()
+const indexChangedCells = computed((): CellSet => {
+  const changed = cellSet()
   edit.indexDraft.value.forEach((row, rowIndex) => {
     const change = edit.indexChanges.value.find(
       (candidate) =>
@@ -982,17 +981,17 @@ const indexChangedCells = computed(() => {
           candidate.index.id === row.id),
     )
     if (change && change.kind === 'add') {
-      for (let column = 0; column < indexColumns.length; column++) changed.add(`${rowIndex},${column}`)
+      for (let column = 0; column < indexColumns.length; column++) cellSetAdd(changed, rowIndex, column)
       return
     }
     if (change && change.kind === 'rename') {
-      changed.add(`${rowIndex},0`) // the rename's own cell
+      cellSetAdd(changed, rowIndex, 0) // the rename's own cell
       return
     }
     if (change && change.kind === 'redefine') {
       for (const field of change.fields) {
         const column = INDEX_FIELD_COLUMNS[field]
-        if (column !== undefined) changed.add(`${rowIndex},${column}`)
+        if (column !== undefined) cellSetAdd(changed, rowIndex, column)
       }
     }
   })
@@ -1029,10 +1028,7 @@ function onIndexToggle(payload: { row: number; column: string }): void {
   }
 }
 
-const indexRowRef = (rowIndex: number): IdentityRowRef<number> | null => {
-  const row = edit.indexDraft.value[rowIndex]
-  return row ? { kind: 'identity', rowId: row.id } : null
-}
+const indexRowRef = (rowIndex: number) => identityRowAt(edit.indexDraft.value, rowIndex)
 
 const runIndexRowDelete = useDraftRowDelete(() => ({
   rowIdAt: (rowIndex) => indexRowRef(rowIndex)?.rowId ?? null,
@@ -1060,31 +1056,24 @@ function stageIndexCell(rowId: number, column: string, text: string): void {
   edit.stageIndexField(row.id, field, text)
 }
 
-const runIndexFill = useDraftFill(
-  () => ({
-    resolveRow: indexRowRef,
-    fieldAt: (column) => {
-      const name = indexColumns[column]?.name
-      return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
-    },
-    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
-  }),
-)
+const indexWalkIO: SelectionIO<IdentityRowRef<number>> = {
+  resolveRow: indexRowRef,
+  fieldAt: (column) => {
+    const name = indexColumns[column]?.name
+    return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
+  },
+  stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
+}
 
-const runIndexClear = useDraftClear(
-  () => ({
-    resolveRow: indexRowRef,
-    fieldAt: (column) => {
-      const name = indexColumns[column]?.name
-      return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
-    },
-    clearAt: (column) => {
-      const name = indexColumns[column]?.name
-      return name !== undefined && INDEX_SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
-    },
-    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
-  }),
-)
+const runIndexFill = useDraftFill(() => ({ ...indexWalkIO }))
+
+const runIndexClear = useDraftClear(() => ({
+  ...indexWalkIO,
+  clearAt: (column) => {
+    const name = indexColumns[column]?.name
+    return name !== undefined && INDEX_SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+  },
+}))
 
 function onIndexSelectionFill(payload: FillPayload): void {
   if (edit.applying.value) return
@@ -1113,10 +1102,7 @@ const runIndexPaste = useDraftPaste(
     },
     stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
-  () => ({
-    row: indexGridEl.value?.focusedCell?.row ?? 0,
-    slot: indexGridEl.value?.focusedCell?.column ?? 0,
-  }),
+  () => focusedAnchor(indexGridEl.value),
 )
 
 function onIndexPaste(event: ClipboardEvent): void {
@@ -1154,8 +1140,10 @@ const indexMenuIO: MenuIO = {
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
   },
   columnNameAt: (slot) => indexColumns[slot]?.name ?? null,
-  fieldOf: (column) => INDEX_TEXT_COLUMNS[column] ?? null,
-  stagedFieldsOf: stagedIndexFields,
+  revert: {
+    fieldOf: (column) => INDEX_TEXT_COLUMNS[column] ?? null,
+    stagedFieldsOf: stagedIndexFields,
+  },
 }
 
 const { scope: indexMenu, open: onIndexMenu } = useDraftMenu(indexMenuIO)

@@ -10,21 +10,11 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Copy, FileSpreadsheet, Filter, FilterX } from 'lucide-vue-next'
-import type { SelectionScope } from '@/components/data/useCellInteraction'
+import type { CellMenuPayload } from '@/components/data/useCellInteraction'
 import { copyText } from '@/lib/clipboard'
 import { useDraftRowDelete } from '@/components/data/draft-grid/verbs'
 import { useEndpointJump } from './useEndpointJump'
 import { useTableEdit } from './useTableEdit'
-
-interface CellMenuPayload {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
-}
 
 export function useCellMenu(
   context: () => {

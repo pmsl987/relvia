@@ -35,6 +35,7 @@ import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { cellDisplay, isNull } from '@/lib/cellDisplay'
+import { cellSetHas, cellSetRows, cellSetSize, type CellSet } from './cellSelection'
 import {
   dateInputPrefixTolerable,
   dateYmd,
@@ -62,6 +63,7 @@ import {
   DRAG_EDGE_PX,
   DRAG_SPEED_X_PX,
   useCellInteraction,
+  type CellMenuPayload,
   type SelectionScope,
 } from './useCellInteraction'
 
@@ -109,8 +111,9 @@ const props = withDefaults(defineProps<{
   scrollResetEpoch?: number
   /** False on tables the host cannot edit (no single-column PK). */
   editable?: boolean
-  /** Staged cells ("row,col") rendered with the unsaved marker. */
-  changedCells?: Set<string>
+  /** Staged cells (rows mapped to data-column indexes) rendered with
+   *  the unsaved marker. */
+  changedCells?: CellSet
   /** Rows staged for delete, rendered dimmed; the host owns the set. */
   deletedRows?: Set<number>
   /** Column comments (name → text) for the header's comment line — the
@@ -180,17 +183,7 @@ const emit = defineEmits<{
    *  `selectionText` carries the TSV when the click kept a spanning
    *  selection (the menu's copy entry) and `selection` its bounds (the
    *  batch staging actions), null otherwise. */
-  cellMenu: [
-    payload: {
-      x: number
-      y: number
-      row: number
-      column: string
-      value: unknown
-      selectionText: string | null
-      selection: SelectionScope | null
-    },
-  ]
+  cellMenu: [payload: CellMenuPayload]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string }]
   /** Projection of the focused cell for the preview panel (null =
@@ -321,6 +314,7 @@ const {
   focusedCell,
   editing,
   cancelEdit,
+  clearFocus,
   composing,
   editDraft,
   editBaseline,
@@ -330,6 +324,7 @@ const {
   selectedCells,
   isAllSelected,
   selectedColumn,
+  selectedRows,
   selectedColumns,
   fillPendingKeys,
   pendingFillText,
@@ -892,6 +887,10 @@ onDeactivated(() => {
   document.removeEventListener('keydown', columnKeydown)
   document.removeEventListener('mouseup', endDrags)
   document.removeEventListener('pointerdown', onOutsidePress, true)
+  // Settle the edit session before the freeze: a parked focused input
+  // would swallow the next press after reactivation (it reads as
+  // native caret territory). The draft commits; nothing survives focus.
+  clearFocus()
   resetDrag()
   hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
@@ -1624,10 +1623,10 @@ function frozenCellBg(row: number, index: number): string {
   } else if (hoveredRow.value === row) {
     base = 'color-mix(in oklab, var(--muted) 40%, var(--card))'
   }
-  if (fillPendingKeys.value.has(`${row},${index}`)) {
+  if (cellSetHas(fillPendingKeys.value, row, index)) {
     base = `color-mix(in oklab, var(--primary) 7%, ${base})`
   }
-  if (props.changedCells?.has(`${row},${index}`)) {
+  if (cellSetHas(props.changedCells, row, index)) {
     base = `color-mix(in oklab, var(--success) 15%, ${base})`
   }
   return base
@@ -1714,7 +1713,7 @@ const PANE_EDGE_SHADOW =
   '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
 
 function isSelected(row: number, index: number): boolean {
-  return selectedCells.value.has(`${row},${index}`) || selectedColumns.value.has(index)
+  return cellSetHas(selectedCells.value, row, index) || selectedColumns.value.has(index)
 }
 
 /** A plain header click picks the column alone; Ctrl/Cmd+click toggles
@@ -1743,7 +1742,7 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
     if (!isSelected(row, index - 1)) parts.push('inset 1px 0 0 0 var(--primary)')
     if (!isSelected(row, index + 1)) parts.push('inset -1px 0 0 0 var(--primary)')
   }
-  if (fillPendingKeys.value.has(`${row},${index}`)) parts.push(PENDING_FILL_WASH)
+  if (cellSetHas(fillPendingKeys.value, row, index)) parts.push(PENDING_FILL_WASH)
   if (headerDragged.value != null && props.columns[index]?.name === headerDragged.value) {
     parts.push(GHOST_COLUMN_WASH)
   }
@@ -1767,16 +1766,16 @@ function selectionBounds(
   let s1 = Infinity
   let s2 = -1
   let count = 0
-  for (const key of selectedCells.value) {
-    const comma = key.indexOf(',')
-    const row = Number(key.slice(0, comma))
-    const slot = slotOfData.get(Number(key.slice(comma + 1)))
-    if (slot === undefined || !slotIn(slot)) continue
-    r1 = Math.min(r1, row)
-    r2 = Math.max(r2, row)
-    s1 = Math.min(s1, slot)
-    s2 = Math.max(s2, slot)
-    count++
+  for (const [row, columns] of selectedCells.value) {
+    for (const column of columns) {
+      const slot = slotOfData.get(column)
+      if (slot === undefined || !slotIn(slot)) continue
+      r1 = Math.min(r1, row)
+      r2 = Math.max(r2, row)
+      s1 = Math.min(s1, slot)
+      s2 = Math.max(s2, slot)
+      count++
+    }
   }
   if (count === 0 && selectedColumns.value.size > 0 && props.rows.length > 0) {
     for (const pick of selectedColumns.value) {
@@ -1851,10 +1850,7 @@ const boxPaintsPane = computed(() => selectionPaneBox.value !== null)
  *  boxes). A split selection (Ctrl) falls to static per-run segments:
  *  the span covers rows nobody picked. */
 const gutterRuns = computed(() => {
-  const touched = new Set<number>()
-  for (const key of selectedCells.value) {
-    touched.add(Number(key.slice(0, key.indexOf(','))))
-  }
+  const touched = new Set<number>(cellSetRows(selectedCells.value))
   if (selectedColumns.value.size > 0 && props.rows.length > 0) {
     for (let row = 0; row < props.rows.length; row++) touched.add(row)
   }
@@ -2035,7 +2031,14 @@ watch(
 )
 
 onBeforeUnmount(() => cancelAnimationFrame(boxRaf))
-onDeactivated(() => cancelAnimationFrame(boxRaf))
+onDeactivated(() => {
+  // The handle must zero with the cancel: a stale non-zero boxRaf keeps
+  // every restart guard (`!boxRaf`) false, freezing the chase at its
+  // last geometry across the KeepAlive boundary.
+  cancelAnimationFrame(boxRaf)
+  boxRaf = 0
+  boxLast = 0
+})
 onActivated(() => {
   if ((selectionBox.value || selectionPaneBox.value || selectionGutterBox.value) && !boxRaf) {
     boxRaf = requestAnimationFrame(boxStep)
@@ -2099,8 +2102,8 @@ watch(
   },
 )
 
-// The dev grid probe (#/dev/grid) mounts this component against mock
-// data and mirrors these live; product code never touches them.
+// The dev grid probe (#/dev/grid) mirrors debugState; product hosts
+// read the projections and call the verbs.
 defineExpose({
   /** The scrolling viewport — hosts running a second grid over the
    *  same table use it for scroll lockstep (read/write scrollLeft,
@@ -2109,9 +2112,6 @@ defineExpose({
   /** The header's height (rem string) — overlaid affordances start
    *  below it. */
   headerHeight,
-  /** The row gutter's width (px) — hosts aligning their own chrome to
-   *  the first data column's left edge read it from here. */
-  gutterWidth,
   /** Scroll one row to mid-viewport and breathe it (post-apply
    *  reveal). */
   revealRow,
@@ -2121,22 +2121,33 @@ defineExpose({
   /** The seat-swap slide for an in-place reorder: call in the same
    *  tick as the mutation, with rowMotion.seatMoves(before, after). */
   slideRows,
-  focusedCell,
-  editing,
+  /** The focused cell, read-only. */
+  focusedCell: computed(() => focusedCell.value),
   /** Abort the open edit without committing — for hosts that replace
    *  the focused cell's content programmatically (the staged paste);
    *  a live draft would otherwise clobber the new value on blur. */
   cancelEdit,
-  composing,
-  editDraft,
-  editBaseline,
-  selectionAnchor,
-  selectionExtent,
-  selectedCells,
-  selectedColumn,
-  selectedColumns,
-  dragArmed,
-  dragStarted,
+  /** The first picked column, read-only — the paste anchor's
+   *  fallback. */
+  selectedColumn: computed(() => selectedColumn.value),
+  /** The selection's covered rows, read-only: a picked column spans
+   *  every loaded row; empty when nothing is picked — hosts fall back
+   *  to the focused row. */
+  selectedRows: computed(() => selectedRows.value),
+  /** The dev grid probe's mirror: the interaction state the public
+   *  face no longer carries. Product code does not read it. */
+  debugState: computed(() => ({
+    editing: editing.value,
+    composing: composing.value,
+    editDraft: editDraft.value,
+    editBaseline: editBaseline.value,
+    selectionAnchor: selectionAnchor.value,
+    selectionExtent: selectionExtent.value,
+    selectedCellsSize: cellSetSize(selectedCells.value),
+    selectedColumns: [...selectedColumns.value],
+    dragArmed: dragArmed.value,
+    dragStarted: dragStarted.value,
+  })),
   revealColumn,
 })
 </script>
@@ -2378,7 +2389,7 @@ defineExpose({
               'truncate px-2',
               view.left > 0 ? 'border-l border-border/25' : '',
               isNumericColumn(view.column.type) ? 'text-right' : '',
-              !view.pinned && changedCells?.has(`${virtualRow.index},${view.index}`)
+              !view.pinned && cellSetHas(changedCells, virtualRow.index, view.index)
                 ? 'bg-success/15'
                 : '',
               view.column.name === revealedColumn ? 'column-flash' : '',

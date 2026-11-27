@@ -13,12 +13,13 @@ import { useI18n } from 'vue-i18n'
 import { CircleOff, Copy, GripHorizontal, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
-import { type IdentityRowRef } from '@/components/data/draft-grid/refs'
-import { useDraftPaste } from '@/components/data/draft-grid/paste'
+import { cellSet, cellSetAdd } from '@/components/data/cellSelection'
+import { identityRowAt, type IdentityRowRef } from '@/components/data/draft-grid/refs'
+import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
 import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
 import { useDraftMenu, type MenuIO, type MenuItem } from '@/components/data/draft-grid/menu'
-import { useDraftClear, useDraftFill, useDraftRowDelete } from '@/components/data/draft-grid/verbs'
+import { useDraftClear, useDraftFill, useDraftRowDelete, type SelectionIO } from '@/components/data/draft-grid/verbs'
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
 import { stageInsertText } from '@/lib/insertColumn'
@@ -100,12 +101,12 @@ const rows = computed(() =>
 /** Every typed cell carries the unsaved marker, like staged edits in
  *  the data grid (keys are "insertRow,columnIndex"). */
 const changedCells = computed(() => {
-  const changed = new Set<string>()
+  const changed = cellSet()
   const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
   props.edit.inserts.value.forEach((row, rowIndex) => {
     for (const name of row.values.keys()) {
       const index = indexByName.get(name)
-      if (index !== undefined) changed.add(`${rowIndex},${index}`)
+      if (index !== undefined) cellSetAdd(changed, rowIndex, index)
     }
   })
   return changed
@@ -152,21 +153,20 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   if (id) stageTyped(id, payload.column, payload.text)
 }
 
-const insertRowRef = (rowIndex: number): IdentityRowRef<string> | null => {
-  const id = props.edit.inserts.value[rowIndex]?.id
-  return id ? { kind: 'identity', rowId: id } : null
-}
+const insertRowRef = (rowIndex: number) => identityRowAt(props.edit.inserts.value, rowIndex)
 
 const insertColumnName = (column: number): string | null =>
   displayColumns.value.find((entry) => entry.index === column)?.column.name ?? null
 
-/** A committed edit that began on a spanning selection: the value
- *  lands in every selected insert cell, staged like typing it. */
-const runInsertFill = useDraftFill(() => ({
+const insertWalkIO: SelectionIO<IdentityRowRef<string>> = {
   resolveRow: insertRowRef,
   fieldAt: insertColumnName,
   stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
-}))
+}
+
+/** A committed edit that began on a spanning selection: the value
+ *  lands in every selected insert cell, staged like typing it. */
+const runInsertFill = useDraftFill(() => ({ ...insertWalkIO }))
 
 const runInsertRowDelete = useDraftRowDelete(() => ({
   rowIdAt: (rowIndex) => props.edit.inserts.value[rowIndex]?.id ?? null,
@@ -182,23 +182,16 @@ const runInsertRowDelete = useDraftRowDelete(() => ({
 /** The bare Delete key on a selection: every selected insert cell
  *  clears — the empty-text rule runs per column, same as a committed
  *  empty edit ('' on strings, back to untouched elsewhere). */
-const runInsertClear = useDraftClear(() => ({
-  resolveRow: insertRowRef,
-  fieldAt: insertColumnName,
-  clearAt: () => '',
-  stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
-}))
+const runInsertClear = useDraftClear(() => ({ ...insertWalkIO, clearAt: () => '' }))
 
 // --- the insert menu: the editor's own cell verbs ----------------------
 
 const insertMenuIO: MenuIO<string> = {
   rowAt: (rowIndex) => {
     const row = props.edit.inserts.value[rowIndex]
-    return row ? { id: row.id, deleted: false, isNew: true } : null
+    return row ? { id: row.id, deleted: false } : null
   },
   columnNameAt: insertColumnName,
-  fieldOf: (column) => column,
-  stagedFieldsOf: () => new Set(),
 }
 
 const { scope: menu, open: onCellMenu } = useDraftMenu(insertMenuIO)
@@ -281,17 +274,9 @@ const runInsertPaste = useDraftPaste(
     textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
     stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
   }),
-  () => {
-    const focused = gridEl.value?.focusedCell ?? null
-    const anchorColumn = focused?.column ?? gridEl.value?.selectedColumn ?? 0
-    return {
-      row: focused?.row ?? 0,
-      slot: Math.max(
-        0,
-        displayColumns.value.findIndex((column) => column.index === anchorColumn),
-      ),
-    }
-  },
+  () => focusedAnchor(gridEl.value, (column) =>
+    displayColumns.value.findIndex((entry) => entry.index === column),
+  ),
 )
 
 /** A paste with structure (tab or newline) writes cell by cell from

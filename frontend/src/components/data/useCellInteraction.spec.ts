@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
 import type { ResultColumn } from '@/api/query'
 import { useCellInteraction } from './useCellInteraction'
+import { cellSetHas, cellSetKeyList, cellSetSize } from './cellSelection'
 
 // The machine is tested headless: the viewport stays null (every DOM
 // query no-ops) except where a case explicitly fakes the editing
@@ -175,7 +176,7 @@ describe('pointer selection', () => {
     grid.hoverCell(mouse(120, 100, 1005), 0, 0)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     grid.endDrag()
-    expect([...grid.selectedCells.value]).toEqual(['0,0', '0,1', '1,0', '1,1'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '1,0', '1,1'])
   })
 
   it('a click on the drag origin collapses the selection and edits', () => {
@@ -203,7 +204,7 @@ describe('pointer selection', () => {
     // what spans the selection; the click must keep it and not edit
     grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
     grid.clickCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 2)
-    expect(grid.selectedCells.value.size).toBe(4)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(4)
     expect(grid.editing.value).toBe(false)
   })
 
@@ -653,7 +654,7 @@ describe('row gutter selection', () => {
   it('a gutter press selects the whole visible row and parks the focus on it', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
-    expect(grid.selectedCells.value).toEqual(new Set(['0,0', '0,1', '0,2']))
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
   })
 
@@ -661,8 +662,8 @@ describe('row gutter selection', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
     grid.pressRowHeader(mouse(0, 0, 1100, { shiftKey: true }), 2)
-    expect(grid.selectedCells.value.size).toBe(9)
-    expect(grid.selectedCells.value.has('2,2')).toBe(true)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(9)
+    expect(cellSetHas(grid.selectedCells.value, 2, 2)).toBe(true)
     expect(grid.focusedCell.value).toEqual({ row: 2, column: 1 })
   })
 
@@ -670,17 +671,17 @@ describe('row gutter selection', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
     grid.pressRowHeader(mouse(0, 0, 1100, { ctrlKey: true }), 1)
-    expect(grid.selectedCells.value.has('1,0')).toBe(true)
+    expect(cellSetHas(grid.selectedCells.value, 1, 0)).toBe(true)
     grid.pressRowHeader(mouse(0, 0, 1200, { ctrlKey: true }), 1)
-    expect(grid.selectedCells.value.has('1,0')).toBe(false)
-    expect(grid.selectedCells.value.has('0,0')).toBe(true)
+    expect(cellSetHas(grid.selectedCells.value, 1, 0)).toBe(false)
+    expect(cellSetHas(grid.selectedCells.value, 0, 0)).toBe(true)
   })
 
   it('dragging down the gutter extends the row span', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
     grid.hoverRowHeader(mouse(0, 100, 1300), 2)
-    expect(grid.selectedCells.value.size).toBe(9)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(9)
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // focus stays at the press origin
   })
 
@@ -688,7 +689,7 @@ describe('row gutter selection', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
     grid.hoverRowHeader(mouse(0, 2, 1050), 1)
-    expect(grid.selectedCells.value).toEqual(new Set(['0,0', '0,1', '0,2']))
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
   })
 
   it('a gutter press clears a standing column pick', () => {
@@ -823,7 +824,7 @@ describe('multi-column pick (ctrl+click)', () => {
     h.grid.columnKeydown(key('7'))
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // first writable pick
-    expect([...h.grid.fillPendingKeys.value].sort()).toEqual([
+    expect(cellSetKeyList(h.grid.fillPendingKeys.value)).toEqual([
       '0,1',
       '0,2',
       '1,1',
@@ -983,10 +984,10 @@ describe('selection fill (typing on a spanning selection)', () => {
     const { grid } = focused()
     grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
     grid.cellKeydown(key('5'))
-    expect([...grid.fillPendingKeys.value]).toEqual(['0,1', '1,1'])
+    expect(cellSetKeyList(grid.fillPendingKeys.value)).toEqual(['0,1', '1,1'])
     grid.editInput({ target: { value: '5' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
-    expect(grid.fillPendingKeys.value.size).toBe(0) // hands over to the staged wash
+    expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0) // hands over to the staged wash
   })
 
   it('pending cells mirror the draft live, not at commit', () => {
@@ -1006,14 +1007,14 @@ describe('selection fill (typing on a spanning selection)', () => {
     grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
     grid.cellKeydown(key('5'))
     grid.cellKeydown(key('Escape'))
-    expect(grid.fillPendingKeys.value.size).toBe(0)
+    expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0)
   })
 
   it('a single-cell edit carries no pending paint', () => {
     const { grid } = focused()
     grid.cellKeydown(key('F2'))
     expect(grid.editing.value).toBe(true)
-    expect(grid.fillPendingKeys.value.size).toBe(0)
+    expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0)
   })
 
   it('escape aborts without filling', () => {
@@ -1086,7 +1087,7 @@ describe('column typing', () => {
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // topmost rendered row
     expect(h.grid.editDraft.value).toBe('x') // the opening stroke itself, first char in
-    expect([...h.grid.fillPendingKeys.value]).toEqual(['0,1', '1,1', '2,1'])
+    expect(cellSetKeyList(h.grid.fillPendingKeys.value)).toEqual(['0,1', '1,1', '2,1'])
     expect(h.grid.selectedColumn.value).toBeNull() // spent at entry, like a cell selection
     h.grid.editInput({ target: { value: 'xx' } } as unknown as Event)
     h.grid.cellKeydown(key('Enter'))
@@ -1215,7 +1216,7 @@ describe('selection under a pinned display order', () => {
     grid.hoverCell(mouse(140, 100, 1200), 0, 2) // data 2 → slot 0
     // slots 0–1 = note + id; data 1 ('name') sits between the endpoints
     // in declaration order but is NOT between them on screen
-    expect([...grid.selectedCells.value]).toEqual(['0,2', '0,0'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,2'])
   })
 
   it('a drag never sweeps columns the eye cannot see (occluded under the pane)', () => {
@@ -1227,7 +1228,7 @@ describe('selection under a pinned display order', () => {
     })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0
     h.grid.hoverCell(mouse(140, 100, 1200), 0, 2) // slot 2
-    expect([...h.grid.selectedCells.value]).toEqual(['0,0', '0,2'])
+    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,2'])
   })
 
   it('a pin change keeps the selected cells — identity, not position', () => {
@@ -1237,9 +1238,9 @@ describe('selection under a pinned display order', () => {
     const h = harness(defaultRows(), { displayOrder: () => [...order.value] })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0)
     h.grid.hoverCell(mouse(140, 100, 1200), 0, 2)
-    const before = [...h.grid.selectedCells.value]
+    const before = cellSetKeyList(h.grid.selectedCells.value)
     order.value = [2, 0, 1]
-    expect([...h.grid.selectedCells.value]).toEqual(before)
+    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(before)
   })
 
   it('the payload lists the selected columns as data indexes in display order', () => {
@@ -1292,7 +1293,7 @@ describe('ctrl+click split selection', () => {
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.clickCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.endDrag()
-    expect([...grid.selectedCells.value]).toEqual(['0,2'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2'])
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
     expect(grid.editing.value).toBe(false)
   })
@@ -1301,7 +1302,7 @@ describe('ctrl+click split selection', () => {
     const { grid } = focused()
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.pressCell(mouse(100, 100, 1200, { ctrlKey: true }), 0, 2)
-    expect(grid.selectedCells.value.size).toBe(0)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(0)
   })
 
   it('the accumulated cells survive a shift extension from the last toggle', () => {
@@ -1309,10 +1310,10 @@ describe('ctrl+click split selection', () => {
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     // extend a rectangle from the toggled anchor: rows 0..1 × cols 2..2
     grid.pressCell(mouse(100, 100, 1200, { shiftKey: true }), 1, 2)
-    expect([...grid.selectedCells.value]).toEqual(['0,2', '1,2'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2', '1,2'])
     // shrink back: the rectangle part follows the extent, the base stays
     grid.pressCell(mouse(100, 100, 1300, { shiftKey: true }), 0, 2)
-    expect([...grid.selectedCells.value]).toEqual(['0,2'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2'])
   })
 
   it('a finished drag rectangle folds into the split selection', () => {
@@ -1322,7 +1323,7 @@ describe('ctrl+click split selection', () => {
     grid.endDrag()
     // ctrl+click adds to the rectangle instead of replacing it
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
-    expect([...grid.selectedCells.value].sort()).toEqual(['0,0', '0,1', '0,2', '1,0', '1,1'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2', '1,0', '1,1'])
   })
 
   it('ctrl+click a cell inside the folded rectangle toggles it out', () => {
@@ -1331,14 +1332,14 @@ describe('ctrl+click split selection', () => {
     grid.hoverCell(mouse(120, 100, 1005), 1, 1) // rows 0..1 × cols 0..1
     grid.endDrag()
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 1)
-    expect([...grid.selectedCells.value].sort()).toEqual(['0,0', '1,0', '1,1'])
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '1,0', '1,1'])
   })
 
   it('a plain press discards the split selection wholesale', () => {
     const { grid } = focused()
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.pressCell(mouse(100, 100, 1200), 1, 0)
-    expect(grid.selectedCells.value.size).toBe(0)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(0)
   })
 
   it('TSV reads the bounding rectangle with gaps empty', () => {
@@ -1377,7 +1378,7 @@ describe('select all', () => {
     grid.selectTable()
     expect(grid.selectionAnchor.value).toEqual({ row: 0, column: 0 })
     expect(grid.selectionExtent.value).toEqual({ row: 2, column: 2 })
-    expect(grid.selectedCells.value.size).toBe(9)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(9)
     expect(grid.isAllSelected.value).toBe(true)
   })
 
@@ -1386,14 +1387,14 @@ describe('select all', () => {
     grid.toggleSelectAll()
     expect(grid.isAllSelected.value).toBe(true)
     grid.toggleSelectAll()
-    expect(grid.selectedCells.value.size).toBe(0)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(0)
     expect(grid.isAllSelected.value).toBe(false)
   })
 
   it('is a no-op on an empty table', () => {
     const { grid } = harness([])
     grid.selectTable()
-    expect(grid.selectedCells.value.size).toBe(0)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(0)
     expect(grid.selectionAnchor.value).toBeNull()
   })
 
@@ -1402,7 +1403,7 @@ describe('select all', () => {
     const event = key('a', { ctrlKey: true })
     grid.cellKeydown(event)
     expect(event.preventDefault).toHaveBeenCalled()
-    expect(grid.selectedCells.value.size).toBe(9)
+    expect(cellSetSize(grid.selectedCells.value)).toBe(9)
   })
 })
 
@@ -1430,8 +1431,8 @@ describe('paging keys', () => {
   it('shift+PageDown spans the page', () => {
     const { grid } = paged()
     grid.cellKeydown(key('PageDown', { shiftKey: true }))
-    expect(grid.selectedCells.value.has('1,1')).toBe(true)
-    expect(grid.selectedCells.value.has('6,1')).toBe(true)
+    expect(cellSetHas(grid.selectedCells.value, 1, 1)).toBe(true)
+    expect(cellSetHas(grid.selectedCells.value, 6, 1)).toBe(true)
   })
 
   it('PageDown while editing commits first, then strides', () => {
@@ -1472,8 +1473,8 @@ describe('paging keys', () => {
   it('shift+Home spans to the row edge', () => {
     const h = focused(harness(), 1, 2)
     h.grid.cellKeydown(key('Home', { shiftKey: true }))
-    expect(h.grid.selectedCells.value.has('1,0')).toBe(true)
-    expect(h.grid.selectedCells.value.has('1,2')).toBe(true)
+    expect(cellSetHas(h.grid.selectedCells.value, 1, 0)).toBe(true)
+    expect(cellSetHas(h.grid.selectedCells.value, 1, 2)).toBe(true)
   })
 
   it('Home while editing stays with the caret', () => {

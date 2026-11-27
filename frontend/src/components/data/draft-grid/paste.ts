@@ -61,6 +61,28 @@ export interface PasteAnchor {
   slot: number
 }
 
+/** The anchor every grid host repeats: the focused cell, else the
+ *  picked column's top, else the grid's top-left. `slotOf` maps the
+ *  anchor's raw column to the display slot (identity where no display
+ *  reordering exists). */
+export function focusedAnchor(
+  grid:
+    | {
+        focusedCell?: { row: number; column: number } | null
+        selectedColumn?: number | null
+      }
+    | null
+    | undefined,
+  slotOf: (column: number) => number = (column) => column,
+): PasteAnchor {
+  const focus = grid?.focusedCell ?? null
+  const anchorColumn = focus?.column ?? grid?.selectedColumn ?? 0
+  return {
+    row: focus?.row ?? 0,
+    slot: Math.max(0, slotOf(anchorColumn)),
+  }
+}
+
 export interface PasteIO<R extends RowRef> {
   /** Slot past this breaks the line's remaining cells. */
   columnCount: number

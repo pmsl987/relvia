@@ -23,6 +23,7 @@
 import { computed, nextTick, ref, watch, type Ref } from 'vue'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
 import { copyText } from '@/lib/clipboard'
+import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetSize, cellSetToggle, type CellSet } from './cellSelection'
 
 /** Live projection of the focused cell for the preview dock: emitted
  *  on focus change and on every value move while editing. */
@@ -57,6 +58,19 @@ export interface SelectionScope {
   cells: Array<{ row: number; column: number }>
 }
 
+/** The cell menu's open payload: the clicked cell plus the kept
+ *  selection's projection (the TSV for the copy entry, null without a
+ *  spanning selection). */
+export interface CellMenuPayload {
+  x: number
+  y: number
+  row: number
+  column: string
+  value: unknown
+  selectionText: string | null
+  selection: SelectionScope | null
+}
+
 /** Outbound events; the component wraps its emit. */
 export interface CellInteractionEvents {
   cellEdit: (payload: { row: number; column: string; text: string }) => void
@@ -70,15 +84,7 @@ export interface CellInteractionEvents {
    *  modifier heavier than the verb it outweighs. */
   selectionClear: (payload: { selection: SelectionScope }) => void
   cellFocus: (cell: FocusedProjection | null) => void
-  cellMenu: (payload: {
-    x: number
-    y: number
-    row: number
-    column: string
-    value: unknown
-    selectionText: string | null
-    selection: SelectionScope | null
-  }) => void
+  cellMenu: (payload: CellMenuPayload) => void
   rowDelete: (payload: { row: number; selection: SelectionScope | null }) => void
   /** A plain click or Space on a no-edit column's cell: the host
    *  performs the column's direct action (the checkbox editor's
@@ -155,26 +161,26 @@ export const DRAG_EDGE_PX = 48
 export const DRAG_SPEED_X_PX = 36
 const DRAG_SPEED_Y_PX = 24
 /** Shared frozen empty — the pending-paint set when no session runs. */
-const EMPTY_PENDING_KEYS = new Set<string>()
+const EMPTY_PENDING_CELLS = cellSet()
 
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
 
   const focusedCell = ref<{ row: number; column: number } | null>(null)
-  // Selection = a SET of cells keyed "row,dataColumn" — identity
-  // addressing, the edit buffer's own keying. The set is MATERIALIZED
-  // at production time, not derived: a later pin or hide repositions
-  // columns, and re-projecting a rectangle through the new order would
-  // silently reinterpret the selection. The anchor and extent (data
-  // coordinates) drive today's only producer — a drag/shift rectangle
-  // — expanded through the display order AT PRODUCTION TIME.
+  // Selection = a SET of cells, rows mapped to data-column indexes.
+  // The set is MATERIALIZED at production time, not derived: a later
+  // pin or hide repositions columns, and re-projecting a rectangle
+  // through the new order would silently reinterpret the selection.
+  // The anchor and extent (data coordinates) drive today's only
+  // producer — a drag/shift rectangle — expanded through the display
+  // order AT PRODUCTION TIME.
   const selectionAnchor = ref<{ row: number; column: number } | null>(null)
   const selectionExtent = ref<{ row: number; column: number } | null>(null)
   /** The accumulated cells under a split selection (Ctrl+click): the
    *  active rectangle draws on top of this base, so extending or
    *  shrinking never disturbs cells picked individually. */
-  const selectionBase = ref<Set<string>>(new Set())
-  const selectedCells = ref<Set<string>>(new Set())
+  const selectionBase = ref<CellSet>(cellSet())
+  const selectedCells = ref<CellSet>(cellSet())
   // Column and cell selection are mutually exclusive (Excel parity):
   // the last pick wins.
   const selectedColumns = ref<Set<number>>(new Set())
@@ -244,8 +250,8 @@ export function useCellInteraction(host: CellInteractionHost) {
   function rectangleCells(
     anchor: { row: number; column: number },
     extent: { row: number; column: number },
-  ): Set<string> {
-    const cells = new Set<string>()
+  ): CellSet {
+    const cells = cellSet()
     if (anchor.row === extent.row && anchor.column === extent.column) return cells
     const order = displayOrder()
     const from = Math.min(slotOf(anchor.column), slotOf(extent.column))
@@ -253,7 +259,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
       for (let slot = from; slot <= to; slot++) {
         if (host.slotVisible && !host.slotVisible(slot)) continue
-        cells.add(`${row},${order[slot]}`)
+        cellSetAdd(cells, row, order[slot])
       }
     }
     return cells
@@ -263,10 +269,12 @@ export function useCellInteraction(host: CellInteractionHost) {
   function expandSelection(
     anchor: { row: number; column: number },
     extent: { row: number; column: number },
-    base: Set<string> = new Set(),
+    base: CellSet = cellSet(),
   ): void {
-    const cells = new Set(base)
-    for (const key of rectangleCells(anchor, extent)) cells.add(key)
+    const cells = cellSetClone(base)
+    for (const [row, columns] of rectangleCells(anchor, extent)) {
+      for (const column of columns) cellSetAdd(cells, row, column)
+    }
     selectedCells.value = cells
   }
 
@@ -288,12 +296,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     const slotOfData = new Map(order.map((index, slot) => [index, slot]))
     const rows = new Set<number>()
     const listed: Array<{ row: number; column: number; slot: number }> = []
-    for (const key of cells) {
-      const comma = key.indexOf(',')
-      const row = Number(key.slice(0, comma))
-      const column = Number(key.slice(comma + 1))
-      rows.add(row)
-      listed.push({ row, column, slot: slotOfData.get(column) ?? order.length })
+    for (const [row, rowColumns] of cells) {
+      for (const column of rowColumns) {
+        rows.add(row)
+        listed.push({ row, column, slot: slotOfData.get(column) ?? order.length })
+      }
     }
     listed.sort((a, b) => a.row - b.row || a.slot - b.slot)
     return {
@@ -301,6 +308,12 @@ export function useCellInteraction(host: CellInteractionHost) {
       cells: listed.map(({ row, column }) => ({ row, column })),
     }
   }
+
+  /** The selection's covered rows: a cell selection spans its own
+   *  rows, a picked column spans every loaded row, nothing picked
+   *  yields none — hosts fall back to the focused row. Row verbs read
+   *  this projection, the same source the keyboard path walks. */
+  const selectedRows = computed(() => selectionScope()?.rows ?? [])
 
   // --- selection checkpoint: the only writers of anchor, extent and
   // the set ---
@@ -311,8 +324,8 @@ export function useCellInteraction(host: CellInteractionHost) {
   function setSelection(cell: { row: number; column: number }): void {
     selectionAnchor.value = { ...cell }
     selectionExtent.value = { ...cell }
-    selectionBase.value = new Set()
-    selectedCells.value = new Set()
+    selectionBase.value = cellSet()
+    selectedCells.value = cellSet()
   }
 
   /** Ctrl+click: toggle one cell in or out of the accumulated base —
@@ -325,13 +338,13 @@ export function useCellInteraction(host: CellInteractionHost) {
   function toggleCell(cell: { row: number; column: number }): void {
     const anchor = selectionAnchor.value
     const extent = selectionExtent.value
-    const base = new Set(selectionBase.value)
+    const base = cellSetClone(selectionBase.value)
     if (anchor && extent) {
-      for (const key of rectangleCells(anchor, extent)) base.add(key)
+      for (const [row, columns] of rectangleCells(anchor, extent)) {
+        for (const column of columns) cellSetAdd(base, row, column)
+      }
     }
-    const key = `${cell.row},${cell.column}`
-    if (base.has(key)) base.delete(key)
-    else base.add(key)
+    cellSetToggle(base, cell.row, cell.column)
     selectionBase.value = base
     selectionAnchor.value = { ...cell }
     selectionExtent.value = { ...cell }
@@ -358,8 +371,8 @@ export function useCellInteraction(host: CellInteractionHost) {
   function clearSelection(): void {
     selectionAnchor.value = null
     selectionExtent.value = null
-    selectionBase.value = new Set()
-    selectedCells.value = new Set()
+    selectionBase.value = cellSet()
+    selectedCells.value = cellSet()
   }
 
   // --- edit session ---
@@ -500,8 +513,10 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  intent is invisible until the commit lands it. */
   const fillPendingKeys = computed(() => {
     const fill = editFill.value
-    if (!fill) return EMPTY_PENDING_KEYS
-    return new Set(fill.cells.map((cell) => `${cell.row},${cell.column}`))
+    if (!fill) return EMPTY_PENDING_CELLS
+    const pending = cellSet()
+    for (const cell of fill.cells) cellSetAdd(pending, cell.row, cell.column)
+    return pending
   })
 
   /** The draft mirrored into every captured cell while the session runs,
@@ -511,7 +526,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  (the caller falls back to the cell's own value). */
   function pendingFillText(row: number, column: number): string | null {
     if (!editing.value) return null
-    if (!fillPendingKeys.value.has(`${row},${column}`)) return null
+    if (!cellSetHas(fillPendingKeys.value, row, column)) return null
     return editDraft.value
   }
 
@@ -787,7 +802,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // is inside the pick. An inspection click must not tax finished
     // work; outside the selection the click re-anchors as before.
     if (
-      selectedCells.value.has(`${rowIndex},${columnIndex}`) ||
+      cellSetHas(selectedCells.value, rowIndex, columnIndex) ||
       selectedColumns.value.has(columnIndex)
     ) {
       host.events.cellMenu({
@@ -871,15 +886,16 @@ export function useCellInteraction(host: CellInteractionHost) {
       // then the row's keys go in or out as one unit.
       const anchor = selectionAnchor.value
       const extent = selectionExtent.value
-      const base = new Set(selectionBase.value)
+      const base = cellSetClone(selectionBase.value)
       if (anchor && extent) {
-        for (const key of rectangleCells(anchor, extent)) base.add(key)
+        for (const [baseRow, columns] of rectangleCells(anchor, extent)) {
+          for (const column of columns) cellSetAdd(base, baseRow, column)
+        }
       }
-      const rowKeys = order.map((column) => `${row},${column}`)
-      const allIn = rowKeys.every((key) => base.has(key))
-      for (const key of rowKeys) {
-        if (allIn) base.delete(key)
-        else base.add(key)
+      const allIn = order.every((column) => cellSetHas(base, row, column))
+      for (const column of order) {
+        if (allIn) cellSetDelete(base, row, column)
+        else cellSetAdd(base, row, column)
       }
       selectionBase.value = base
       selectionAnchor.value = { row, column: first }
@@ -920,12 +936,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   const isAllSelected = computed(() => {
     const order = displayOrder()
     if (order.length === 0 || props.rows.length === 0) return false
-    for (let row = 0; row < props.rows.length; row++) {
-      for (const column of order) {
-        if (!selectedCells.value.has(`${row},${column}`)) return false
-      }
-    }
-    return true
+    return cellSetSize(selectedCells.value) === props.rows.length * order.length
   })
 
   /** The toggle's other half: a whole-table selection collapses to
@@ -1047,28 +1058,27 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     const order = displayOrder()
     const slotOfData = new Map(order.map((index, slot) => [index, slot]))
-    const columns = new Set<number>()
     let r1 = Infinity
     let r2 = -1
     let s1 = Infinity
     let s2 = -1
-    for (const key of cells) {
-      const comma = key.indexOf(',')
-      const row = Number(key.slice(0, comma))
-      const column = Number(key.slice(comma + 1))
-      r1 = Math.min(r1, row)
-      r2 = Math.max(r2, row)
-      const slot = slotOfData.get(column) ?? order.length
-      s1 = Math.min(s1, slot)
-      s2 = Math.max(s2, slot)
-      columns.add(column)
+    for (const [row, rowColumns] of cells) {
+      for (const column of rowColumns) {
+        r1 = Math.min(r1, row)
+        r2 = Math.max(r2, row)
+        const slot = slotOfData.get(column) ?? order.length
+        s1 = Math.min(s1, slot)
+        s2 = Math.max(s2, slot)
+      }
     }
     // The bounding range, not just the selected columns: a gap reads
     // as an empty cell — the block keeps its shape (Excel's rule).
     const cols = order.filter((_, slot) => slot >= s1 && slot <= s2)
     const lines: string[] = []
     for (let row = r1; row <= r2; row++) {
-      const parts = cols.map((column) => (cells.has(`${row},${column}`) ? clean(props.rows[row]?.[column]) : ''))
+      const parts = cols.map((column) =>
+        cellSetHas(cells, row, column) ? clean(props.rows[row]?.[column]) : '',
+      )
       lines.push(parts.join('\t'))
     }
     return lines.join('\n')
@@ -1513,9 +1523,11 @@ export function useCellInteraction(host: CellInteractionHost) {
           props.columns.flatMap((column, index) => (hidden.includes(column.name) ? [index] : [])),
         )
         if (hiddenIndexes.size === 0) return
-        const kept = new Set<string>()
-        for (const key of selectedCells.value) {
-          if (!hiddenIndexes.has(Number(key.slice(key.indexOf(',') + 1)))) kept.add(key)
+        const kept = cellSet()
+        for (const [row, columns] of selectedCells.value) {
+          for (const column of columns) {
+            if (!hiddenIndexes.has(column)) cellSetAdd(kept, row, column)
+          }
         }
         selectedCells.value = kept
       }
@@ -1535,6 +1547,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedCells,
     isAllSelected,
     selectedColumn,
+    selectedRows,
     selectedColumns,
     fillPendingKeys,
     pendingFillText,
@@ -1548,6 +1561,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     // paste); the draft is stale the moment the buffer is written
     // under it.
     cancelEdit,
+    // commit a dangling edit and drop the focus — the deactivation verb
+    // (a KeepAlive freeze must not park a focused editor input)
+    clearFocus,
     // pointer / keyboard actions (template bindings)
     pressCell,
     hoverCell,
