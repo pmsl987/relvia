@@ -230,10 +230,10 @@ describe('pointer selection', () => {
       selection: {
         rows: [0, 1],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
         ],
       },
     })
@@ -575,7 +575,7 @@ describe('keyboard navigation', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('Delete'))
     expect(events.selectionClear).toHaveBeenCalledWith({
-      selection: { rows: [1], cells: [{ row: 1, column: 1 }] },
+      selection: { rows: [1], cells: [{ row: 1, column: 'name' }] },
     })
     expect(events.rowDelete).not.toHaveBeenCalled()
   })
@@ -588,10 +588,10 @@ describe('keyboard navigation', () => {
       selection: {
         rows: [0, 1],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
         ],
       },
     })
@@ -606,10 +606,10 @@ describe('keyboard navigation', () => {
       selection: {
         rows: [0, 1],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
         ],
       },
     })
@@ -624,10 +624,10 @@ describe('keyboard navigation', () => {
       selection: {
         rows: [0, 1],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
         ],
       },
     })
@@ -745,9 +745,9 @@ describe('column pick', () => {
         selection: {
           rows: [0, 1, 2],
           cells: [
-            { row: 0, column: 1 },
-            { row: 1, column: 1 },
-            { row: 2, column: 1 },
+            { row: 0, column: 'name' },
+            { row: 1, column: 'name' },
+            { row: 2, column: 'name' },
           ],
         },
         selectionText: 'a\nb\nc',
@@ -802,12 +802,12 @@ describe('multi-column pick (ctrl+click)', () => {
         selection: {
           rows: [0, 1, 2],
           cells: [
-            { row: 0, column: 1 },
-            { row: 0, column: 2 },
-            { row: 1, column: 1 },
-            { row: 1, column: 2 },
-            { row: 2, column: 1 },
-            { row: 2, column: 2 },
+            { row: 0, column: 'name' },
+            { row: 0, column: 'note' },
+            { row: 1, column: 'name' },
+            { row: 1, column: 'note' },
+            { row: 2, column: 'name' },
+            { row: 2, column: 'note' },
           ],
         },
         selectionText: 'a\t\nb\tx\nc\ty',
@@ -839,12 +839,12 @@ describe('multi-column pick (ctrl+click)', () => {
       selection: {
         rows: [0, 1, 2],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
-          { row: 2, column: 1 },
-          { row: 2, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
+          { row: 2, column: 'name' },
+          { row: 2, column: 'note' },
         ],
       },
     })
@@ -860,12 +860,12 @@ describe('multi-column pick (ctrl+click)', () => {
       selection: {
         rows: [0, 1, 2],
         cells: [
-          { row: 0, column: 1 },
-          { row: 0, column: 2 },
-          { row: 1, column: 1 },
-          { row: 1, column: 2 },
-          { row: 2, column: 1 },
-          { row: 2, column: 2 },
+          { row: 0, column: 'name' },
+          { row: 0, column: 'note' },
+          { row: 1, column: 'name' },
+          { row: 1, column: 'note' },
+          { row: 2, column: 'name' },
+          { row: 2, column: 'note' },
         ],
       },
     })
@@ -880,9 +880,9 @@ describe('multi-column pick (ctrl+click)', () => {
       selection: {
         rows: [0, 1, 2],
         cells: [
-          { row: 0, column: 1 },
-          { row: 1, column: 1 },
-          { row: 2, column: 1 },
+          { row: 0, column: 'name' },
+          { row: 1, column: 'name' },
+          { row: 2, column: 'name' },
         ],
       },
     })
@@ -896,9 +896,9 @@ describe('multi-column pick (ctrl+click)', () => {
       selection: {
         rows: [0, 1, 2],
         cells: [
-          { row: 0, column: 1 },
-          { row: 1, column: 1 },
-          { row: 2, column: 1 },
+          { row: 0, column: 'name' },
+          { row: 1, column: 'name' },
+          { row: 2, column: 'name' },
         ],
       },
     })
@@ -944,8 +944,8 @@ describe('selection fill (typing on a spanning selection)', () => {
       selection: {
         rows: [0, 1],
         cells: [
-          { row: 0, column: 1 },
-          { row: 1, column: 1 },
+          { row: 0, column: 'name' },
+          { row: 1, column: 'name' },
         ],
       },
     })
@@ -1093,7 +1093,7 @@ describe('column typing', () => {
     h.grid.cellKeydown(key('Enter'))
     expect(h.events.selectionFill).toHaveBeenCalledWith({
       text: 'xx',
-      selection: { rows: [0, 1, 2], cells: [{ row: 0, column: 1 }, { row: 1, column: 1 }, { row: 2, column: 1 }] },
+      selection: { rows: [0, 1, 2], cells: [{ row: 0, column: 'name' }, { row: 1, column: 'name' }, { row: 2, column: 'name' }] },
     })
   })
 
@@ -1253,8 +1253,8 @@ describe('selection under a pinned display order', () => {
         selection: {
           rows: [0],
           cells: [
-            { row: 0, column: 2 },
-            { row: 0, column: 0 },
+            { row: 0, column: 'note' },
+            { row: 0, column: 'id' },
           ],
         },
       }),
@@ -1363,8 +1363,8 @@ describe('ctrl+click split selection', () => {
         selection: {
           rows: [0, 1],
           cells: [
-            { row: 0, column: 2 },
-            { row: 1, column: 1 },
+            { row: 0, column: 'note' },
+            { row: 1, column: 'name' },
           ],
         },
       }),

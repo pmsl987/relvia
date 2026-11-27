@@ -446,7 +446,7 @@ const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
 
 const fieldsWalkIO: SelectionIO<IdentityRowRef<number>> = {
   resolveRow: fieldsRowRef,
-  fieldAt: (column) => structureColumns[column]?.name ?? null,
+  fieldAt: (column) => column,
   stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
 }
 
@@ -454,10 +454,7 @@ const runFieldsFill = useDraftFill(() => ({ ...fieldsWalkIO }))
 
 const runFieldsClear = useDraftClear(() => ({
   ...fieldsWalkIO,
-  clearAt: (column) => {
-    const name = structureColumns[column]?.name
-    return name === undefined ? null : (SELECTION_CLEAR_TEXT[name] ?? null)
-  },
+  clearAt: (column) => SELECTION_CLEAR_TEXT[column] ?? null,
 }))
 
 function onGridSelectionFill(payload: FillPayload): void {
@@ -687,7 +684,6 @@ const fieldsMenuIO: MenuIO = {
     const row = edit.draft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
   },
-  columnNameAt: (slot) => structureColumns[slot]?.name ?? null,
   revert: {
     fieldOf: (column) => columnToField[column] ?? null,
     stagedFieldsOf: (rowId) => edit.changedFieldsByRow.value.get(rowId) ?? new Set(),
@@ -1058,10 +1054,7 @@ function stageIndexCell(rowId: number, column: string, text: string): void {
 
 const indexWalkIO: SelectionIO<IdentityRowRef<number>> = {
   resolveRow: indexRowRef,
-  fieldAt: (column) => {
-    const name = indexColumns[column]?.name
-    return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
-  },
+  fieldAt: (column) => (INDEX_TEXT_COLUMNS[column] !== undefined ? column : null),
   stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
 }
 
@@ -1069,10 +1062,7 @@ const runIndexFill = useDraftFill(() => ({ ...indexWalkIO }))
 
 const runIndexClear = useDraftClear(() => ({
   ...indexWalkIO,
-  clearAt: (column) => {
-    const name = indexColumns[column]?.name
-    return name === undefined ? null : (INDEX_SELECTION_CLEAR_TEXT[name] ?? null)
-  },
+  clearAt: (column) => INDEX_SELECTION_CLEAR_TEXT[column] ?? null,
 }))
 
 function onIndexSelectionFill(payload: FillPayload): void {
@@ -1139,7 +1129,6 @@ const indexMenuIO: MenuIO = {
     const row = edit.indexDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
   },
-  columnNameAt: (slot) => indexColumns[slot]?.name ?? null,
   revert: {
     fieldOf: (column) => INDEX_TEXT_COLUMNS[column] ?? null,
     stagedFieldsOf: stagedIndexFields,
@@ -1594,11 +1583,11 @@ const indexMenuItems: MenuItem[] = [
 
     <!-- the editor's own cell verbs: clipboard, the row-level undo,
          and the row's seat verbs (add above, remove, move) -->
-    <DraftCellMenu :items="fieldsMenuItems" :scope="menu" @close="menu = null" />
+    <DraftCellMenu :entries="fieldsMenuItems" :scope="menu" @close="menu = null" />
 
     <!-- the index grid's cell verbs: the fields menu's shared vocabulary
          (clipboard, revert, add/insert/remove/restore) at index words -->
-    <DraftCellMenu :items="indexMenuItems" :scope="indexMenu" @close="indexMenu = null" />
+    <DraftCellMenu :entries="indexMenuItems" :scope="indexMenu" @close="indexMenu = null" />
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->

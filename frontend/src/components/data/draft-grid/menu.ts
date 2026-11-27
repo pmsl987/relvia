@@ -1,21 +1,16 @@
 /** The draft grid's cell menu: the mechanism owns the scope snapshot
- *  (the anchor cell, the row identity, the selection's cells, its
- *  delete/restore buckets, the staged-cell revert targets) and the
- *  dispatch; the host declares the items — verb key, icon, label,
- *  visibility, disabled, and the verb body. Item order is render
- *  order. A menu verb runs against the snapshot taken at open time,
- *  after the menu closes. */
+ *  (the anchor cell, its raw value, the row identity, the selection's
+ *  cells, its delete/restore buckets, the staged-cell revert targets)
+ *  and the dispatch; the host declares the items — verb key, icon,
+ *  label, visibility, disabled, and the verb body. Item order is
+ *  render order; divider entries break the run of items. A menu verb
+ *  runs against the snapshot taken at open time, after the menu
+ *  closes; an io that can go stale (the data face's page version)
+ *  guards the dispatch — a stale pick only closes the menu. */
 
 import { shallowRef, type Ref } from 'vue'
 import type { Component } from 'vue'
-import type { CellMenuPayload } from '@/components/data/useCellInteraction'
-
-/** The selection's cells arrive as row + raw column slot; the
- *  mechanism exchanges the slot for the column's name once at entry. */
-export interface MenuScopeCell {
-  row: number
-  column: string
-}
+import type { CellMenuPayload, SelectionScope } from '@/components/data/useCellInteraction'
 
 export interface MenuCellTarget<Id = number> {
   rowId: Id
@@ -27,13 +22,16 @@ export interface MenuScope<Id = number> {
   y: number
   rowIndex: number
   column: string
+  /** The clicked cell's raw value — the projection (text) folds it;
+   *  value-first verbs (a relation jump's filter) read the original. */
+  value: unknown
   text: string
   rowId: Id
   rowDeleted: boolean
   /** The spanning selection's rows; null keeps the single-row verbs. */
   selectedRows: number[] | null
-  /** The spanning selection's cells, slots exchanged for names. */
-  selectedCells: MenuScopeCell[]
+  /** The spanning selection's cells, named (the scope carries names). */
+  selectedCells: SelectionScope['cells']
   /** Draft row ids under a spanning selection, split by state — the
    *  batch verbs ride each bucket; null keeps the single-row verbs. */
   removeBatchIds: Id[] | null
@@ -53,15 +51,36 @@ export interface MenuItem<Id = number> {
   label: (scope: MenuScope<Id>) => string
   visible?: (scope: MenuScope<Id>) => boolean
   disabled?: (scope: MenuScope<Id>) => boolean
-  run: (scope: MenuScope<Id>) => void
+  run?: (scope: MenuScope<Id>) => void
+  /** Submenu children derived at render; an entry with children has
+   *  no run of its own. */
+  children?: (scope: MenuScope<Id>) => MenuItem<Id>[]
+  /** The right-aligned tail note (a count, a planned marker). */
+  note?: (scope: MenuScope<Id>) => string
+  /** The dimmed entry style (a planned placeholder). */
+  muted?: boolean
+  /** Monospace label (a target's qualified name). */
+  mono?: boolean
 }
+
+/** A separator between runs of items. */
+export interface MenuDivider<Id = number> {
+  /** The render key. */
+  verb: string
+  divider: true
+  visible?: (scope: MenuScope<Id>) => boolean
+}
+
+export type MenuEntry<Id = number> = MenuItem<Id> | MenuDivider<Id>
 
 export interface MenuIO<Id = number> {
   /** The staging gate — a locked surface keeps the menu from opening.
    *  Absent on planes without a lock. */
   locked?: () => boolean
   rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
-  columnNameAt: (slot: number) => string | null
+  /** The snapshot's staleness test, run at pick time — a world change
+   *  between open and pick (a page swap) voids the pick. Absent: the
+   *  snapshot never goes stale. */
   /** The revert capability — the column's draft field plus the row's
    *  fields currently staged away from their live values. Absent: the
    *  revert entries never appear (the face stages no diff to revert). */
@@ -89,13 +108,7 @@ export function useDraftMenu<Id = number>(
       payload.selection && payload.selection.rows.length > 0 ? payload.selection.rows : null
     const spanningRows =
       payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
-    const selectedCells: MenuScopeCell[] = []
-    if (payload.selection) {
-      for (const cell of payload.selection.cells) {
-        const column = io.columnNameAt(cell.column)
-        if (column !== null) selectedCells.push({ row: cell.row, column })
-      }
-    }
+    const selectedCells = payload.selection?.cells ?? []
     let removeBatchIds: Id[] | null = null
     let restoreBatchIds: Id[] | null = null
     if (spanningRows) {
@@ -124,8 +137,7 @@ export function useDraftMenu<Id = number>(
     const unstageCellBatch: MenuCellTarget<Id>[] = []
     if (io.revert && payload.selection && payload.selection.cells.length > 0) {
       for (const cell of payload.selection.cells) {
-        const column = io.columnNameAt(cell.column)
-        const field = column === null ? null : io.revert.fieldOf(column)
+        const field = io.revert.fieldOf(cell.column)
         const scoped = io.rowAt(cell.row)
         if (!field || !scoped || scoped.isNew) continue
         if (io.revert.stagedFieldsOf(scoped.id).has(field)) unstageCellBatch.push({ rowId: scoped.id, field })
@@ -136,6 +148,7 @@ export function useDraftMenu<Id = number>(
       y: payload.y,
       rowIndex: payload.row,
       column: payload.column,
+      value: payload.value,
       text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
       rowId: row.id,
       rowDeleted: row.deleted,

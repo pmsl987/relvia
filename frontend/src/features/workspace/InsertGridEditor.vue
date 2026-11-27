@@ -155,12 +155,9 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
 
 const insertRowRef = (rowIndex: number) => identityRowAt(props.edit.inserts.value, rowIndex)
 
-const insertColumnName = (column: number): string | null =>
-  displayColumns.value.find((entry) => entry.index === column)?.column.name ?? null
-
 const insertWalkIO: SelectionIO<IdentityRowRef<string>> = {
   resolveRow: insertRowRef,
-  fieldAt: insertColumnName,
+  fieldAt: (column) => column,
   stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
 }
 
@@ -191,7 +188,6 @@ const insertMenuIO: MenuIO<string> = {
     const row = props.edit.inserts.value[rowIndex]
     return row ? { id: row.id, deleted: false } : null
   },
-  columnNameAt: insertColumnName,
 }
 
 const { scope: menu, open: onCellMenu } = useDraftMenu(insertMenuIO)
@@ -347,6 +343,6 @@ function onPaste(event: ClipboardEvent): void {
 
     <!-- the editor's own cell verbs; the data grid's filter/jump verbs
          have no meaning over rows that do not exist yet -->
-    <DraftCellMenu :items="insertMenuItems" :scope="menu" @close="menu = null" />
+    <DraftCellMenu :entries="insertMenuItems" :scope="menu" @close="menu = null" />
   </div>
 </template>

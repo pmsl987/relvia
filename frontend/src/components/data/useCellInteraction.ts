@@ -51,11 +51,11 @@ export interface CellInteractionProps {
 
 /** A finished selection handed to the host: every touched row (the
  *  delete/batch-row vocabulary) and the selected cells as
- *  row + data-column pairs in display order — a split selection is
- *  not an interval, the list is the truth. */
+ *  row + column-name pairs, rows ascending, columns in display order
+ *  — a split selection is not an interval, the list is the truth. */
 export interface SelectionScope {
   rows: number[]
-  cells: Array<{ row: number; column: number }>
+  cells: Array<{ row: number; column: string }>
 }
 
 /** The cell menu's open payload: the clicked cell plus the kept
@@ -160,8 +160,6 @@ export const DRAG_EDGE_PX = 48
  *  twice. The horizontal pair serves the header drag's scroll too. */
 export const DRAG_SPEED_X_PX = 36
 const DRAG_SPEED_Y_PX = 24
-/** Shared frozen empty — the pending-paint set when no session runs. */
-const EMPTY_PENDING_CELLS = cellSet()
 
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
@@ -208,8 +206,11 @@ export function useCellInteraction(host: CellInteractionHost) {
   let publishedDraft: string | null = null
   /** The selection the edit session was opened on, captured before
    *  the visual spend (the tint would fight the editor ring): a
-   *  commit fills every cell of it, an abort drops it. */
+   *  commit fills every cell of it, an abort drops it. The capture is
+   *  numeric (the machine's address space); the named payload derives
+   *  from it at commit, the paint keys ride along as the set. */
   const editFill = ref<SelectionScope | null>(null)
+  const editFillCells = ref<CellSet>(cellSet())
 
   const dragStart = { x: 0, y: 0, t: 0 }
   const dragArmed = ref(false)
@@ -278,13 +279,26 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedCells.value = cells
   }
 
-  /** The set as the host consumes it: every touched row plus the
-   *  cells as row + data-column pairs, rows ascending, columns in
-   *  display order within each row. A picked column IS a selection —
-   *  every loaded row of it — derived here rather than materialized
-   *  into the set: the paint stays the pick's own wash, and the scope
-   *  can never go stale against the rows. */
-  function selectionScope(): SelectionScope | null {
+  /** The data index's column name; the set and the columns array share
+   *  the address space. */
+  const columnNameAt = (index: number): string => props.columns[index]?.name ?? ''
+
+  /** The scope's cells named: the raw numeric capture becomes the
+   *  host-facing shape once, here. */
+  const namedScope = (raw: {
+    rows: number[]
+    cells: Array<{ row: number; column: number }>
+  }): SelectionScope => ({
+    rows: raw.rows,
+    cells: raw.cells.map(({ row, column }) => ({ row, column: columnNameAt(column) })),
+  })
+
+  /** The selection as rows + data-index cells, derived from the set or
+   *  the pick — numeric, the machine's own address space. */
+  function selectionScopeCells(): {
+    rows: number[]
+    cells: Array<{ row: number; column: number }>
+  } | null {
     const cells = selectedCells.value
     if (cells.size === 0) {
       const picks = displayOrder().filter((index) => selectedColumns.value.has(index))
@@ -303,10 +317,18 @@ export function useCellInteraction(host: CellInteractionHost) {
       }
     }
     listed.sort((a, b) => a.row - b.row || a.slot - b.slot)
-    return {
-      rows: [...rows].sort((a, b) => a - b),
-      cells: listed.map(({ row, column }) => ({ row, column })),
-    }
+    return { rows: [...rows].sort((a, b) => a - b), cells: listed }
+  }
+
+  /** The set as the host consumes it: every touched row plus the
+   *  cells as row + column-name pairs, rows ascending, columns in
+   *  display order within each row. A picked column IS a selection —
+   *  every loaded row of it — derived here rather than materialized
+   *  into the set: the paint stays the pick's own wash, and the scope
+   *  can never go stale against the rows. */
+  function selectionScope(): SelectionScope | null {
+    const raw = selectionScopeCells()
+    return raw ? namedScope(raw) : null
   }
 
   /** The selection's covered rows: a cell selection spans its own
@@ -390,7 +412,19 @@ export function useCellInteraction(host: CellInteractionHost) {
   const isKeyColumn = (index: number): boolean =>
     props.primaryKeys?.includes(props.columns[index]?.name ?? '') === true
 
-  function beginEdit(replace = false, fill?: SelectionScope | null): void {
+  /** An edit-fill capture in the machine's numeric address space. */
+  interface FillCapture {
+    rows: number[]
+    cells: Array<{ row: number; column: number }>
+  }
+
+  const captureAsCellSet = (capture: FillCapture): CellSet => {
+    const set = cellSet()
+    for (const { row, column } of capture.cells) cellSetAdd(set, row, column)
+    return set
+  }
+
+  function beginEdit(replace = false, fill?: FillCapture | null): void {
     if (!props.editable) return
     const cell = focusedCell.value
     if (cell && props.deletedRows?.has(cell.row)) return
@@ -411,7 +445,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     // edit one, apply to all. An explicit fill (the pick's typing
     // entry) wins: setFocus spends the pick before this runs, so the
     // scope cannot be re-derived here.
-    editFill.value = fill !== undefined ? fill : selectionScope()
+    const capture = fill !== undefined ? fill : selectionScopeCells()
+    editFill.value = capture ? namedScope(capture) : null
+    editFillCells.value = capture ? captureAsCellSet(capture) : cellSet()
     // A NULL cell edits from empty: appending to the 'NULL' placeholder
     // would stage its literal text.
     const initial = replace && editFill.value ? '' : host.focusDisplay(raw)
@@ -462,6 +498,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       else host.events.cellEdit({ row: cell.row, column: column.name, text })
     }
     editFill.value = null
+    editFillCells.value = cellSet()
     return true
   }
 
@@ -469,6 +506,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     editing.value = false
     editDiverged.value = false
     editFill.value = null
+    editFillCells.value = cellSet()
     publishedDraft = null
   }
 
@@ -507,17 +545,11 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The captured fill as identity keys, alive only while the session
-   *  runs (commit and cancel both null the capture). The paint's
+   *  runs (commit and cancel both clear the capture). The paint's
    *  "these cells will receive the value" signal during typing — the
    *  selection itself was spent at entry, and without this the batch
    *  intent is invisible until the commit lands it. */
-  const fillPendingKeys = computed(() => {
-    const fill = editFill.value
-    if (!fill) return EMPTY_PENDING_CELLS
-    const pending = cellSet()
-    for (const cell of fill.cells) cellSetAdd(pending, cell.row, cell.column)
-    return pending
-  })
+  const fillPendingKeys = computed(() => editFillCells.value)
 
   /** The draft mirrored into every captured cell while the session runs,
    *  live keystroke by keystroke — the batch effect is the gesture's whole
@@ -1281,7 +1313,9 @@ export function useCellInteraction(host: CellInteractionHost) {
       const focus = focusedCell.value
       // A bare focus (no spanning selection, no pick) is the single-cell
       // scope — the selection degrades to the focus, same as copy does.
-      const scope = selectionScope() ?? (focus ? { rows: [focus.row], cells: [focus] } : null)
+      const scope =
+        selectionScope() ??
+        (focus ? { rows: [focus.row], cells: [{ row: focus.row, column: columnNameAt(focus.column) }] } : null)
       if (!scope || !focus) return
       host.events.selectionClear({ selection: scope })
       return
@@ -1384,7 +1418,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       const rows = props.rows.map((_, row) => row)
       const scope = {
         rows,
-        cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))),
+        cells: rows.flatMap((row) => picks.map((column) => ({ row, column: columnNameAt(column) }))),
       }
       if (event.ctrlKey || event.metaKey) {
         host.events.rowDelete({ row: rows[0], selection: scope })
@@ -1413,9 +1447,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     const anchor = topRenderedRow(anchorColumn)
     if (anchor === null) return
     const rows = props.rows.map((_, row) => row)
-    const scope = { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
+    const capture = { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
     setFocus(anchor, anchorColumn)
-    beginEdit(true, scope)
+    beginEdit(true, capture)
     // The opening stroke cannot land through the default path — its
     // target is the viewport, not the input this session just mounted
     // — so a printable key is carried into the draft by hand. The

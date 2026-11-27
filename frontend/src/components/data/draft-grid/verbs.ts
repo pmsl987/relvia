@@ -23,8 +23,9 @@ export interface RowDeletePayload {
 
 export interface SelectionIO<R extends RowRef> {
   /** The column's field for the text verbs; null = the column is
-   *  skipped and the rest keeps its alignment. */
-  fieldAt: (column: number) => string | null
+   *  skipped and the rest keeps its alignment. The column arrives by
+   *  name (the selection scope carries names). */
+  fieldAt: (column: string) => string | null
   resolveRow: (rowIndex: number) => R | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
   /** The one write entry for faces whose per-cell write is a batch
@@ -36,13 +37,13 @@ export interface SelectionIO<R extends RowRef> {
 export interface ClearSelectionIO<R extends RowRef> extends SelectionIO<R> {
   /** The text the clear verb stages on the column; null = the column
    *  has no empty edit state. */
-  clearAt: (column: number) => string | null
+  clearAt: (column: string) => string | null
 }
 
 function walkSelection<R extends RowRef>(
   payload: SelectionScope,
   io: SelectionIO<R>,
-  textOf: (column: number) => string | null,
+  textOf: (column: string) => string | null,
 ): void {
   const changes: CellChange<R>[] = []
   for (const { row, column } of payload.cells) {

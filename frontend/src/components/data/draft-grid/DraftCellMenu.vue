@@ -1,44 +1,94 @@
-<script setup lang="ts" generic="Id extends number | string">
+<script setup lang="ts" generic="Id">
 /**
- * The draft grid's cell menu renderer: the declared items in order,
- * visibility filtered against the open scope. A verb runs against the
- * scope snapshot after the menu closes.
+ * The draft grid's cell menu renderer: the declared entries in order,
+ * visibility filtered against the open scope; dividers break the run,
+ * child entries fold into a submenu. A verb runs against the scope
+ * snapshot after the menu closes; a stale snapshot (the io's own
+ * test) voids the pick — the menu closes and nothing runs.
  */
 import { computed } from 'vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import type { MenuItem, MenuScope } from './menu'
+import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
+import type { MenuEntry, MenuScope, MenuItem } from './menu'
 
-const props = defineProps<{ items: MenuItem<Id>[]; scope: MenuScope<Id> | null }>()
+const props = defineProps<{
+  entries: MenuEntry<Id>[]
+  scope: MenuScope<Id> | null
+  /** The snapshot's staleness test at pick time; absent = never stale. */
+  stale?: (scope: MenuScope<Id>) => boolean
+}>()
 
 const emit = defineEmits<{ close: [] }>()
 
-const visibleItems = computed(() => {
+const visibleEntries = computed(() => {
   const open = props.scope
   if (!open) return []
-  return props.items.filter((item) => (item.visible ? item.visible(open) : true))
+  return props.entries.filter((entry) => (entry.visible ? entry.visible(open) : true))
 })
+
+/** The child list renders live from the entry's own derivation. */
+function childrenOf(item: MenuItem<Id>): MenuItem<Id>[] {
+  return item.children && props.scope ? item.children(props.scope) : []
+}
 
 function run(item: MenuItem<Id>): void {
   const open = props.scope
   if (!open) return
   emit('close')
-  item.run(open)
+  if (props.stale?.(open)) return
+  item.run?.(open)
 }
 </script>
 
 <template>
   <UiPopoverMenu :open="!!scope" :x="scope?.x ?? 0" :y="scope?.y ?? 0" @close="emit('close')">
     <template v-if="scope">
-      <UiPopoverItem
-        v-for="item in visibleItems"
-        :key="item.verb"
-        :disabled="item.disabled ? item.disabled(scope) : false"
-        @click="run(item)"
-      >
-        <component :is="item.icon" class="size-2.5 shrink-0" />
-        {{ item.label(scope) }}
-      </UiPopoverItem>
+      <template v-for="entry in visibleEntries" :key="entry.verb">
+        <div v-if="'divider' in entry" class="mx-1.5 my-0.5 border-t border-border" />
+        <UiSubmenuItem v-else-if="'children' in entry">
+          <component :is="entry.icon" class="size-2.5 shrink-0" />
+          {{ entry.label(scope) }}
+          <span
+            v-if="entry.note"
+            class="ml-auto shrink-0 text-3xs text-muted-foreground/60"
+          >
+            {{ entry.note(scope) }}
+          </span>
+          <template #submenu>
+            <UiPopoverItem
+              v-for="child in childrenOf(entry)"
+              :key="child.verb"
+              :mono="child.mono === true"
+              :class="child.muted ? 'cursor-default text-muted-foreground/60' : ''"
+              @click="run(child)"
+            >
+              <component :is="child.icon" class="size-2.5 shrink-0" />
+              {{ child.label(scope) }}
+              <span
+                v-if="child.note"
+                class="ml-auto shrink-0 text-3xs text-muted-foreground/60"
+              >
+                {{ child.note(scope) }}
+              </span>
+            </UiPopoverItem>
+          </template>
+        </UiSubmenuItem>
+        <UiPopoverItem
+          v-else
+          :disabled="entry.disabled ? entry.disabled(scope) : false"
+          @click="run(entry)"
+        >
+          <component :is="entry.icon" class="size-2.5 shrink-0" />
+          {{ entry.label(scope) }}
+          <span
+            v-if="entry.note"
+            class="ml-auto shrink-0 text-3xs text-muted-foreground/60"
+          >
+            {{ entry.note(scope) }}
+          </span>
+        </UiPopoverItem>
+      </template>
     </template>
   </UiPopoverMenu>
 </template>

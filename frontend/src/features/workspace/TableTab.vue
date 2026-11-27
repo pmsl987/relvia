@@ -18,8 +18,10 @@ import {
   Columns3,
   Copy,
   FileOutput,
+  FileSpreadsheet,
   EyeOff,
   Filter,
+  FilterX,
   Loader2,
   Pin,
   PinOff,
@@ -36,14 +38,16 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
-import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
 import { cellSet, cellSetAdd } from '@/components/data/cellSelection'
 import { type CellChange, type CoordinateRowRef } from '@/components/data/draft-grid/refs'
 import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
-import { useDraftClear, useDraftFill, type SelectionIO } from '@/components/data/draft-grid/verbs'
+import { useDraftClear, useDraftFill, useDraftRowDelete, type SelectionIO } from '@/components/data/draft-grid/verbs'
+import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
+import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/data/draft-grid/menu'
 import { findGridMatches } from '@/lib/gridFind'
+import { copyText } from '@/lib/clipboard'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
 import { stageInsertText } from '@/lib/insertColumn'
@@ -62,7 +66,6 @@ import ExportDialog from '@/components/data/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit } from './useTableEdit'
-import { useCellMenu } from './useCellMenu'
 import { useHeaderMenu } from './useHeaderMenu'
 import { useTableExport } from './useTableExport'
 
@@ -213,10 +216,12 @@ const dataCellApply = (changes: CellChange<CoordinateRowRef>[]): void =>
   )
 
 /** The selection verbs' shared injections: resolve, field, stage and
- *  the one write entry; the clear verb adds its column's empty text. */
+ *  the one write entry; the clear verb adds its column's empty text.
+ *  The field of a data column is its own name (the scope carries
+ *  names). */
 const dataWalkIO: SelectionIO<CoordinateRowRef> = {
   resolveRow: dataRowRef,
-  fieldAt: (column) => result.value?.columns[column]?.name ?? null,
+  fieldAt: (column) => column,
   stage: dataCellFold,
   apply: dataCellApply,
 }
@@ -234,10 +239,7 @@ const runDataFill = useDraftFill(() => ({ ...dataWalkIO }))
  *  one modifier heavier. */
 const runDataClear = useDraftClear(() => ({
   ...dataWalkIO,
-  clearAt: (column) => {
-    const name = result.value?.columns[column]?.name
-    return name !== undefined && !primaryKeys.value.includes(name) ? '' : null
-  },
+  clearAt: (column) => (primaryKeys.value.includes(column) ? null : ''),
 }))
 
 // --- paste into the data grid: a TSV block stages cell edits --------
@@ -960,28 +962,215 @@ function doHideColumn(name: string): void {
   hiddenColumns.value = next
 }
 
-// --- cell context menu: the scope projection and the staging verbs
-// live in useCellMenu; the template renders what it returns. ---
-const {
-  cellMenu,
-  menuScope,
-  scopeLabel,
-  setCellNull,
-  undoCellEdit,
-  onRowDelete,
-  deleteMenuRows,
-  undeleteMenuRows,
-  onPlainCellMenu,
-  copySelection,
-  cellJumpTargets,
-  jumpToTarget,
-  cellMenuGroups,
-} = useCellMenu(() => ({
-  primaryKeys: primaryKeys.value,
-  columns: result.value?.columns ?? [],
-  edit,
-  targets: jumpTargets,
-  openDialog,
+// --- cell context menu: the mechanism owns the scope snapshot and
+// the dispatch; the entries declare the data face's verbs. Row
+// identity is the page coordinate + the epoch it was captured under —
+// a pick after a page swap is stale and voids itself. ---
+const dataMenuIO: MenuIO<CoordinateRowRef> = {
+  rowAt: (rowIndex) => {
+    const rowCount = result.value?.rows.length ?? 0
+    if (rowIndex < 0 || rowIndex >= rowCount) return null
+    return { id: dataRowRef(rowIndex), deleted: edit.deletedRows.value.has(rowIndex) }
+  },
+  revert: {
+    fieldOf: (column) => column,
+    stagedFieldsOf: (rowRef) => new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
+  },
+}
+
+const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
+
+/** A page swap between open and pick voids the snapshot. */
+const dataMenuStale = (scope: MenuScope<CoordinateRowRef>): boolean =>
+  scope.rowId.pageEpoch !== pageEpoch.value
+
+/** The staging entries' shared gate: a read-only table or a running
+ *  apply keeps the menu open but drops its staging entries. */
+const dataStageGate = computed(() => editable.value && !applyBusy.value)
+
+/** The cells a set-null may touch: the selection's non-key cells on
+ *  live rows, else the clicked cell alone (a key is never null — a
+ *  provable failure the verb excludes; deleted rows are owned by
+ *  their delete). */
+function nullEligibleCells(
+  scope: MenuScope<CoordinateRowRef>,
+): Array<{ row: number; column: string }> {
+  if (scope.selectedCells.length > 0) {
+    return scope.selectedCells.filter(
+      (cell) => !primaryKeys.value.includes(cell.column) && !edit.deletedRows.value.has(cell.row),
+    )
+  }
+  const clicked = { row: scope.rowIndex, column: scope.column }
+  return primaryKeys.value.includes(clicked.column) || edit.deletedRows.value.has(clicked.row)
+    ? []
+    : [clicked]
+}
+
+const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
+  {
+    verb: 'cellMenu.copySelection',
+    icon: Copy,
+    visible: (scope) => scope.selectedCells.length > 0,
+    label: () => t('cellMenu.copySelection'),
+    run: (scope) => copyText(scope.text),
+  },
+  {
+    verb: 'dataMenu.divider1',
+    divider: true,
+    visible: (scope) =>
+      scope.selectedCells.length > 0 &&
+      (jumpTargets(scope.column, scope.value).length > 0 || dataStageGate.value),
+  },
+  {
+    verb: 'cellMenu.related',
+    icon: Table2,
+    visible: (scope) => jumpTargets(scope.column, scope.value).length > 0,
+    label: () => t('cellMenu.related'),
+    note: (scope) => String(jumpTargets(scope.column, scope.value).length),
+    children: (scope) =>
+      jumpTargets(scope.column, scope.value).map((target, index) => ({
+        verb: `cellMenu.related.${index}`,
+        icon: Table2,
+        mono: true,
+        label: () => target.label,
+        run: () => openDialog(target),
+      })),
+  },
+  {
+    verb: 'dataMenu.divider2',
+    divider: true,
+    visible: (scope) => jumpTargets(scope.column, scope.value).length > 0,
+  },
+  {
+    verb: 'cellMenu.undo',
+    icon: Undo2,
+    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && scope.unstageCell !== null,
+    label: () => t('cellMenu.undo'),
+    run: (scope) => {
+      const target = scope.unstageCell
+      if (target) edit.unstageCell(target.rowId.index, target.field)
+    },
+  },
+  {
+    verb: 'cellMenu.undoChanges',
+    icon: Undo2,
+    visible: (scope) => dataStageGate.value && (scope.unstageCellBatch?.length ?? 0) > 0,
+    label: (scope) =>
+      (scope.unstageCellBatch?.length ?? 0) > 1
+        ? t('cellMenu.undoChanges', { count: scope.unstageCellBatch?.length ?? 0 })
+        : t('cellMenu.undo'),
+    run: (scope) =>
+      edit.unstageCells(
+        (scope.unstageCellBatch ?? []).map((target) => ({
+          row: target.rowId.index,
+          column: target.field,
+        })),
+      ),
+  },
+  {
+    verb: 'cellMenu.setNull',
+    icon: CircleOff,
+    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && nullEligibleCells(scope).length === 1,
+    label: () => t('cellMenu.setNull'),
+    run: (scope) => edit.stageNulls(nullEligibleCells(scope)),
+  },
+  {
+    verb: 'cellMenu.setNulls',
+    icon: CircleOff,
+    visible: (scope) => dataStageGate.value && scope.selectedCells.length > 0 && nullEligibleCells(scope).length > 0,
+    label: (scope) =>
+      nullEligibleCells(scope).length > 1
+        ? t('cellMenu.setNulls', { count: nullEligibleCells(scope).length })
+        : t('cellMenu.setNull'),
+    run: (scope) => edit.stageNulls(nullEligibleCells(scope)),
+  },
+  {
+    verb: 'cellMenu.undeleteRow',
+    icon: Undo2,
+    visible: (scope) => dataStageGate.value && (scope.rowDeleted || scope.restoreBatchIds !== null),
+    label: (scope) =>
+      scope.restoreBatchIds && scope.restoreBatchIds.length > 1
+        ? t('cellMenu.undeleteRows', { count: scope.restoreBatchIds.length })
+        : t('cellMenu.undeleteRow'),
+    run: (scope) => {
+      if (scope.restoreBatchIds) edit.unstageDeletes(scope.restoreBatchIds.map((ref) => ref.index))
+      else edit.unstageDelete(scope.rowId.index)
+    },
+  },
+  {
+    verb: 'cellMenu.deleteRow',
+    icon: Trash2,
+    visible: (scope) => dataStageGate.value && (!scope.rowDeleted || scope.removeBatchIds !== null),
+    label: (scope) =>
+      scope.removeBatchIds && scope.removeBatchIds.length > 1
+        ? t('cellMenu.deleteRows', { count: scope.removeBatchIds.length })
+        : t('cellMenu.deleteRow'),
+    run: (scope) => {
+      if (scope.removeBatchIds) edit.stageDeletes(scope.removeBatchIds.map((ref) => ref.index))
+      else edit.stageDelete(scope.rowId.index)
+    },
+  },
+  {
+    verb: 'dataMenu.divider3',
+    divider: true,
+    visible: () => dataStageGate.value,
+  },
+  {
+    verb: 'cellMenu.copy',
+    icon: Copy,
+    label: () => t('cellMenu.copy'),
+    children: () => [
+      {
+        verb: 'cellMenu.copyValue',
+        icon: Copy,
+        muted: true,
+        note: () => t('editorMenu.planned'),
+        label: () => t('cellMenu.copyValue'),
+        run: () => showPlannedNotice(),
+      },
+      {
+        verb: 'cellMenu.copyRowCsv',
+        icon: FileSpreadsheet,
+        muted: true,
+        note: () => t('editorMenu.planned'),
+        label: () => t('cellMenu.copyRowCsv'),
+        run: () => showPlannedNotice(),
+      },
+    ],
+  },
+  {
+    verb: 'cellMenu.filter',
+    icon: Filter,
+    label: () => t('cellMenu.filter'),
+    children: () => [
+      {
+        verb: 'cellMenu.filterByValue',
+        icon: Filter,
+        muted: true,
+        note: () => t('editorMenu.planned'),
+        label: () => t('cellMenu.filterByValue'),
+        run: () => showPlannedNotice(),
+      },
+      {
+        verb: 'cellMenu.filterNull',
+        icon: FilterX,
+        muted: true,
+        note: () => t('editorMenu.planned'),
+        label: () => t('cellMenu.filterNull'),
+        run: () => showPlannedNotice(),
+      },
+    ],
+  },
+]
+
+/** Ctrl/Cmd+Delete shares the menu's staging primitives; the key is
+ *  immediate — no snapshot, no staleness. */
+const onRowDelete = useDraftRowDelete(() => ({
+  rowIdAt: (rowIndex) => rowIndex,
+  deleteOne: (row) => edit.stageDelete(row),
+  restoreOne: (row) => edit.unstageDelete(row),
+  deletedOf: (row) => edit.deletedRows.value.has(row),
+  deleteMany: (rows) => edit.stageDeletes(rows),
 }))
 
 // Rows dropped by a replacing load, for the footer notice; a fresh
@@ -1223,7 +1412,7 @@ onMounted(async () => {
           :width-overrides="widthOverrides"
           :ghost-scrollbar="insertPanelShown"
           @update-width-overrides="widthOverrides = $event"
-          @cell-menu="onPlainCellMenu"
+          @cell-menu="onDataMenu"
           @header-menu="onHeaderMenu"
           @reorder="onPanelReorder"
           @cell-focus="onCellFocus"
@@ -1485,84 +1674,16 @@ onMounted(async () => {
       </button>
     </UiOverlay>
 
-    <!-- cell context menu: relation jumps lead, staging actions follow,
-         the planned copy/filter groups fold into submenus. A spanning
-         selection (kept by the in-range right-click) adds its copy
-         entry at the top and widens every staging action to it. -->
-    <UiPopoverMenu
-      :open="!!cellMenu"
-      :x="cellMenu?.x ?? 0"
-      :y="cellMenu?.y ?? 0"
-      @close="cellMenu = null"
-    >
-      <UiPopoverItem v-if="cellMenu?.selectionText" @click="copySelection">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('cellMenu.copySelection') }}
-      </UiPopoverItem>
-      <div
-        v-if="cellMenu?.selectionText && (cellJumpTargets.length || editable)"
-        class="mx-1.5 my-0.5 border-t border-border"
-      />
-      <UiSubmenuItem v-if="cellJumpTargets.length">
-        <Table2 class="size-2.5 shrink-0" />
-        {{ t('cellMenu.related') }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ cellJumpTargets.length }}
-        </span>
-        <template #submenu>
-          <UiPopoverItem
-            v-for="target in cellJumpTargets"
-            :key="target.label"
-            mono
-            @click="jumpToTarget(target)"
-          >
-            <Table2 class="size-2.5 shrink-0" />
-            {{ target.label }}
-          </UiPopoverItem>
-        </template>
-      </UiSubmenuItem>
-      <div v-if="cellJumpTargets.length" class="mx-1.5 my-0.5 border-t border-border" />
-      <!-- each staging action lists only where it applies; a mixed
-           selection can offer delete and undo-delete side by side -->
-      <UiPopoverItem v-if="editable && menuScope.stagedCells.length" @click="undoCellEdit">
-        <Undo2 class="size-2.5 shrink-0" />
-        {{ scopeLabel(menuScope.stagedCells.length, 'cellMenu.undo', 'cellMenu.undoChanges') }}
-      </UiPopoverItem>
-      <!-- set-NULL hides where no eligible cell exists (PK columns are
-           uneditable, staged-deleted rows are owned by their delete);
-           offering a doomed action is worse than omitting it -->
-      <UiPopoverItem v-if="editable && menuScope.nullCells.length" @click="setCellNull">
-        <CircleOff class="size-2.5 shrink-0" />
-        {{ scopeLabel(menuScope.nullCells.length, 'cellMenu.setNull', 'cellMenu.setNulls') }}
-      </UiPopoverItem>
-      <UiPopoverItem v-if="editable && menuScope.stagedRows.length" @click="undeleteMenuRows">
-        <Undo2 class="size-2.5 shrink-0" />
-        {{ scopeLabel(menuScope.stagedRows.length, 'cellMenu.undeleteRow', 'cellMenu.undeleteRows') }}
-      </UiPopoverItem>
-      <UiPopoverItem v-if="editable && menuScope.deletableRows.length" @click="deleteMenuRows">
-        <Trash2 class="size-2.5 shrink-0" />
-        {{ scopeLabel(menuScope.deletableRows.length, 'cellMenu.deleteRow', 'cellMenu.deleteRows') }}
-      </UiPopoverItem>
-      <div v-if="editable" class="mx-1.5 my-0.5 border-t border-border" />
-      <UiSubmenuItem v-for="group in cellMenuGroups" :key="group.key">
-        <component :is="group.icons[group.items[0]]" class="size-2.5 shrink-0" />
-        {{ t(`cellMenu.${group.key}`) }}
-        <template #submenu>
-          <UiPopoverItem
-            v-for="item in group.items"
-            :key="item"
-            class="cursor-default text-muted-foreground/60"
-            @click="showPlannedNotice()"
-          >
-            <component :is="group.icons[item]" class="size-2.5 shrink-0" />
-            {{ t(`cellMenu.${item}`) }}
-            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ t('editorMenu.planned') }}
-            </span>
-          </UiPopoverItem>
-        </template>
-      </UiSubmenuItem>
-    </UiPopoverMenu>
+    <!-- cell context menu: the mechanism renders the declared entries —
+         relation jumps lead, staging actions follow, the planned
+         copy/filter groups fold into submenus. A pick after a page
+         swap is stale and voids itself (the io's epoch test). -->
+    <DraftCellMenu
+      :entries="dataMenuEntries"
+      :scope="dataMenu"
+      :stale="dataMenuStale"
+      @close="dataMenu = null"
+    />
 
     <!-- header menu (right-clicked column): the sort segment first —
          one row, three states, the active one highlighted -->
