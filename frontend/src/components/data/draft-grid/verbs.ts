@@ -28,6 +28,10 @@ export interface SelectionIO<R extends RowRef> {
   fieldAt: (column: number) => string | null
   resolveRow: (rowIndex: number) => R | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
+  /** The one write entry for faces whose per-cell write is a batch
+   *  primitive: stage folds only, apply lands the whole walk in one
+   *  call. Absent: stage writes each cell itself. */
+  apply?: (changes: CellChange<R>[]) => void
 }
 
 export interface ClearSelectionIO<R extends RowRef> extends SelectionIO<R> {
@@ -51,6 +55,7 @@ function walkSelection<R extends RowRef>(
     if (text === null || field === null || resolved === null) continue
     changes.push({ row: resolved, field, after: io.stage(resolved, row, field, text) })
   }
+  io.apply?.(changes)
   channel.record(changes, source)
 }
 
@@ -83,17 +88,21 @@ export interface RowDeleteIO<Id = number> {
   restoreOne?: (id: Id) => void
   deletedOf: (id: Id) => boolean
   deleteMany: (ids: Id[]) => void
+  /** The selection size that batch-deletes; default 2 (a spanning
+   *  selection). The insert face batches any listed selection (1). */
+  batchMinRows?: number
 }
 
-/** Ctrl/Cmd+Delete and the menu entries share this: a spanning
- *  selection batch-deletes; a single row toggles where the plane
- *  has an undo. */
+/** Ctrl/Cmd+Delete and the menu entries share this: a selection past
+ *  the plane's threshold batch-deletes; a single row toggles where
+ *  the plane has an undo. */
 export function useDraftRowDelete<Id = number>(
   io: () => RowDeleteIO<Id>,
 ): (payload: RowDeletePayload) => void {
   return (payload) => {
     const resolved = io()
-    if (payload.selection && payload.selection.rows.length > 1) {
+    const batchMinRows = resolved.batchMinRows ?? 2
+    if (payload.selection && payload.selection.rows.length >= batchMinRows) {
       const ids: Id[] = []
       for (const rowIndex of payload.selection.rows) {
         const id = resolved.rowIdAt(rowIndex)

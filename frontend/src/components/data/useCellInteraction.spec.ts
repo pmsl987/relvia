@@ -78,7 +78,7 @@ function harness(
     editable: true,
     rows,
     columns,
-    primaryKey: 'id',
+    primaryKeys: ['id'],
     deletedRows: undefined as Set<number> | undefined,
     hiddenColumns: undefined as string[] | undefined,
     dataEpoch: 0,

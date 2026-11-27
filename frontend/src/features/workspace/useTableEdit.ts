@@ -35,7 +35,9 @@ export function useTableEdit(context: () => {
   schema: string
   table: string
   /** Single-column primary key name; undefined = table not editable. */
-  primaryKey?: string
+  /** Every primary-key member, wire order — a composite key pins its
+   *  row with the full list. */
+  primaryKeys?: string[]
   /** The original cell value as loaded: (row, column) => value. */
   original: (row: number, column: string) => unknown
 }) {
@@ -54,18 +56,18 @@ export function useTableEdit(context: () => {
     { updates?: RowUpdate[]; deletes?: RowDelete[]; inserts?: RowInsert[] } | null
   >(() => {
     const info = context()
-    if (!info.primaryKey) return null
+    if (!info.primaryKeys?.length) return null
     const updates: RowUpdate[] = []
     for (const [row, cells] of buffer.value) {
       if (cells.size === 0 || deletedRows.value.has(row)) continue
       updates.push({
-        key_values: [info.original(row, info.primaryKey)],
+        key_values: info.primaryKeys.map((key) => info.original(row, key)),
         sets: [...cells].map(([column, value]) => ({ column, value })),
       })
     }
-    const key = info.primaryKey // narrowed once; closures below lose it
+    const keys = info.primaryKeys // narrowed once; closures below lose it
     const deletes = [...deletedRows.value].map((row) => ({
-      key_values: [info.original(row, key)] as unknown[],
+      key_values: keys.map((key) => info.original(row, key)) as unknown[],
     }))
     // Only rows with at least one typed cell are real inserts; an
     // all-empty insert row is the form still untouched.
@@ -329,7 +331,7 @@ export function useTableEdit(context: () => {
   async function apply(): Promise<ApplyResult | null> {
     const info = context()
     const changes = changeSet.value
-    if (!info.primaryKey || !changes || applying.value) return null
+    if (!info.primaryKeys?.length || !changes || applying.value) return null
     if (!batchId.value) batchId.value = uuid()
     // Wire inserts skip empty rows, the editor shows them — map the
     // wire ordinal back so a failure names the row the user sees.
@@ -363,7 +365,7 @@ export function useTableEdit(context: () => {
           batch_id: batchId.value,
           schema: info.schema,
           table: info.table,
-          key_columns: [info.primaryKey],
+          key_columns: info.primaryKeys,
           updates: changes.updates,
           deletes: changes.deletes,
           inserts: changes.inserts,
@@ -383,7 +385,7 @@ export function useTableEdit(context: () => {
         applyCancelled.value = true
       } else {
         applyError.value =
-          error instanceof RpcError ? applyErrorMessage(error, sent, info.primaryKey) : String(error)
+          error instanceof RpcError ? applyErrorMessage(error, sent, info.primaryKeys ?? []) : String(error)
       }
       return null
     } finally {

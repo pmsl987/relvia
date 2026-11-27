@@ -57,6 +57,7 @@ import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
+import { copyText } from '@/lib/clipboard'
 import {
   INDEX_COLUMN_SPEC,
   INDEX_FIELD_COLUMNS,
@@ -734,7 +735,7 @@ const fieldsMenuItems: MenuItem[] = [
     icon: Copy,
     label: () => t('cellMenu.copy'),
     run: (scope) => {
-      void navigator.clipboard.writeText(scope.text)
+      copyText(scope.text)
     },
   },
   {
@@ -1059,10 +1060,11 @@ function onIndexRowDelete(payload: RowDeletePayload): void {
 
 /** The spanning-selection's text verbs mirror the fields facet's; the
  *  column mappings and their clear semantics derive from the grid's
- *  column spec (lib/indexGridColumns). */
-function stageIndexText(rowIndex: number, column: string, text: string): void {
+ *  column spec (lib/indexGridColumns). Addressed by row id — a paste
+ *  that grew the draft stages the row it grew, not the walked index. */
+function stageIndexCell(rowId: number, column: string, text: string): void {
   const field = INDEX_TEXT_COLUMNS[column]
-  const row = edit.indexDraft.value[rowIndex]
+  const row = edit.indexDraft.value.find((candidate) => candidate.id === rowId)
   if (!field || !row || row.deleted) return
   edit.stageIndexField(row.id, field, text)
 }
@@ -1074,7 +1076,7 @@ const runIndexFill = useDraftFill(
       const name = indexColumns[column]?.name
       return name !== undefined && INDEX_TEXT_COLUMNS[name] !== undefined ? name : null
     },
-    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
   draftChannel,
 )
@@ -1090,7 +1092,7 @@ const runIndexClear = useDraftClear(
       const name = indexColumns[column]?.name
       return name !== undefined && INDEX_SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
     },
-    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
   draftChannel,
 )
@@ -1120,7 +1122,7 @@ const runIndexPaste = useDraftPaste(
       const column = indexColumns[slot]?.name
       return column !== undefined && INDEX_TEXT_COLUMNS[column] !== undefined ? column : null
     },
-    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
   draftChannel,
   () => ({
@@ -1229,7 +1231,7 @@ const indexMenuItems: MenuItem[] = [
     icon: Copy,
     label: () => t('cellMenu.copy'),
     run: (scope) => {
-      void navigator.clipboard.writeText(scope.text)
+      copyText(scope.text)
     },
   },
   {

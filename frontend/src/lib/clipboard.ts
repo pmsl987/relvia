@@ -8,9 +8,16 @@ export function copyText(text: string): void {
   // tests) — read it through globalThis and narrow.
   const clipboard = (globalThis.navigator as Navigator | undefined)?.clipboard
   if (clipboard?.writeText) {
-    void clipboard.writeText(text)
+    clipboard.writeText(text).catch(() => {
+      // A refused write (permission, lost focus) falls back too.
+      writeThroughCommand(text)
+    })
     return
   }
+  writeThroughCommand(text)
+}
+
+function writeThroughCommand(text: string): void {
   // No DOM either (headless environments): nothing to write through.
   if (!globalThis.document) return
   const area = document.createElement('textarea')

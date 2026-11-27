@@ -35,6 +35,7 @@ import {
   lineNumbers,
 } from '@codemirror/view'
 import { statementAt } from './statementSplitter'
+import { copyText } from '@/lib/clipboard'
 import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
 
 const props = defineProps<{
@@ -93,13 +94,13 @@ const namedCommands: Record<string, Command> = {
   copy: (target) => {
     const range = target.state.selection.main
     if (range.empty) return false
-    void navigator.clipboard.writeText(target.state.sliceDoc(range.from, range.to))
+    copyText(target.state.sliceDoc(range.from, range.to))
     return true
   },
   cut: (target) => {
     const range = target.state.selection.main
     if (range.empty) return false
-    void navigator.clipboard.writeText(target.state.sliceDoc(range.from, range.to))
+    copyText(target.state.sliceDoc(range.from, range.to))
     target.dispatch({ changes: { from: range.from, to: range.to } })
     return true
   },

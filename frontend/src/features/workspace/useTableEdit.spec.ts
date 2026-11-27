@@ -44,7 +44,7 @@ function harness(originals: unknown[][]) {
     connectionId: 'c',
     schema: 's',
     table: 't',
-    primaryKey: 'id',
+    primaryKeys: ['id'],
     original: (row, column) => originals[row]?.[columns.indexOf(column)] ?? null,
   }))
 }
@@ -163,7 +163,7 @@ describe('useTableEdit stageCells column batch', () => {
       connectionId: 'c',
       schema: 's',
       table: 't',
-      primaryKey: 'id',
+      primaryKeys: ['id'],
       original: (row, column) =>
         row === 0 ? (column === 'id' ? 1 : column === 'name' ? 'a' : 'note-1') : null,
     }))

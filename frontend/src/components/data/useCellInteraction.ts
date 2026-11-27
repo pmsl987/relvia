@@ -40,7 +40,9 @@ export interface CellInteractionProps {
   editable?: boolean
   rows: unknown[][]
   columns: ResultColumn[]
-  primaryKey?: string
+  /** Every primary-key member — the provable-failure exclusions
+   *  (pick fill, Delete clear) drop key columns. */
+  primaryKeys?: string[]
   deletedRows?: Set<number>
   hiddenColumns?: string[]
   dataEpoch?: number
@@ -370,6 +372,10 @@ export function useCellInteraction(host: CellInteractionHost) {
       null
     )
   }
+
+  /** A key-column member — the provable-failure exclusions read this. */
+  const isKeyColumn = (index: number): boolean =>
+    props.primaryKeys?.includes(props.columns[index]?.name ?? '') === true
 
   function beginEdit(replace = false, fill?: SelectionScope | null): void {
     if (!props.editable) return
@@ -1355,16 +1361,14 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Delete (or Backspace — same clear verb) clears the picked
     // columns' cells; the Ctrl/Cmd modifier deletes the rows they
     // touch — the same verb pair the cell selection's keyboard
-    // speaks, so one model serves every selection shape. The PK
-    // column drops out (read-only by contract), as the typing entry
-    // already does.
+    // speaks, so one model serves every selection shape. Key columns
+    // drop out: one pasted value across a key member, or a nulled
+    // one, is a provable failure.
     if (event.key === 'Delete' || event.key === 'Backspace') {
       if (!props.editable || event.altKey || event.shiftKey) return
       event.preventDefault()
       const picks = displayOrder().filter(
-        (index) =>
-          selectedColumns.value.has(index) &&
-          props.columns[index]?.name !== props.primaryKey,
+        (index) => selectedColumns.value.has(index) && !isKeyColumn(index),
       )
       if (picks.length === 0 || props.rows.length === 0) return
       const rows = props.rows.map((_, row) => row)
@@ -1382,13 +1386,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (event.ctrlKey || event.metaKey || event.altKey) return
     if (event.key.length !== 1 && event.key !== 'Backspace' && event.key !== 'Process') return
     if (!props.editable) return
-    // The fill covers every picked, writable column (the PK column is
-    // read-only by contract and drops out); the editor anchors in the
-    // first of them, display order.
+    // The fill covers every picked, writable column (key columns
+    // drop out — one value across a key member is duplicate keys);
+    // the editor anchors in the first of them, display order.
     const picks = displayOrder().filter(
-      (index) =>
-        selectedColumns.value.has(index) &&
-        props.columns[index]?.name !== props.primaryKey,
+      (index) => selectedColumns.value.has(index) && !isKeyColumn(index),
     )
     if (picks.length === 0) return
     event.preventDefault()

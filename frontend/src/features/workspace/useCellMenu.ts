@@ -28,7 +28,7 @@ interface CellMenuPayload {
 
 export function useCellMenu(
   context: () => {
-    primaryKey: string | undefined
+    primaryKeys: string[]
     columns: { name: string }[]
     edit: ReturnType<typeof useTableEdit>
     targets: ReturnType<typeof useEndpointJump>['jumpTargets']
@@ -48,7 +48,7 @@ export function useCellMenu(
     if (!menu) {
       return { nullCells: [], stagedCells: [], deletableRows: [], stagedRows: [] }
     }
-    const { edit, primaryKey } = context()
+    const { edit, primaryKeys } = context()
     const buffer = edit.buffer.value
     const deleted = edit.deletedRows.value
     // The scope's cells come as data indexes in display order (pins
@@ -57,7 +57,7 @@ export function useCellMenu(
     if (!scope) {
       return {
         nullCells:
-          menu.column !== primaryKey && !deleted.has(menu.row)
+          !primaryKeys.includes(menu.column) && !deleted.has(menu.row)
             ? [{ row: menu.row, column: menu.column }]
             : [],
         stagedCells: buffer.get(menu.row)?.has(menu.column)
@@ -72,9 +72,11 @@ export function useCellMenu(
     const stagedCells: Array<{ row: number; column: string }> = []
     for (const cell of scope.cells) {
       const column = columns[cell.column]?.name
-      // PK cells are uneditable by contract; deleted rows carry no
-      // staged cells, so their buffer probe misses on its own
-      if (!column || column === primaryKey) continue
+      // Set-null on a primary key is a provable failure (a key is
+      // never null) — the verb excludes it; a direct edit stages a
+      // value and the database adjudicates. Deleted rows carry no
+      // staged cells, so their buffer probe misses on its own.
+      if (!column || primaryKeys.includes(column)) continue
       if (!deleted.has(cell.row)) nullCells.push({ row: cell.row, column })
       if (buffer.get(cell.row)?.has(column)) stagedCells.push({ row: cell.row, column })
     }

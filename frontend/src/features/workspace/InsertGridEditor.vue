@@ -24,6 +24,7 @@ import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
 import { insertSeed, stageInsertText } from '@/lib/insertColumn'
 import { mysqlDateKind } from '@/lib/dateInput'
+import { copyText } from '@/lib/clipboard'
 import type { useTableEdit } from './useTableEdit'
 
 const { t } = useI18n()
@@ -178,6 +179,8 @@ const runInsertRowDelete = useDraftRowDelete(() => ({
   rowIdAt: (rowIndex) => props.edit.inserts.value[rowIndex]?.id ?? null,
   deleteOne: (id) => props.edit.removeInsert(id),
   deletedOf: () => false,
+  // The old mind: any listed selection removes its rows.
+  batchMinRows: 1,
   deleteMany: (ids) => {
     for (const id of ids) props.edit.removeInsert(id)
   },
@@ -220,7 +223,7 @@ const insertMenuItems: MenuItem<string>[] = [
     icon: Copy,
     label: () => t('cellMenu.copy'),
     run: (scope) => {
-      void navigator.clipboard.writeText(scope.text)
+      copyText(scope.text)
     },
   },
   {
@@ -245,13 +248,17 @@ const insertMenuItems: MenuItem<string>[] = [
   {
     verb: 'edit.removeRow',
     icon: Trash2,
-    label: (scope) =>
-      scope.removeBatchIds
-        ? t('edit.removeRows', { count: scope.removeBatchIds.length })
-        : t('edit.removeRow'),
+    label: (scope) => {
+      const count = scope.selectedRows?.length ?? 1
+      return count > 1 ? t('edit.removeRows', { count }) : t('edit.removeRow')
+    },
     run: (scope) => {
-      if (scope.removeBatchIds) for (const id of scope.removeBatchIds) props.edit.removeInsert(id)
-      else props.edit.removeInsert(scope.rowId)
+      const ids = scope.selectedRows?.length
+        ? scope.selectedRows
+            .map((rowIndex) => props.edit.inserts.value[rowIndex]?.id)
+            .filter((id): id is string => id !== undefined)
+        : [scope.rowId]
+      for (const id of ids) props.edit.removeInsert(id)
     },
   },
 ]

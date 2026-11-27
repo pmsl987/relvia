@@ -10,6 +10,15 @@ describe('parsePasteMatrix', () => {
   it('returns null for a single value — the input keeps its native paste', () => {
     expect(parsePasteMatrix('plain')).toBeNull()
   })
+
+  it('unquotes a quoted cell carrying tabs and newlines, doubled quotes standing for one', () => {
+    expect(parsePasteMatrix('"a\tb"\t"c\n"')).toEqual([['a\tb', 'c\n']])
+    expect(parsePasteMatrix('"say ""hi"""\t2')).toEqual([['say "hi"', '2']])
+  })
+
+  it('keeps a mid-field quote literal and trims trailing empty lines', () => {
+    expect(parsePasteMatrix('a"b\tc\r\n\r\n')).toEqual([['a"b', 'c']])
+  })
 })
 
 describe('planPaste', () => {

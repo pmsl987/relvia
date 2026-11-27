@@ -33,7 +33,7 @@ function run(item: MenuItem<Id>): void {
       <UiPopoverItem
         v-for="item in visibleItems"
         :key="item.verb"
-        :disabled="item.disabled ? !item.disabled(scope) : false"
+        :disabled="item.disabled ? item.disabled(scope) : false"
         @click="run(item)"
       >
         <component :is="item.icon" class="size-2.5 shrink-0" />

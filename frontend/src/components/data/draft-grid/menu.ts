@@ -89,7 +89,13 @@ export function useDraftMenu<Id = number>(
     if (io.locked?.()) return
     const row = io.rowAt(payload.row)
     if (!row) return
+    // The selection's rows as listed; the delete/restore buckets and
+    // the single-revert suppression ride spanning selections only
+    // (more than one row) — a one-row selection keeps the single-row
+    // verbs (the insert face's remove rides the listed rows as-is).
     const selectedRows =
+      payload.selection && payload.selection.rows.length > 0 ? payload.selection.rows : null
+    const spanningRows =
       payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
     const selectedCells: MenuScopeCell[] = []
     if (payload.selection) {
@@ -100,10 +106,10 @@ export function useDraftMenu<Id = number>(
     }
     let removeBatchIds: Id[] | null = null
     let restoreBatchIds: Id[] | null = null
-    if (selectedRows) {
+    if (spanningRows) {
       const toDelete: Id[] = []
       const toRestore: Id[] = []
-      for (const rowIndex of selectedRows) {
+      for (const rowIndex of spanningRows) {
         const scoped = io.rowAt(rowIndex)
         if (!scoped) continue
         ;(scoped.deleted ? toRestore : toDelete).push(scoped.id)
@@ -118,7 +124,7 @@ export function useDraftMenu<Id = number>(
     // undo).
     const unstageCell: MenuCellTarget<Id> | null = (() => {
       const field = io.fieldOf(payload.column)
-      if (!field || selectedRows || row.deleted || row.isNew) return null
+      if (!field || spanningRows || row.deleted || row.isNew) return null
       return io.stagedFieldsOf(row.id).has(field) ? { rowId: row.id, field } : null
     })()
     const unstageCellBatch: MenuCellTarget<Id>[] = []

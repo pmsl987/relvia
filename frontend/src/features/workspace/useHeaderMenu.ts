@@ -9,6 +9,7 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowDown, ArrowUp, X } from 'lucide-vue-next'
+import { copyText } from '@/lib/clipboard'
 
 export function useHeaderMenu(
   context: () => {
@@ -42,8 +43,8 @@ export function useHeaderMenu(
     context().requestHide(name)
   }
 
-  async function copyColumnName(name: string): Promise<void> {
-    await navigator.clipboard.writeText(name)
+  function copyColumnName(name: string): void {
+    copyText(name)
     headerMenu.value = null
   }
 

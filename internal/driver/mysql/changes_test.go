@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -8,6 +9,30 @@ import (
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
+
+func TestKeyWhere(t *testing.T) {
+	t.Run("one equality per key column, AND-joined", func(t *testing.T) {
+		got := keyWhere(domain.ChangeSet{KeyColumns: []string{"tenant", "code"}})
+		if got != "`tenant` = ? AND `code` = ?" {
+			t.Errorf("keyWhere = %q", got)
+		}
+	})
+
+	t.Run("single key keeps the plain equality", func(t *testing.T) {
+		got := keyWhere(domain.ChangeSet{KeyColumns: []string{"id"}})
+		if got != "`id` = ?" {
+			t.Errorf("keyWhere = %q", got)
+		}
+	})
+}
+
+func TestApplyChangesRejectsKeylessSet(t *testing.T) {
+	_, err := (&Conn{}).ApplyChanges(context.Background(), domain.ChangeSet{KeyColumns: nil})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeRpcBadParams {
+		t.Fatalf("expected a bad-params domain error, got %v", err)
+	}
+}
 
 func TestApplyErrorParams(t *testing.T) {
 	t.Run("mysql error surfaces the protocol code", func(t *testing.T) {

@@ -39,7 +39,11 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
-import { createDraftChannel, type CoordinateRowRef } from '@/components/data/draft-grid/channel'
+import {
+  createDraftChannel,
+  type CellChange,
+  type CoordinateRowRef,
+} from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import { useDraftClear, useDraftFill } from '@/components/data/draft-grid/verbs'
 import { findGridMatches } from '@/lib/gridFind'
@@ -72,6 +76,12 @@ const workspace = useWorkspaceStore()
 
 const columnsMeta = ref<ColumnMeta[]>([])
 const primaryKey = ref<string | undefined>(undefined)
+/** Every primary-key member — a composite key edits like a single one
+ *  (the wire takes key-value lists per row); the single name keeps
+ *  serving the keyset seek. */
+const primaryKeys = computed(() =>
+  columnsMeta.value.filter((column) => column.is_primary).map((column) => column.name),
+)
 const whereText = ref('')
 const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 
@@ -123,11 +133,9 @@ const dateCellEditor = (column: { type: string }) => mysqlDateKind(column.type)
 const columnIndexOf = (name: string): number =>
   result.value?.columns.findIndex((column) => column.name === name) ?? -1
 
-// Composite-key tables are not editable (v1 contract); the metadata
-// helper reports the first PK column, so verify it is the only one.
-const editable = computed(
-  () => !!primaryKey.value && columnsMeta.value.filter((column) => column.is_primary).length === 1,
-)
+// A table is editable when it carries a primary key — a composite
+// key stages a key-values list per row, the wire's own shape.
+const editable = computed(() => primaryKeys.value.length > 0)
 
 // Header second line: only commented columns enter the map — the grid
 // treats a miss as "type only".
@@ -143,7 +151,7 @@ const edit = useTableEdit(() => ({
   connectionId: props.tab.connectionId,
   schema: props.tab.schema,
   table: props.tab.table,
-  primaryKey: editable.value ? primaryKey.value : undefined,
+  primaryKeys: editable.value ? primaryKeys.value : [],
   original: (row, column) => {
     const index = columnIndexOf(column)
     return index === -1 ? null : (result.value?.rows[row]?.[index] ?? null)
@@ -185,19 +193,25 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
 
 const dataChannel = createDraftChannel()
 
-/** The cell staging the selection verbs and the paste share — the
- *  empty-value fold, then the buffer write. */
-function dataStageCell(rowIndex: number, field: string, text: string): string | null {
-  const value = emptyValue(text, field)
-  edit.stageCell(rowIndex, field, value)
-  return value
-}
-
 const dataRowRef = (row: number): CoordinateRowRef => ({
   kind: 'coordinate',
   index: row,
   pageEpoch: pageEpoch.value,
 })
+
+/** The empty-value fold the selection verbs and the paste share. */
+const dataCellFold = (
+  _row: CoordinateRowRef,
+  _rowIndex: number,
+  field: string,
+  text: string,
+): string | null => emptyValue(text, field)
+
+/** One write entry: the whole walk lands in one stageCells call. */
+const dataCellApply = (changes: CellChange<CoordinateRowRef>[]): void =>
+  edit.stageCells(
+    changes.map((change) => ({ row: change.row.index, column: change.field, value: change.after })),
+  )
 
 /** A committed edit that began on a spanning selection: one value
  *  staged into every selected cell — the batch entry typing already
@@ -206,7 +220,8 @@ const runDataFill = useDraftFill(
   () => ({
     resolveRow: dataRowRef,
     fieldAt: (column) => result.value?.columns[column]?.name ?? null,
-    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
+    stage: dataCellFold,
+    apply: dataCellApply,
   }),
   dataChannel,
 )
@@ -223,9 +238,10 @@ const runDataClear = useDraftClear(
     fieldAt: (column) => result.value?.columns[column]?.name ?? null,
     clearAt: (column) => {
       const name = result.value?.columns[column]?.name
-      return name !== undefined && name !== primaryKey.value ? '' : null
+      return name !== undefined && !primaryKeys.value.includes(name) ? '' : null
     },
-    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
+    stage: dataCellFold,
+    apply: dataCellApply,
   }),
   dataChannel,
 )
@@ -247,7 +263,8 @@ const runDataPaste = useDraftPaste(
     // The loaded page cannot grow — updates stop at its last row.
     resolveRow: (index) => (index < displayRows.value.length ? dataRowRef(index) : null),
     textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
-    stage: (_row, rowIndex, field, text) => dataStageCell(rowIndex, field, text),
+    stage: dataCellFold,
+    apply: dataCellApply,
   }),
   dataChannel,
   () => {
@@ -752,10 +769,11 @@ let pinChosen = false
 watch(
   () => result.value?.columns,
   (columns) => {
-    if (pinChosen || !columns?.length || !primaryKey.value) return
-    if (columns.some((column) => column.name === primaryKey.value)) {
-      pinnedColumns.value = new Set([primaryKey.value])
-    }
+    if (pinChosen || !columns?.length || primaryKeys.value.length === 0) return
+    const members = primaryKeys.value.filter((name) =>
+      columns.some((column) => column.name === name),
+    )
+    if (members.length > 0) pinnedColumns.value = new Set(members)
   },
 )
 
@@ -950,7 +968,7 @@ const {
   jumpToTarget,
   cellMenuGroups,
 } = useCellMenu(() => ({
-  primaryKey: primaryKey.value,
+  primaryKeys: primaryKeys.value,
   columns: result.value?.columns ?? [],
   edit,
   targets: jumpTargets,
@@ -1173,7 +1191,7 @@ onMounted(async () => {
           ref="dataTableEl"
           :columns="result.columns"
           :rows="displayRows"
-          :primary-key="primaryKey"
+          :primary-keys="primaryKeys"
           :fk-columns="fkColumns"
           :cell-editor="dateCellEditor"
           :sort="sort"

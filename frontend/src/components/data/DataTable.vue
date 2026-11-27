@@ -64,7 +64,7 @@ const { t } = useI18n()
 const props = withDefaults(defineProps<{
   columns: ResultColumn[]
   rows: unknown[][]
-  primaryKey?: string
+  primaryKeys?: string[]
   /** Columns that are relation endpoints (FK-style cells). */
   fkColumns?: string[]
   /** The per-column in-cell editor: the host maps a column onto the
@@ -2036,7 +2036,7 @@ function cellClasses(column: string, value: unknown): string[] {
     // Bold only: the primary key has no navigation, so an underline
     // would read as a link (or worse, strikethrough) — FK keeps its
     // dashed underline because that click jumps.
-    column === props.primaryKey ? 'font-semibold text-foreground' : '',
+    props.primaryKeys?.includes(column) ? 'font-semibold text-foreground' : '',
     fkSet.value.has(column)
       ? 'text-primary underline decoration-dashed underline-offset-2'
       : '',
@@ -2188,7 +2188,7 @@ defineExpose({
               :title="t('headerMenu.unfreeze')"
             />
             <span
-              v-if="view.column.name === primaryKey"
+              v-if="primaryKeys?.includes(view.column.name)"
               class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
             >
               PK
@@ -2347,7 +2347,7 @@ defineExpose({
               headerDragged === view.column.name ? 'z-10' : '',
               ...cellClasses(
                 view.column.name,
-                previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index]),
+                previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index] ?? null),
               ),
             ]"
             :style="
@@ -2391,7 +2391,7 @@ defineExpose({
                 $event,
                 view.column.name,
                 view.index,
-                rows[virtualRow.index][view.index],
+                rows[virtualRow.index]?.[view.index] ?? null,
                 virtualRow.index,
               )
             "
@@ -2433,9 +2433,9 @@ defineExpose({
               @keydown="onEditKeydown"
             >
               <UiCheckbox
-                v-if="!cellIconEntry(view.column, rows[virtualRow.index][view.index])"
+                v-if="!cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
                 class="pointer-events-none"
-                :model-value="rows[virtualRow.index][view.index] === true"
+                :model-value="(rows[virtualRow.index]?.[view.index] ?? null) === true"
                 :disabled="isCheckboxCellDisabled(virtualRow.index, view.index)"
               />
               <!-- the icon-vocabulary checkbox cell: the host's icon
@@ -2444,11 +2444,11 @@ defineExpose({
                    machinery (whole-cell click, Space, focus wash) rides
                    on it unchanged -->
               <component
-                :is="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.icon"
+                :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
                 v-else
                 class="pointer-events-none size-2.5"
-                :class="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.class ?? ''"
-                :title="display(rows[virtualRow.index][view.index])"
+                :class="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.class ?? ''"
+                :title="display(rows[virtualRow.index]?.[view.index] ?? null)"
               />
             </div>
             <!-- The focused cell's whole edit face — input plus its
@@ -2464,7 +2464,7 @@ defineExpose({
                 focusedCell &&
                 focusedCell.row === virtualRow.index &&
                 focusedCell.column === view.index &&
-                !cellIconEntry(view.column, rows[virtualRow.index][view.index])
+                !cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)
               "
             >
             <!-- Known defect, parked: on the selected face (the readonly
@@ -2475,11 +2475,11 @@ defineExpose({
                  offset source is not a single quantity. Do not retry
                  blind CSS derivation. -->
             <input
-              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index][view.index])"
+              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index]?.[view.index] ?? null)"
               :placeholder="
                 editing
                   ? ''
-                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index][view.index]))
+                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index]?.[view.index] ?? null))
               "
               :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-data text-foreground not-italic outline-none"
@@ -2498,7 +2498,7 @@ defineExpose({
                         ? 'ring-success'
                         : 'ring-primary')
                   : 'bg-primary/25 caret-transparent',
-                !editing && isNullish(rows[virtualRow.index][view.index])
+                !editing && isNullish(rows[virtualRow.index]?.[view.index] ?? null)
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
                   : '',
@@ -2618,19 +2618,19 @@ defineExpose({
                    stead, the text under the title (the value stays
                    the copy payload) -->
               <div
-                v-if="cellIconEntry(view.column, rows[virtualRow.index][view.index])"
+                v-if="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
                 class="absolute inset-0 flex items-center px-2"
                 :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
-                :title="display(rows[virtualRow.index][view.index])"
+                :title="display(rows[virtualRow.index]?.[view.index] ?? null)"
               >
                 <component
-                  :is="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.icon"
+                  :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
                   class="size-2.5"
-                  :class="cellIconEntry(view.column, rows[virtualRow.index][view.index])?.class ?? ''"
+                  :class="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.class ?? ''"
                 />
               </div>
               <template v-else>
-                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index][view.index])) }}
+                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index] ?? null)) }}
               </template>
             </template>
           </div>

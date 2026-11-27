@@ -49,10 +49,10 @@ export function structurePlanErrorMessage(error: RpcError): string {
 export function applyErrorMessage(
   error: RpcError,
   changes: StagedChanges,
-  pkColumn: string,
+  pkColumns: string[],
 ): string {
   const { t, te } = i18n.global
-  const parts = applyErrorParts(error, changes, pkColumn)
+  const parts = applyErrorParts(error, changes, pkColumns)
   if (te(parts.key)) return t(parts.key, parts.params)
   return error.detail || error.code
 }

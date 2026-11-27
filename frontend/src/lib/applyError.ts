@@ -21,7 +21,7 @@ const WHERE_RE = /^(update|delete|insert)\[(\d+)\]$/
 export function applyErrorParts(
   error: RpcError,
   changes: StagedChanges,
-  pkColumn: string,
+  pkColumns: string[],
 ): { key: string; params: Record<string, unknown> } {
   const raw = error.params ?? {}
   const reason = String(raw.reason ?? error.detail ?? error.code)
@@ -40,9 +40,12 @@ export function applyErrorParts(
     }
   }
   const rows = op === 'update' ? changes.updates : changes.deletes
-  const pkValue = rows?.[Number(index)]?.key_values?.[0]
+  const values = rows?.[Number(index)]?.key_values ?? []
+  const pk = pkColumns
+    .map((column, position) => `${column}=${values[position] === undefined ? '—' : String(values[position])}`)
+    .join(', ')
   return {
     key: `errors.query.apply_${op}_failed`,
-    params: { pk: `${pkColumn}=${pkValue === undefined ? '—' : String(pkValue)}`, reason },
+    params: { pk, reason },
   }
 }

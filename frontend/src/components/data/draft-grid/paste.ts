@@ -7,11 +7,54 @@
 import type { CellChange, RowRef } from './channel'
 import type { DraftChannel } from './channel'
 
+/** The spreadsheet clipboards wrap a cell in quotes when it carries a
+ *  tab, a newline or a double quote; the quoted body takes any
+ *  characters and a doubled quote stands for one. A quote opens a
+ *  field only at its start — a mid-field quote is literal. */
 export function parsePasteMatrix(text: string): string[][] | null {
   if (!text.includes('\n') && !text.includes('\t')) return null
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  return lines.map((line) => line.split('\t'))
+  const rows: string[][] = []
+  let row: string[] = []
+  let cell = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"'
+          i++
+        } else {
+          quoted = false
+        }
+      } else {
+        cell += ch
+      }
+    } else if (ch === '"' && cell === '') {
+      quoted = true
+    } else if (ch === '\t') {
+      row.push(cell)
+      cell = ''
+    } else if (ch === '\r' || ch === '\n') {
+      if (ch === '\r' && text[i + 1] === '\n') i++
+      row.push(cell)
+      rows.push(row)
+      row = []
+      cell = ''
+    } else {
+      cell += ch
+    }
+  }
+  row.push(cell)
+  rows.push(row)
+  while (
+    rows.length > 0 &&
+    rows[rows.length - 1].length === 1 &&
+    rows[rows.length - 1][0] === ''
+  ) {
+    rows.pop()
+  }
+  return rows
 }
 
 export interface PasteAnchor {
@@ -27,6 +70,10 @@ export interface PasteIO<R extends RowRef> {
    *  the line's alignment holds. */
   textFieldAt: (slot: number) => string | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
+  /** The one write entry for faces whose per-cell write is a batch
+   *  primitive: stage folds only, apply lands the whole walk in one
+   *  call. Absent: stage writes each cell itself. */
+  apply?: (changes: CellChange<R>[]) => void
 }
 
 export function planPaste<R extends RowRef>(
@@ -63,7 +110,9 @@ export function useDraftPaste<R extends RowRef>(
     const matrix = parsePasteMatrix(event.clipboardData?.getData('text') ?? '')
     if (!matrix) return { handled: false, staged: 0 }
     event.preventDefault()
-    const changes = planPaste(matrix, anchor(), io())
+    const ioResolved = io()
+    const changes = planPaste(matrix, anchor(), ioResolved)
+    ioResolved.apply?.(changes)
     channel.record(changes, 'paste')
     return { handled: true, staged: changes.length }
   }

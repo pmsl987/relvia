@@ -19,11 +19,11 @@ import (
 // delete (the row vanished concurrently) commits as a no-op rather
 // than failing the set.
 func (conn *Conn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
-	if len(changes.KeyColumns) != 1 {
-		// v1 contract: single-column primary key only; composite-key
-		// tables are not editable.
+	if len(changes.KeyColumns) == 0 {
+		// Every row pins by its key values; a set without keys has no
+		// anchor to write through.
 		return domain.ApplyResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
-			map[string]any{"reason": "exactly one key column is required"}, "")
+			map[string]any{"reason": "at least one key column is required"}, "")
 	}
 	if len(changes.Updates)+len(changes.Deletes)+len(changes.Inserts) == 0 {
 		return domain.ApplyResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -138,8 +138,14 @@ func keyedTable(changes domain.ChangeSet, keyValues []any) (string, []any, error
 	return qualifiedTable(changes), keyValues, nil
 }
 
+// One equality per key column, AND-joined — a composite key pins its
+// row with every member.
 func keyWhere(changes domain.ChangeSet) string {
-	return quoteIdent(changes.KeyColumns[0]) + " = ?"
+	parts := make([]string, len(changes.KeyColumns))
+	for index, column := range changes.KeyColumns {
+		parts[index] = quoteIdent(column) + " = ?"
+	}
+	return strings.Join(parts, " AND ")
 }
 
 func qualifiedTable(changes domain.ChangeSet) string {
