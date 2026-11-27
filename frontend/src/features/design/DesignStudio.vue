@@ -3,10 +3,11 @@
  * Design studio (#/dev/design): the component reference and the product
  * forms, rendered with real primitives. The catalog page leads — the
  * flat primitive matrix for regression passes — followed by one page
- * per component with variants and usage rules, and the proposed
- * product forms accepted here before implementation.
+ * per component with variants and usage rules, the proposed
+ * product forms accepted here before implementation, and the dev
+ * probes mounted live.
  */
-import { computed, ref, type Component } from 'vue'
+import { computed, defineAsyncComponent, ref, type Component } from 'vue'
 import { ArrowLeft } from 'lucide-vue-next'
 import CatalogPage from './CatalogPage.vue'
 import BadgeDoc from './refs/BadgeDoc.vue'
@@ -30,6 +31,10 @@ import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
 import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
+
+// The cell-interaction probe: a live DataTable over mock data with its
+// state mirrored — an interactive surface, not a static doc.
+const GridProbe = defineAsyncComponent(() => import('@/features/dev/GridProbe.vue'))
 
 interface Page {
   key: string
@@ -69,6 +74,10 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
       { key: 'index-parts', label: 'Index parts editor', component: IndexPartsShape },
     ],
+  },
+  {
+    label: 'Probes',
+    pages: [{ key: 'grid-probe', label: 'Grid probe', component: GridProbe }],
   },
 ]
 
