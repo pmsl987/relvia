@@ -14,6 +14,8 @@ import { useI18n } from 'vue-i18n'
 import { CircleOff, Copy, GripHorizontal, Plus, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
+import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
 import { insertSeed, stageInsertText } from '@/lib/insertColumn'
@@ -272,6 +274,35 @@ const displayColumns = computed(() => {
   return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
 
+const insertChannel = createDraftChannel()
+
+const runInsertPaste = useDraftPaste(
+  () => ({
+    columnCount: displayColumns.value.length,
+    // Rows beyond the buffer grow: one plain insert per overflow line.
+    resolveRow: (index) => {
+      const existing = props.edit.inserts.value[index]?.id
+      if (existing) return { kind: 'identity', rowId: existing }
+      const grown = props.edit.addInsert()
+      return grown === '' ? null : { kind: 'identity', rowId: grown }
+    },
+    textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
+    stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
+  }),
+  insertChannel,
+  () => {
+    const focused = gridEl.value?.focusedCell ?? null
+    const anchorColumn = focused?.column ?? gridEl.value?.selectedColumn ?? 0
+    return {
+      row: focused?.row ?? 0,
+      slot: Math.max(
+        0,
+        displayColumns.value.findIndex((column) => column.index === anchorColumn),
+      ),
+    }
+  },
+)
+
 /** A paste with structure (tab or newline) writes cell by cell from
  *  the focused cell as the block's top-left — the Excel/Navicat
  *  model, what the hands already know: rows beyond the buffer grow,
@@ -279,34 +310,10 @@ const displayColumns = computed(() => {
  *  the input's native paste. */
 function onPaste(event: ClipboardEvent): void {
   if (props.edit.applying.value) return
-  const text = event.clipboardData?.getData('text') ?? ''
-  if (!text.includes('\n') && !text.includes('\t')) return
-  event.preventDefault()
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  // The anchor: the focused cell, the picked column's first row, or
-  // the grid's top-left when neither stands.
-  const focused = gridEl.value?.focusedCell ?? null
-  const picked = gridEl.value?.selectedColumn ?? null
-  const anchorRow = focused?.row ?? 0
-  const anchorColumn = focused?.column ?? picked ?? 0
-  const anchorSlot = Math.max(
-    0,
-    displayColumns.value.findIndex((column) => column.index === anchorColumn),
-  )
-  for (const [rowOffset, line] of lines.entries()) {
-    const id = props.edit.inserts.value[anchorRow + rowOffset]?.id ?? props.edit.addInsert()
-    const fields = line.split('\t')
-    for (let field = 0; field < fields.length; field++) {
-      const slot = anchorSlot + field
-      if (slot >= displayColumns.value.length) break
-      if (id) stageTyped(id, displayColumns.value[slot].column.name, fields[field])
-    }
-  }
   // The paste replaced the focused cell, but that cell's edit session
   // is still holding its old draft — it would both hide the pasted
   // value and clobber it on blur. The draft is dead text now: abort.
-  gridEl.value?.cancelEdit()
+  if (runInsertPaste(event).handled) gridEl.value?.cancelEdit()
 }
 </script>
 

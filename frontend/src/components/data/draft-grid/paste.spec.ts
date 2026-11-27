@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { parsePasteMatrix, planPaste, type PasteIO } from './paste'
+import type { IdentityRowRef } from './channel'
+
+describe('parsePasteMatrix', () => {
+  it('splits on tabs and newlines and trims trailing empty lines', () => {
+    expect(parsePasteMatrix('a\tb\r\n1\t2\r\n\r\n')).toEqual([['a', 'b'], ['1', '2']])
+  })
+
+  it('returns null for a single value — the input keeps its native paste', () => {
+    expect(parsePasteMatrix('plain')).toBeNull()
+  })
+})
+
+describe('planPaste', () => {
+  const io: PasteIO<IdentityRowRef<number>> = {
+    columnCount: 3,
+    // rows 0-1 exist; beyond grows one row per overflow line
+    resolveRow: (index) => ({ kind: 'identity', rowId: index }),
+    // slot 1 carries no text verb
+    textFieldAt: (slot) => (slot === 1 ? null : `f${slot}`),
+    stage: (row, rowIndex, field, text) => `${row.rowId}:${rowIndex}:${field}:${text}`,
+  }
+
+  it('walks past the end through resolveRow and keeps alignment over non-text columns', () => {
+    const changes = planPaste([['a', 'b', 'c'], ['d', 'e', 'f']], { row: 1, slot: 0 }, io)
+    expect(changes.map((change) => change.after)).toEqual([
+      '1:1:f0:a',
+      '1:1:f2:c',
+      '2:2:f0:d',
+      '2:2:f2:f',
+    ])
+  })
+
+  it('stops the walk at resolveRow null (a plane that cannot grow)', () => {
+    const frozen: PasteIO<IdentityRowRef<number>> = {
+      ...io,
+      resolveRow: (index) => (index < 2 ? { kind: 'identity', rowId: index } : null),
+    }
+    expect(planPaste([['a'], ['b'], ['c']], { row: 1, slot: 0 }, frozen)).toHaveLength(1)
+  })
+})

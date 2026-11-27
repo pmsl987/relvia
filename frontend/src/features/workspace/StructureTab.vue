@@ -31,6 +31,8 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
+import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
@@ -392,6 +394,28 @@ function onGridRowDelete(payload: { row: number; selection: SelectionScope | nul
   else edit.stageDelete(row.id)
 }
 
+const draftChannel = createDraftChannel()
+
+const runFieldsPaste = useDraftPaste(
+  () => ({
+    columnCount: structureColumns.length,
+    resolveRow: (index) => {
+      const row = edit.draft.value[index]
+      return row ? { kind: 'identity', rowId: row.id } : null
+    },
+    textFieldAt: (slot) => {
+      const column = structureColumns[slot]?.name
+      return column !== undefined && columnToField[column] !== undefined ? column : null
+    },
+    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
+  }),
+  draftChannel,
+  () => ({
+    row: gridEl.value?.focusedCell?.row ?? 0,
+    slot: gridEl.value?.focusedCell?.column ?? 0,
+  }),
+)
+
 /** Structured paste — the data grid's contract: text carrying tabs or
  *  newlines fills cell by cell from the focused cell (top-left when
  *  nothing holds focus), clamped to the draft's rows and the grid's
@@ -400,30 +424,9 @@ function onGridRowDelete(payload: { row: number; selection: SelectionScope | nul
  *  whole-row copy from a tabular source keeps its column alignment. */
 function onGridPaste(event: ClipboardEvent): void {
   if (edit.applying.value) return
-  const text = event.clipboardData?.getData('text') ?? ''
-  if (!text.includes('\n') && !text.includes('\t')) return
-  event.preventDefault()
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  const anchorRow = gridEl.value?.focusedCell?.row ?? 0
-  const anchorColumn = gridEl.value?.focusedCell?.column ?? 0
-  let staged = false
-  for (const [rowOffset, line] of lines.entries()) {
-    const rowIndex = anchorRow + rowOffset
-    if (rowIndex >= edit.draft.value.length) break
-    const fields = line.split('\t')
-    for (let field = 0; field < fields.length; field++) {
-      const slot = anchorColumn + field
-      if (slot >= structureColumns.length) break
-      const column = structureColumns[slot].name
-      if (!columnToField[column]) continue
-      stageText(rowIndex, column, fields[field])
-      staged = true
-    }
-  }
   // The paste replaced the focused cell's content; its edit session
   // would clobber the staged values on blur — the draft is dead text.
-  if (staged) gridEl.value?.cancelEdit()
+  if (runFieldsPaste(event).staged > 0) gridEl.value?.cancelEdit()
 }
 
 /** A spanning selection's batch verbs. Fill writes the typed text
@@ -1104,32 +1107,34 @@ function onIndexSelectionClear(payload: {
   }
 }
 
-function onIndexPaste(event: ClipboardEvent): void {
-  if (edit.applying.value) return
-  const text = event.clipboardData?.getData('text') ?? ''
-  if (!text.includes('\n') && !text.includes('\t')) return
-  event.preventDefault()
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  const anchorRow = indexGridEl.value?.focusedCell?.row ?? 0
-  const anchorColumn = indexGridEl.value?.focusedCell?.column ?? 0
-  for (const [rowOffset, line] of lines.entries()) {
-    let rowIndex = anchorRow + rowOffset
+const runIndexPaste = useDraftPaste(
+  () => ({
+    columnCount: indexColumns.length,
     // The paste extends: lines past the draft's end create a new index
     // each (the insert editor's anchor-paste mind), appended in order.
-    if (rowIndex >= edit.indexDraft.value.length) {
+    resolveRow: (index) => {
+      const existing = edit.indexDraft.value[index]
+      if (existing) return { kind: 'identity', rowId: existing.id }
       edit.addIndex()
-      rowIndex = edit.indexDraft.value.length - 1
-    }
-    const fields = line.split('\t')
-    for (let field = 0; field < fields.length; field++) {
-      const slot = anchorColumn + field
-      if (slot >= indexColumns.length) break
-      const column = indexColumns[slot].name
-      if (!INDEX_TEXT_COLUMNS[column]) continue
-      stageIndexText(rowIndex, column, fields[field])
-    }
-  }
+      const grown = edit.indexDraft.value[edit.indexDraft.value.length - 1]
+      return grown ? { kind: 'identity', rowId: grown.id } : null
+    },
+    textFieldAt: (slot) => {
+      const column = indexColumns[slot]?.name
+      return column !== undefined && INDEX_TEXT_COLUMNS[column] !== undefined ? column : null
+    },
+    stage: (_row, rowIndex, field, text) => stageIndexText(rowIndex, field, text),
+  }),
+  draftChannel,
+  () => ({
+    row: indexGridEl.value?.focusedCell?.row ?? 0,
+    slot: indexGridEl.value?.focusedCell?.column ?? 0,
+  }),
+)
+
+function onIndexPaste(event: ClipboardEvent): void {
+  if (edit.applying.value) return
+  runIndexPaste(event)
 }
 
 // --- the index strip's verbs: the fields facet's left-edge vocabulary,

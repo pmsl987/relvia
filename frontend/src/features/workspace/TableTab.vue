@@ -39,6 +39,8 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
+import { createDraftChannel } from '@/components/data/draft-grid/channel'
+import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import { findGridMatches } from '@/lib/gridFind'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
@@ -224,6 +226,37 @@ const displayColumns = computed(() => {
   return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
 
+const dataChannel = createDraftChannel()
+
+const runDataPaste = useDraftPaste(
+  () => ({
+    columnCount: displayColumns.value.length,
+    // The loaded page cannot grow — updates stop at its last row.
+    resolveRow: (index) =>
+      index < displayRows.value.length
+        ? { kind: 'coordinate', index, pageEpoch: pageEpoch.value }
+        : null,
+    textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
+    stage: (_row, rowIndex, field, text) => {
+      const value = emptyValue(text, field)
+      edit.stageCell(rowIndex, field, value)
+      return value
+    },
+  }),
+  dataChannel,
+  () => {
+    const focused = dataTableEl.value?.focusedCell ?? null
+    const anchorColumn = focused?.column ?? dataTableEl.value?.selectedColumn ?? 0
+    return {
+      row: focused?.row ?? 0,
+      slot: Math.max(
+        0,
+        displayColumns.value.findIndex((column) => column.index === anchorColumn),
+      ),
+    }
+  },
+)
+
 /** A paste with structure (tab or newline) stages cell by cell from
  *  the anchor — the focused cell, the picked column's first row, or
  *  the grid's top-left — clamped to the loaded rows and the visible
@@ -232,40 +265,9 @@ const displayColumns = computed(() => {
  *  its own paste handler (row-growing) and stops the bubble. */
 function onGridPaste(event: ClipboardEvent): void {
   if (edit.applying.value) return
-  const text = event.clipboardData?.getData('text') ?? ''
-  if (!text.includes('\n') && !text.includes('\t')) return
-  event.preventDefault()
-  const lines = text.replace(/\r\n?/g, '\n').split('\n')
-  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop()
-  const grid = dataTableEl.value
-  const focused = grid?.focusedCell ?? null
-  const picked = grid?.selectedColumn ?? null
-  const anchorRow = focused?.row ?? 0
-  const anchorColumn = focused?.column ?? picked ?? 0
-  const anchorSlot = Math.max(
-    0,
-    displayColumns.value.findIndex((column) => column.index === anchorColumn),
-  )
-  const rows = displayRows.value
-  const edits: Array<{ row: number; column: string; value: string | null }> = []
-  for (const [rowOffset, line] of lines.entries()) {
-    const row = anchorRow + rowOffset
-    if (row >= rows.length) break
-    const fields = line.split('\t')
-    for (let field = 0; field < fields.length; field++) {
-      const slot = anchorSlot + field
-      if (slot >= displayColumns.value.length) break
-      edits.push({
-        row,
-        column: displayColumns.value[slot].column.name,
-        value: emptyValue(fields[field], displayColumns.value[slot].column.name),
-      })
-    }
-  }
-  if (edits.length > 0) edit.stageCells(edits)
   // The paste replaced the focused cell's content; its edit session
   // would clobber the staged values on blur — the draft is dead text.
-  grid?.cancelEdit()
+  if (runDataPaste(event).handled) dataTableEl.value?.cancelEdit()
 }
 
 // --- insert editor: a second, real grid below the data (same
