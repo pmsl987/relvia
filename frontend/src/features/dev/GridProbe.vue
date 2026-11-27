@@ -153,7 +153,7 @@ const state = computed(() => [
         class="flex-1"
         :columns="columns"
         :rows="rows"
-        primary-key="id"
+        :primary-keys="['id']"
         :editable="true"
         :changed-cells="changedCells"
         :column-comments="columnComments"

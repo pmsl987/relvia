@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { RpcError } from '@/api/rpc'
-import { executeQuery, type QueryResult } from '@/api/query'
+import { cancelQuery, executeQuery, type QueryResult } from '@/api/query'
 import { useSettingsStore } from '@/stores/settings'
 import { useTableQuery } from './useTableQuery'
 
@@ -18,6 +18,7 @@ vi.mock('@/lib/errors', () => ({
 }))
 
 const mockedExec = vi.mocked(executeQuery)
+const mockedCancel = vi.mocked(cancelQuery)
 
 /** Flush the microtask queue so awaited loads settle between asserts. */
 const settled = async (): Promise<void> => {
@@ -314,5 +315,50 @@ describe('useTableQuery paging', () => {
 
     expect(query.cancelled.value).toBe(true)
     expect(query.error.value).toBe('')
+  })
+})
+
+// The Stop flag guards one leg: a cancel in a past leg must not
+// swallow the next leg's Stop — the count leg owns the query id
+// without going through run().
+describe('useTableQuery cancellation', () => {
+  beforeEach(() => {
+    mockedExec.mockReset()
+    mockedCancel.mockClear()
+    setActivePinia(createPinia())
+  })
+
+  it('a stop in a past leg leaves the next leg cancellable', async () => {
+    let rejectLoad!: (reason?: unknown) => void
+    const loadHeld = new Promise<QueryResult>((_resolve, reject) => (rejectLoad = reject))
+    mockedExec.mockImplementationOnce(() => loadHeld)
+    const query = useTableQuery(() => ({
+      connectionId: 'c',
+      schema: 's',
+      table: 't',
+      where: '',
+      primaryKey: 'id',
+    }))
+    query.load()
+    await settled()
+
+    void query.cancelLoad()
+    rejectLoad(new RpcError('query.cancelled'))
+    await settled()
+    expect(query.cancelled.value).toBe(true)
+    expect(mockedCancel).toHaveBeenCalledTimes(1)
+
+    // The count leg owns the query id without going through run() —
+    // the past Stop must not swallow this leg's Stop.
+    let rejectCount!: (reason?: unknown) => void
+    const countHeld = new Promise<QueryResult>((_resolve, reject) => (rejectCount = reject))
+    mockedExec.mockImplementationOnce(() => countHeld)
+    query.gotoLastPage()
+    await settled()
+    void query.cancelLoad()
+    expect(mockedCancel).toHaveBeenCalledTimes(2)
+    rejectCount(new RpcError('query.cancelled'))
+    await settled()
+    expect(query.counting.value).toBe(false)
   })
 })

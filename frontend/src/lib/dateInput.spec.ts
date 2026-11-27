@@ -127,6 +127,10 @@ describe('dateInputPrefixTolerable — the red ring waits for typing', () => {
     expect(tolerable('14:', 'time')).toBe(true)
     expect(tolerable('14:3', 'time')).toBe(true) // already parses as 14:03
     expect(tolerable('202', 'datetime')).toBe(true) // the year mid-typing
+    expect(tolerable('2026', 'date')).toBe(true) // the year slot complete, in range
+    expect(tolerable('2026', 'datetime')).toBe(true)
+    expect(tolerable('2026-11-22+0', 'datetime')).toBe(true) // zone fragment mid-typing
+    expect(tolerable('2026-11-22 14:30+08:', 'datetime')).toBe(true)
     expect(tolerable('2', 'datetime')).toBe(true)
     expect(tolerable('n', 'date')).toBe(true) // `now` in progress
     expect(tolerable('toda', 'date')).toBe(true)
@@ -138,6 +142,7 @@ describe('dateInputPrefixTolerable — the red ring waits for typing', () => {
     expect(tolerable('2026-13', 'date')).toBe(false)
     expect(tolerable('2026-13-0', 'date')).toBe(false)
     expect(tolerable('2026-02-30', 'date')).toBe(false) // the month has no room
+    expect(tolerable('2026-13-01+0', 'date')).toBe(false) // a zone fragment never masks the prefix
     expect(tolerable('20261', 'date')).toBe(false) // past the year's width
     expect(tolerable('25', 'time')).toBe(false)
   })

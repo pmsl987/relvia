@@ -456,7 +456,7 @@ const runFieldsClear = useDraftClear(() => ({
   ...fieldsWalkIO,
   clearAt: (column) => {
     const name = structureColumns[column]?.name
-    return name !== undefined && SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+    return name === undefined ? null : (SELECTION_CLEAR_TEXT[name] ?? null)
   },
 }))
 
@@ -1071,7 +1071,7 @@ const runIndexClear = useDraftClear(() => ({
   ...indexWalkIO,
   clearAt: (column) => {
     const name = indexColumns[column]?.name
-    return name !== undefined && INDEX_SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+    return name === undefined ? null : (INDEX_SELECTION_CLEAR_TEXT[name] ?? null)
   },
 }))
 

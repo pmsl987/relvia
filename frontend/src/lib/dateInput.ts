@@ -154,11 +154,15 @@ export function dateInputPrefixTolerable(
   const keyword = input.toLowerCase()
   if ('now'.startsWith(keyword) || 'today'.startsWith(keyword)) return true
   if (parseDateInput(input, kind, now) !== null) return true
-  // Bare digits: the first slot mid-typing — the year (three digits
-  // are still growing toward four) or the hour (a second digit may
-  // still land inside 0-23).
+  // A trailing zone fragment (`+0`, `+08:`) can only complete into the
+  // designator the commit gate drops — the prefix alone is the verdict.
+  const zoneFragment = /^(.+)([+-]\d{0,2}:?\d{0,2})$/.exec(input)
+  if (zoneFragment !== null && parseDateInput(zoneFragment[1], kind, now) !== null) return true
+  // Bare digits: the first slot mid-typing — the year (up to its
+  // four-digit width) or the hour (a second digit may still land
+  // inside 0-23).
   if (/^\d+$/.test(input)) {
-    return kind === 'time' ? input.length === 1 || Number(input) <= 23 : input.length <= 3
+    return kind === 'time' ? input.length === 1 || Number(input) <= 23 : input.length <= 4
   }
   if (/[^\d\s./:tT-]/i.test(input)) return false // a character no slot accepts
   return halvesTolerable(input, now)

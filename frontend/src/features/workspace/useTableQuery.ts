@@ -69,6 +69,8 @@ export function useTableQuery(params: () => TableQueryParams) {
    *  reaches it) without the load overlay — the grid keeps showing the
    *  current page while the total is being bought. */
   const counting = ref(false)
+  // Reset at each query leg's start: a past cancel must not disable
+  // the next Stop.
   const cancelRequested = ref(false)
   let timerId: ReturnType<typeof setInterval> | undefined
 
@@ -210,6 +212,7 @@ export function useTableQuery(params: () => TableQueryParams) {
     const countId = uuid()
     queryId.value = countId
     counting.value = true
+    cancelRequested.value = false
     try {
       const counted = await lease.run(countId, () =>
         executeQuery({
