@@ -33,6 +33,8 @@ import {
 import DataTable from '@/components/data/DataTable.vue'
 import { createDraftChannel } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
+import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
+import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/data/draft-grid/menu'
 import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/data/columnSizing'
@@ -42,8 +44,6 @@ import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
-import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
@@ -697,168 +697,149 @@ function onGripPress(row: number, event: PointerEvent): void {
 
 // --- the cell menu: the editor's own cell verbs ------------------------
 
-const menu = ref<{
-  x: number
-  y: number
-  rowIndex: number
-  column: string
-  text: string
-  rowId: number
-  /** Draft row ids under a spanning selection, split by state — the
-   *  batch verbs ride each bucket (the data grid's menu contract:
-   *  Delete Rows over the live ones, Undo Delete over the staged
-   *  ones); null keeps the single-row verbs. */
-  removeBatchIds: number[] | null
-  restoreBatchIds: number[] | null
-  rowDeleted: boolean
-  /** The row takes a null default (a NOT NULL column cannot). */
-  nullable: boolean
-  canMoveUp: boolean
-  canMoveDown: boolean
-  /** The focused cell's field staged away from live — the single
-   *  unstage verb; null keeps it off the menu. */
-  unstageCell: { rowId: number; field: string } | null
-  /** Every selected cell's staged-away field — the batch unstage. */
-  unstageCellBatch: Array<{ rowId: number; field: string }> | null
-} | null>(null)
-
-function onGridMenu(payload: {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
-}): void {
-  // The menu's verbs all stage — a locked surface or a running apply
-  // keeps the menu from opening at all.
-  if (editLocked.value) return
-  const row = edit.draft.value[payload.row]
-  if (!row) return
-  const selectedRows = payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
-  let removeBatchIds: number[] | null = null
-  let restoreBatchIds: number[] | null = null
-  if (selectedRows) {
-    const toDelete: number[] = []
-    const toRestore: number[] = []
-    for (const rowIndex of selectedRows) {
-      const scoped = edit.draft.value[rowIndex]
-      if (!scoped) continue
-      ;(scoped.deleted ? toRestore : toDelete).push(scoped.id)
-    }
-    removeBatchIds = toDelete.length > 0 ? toDelete : null
-    restoreBatchIds = toRestore.length > 0 ? toRestore : null
-  }
-  menu.value = {
-    x: payload.x,
-    y: payload.y,
-    rowIndex: payload.row,
-    column: payload.column,
-    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
-    rowId: row.id,
-    removeBatchIds,
-    restoreBatchIds,
-    rowDeleted: row.deleted === true,
-    // A null default needs a column the plan renders nullable — a
-    // primary member renders NOT NULL whatever its flag says.
-    nullable: row.nullable && !row.primary,
-    canMoveUp: payload.row > 0 && row.deleted !== true,
-    canMoveDown: payload.row < edit.draft.value.length - 1 && row.deleted !== true,
-    // The cell-level unstage: the focused cell's field, or every
-    // selected cell's field — each included only when the diff says
-    // that field is currently staged away from its live value.
-    unstageCell: (() => {
-      const field = columnToField[payload.column]
-      if (!field || selectedRows || row.deleted || row.origin === null) return null
-      return edit.changedFieldsByRow.value.get(row.id)?.has(field)
-        ? { rowId: row.id, field }
-        : null
-    })(),
-    unstageCellBatch: (() => {
-      if (!payload.selection || payload.selection.cells.length === 0) return null
-      const batch: Array<{ rowId: number; field: string }> = []
-      for (const cell of payload.selection.cells) {
-        const field = columnToField[cell.column]
-        const scoped = edit.draft.value[cell.row]
-        // A brand-new row has no live value to return to — the row
-        // revert (stage-delete) is its undo, not the field unstage.
-        if (!field || !scoped || scoped.origin === null) continue
-        if (edit.changedFieldsByRow.value.get(scoped.id)?.has(field)) {
-          batch.push({ rowId: scoped.id, field })
-        }
-      }
-      return batch.length > 0 ? batch : null
-    })(),
-  }
+const fieldsMenuIO: MenuIO = {
+  locked: () => editLocked.value,
+  rowAt: (rowIndex) => {
+    const row = edit.draft.value[rowIndex]
+    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
+  },
+  columnNameAt: (slot) => structureColumns[slot]?.name ?? null,
+  fieldOf: (column) => columnToField[column] ?? null,
+  stagedFieldsOf: (rowId) => edit.changedFieldsByRow.value.get(rowId) ?? new Set(),
 }
 
-function menuCopy(): void {
-  void navigator.clipboard.writeText(menu.value?.text ?? '')
-  menu.value = null
-}
+const { scope: menu, open: onGridMenu } = useDraftMenu(fieldsMenuIO)
 
-function menuUnstageCell(): void {
-  const cell = menu.value?.unstageCell
-  menu.value = null
-  if (cell) edit.unstageField(cell.rowId, cell.field)
-}
-
-function menuUnstageCellBatch(): void {
-  const batch = menu.value?.unstageCellBatch ?? []
-  menu.value = null
-  for (const { rowId, field } of batch) edit.unstageField(rowId, field)
-}
-
-/** Stage a default state from the cell menu — null and the empty
- *  string are the two states plain text cannot spell. */
-function menuSetDefault(value: string | null): void {
-  const row = edit.draft.value[menu.value?.rowIndex ?? -1]
-  if (row) edit.stageField(row.id, 'default', value)
-  menu.value = null
-}
-
-async function menuPaste(): Promise<void> {
-  const target = menu.value
-  menu.value = null
-  if (!target) return
+/** The cell's text staged from the clipboard. */
+async function menuPasteIntoCell(scope: MenuScope): Promise<void> {
   try {
-    const text = await navigator.clipboard.readText()
-    stageText(target.rowIndex, target.column, text)
+    stageText(scope.rowIndex, scope.column, await navigator.clipboard.readText())
   } catch {
     // A refused clipboard read stages nothing; the cell keeps its value.
   }
 }
 
-function menuAdd(): void {
-  if (!editLocked.value) edit.addColumn()
-  menu.value = null
+/** A null default needs a column the plan renders nullable — a
+ *  primary member renders NOT NULL whatever its flag says. */
+function defaultCellWritable(scope: MenuScope): boolean {
+  const row = edit.draft.value[scope.rowIndex]
+  return !!row && row.nullable && !row.primary
 }
+
+/** Stage a default state from the cell menu — null and the empty
+ *  string are the two states plain text cannot spell. */
+function menuStageDefault(rowIndex: number, value: string | null): void {
+  const row = edit.draft.value[rowIndex]
+  if (row) edit.stageField(row.id, 'default', value)
+}
+
+const fieldsMenuItems: MenuItem[] = [
+  {
+    verb: 'cellMenu.copy',
+    icon: Copy,
+    label: () => t('cellMenu.copy'),
+    run: (scope) => {
+      void navigator.clipboard.writeText(scope.text)
+    },
+  },
+  {
+    verb: 'structure.menu.paste',
+    icon: ClipboardPaste,
+    label: () => t('structure.menu.paste'),
+    run: (scope) => {
+      void menuPasteIntoCell(scope)
+    },
+  },
+  {
+    verb: 'cellMenu.setNull',
+    icon: CircleOff,
+    visible: (scope) => scope.column === 'Default' && defaultCellWritable(scope) && !scope.rowDeleted,
+    label: () => t('cellMenu.setNull'),
+    run: (scope) => menuStageDefault(scope.rowIndex, null),
+  },
+  {
+    verb: 'cellMenu.setEmptyString',
+    icon: Quote,
+    visible: (scope) => scope.column === 'Default' && !scope.rowDeleted,
+    label: () => t('cellMenu.setEmptyString'),
+    run: (scope) => menuStageDefault(scope.rowIndex, ''),
+  },
+  {
+    verb: 'structure.menu.revertCell',
+    icon: Undo2,
+    visible: (scope) => scope.unstageCell !== null,
+    label: () => t('structure.menu.revertCell'),
+    run: (scope) => {
+      if (scope.unstageCell) edit.unstageField(scope.unstageCell.rowId, scope.unstageCell.field)
+    },
+  },
+  {
+    verb: 'structure.menu.revertCells',
+    icon: Undo2,
+    visible: (scope) => scope.unstageCellBatch !== null,
+    label: (scope) => t('structure.menu.revertCells', { count: scope.unstageCellBatch?.length ?? 0 }),
+    run: (scope) => {
+      for (const cell of scope.unstageCellBatch ?? []) edit.unstageField(cell.rowId, cell.field)
+    },
+  },
+  {
+    verb: 'structure.menu.addField',
+    icon: Plus,
+    label: () => t('structure.menu.addField'),
+    run: () => {
+      if (!editLocked.value) edit.addColumn()
+    },
+  },
+  {
+    verb: 'structure.menu.insertField',
+    icon: CornerDownRight,
+    visible: (scope) => !scope.rowDeleted,
+    label: () => t('structure.menu.insertField'),
+    run: (scope) => {
+      if (!editLocked.value) edit.insertColumnBefore(scope.rowId)
+    },
+  },
+  {
+    verb: 'structure.menu.removeField',
+    icon: Trash2,
+    visible: (scope) => !scope.rowDeleted,
+    label: (scope) =>
+      scope.removeBatchIds
+        ? t('structure.menu.removeFields', { count: scope.removeBatchIds.length })
+        : t('structure.menu.removeField'),
+    run: (scope) => {
+      if (scope.removeBatchIds) edit.stageDeletes(scope.removeBatchIds)
+      else edit.stageDelete(scope.rowId)
+    },
+  },
+  {
+    verb: 'structure.menu.restoreFields',
+    icon: Undo2,
+    visible: (scope) => scope.restoreBatchIds !== null,
+    label: (scope) => t('structure.menu.restoreFields', { count: scope.restoreBatchIds?.length ?? 0 }),
+    run: (scope) => {
+      if (scope.restoreBatchIds) edit.unstageDeletes(scope.restoreBatchIds)
+    },
+  },
+  {
+    verb: 'structure.menu.moveUp',
+    icon: ArrowUp,
+    label: () => t('structure.menu.moveUp'),
+    disabled: (scope) => !(scope.rowIndex > 0 && !scope.rowDeleted),
+    run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, -1)),
+  },
+  {
+    verb: 'structure.menu.moveDown',
+    icon: ArrowDown,
+    label: () => t('structure.menu.moveDown'),
+    disabled: (scope) => !(scope.rowIndex < edit.draft.value.length - 1 && !scope.rowDeleted),
+    run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, 1)),
+  },
+]
 
 /** The left edge's tail verb — the same gate as every staging entry. */
 function onAddColumn(): void {
   if (!editLocked.value) edit.addColumn()
-}
-
-function menuInsert(): void {
-  if (menu.value && !editLocked.value) edit.insertColumnBefore(menu.value.rowId)
-  menu.value = null
-}
-
-function menuRemove(): void {
-  if (menu.value?.removeBatchIds) edit.stageDeletes(menu.value.removeBatchIds)
-  else if (menu.value) edit.stageDelete(menu.value.rowId)
-  menu.value = null
-}
-
-function menuRestoreBatch(): void {
-  if (menu.value?.restoreBatchIds) edit.unstageDeletes(menu.value.restoreBatchIds)
-  menu.value = null
-}
-
-function menuMove(direction: -1 | 1): void {
-  if (menu.value) withSeatSlide(() => edit.moveRow(menu.value?.rowId ?? 0, direction))
-  menu.value = null
 }
 
 const planErrorMessage = computed(() =>
@@ -1162,21 +1143,30 @@ function onAddIndex(): void {
 
 /** The index grid's own cell menu: copy, paste, revert, add, insert,
  *  remove, restore — the fields facet's verbs at index vocabulary. */
-const indexMenu = ref<{
-  x: number
-  y: number
-  rowIndex: number
-  column: string
-  text: string
-  rowId: number
-  rowDeleted: boolean
-  unstageCell: { rowId: number; field: string } | null
-  unstageCellBatch: Array<{ rowId: number; field: string }> | null
-  /** Draft row ids under a spanning selection, split by state — the
-   *  batch verbs ride each bucket (the fields menu's contract). */
-  removeBatchIds: number[] | null
-  restoreBatchIds: number[] | null
-} | null>(null)
+
+/** The row's staged-away index fields, from the index diff (a rename
+ *  stages the name cell alone). */
+function stagedIndexFields(rowId: number): Set<string> {
+  for (const change of edit.indexChanges.value) {
+    if ((change.kind === 'redefine' || change.kind === 'rename') && change.index.id === rowId) {
+      return new Set(change.kind === 'rename' ? ['name'] : change.fields)
+    }
+  }
+  return new Set()
+}
+
+const indexMenuIO: MenuIO = {
+  locked: () => editLocked.value,
+  rowAt: (rowIndex) => {
+    const row = edit.indexDraft.value[rowIndex]
+    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
+  },
+  columnNameAt: (slot) => indexColumns[slot]?.name ?? null,
+  fieldOf: (column) => INDEX_TEXT_COLUMNS[column] ?? null,
+  stagedFieldsOf: stagedIndexFields,
+}
+
+const { scope: indexMenu, open: onIndexMenu } = useDraftMenu(indexMenuIO)
 
 /** The key-parts popover: summoned from the cell menu over the Columns
  *  cell; every compose stages into the draft (the plan follows). */
@@ -1220,139 +1210,102 @@ function onPartsClose(): void {
   partsSuppressUntil = performance.now() + 150
 }
 
-function onIndexMenu(payload: {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
-}): void {
-  if (editLocked.value) return
-  const row = edit.indexDraft.value[payload.row]
-  if (!row) return
-  // The cell-level unstage: the focused cell's field, or every
-  // selected cell's field — each included only when the diff says
-  // that field is currently staged away from its live value (new
-  // rows have no live to return to).
-  const changedFieldsFor = (rowId: number): Set<string> => {
-    for (const change of edit.indexChanges.value) {
-      if ((change.kind === 'redefine' || change.kind === 'rename') && change.index.id === rowId) {
-        return new Set(change.kind === 'rename' ? ['name'] : change.fields)
-      }
-    }
-    return new Set()
-  }
-  const selectedRows =
-    payload.selection && payload.selection.rows.length > 1 ? payload.selection.rows : null
-  const unstageCellBatch: Array<{ rowId: number; field: string }> = []
-  if (payload.selection && payload.selection.cells.length > 0) {
-    for (const cell of payload.selection.cells) {
-      const field = INDEX_TEXT_COLUMNS[cell.column]
-      const scoped = edit.indexDraft.value[cell.row]
-      if (!field || !scoped || scoped.origin === null) continue
-      if (changedFieldsFor(scoped.id).has(field)) {
-        unstageCellBatch.push({ rowId: scoped.id, field })
-      }
-    }
-  }
-  const cellField = INDEX_TEXT_COLUMNS[payload.column]
-  const unstageCell =
-    cellField && !selectedRows && !row.deleted && row.origin !== null &&
-    changedFieldsFor(row.id).has(cellField)
-      ? { rowId: row.id, field: cellField }
-      : null
-  let removeBatchIds: number[] | null = null
-  let restoreBatchIds: number[] | null = null
-  if (selectedRows) {
-    const toDelete: number[] = []
-    const toRestore: number[] = []
-    for (const rowIndex of selectedRows) {
-      const scoped = edit.indexDraft.value[rowIndex]
-      if (!scoped) continue
-      ;(scoped.deleted ? toRestore : toDelete).push(scoped.id)
-    }
-    removeBatchIds = toDelete.length > 0 ? toDelete : null
-    restoreBatchIds = toRestore.length > 0 ? toRestore : null
-  }
-  indexMenu.value = {
-    x: payload.x,
-    y: payload.y,
-    rowIndex: payload.row,
-    column: payload.column,
-    text: payload.selectionText ?? (payload.value === null ? 'NULL' : String(payload.value ?? '')),
-    rowId: row.id,
-    rowDeleted: row.deleted === true,
-    unstageCell,
-    unstageCellBatch: unstageCellBatch.length > 0 ? unstageCellBatch : null,
-    removeBatchIds,
-    restoreBatchIds,
-  }
-}
-
-function indexMenuCopy(): void {
-  void navigator.clipboard.writeText(indexMenu.value?.text ?? '')
-  indexMenu.value = null
-}
-
-function indexMenuUnstageCell(): void {
-  const cell = indexMenu.value?.unstageCell
-  indexMenu.value = null
-  if (cell) edit.unstageIndexField(cell.rowId, cell.field)
-}
-
-function indexMenuUnstageCellBatch(): void {
-  const batch = indexMenu.value?.unstageCellBatch ?? []
-  indexMenu.value = null
-  for (const { rowId, field } of batch) edit.unstageIndexField(rowId, field)
-}
-
-function indexMenuRemoveBatch(): void {
-  const ids = indexMenu.value?.removeBatchIds ?? []
-  indexMenu.value = null
-  for (const id of ids) edit.stageIndexDelete(id)
-}
-
-function indexMenuRestoreBatch(): void {
-  const ids = indexMenu.value?.restoreBatchIds ?? []
-  indexMenu.value = null
-  for (const id of ids) edit.unstageIndexDelete(id)
-}
-
-async function indexMenuPaste(): Promise<void> {
-  const target = indexMenu.value
-  indexMenu.value = null
-  if (!target) return
+/** The cell's text staged from the clipboard. */
+async function indexPasteIntoCell(scope: MenuScope): Promise<void> {
   try {
-    const text = await navigator.clipboard.readText()
-    const row = edit.indexDraft.value[target.rowIndex]
-    const field = indexColumnToField[target.column]
-    if (row && field) edit.stageIndexField(row.id, field, text)
+    const row = edit.indexDraft.value[scope.rowIndex]
+    const field = indexColumnToField[scope.column]
+    if (row && field) edit.stageIndexField(row.id, field, await navigator.clipboard.readText())
   } catch {
     // A refused clipboard read stages nothing; the cell keeps its value.
   }
 }
 
-function indexMenuAdd(): void {
-  if (!editLocked.value) edit.addIndex()
-  indexMenu.value = null
-}
-
-function indexMenuInsert(): void {
-  if (indexMenu.value && !editLocked.value) edit.insertIndexBefore(indexMenu.value.rowId)
-  indexMenu.value = null
-}
-
-function indexMenuRemove(): void {
-  if (indexMenu.value) edit.stageIndexDelete(indexMenu.value.rowId)
-  indexMenu.value = null
-}
-
-function indexMenuRestore(): void {
-  if (indexMenu.value) edit.unstageIndexDelete(indexMenu.value.rowId)
-  indexMenu.value = null
-}
+const indexMenuItems: MenuItem[] = [
+  {
+    verb: 'cellMenu.copy',
+    icon: Copy,
+    label: () => t('cellMenu.copy'),
+    run: (scope) => {
+      void navigator.clipboard.writeText(scope.text)
+    },
+  },
+  {
+    verb: 'structure.menu.paste',
+    icon: ClipboardPaste,
+    label: () => t('structure.menu.paste'),
+    run: (scope) => {
+      void indexPasteIntoCell(scope)
+    },
+  },
+  {
+    verb: 'structure.menu.revertCell',
+    icon: Undo2,
+    visible: (scope) => scope.unstageCell !== null,
+    label: () => t('structure.menu.revertCell'),
+    run: (scope) => {
+      if (scope.unstageCell) edit.unstageIndexField(scope.unstageCell.rowId, scope.unstageCell.field)
+    },
+  },
+  {
+    verb: 'structure.menu.revertCells',
+    icon: Undo2,
+    visible: (scope) => scope.unstageCellBatch !== null,
+    label: (scope) => t('structure.menu.revertCells', { count: scope.unstageCellBatch?.length ?? 0 }),
+    run: (scope) => {
+      for (const cell of scope.unstageCellBatch ?? []) edit.unstageIndexField(cell.rowId, cell.field)
+    },
+  },
+  {
+    verb: 'structure.menu.removeIndexes',
+    icon: Trash2,
+    visible: (scope) => scope.removeBatchIds !== null,
+    label: (scope) => t('structure.menu.removeIndexes', { count: scope.removeBatchIds?.length ?? 0 }),
+    run: (scope) => {
+      for (const id of scope.removeBatchIds ?? []) edit.stageIndexDelete(id)
+    },
+  },
+  {
+    verb: 'structure.menu.restoreIndexes',
+    icon: Undo2,
+    visible: (scope) => scope.restoreBatchIds !== null,
+    label: (scope) => t('structure.menu.restoreIndexes', { count: scope.restoreBatchIds?.length ?? 0 }),
+    run: (scope) => {
+      for (const id of scope.restoreBatchIds ?? []) edit.unstageIndexDelete(id)
+    },
+  },
+  {
+    verb: 'structure.menu.addIndex',
+    icon: Plus,
+    label: () => t('structure.menu.addIndex'),
+    run: () => {
+      if (!editLocked.value) edit.addIndex()
+    },
+  },
+  {
+    verb: 'structure.menu.insertIndex',
+    icon: CornerDownRight,
+    visible: (scope) => !scope.rowDeleted,
+    label: () => t('structure.menu.insertIndex'),
+    run: (scope) => {
+      if (!editLocked.value) edit.insertIndexBefore(scope.rowId)
+    },
+  },
+  {
+    verb: 'structure.menu.removeIndex',
+    icon: Trash2,
+    visible: (scope) => !scope.rowDeleted,
+    label: () => t('structure.menu.removeIndex'),
+    run: (scope) => edit.stageIndexDelete(scope.rowId),
+  },
+  {
+    verb: 'structure.undeleteIndex',
+    icon: Undo2,
+    visible: (scope) => scope.rowDeleted,
+    label: () => t('structure.undeleteIndex'),
+    run: (scope) => edit.unstageIndexDelete(scope.rowId),
+  },
+]
 
 </script>
 
@@ -1724,115 +1677,11 @@ function indexMenuRestore(): void {
 
     <!-- the editor's own cell verbs: clipboard, the row-level undo,
          and the row's seat verbs (add above, remove, move) -->
-    <UiPopoverMenu :open="!!menu" :x="menu?.x ?? 0" :y="menu?.y ?? 0" @close="menu = null">
-      <template v-if="menu">
-        <UiPopoverItem @click="menuCopy">
-          <Copy class="size-2.5 shrink-0" />
-          {{ t('cellMenu.copy') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="menuPaste">
-          <ClipboardPaste class="size-2.5 shrink-0" />
-          {{ t('structure.menu.paste') }}
-        </UiPopoverItem>
-        <UiPopoverItem
-          v-if="menu.column === 'Default' && menu.nullable && !menu.rowDeleted"
-          @click="menuSetDefault(null)"
-        >
-          <CircleOff class="size-2.5 shrink-0" />
-          {{ t('cellMenu.setNull') }}
-        </UiPopoverItem>
-        <UiPopoverItem
-          v-if="menu.column === 'Default' && !menu.rowDeleted"
-          @click="menuSetDefault('')"
-        >
-          <Quote class="size-2.5 shrink-0" />
-          {{ t('cellMenu.setEmptyString') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="menu.unstageCell" @click="menuUnstageCell">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.revertCell') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="menu.unstageCellBatch" @click="menuUnstageCellBatch">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.revertCells', { count: menu.unstageCellBatch.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="menuAdd">
-          <Plus class="size-2.5 shrink-0" />
-          {{ t('structure.menu.addField') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="!menu.rowDeleted" @click="menuInsert">
-          <CornerDownRight class="size-2.5 shrink-0" />
-          {{ t('structure.menu.insertField') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="!menu.rowDeleted" @click="menuRemove">
-          <Trash2 class="size-2.5 shrink-0" />
-          {{
-            menu.removeBatchIds
-              ? t('structure.menu.removeFields', { count: menu.removeBatchIds.length })
-              : t('structure.menu.removeField')
-          }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="menu.restoreBatchIds" @click="menuRestoreBatch">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.restoreFields', { count: menu.restoreBatchIds.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem :disabled="!menu.canMoveUp" @click="menuMove(-1)">
-          <ArrowUp class="size-2.5 shrink-0" />
-          {{ t('structure.menu.moveUp') }}
-        </UiPopoverItem>
-        <UiPopoverItem :disabled="!menu.canMoveDown" @click="menuMove(1)">
-          <ArrowDown class="size-2.5 shrink-0" />
-          {{ t('structure.menu.moveDown') }}
-        </UiPopoverItem>
-      </template>
-    </UiPopoverMenu>
+    <DraftCellMenu :items="fieldsMenuItems" :scope="menu" @close="menu = null" />
 
     <!-- the index grid's cell verbs: the fields menu's shared vocabulary
          (clipboard, revert, add/insert/remove/restore) at index words -->
-    <UiPopoverMenu :open="!!indexMenu" :x="indexMenu?.x ?? 0" :y="indexMenu?.y ?? 0" @close="indexMenu = null">
-      <template v-if="indexMenu">
-        <UiPopoverItem @click="indexMenuCopy">
-          <Copy class="size-2.5 shrink-0" />
-          {{ t('cellMenu.copy') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="indexMenuPaste">
-          <ClipboardPaste class="size-2.5 shrink-0" />
-          {{ t('structure.menu.paste') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.unstageCell" @click="indexMenuUnstageCell">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.revertCell') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.unstageCellBatch" @click="indexMenuUnstageCellBatch">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.revertCells', { count: indexMenu.unstageCellBatch.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.removeBatchIds" @click="indexMenuRemoveBatch">
-          <Trash2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.removeIndexes', { count: indexMenu.removeBatchIds.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.restoreBatchIds" @click="indexMenuRestoreBatch">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.restoreIndexes', { count: indexMenu.restoreBatchIds.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="indexMenuAdd">
-          <Plus class="size-2.5 shrink-0" />
-          {{ t('structure.menu.addIndex') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="!indexMenu.rowDeleted" @click="indexMenuInsert">
-          <CornerDownRight class="size-2.5 shrink-0" />
-          {{ t('structure.menu.insertIndex') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="!indexMenu.rowDeleted" @click="indexMenuRemove">
-          <Trash2 class="size-2.5 shrink-0" />
-          {{ t('structure.menu.removeIndex') }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="indexMenu.rowDeleted" @click="indexMenuRestore">
-          <Undo2 class="size-2.5 shrink-0" />
-          {{ t('structure.undeleteIndex') }}
-        </UiPopoverItem>
-      </template>
-    </UiPopoverMenu>
+    <DraftCellMenu :items="indexMenuItems" :scope="indexMenu" @close="indexMenu = null" />
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->
