@@ -246,6 +246,7 @@ export default {
     applying: 'Applying…',
     applyCancelled: 'Apply cancelled — staged edits kept',
     droppedByReload: 'Reload dropped {rows} staged row(s)',
+    metadataReadonly: 'Column metadata failed to load — editing is disabled',
     reloadConfirmTitle: 'Reload Data?',
     reloadConfirmBody: '{rows} modified row(s) are not applied yet; reloading discards them.',
     reloadConfirmDiscard: 'Discard and Reload',

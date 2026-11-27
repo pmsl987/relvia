@@ -31,7 +31,7 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
-import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
+import { type IdentityRowRef } from '@/components/data/draft-grid/refs'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
 import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
@@ -384,8 +384,6 @@ function onGridToggle(payload: { row: number; column: string }): void {
   }
 }
 
-const draftChannel = createDraftChannel()
-
 const fieldsRowRef = (rowIndex: number): IdentityRowRef<number> | null => {
   const row = edit.draft.value[rowIndex]
   return row ? { kind: 'identity', rowId: row.id } : null
@@ -417,7 +415,6 @@ const runFieldsPaste = useDraftPaste(
     },
     stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
   }),
-  draftChannel,
   () => ({
     row: gridEl.value?.focusedCell?.row ?? 0,
     slot: gridEl.value?.focusedCell?.column ?? 0,
@@ -450,27 +447,21 @@ const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
   Comment: '',
 }
 
-const runFieldsFill = useDraftFill(
-  () => ({
-    resolveRow: fieldsRowRef,
-    fieldAt: (column) => structureColumns[column]?.name ?? null,
-    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
-  }),
-  draftChannel,
-)
+const runFieldsFill = useDraftFill(() => ({
+  resolveRow: fieldsRowRef,
+  fieldAt: (column) => structureColumns[column]?.name ?? null,
+  stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
+}))
 
-const runFieldsClear = useDraftClear(
-  () => ({
-    resolveRow: fieldsRowRef,
-    fieldAt: (column) => structureColumns[column]?.name ?? null,
-    clearAt: (column) => {
-      const name = structureColumns[column]?.name
-      return name !== undefined && SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
-    },
-    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
-  }),
-  draftChannel,
-)
+const runFieldsClear = useDraftClear(() => ({
+  resolveRow: fieldsRowRef,
+  fieldAt: (column) => structureColumns[column]?.name ?? null,
+  clearAt: (column) => {
+    const name = structureColumns[column]?.name
+    return name !== undefined && SELECTION_CLEAR_TEXT[name] !== undefined ? '' : null
+  },
+  stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
+}))
 
 function onGridSelectionFill(payload: FillPayload): void {
   if (edit.applying.value) return
@@ -1078,7 +1069,6 @@ const runIndexFill = useDraftFill(
     },
     stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
-  draftChannel,
 )
 
 const runIndexClear = useDraftClear(
@@ -1094,7 +1084,6 @@ const runIndexClear = useDraftClear(
     },
     stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
-  draftChannel,
 )
 
 function onIndexSelectionFill(payload: FillPayload): void {
@@ -1124,7 +1113,6 @@ const runIndexPaste = useDraftPaste(
     },
     stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
   }),
-  draftChannel,
   () => ({
     row: indexGridEl.value?.focusedCell?.row ?? 0,
     slot: indexGridEl.value?.focusedCell?.column ?? 0,

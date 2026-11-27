@@ -16,6 +16,9 @@ defineProps<{
   applyCancelled?: boolean
   /** A replacing load dropped this many staged rows. */
   droppedRows?: number
+  /** Column metadata failed to load: no primary key, the grid is
+   *  read-only for this tab's life. */
+  metadataReadonly?: boolean
 }>()
 
 const { t } = useI18n()
@@ -33,6 +36,9 @@ const { t } = useI18n()
     </span>
     <span v-else-if="applyCancelled" class="min-w-0 flex-1 truncate">
       {{ t('edit.applyCancelled') }}
+    </span>
+    <span v-else-if="metadataReadonly" class="min-w-0 flex-1 truncate">
+      {{ t('edit.metadataReadonly') }}
     </span>
     <span
       v-else-if="result.sql"

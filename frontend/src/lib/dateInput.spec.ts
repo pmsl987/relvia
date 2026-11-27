@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
+import { dateInputPrefixTolerable, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
 
 // Fixed clock: 2026-11-22 14:30:05 local.
 const NOW = new Date(2026, 10, 22, 14, 30, 5)
@@ -112,5 +112,46 @@ describe('mysqlDateKind', () => {
     expect(mysqlDateKind('year')).toBeNull()
     expect(mysqlDateKind('enum')).toBeNull()
     expect(mysqlDateKind('int')).toBeNull()
+  })
+})
+
+describe('dateInputPrefixTolerable — the red ring waits for typing', () => {
+  function tolerable(text: string, kind: DateInputKind): boolean {
+    return dateInputPrefixTolerable(text, kind, NOW)
+  }
+
+  it('an unfinished draft holds the ring off', () => {
+    expect(tolerable('2026-', 'date')).toBe(true)
+    expect(tolerable('2026-11-', 'date')).toBe(true)
+    expect(tolerable('11/', 'date')).toBe(true)
+    expect(tolerable('14:', 'time')).toBe(true)
+    expect(tolerable('14:3', 'time')).toBe(true) // already parses as 14:03
+    expect(tolerable('202', 'datetime')).toBe(true) // the year mid-typing
+    expect(tolerable('2', 'datetime')).toBe(true)
+    expect(tolerable('n', 'date')).toBe(true) // `now` in progress
+    expect(tolerable('toda', 'date')).toBe(true)
+  })
+
+  it('a complete slot out of range turns the ring on', () => {
+    expect(tolerable('25:', 'time')).toBe(false)
+    expect(tolerable('12:70', 'time')).toBe(false)
+    expect(tolerable('2026-13', 'date')).toBe(false)
+    expect(tolerable('2026-13-0', 'date')).toBe(false)
+    expect(tolerable('2026-02-30', 'date')).toBe(false) // the month has no room
+    expect(tolerable('20261', 'date')).toBe(false) // past the year's width
+    expect(tolerable('25', 'time')).toBe(false)
+  })
+
+  it('text no slot accepts turns the ring on', () => {
+    expect(tolerable('abc', 'date')).toBe(false)
+    expect(tolerable('2026-x', 'date')).toBe(false)
+    expect(tolerable('2026-11-22q', 'date')).toBe(false)
+  })
+
+  it('a datetime draft tolerates each half independently', () => {
+    expect(tolerable('2026-11-22 1', 'datetime')).toBe(true)
+    expect(tolerable('2026-11-22 14:3', 'datetime')).toBe(true)
+    expect(tolerable('2026-11-22 25:', 'datetime')).toBe(false)
+    expect(tolerable('2026-13-01 10:', 'datetime')).toBe(false)
   })
 })

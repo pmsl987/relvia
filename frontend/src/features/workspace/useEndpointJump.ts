@@ -7,6 +7,7 @@
 import { computed, ref } from 'vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore, type ColumnEndpoint } from '@/stores/relations'
+import { isBinaryValue } from '@/api/query'
 import { toSqlLiteral } from './whereParser'
 
 export interface JumpTarget {
@@ -48,10 +49,11 @@ export function useEndpointJump(host: () => EndpointHost) {
     return [...names]
   })
 
-  /** Jump targets following one cell's value; empty for a NULL cell (no
-   *  relation to follow) or an unlinked column. */
+  /** Jump targets following one cell's value; empty for a NULL cell
+   *  (no relation to follow), a binary placeholder (its bytes cannot
+   *  round-trip through a WHERE literal), or an unlinked column. */
   function jumpTargets(column: string, value: unknown): JumpTarget[] {
-    if (value === null || value === undefined) return []
+    if (value === null || value === undefined || isBinaryValue(value)) return []
     const targets: JumpTarget[] = []
     for (const pair of relationsStore.columnPairs) {
       const mine = isSelf(pair.left) ? pair.left : isSelf(pair.right) ? pair.right : null
@@ -78,14 +80,13 @@ export function useEndpointJump(host: () => EndpointHost) {
   // controlled — writing the state IS the whole mechanism, no race).
   function jumpTo(target: JumpTarget): void {
     // The jump filters the target so the matching row is guaranteed to
-    // be in the result. The WHERE bar renders the condition — visible
-    // and editable.
-    if (target.value !== '') {
-      workspace.setTabFilter(
-        `${target.connectionId}:${target.schema}.${target.table}`,
-        `${target.column} = ${toSqlLiteral(target.value)}`,
-      )
-    }
+    // be in the result — the empty string included (a legal FK value);
+    // NULL never reaches here (it produces no targets). The WHERE bar
+    // renders the condition — visible and editable.
+    workspace.setTabFilter(
+      `${target.connectionId}:${target.schema}.${target.table}`,
+      `${target.column} = ${toSqlLiteral(target.value)}`,
+    )
     workspace.openTable(target.connectionId, target.schema, target.table)
   }
 

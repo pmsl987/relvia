@@ -65,6 +65,10 @@ export function useTableQuery(params: () => TableQueryParams) {
   // The in-flight id lets the stop button abort the exact query
   // (query.cancel); empty while idle.
   const queryId = ref('')
+  /** The COUNT leg of a jump-to-last-page: it owns the query id (Stop
+   *  reaches it) without the load overlay — the grid keeps showing the
+   *  current page while the total is being bought. */
+  const counting = ref(false)
   const cancelRequested = ref(false)
   let timerId: ReturnType<typeof setInterval> | undefined
 
@@ -164,10 +168,10 @@ export function useTableQuery(params: () => TableQueryParams) {
    *  scroll. The rows arrive without the total — a big table's COUNT
    *  costs seconds and no screen waits on it; a readout that needs
    *  one counts on demand (the export scope). */
-  function fetchPage(target: number, requery: boolean): void {
+  function fetchPage(target: number, requery: boolean): Promise<void> {
     const spec = params()
     page.value = target
-    void run(
+    return run(
       {
         conn_id: spec.connectionId,
         schema: spec.schema,
@@ -205,6 +209,7 @@ export function useTableQuery(params: () => TableQueryParams) {
     const spec = params()
     const countId = uuid()
     queryId.value = countId
+    counting.value = true
     try {
       const counted = await lease.run(countId, () =>
         executeQuery({
@@ -225,20 +230,23 @@ export function useTableQuery(params: () => TableQueryParams) {
     } catch {
       // a failed or stopped count leaves the page where it is
     } finally {
+      counting.value = false
       if (queryId.value === countId) queryId.value = ''
     }
   }
 
   /** Re-run the current page in place: same window, fresh values,
    *  scroll kept (cached tabs have no implicit refresh — this is the
-   *  explicit one). */
-  function refresh(): void {
-    fetchPage(page.value, false)
+   *  explicit one). The promise resolves when the page has landed or
+   *  failed — an apply's trailing refetch awaits it. */
+  function refresh(): Promise<void> {
+    return fetchPage(page.value, false)
   }
 
   return {
     result,
     loading,
+    counting,
     error,
     cancelled,
     elapsedMs,

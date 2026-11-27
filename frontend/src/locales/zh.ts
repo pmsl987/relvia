@@ -245,6 +245,7 @@ export default {
     applying: '正在写入…',
     applyCancelled: '已取消写入，修改仍保留',
     droppedByReload: '重新加载数据，已丢弃 {rows} 行未保存的修改',
+    metadataReadonly: '列元数据加载失败，编辑已停用',
     reloadConfirmTitle: '重新加载数据？',
     reloadConfirmBody: '有 {rows} 行未应用的修改，重新加载将丢弃这些修改。',
     reloadConfirmDiscard: '丢弃并加载',

@@ -1,11 +1,10 @@
-/** The shared paste walkthrough: parse the TSV block, plan the cell
- *  changes, hand them to the ledger. The hosts inject addressing,
+/** The shared paste entry: parse the TSV block, plan the cell changes,
+ *  hand them to the host's write calls. The host injects addressing,
  *  text columns, and value folding; row growth lives in resolveRow —
- *  it may return a fresh row's ref (the plane grows one row per
- *  overflow line) or null (the walk stops: the plane cannot grow). */
+ *  it may return a fresh row's ref (the grid grows one row per
+ *  overflow line) or null (the walk stops: the grid cannot grow). */
 
-import type { CellChange, RowRef } from './channel'
-import type { DraftChannel } from './channel'
+import type { CellChange, RowRef } from './refs'
 
 /** The spreadsheet clipboards wrap a cell in quotes when it carries a
  *  tab, a newline or a double quote; the quoted body takes any
@@ -103,7 +102,6 @@ export function planPaste<R extends RowRef>(
 
 export function useDraftPaste<R extends RowRef>(
   io: () => PasteIO<R>,
-  channel: DraftChannel,
   anchor: () => PasteAnchor,
 ): (event: ClipboardEvent) => { handled: boolean; staged: number } {
   return (event) => {
@@ -113,7 +111,6 @@ export function useDraftPaste<R extends RowRef>(
     const ioResolved = io()
     const changes = planPaste(matrix, anchor(), ioResolved)
     ioResolved.apply?.(changes)
-    channel.record(changes, 'paste')
     return { handled: true, staged: changes.length }
   }
 }

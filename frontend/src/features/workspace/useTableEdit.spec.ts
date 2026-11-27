@@ -436,7 +436,11 @@ describe('useTableEdit apply lifecycle', () => {
 
     slow.resolve()
     expect(await running).not.toBeNull()
-    expect(edit.pending.value).toEqual({ rows: 0, cells: 0, deleted: 0, inserted: 0 })
+    // The buffer survives the round trip; the caller clears it once
+    // its refetch has landed.
+    expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
+    edit.reset()
+    expect(edit.pending.value.rows).toBe(0)
   })
 
   it('cancelApply aborts the run server-side and keeps the buffer', async () => {
@@ -515,14 +519,6 @@ describe('useTableEdit insert rows', () => {
     expect(edit.changeSet.value).toBeNull()
   })
 
-  it('a seeded row starts with the seed cells staged', () => {
-    const edit = harness([[1, 'a']])
-    edit.addInsert([{ column: 'created_at', value: '2026-11-21 10:00:00' }])
-    expect(edit.changeSet.value).toEqual({
-      inserts: [{ values: [{ column: 'created_at', value: '2026-11-21 10:00:00' }] }],
-    })
-  })
-
   it('the buffer grows without a row cap — a big paste stages whole, one atomic apply', () => {
     const edit = harness([[1, 'a']])
     for (let i = 0; i < 100; i++) expect(edit.addInsert()).not.toBe('')
@@ -544,6 +540,10 @@ describe('useTableEdit insert rows', () => {
       }),
       expect.anything(),
     )
+    // The buffer survives the round trip — the caller clears it after
+    // its refetch lands, so the grid never flashes back mid-reload.
+    expect(edit.inserts.value).toHaveLength(2)
+    edit.reset()
     expect(edit.inserts.value).toHaveLength(0)
   })
 
@@ -557,7 +557,9 @@ describe('useTableEdit insert rows', () => {
     const payload = mockedApply.mock.calls.at(-1)?.[0]
     expect(payload?.updates).toBeDefined()
     expect(payload?.inserts).toBeDefined()
-    expect(edit.inserts.value).toHaveLength(0)
+    expect(edit.inserts.value).toHaveLength(1) // survives until the caller's refetch clears
+    expect(edit.pending.value.rows).toBe(2)
+    edit.reset()
     expect(edit.pending.value.rows).toBe(0)
   })
 })

@@ -248,14 +248,11 @@ export function useTableEdit(context: () => {
   // cell (nothing typed = nothing to send), null stages an explicit
   // NULL via the cell menu, like everywhere else. ---
 
-  /** Grow one insert row, optionally seeded with initial cells (the
-   *  temporal prefill). Returns the row's id, or '' while an apply is
-   *  in flight. */
-  function addInsert(seed?: Array<{ column: string; value: unknown }>): string {
+  /** Grow one insert row. Returns the row's id, or '' while an apply
+   *  is in flight. */
+  function addInsert(): string {
     if (applying.value) return ''
-    const values = new Map<string, unknown>()
-    for (const cell of seed ?? []) values.set(cell.column, cell.value)
-    const row: InsertRow = { id: uuid(), values }
+    const row: InsertRow = { id: uuid(), values: new Map() }
     invalidateBatch()
     inserts.value = [...inserts.value, row]
     return row.id
@@ -324,10 +321,12 @@ export function useTableEdit(context: () => {
 
   /** Commit the buffer: updates, deletes, and insert rows in one
    *  transaction — one mental model (everything unapplied is one
-   *  batch), cancellable via query.cancel (Stop rolls back), requery
-   *  on success, the buffer survives a failure for the user to fix
-   *  and retry. Returns the committed result, or null when nothing
-   *  ran or the batch failed. */
+   *  batch), cancellable via query.cancel (Stop rolls back). The
+   *  buffer survives the round trip either way: on a failure for the
+   *  user to fix and retry, on a success until the caller's refetch
+   *  has landed (clearing earlier would flash the grid back to the
+   *  original values). Returns the committed result, or null when
+   *  nothing ran or the batch failed. */
   async function apply(): Promise<ApplyResult | null> {
     const info = context()
     const changes = changeSet.value
@@ -372,7 +371,6 @@ export function useTableEdit(context: () => {
         },
         { timeoutMs: APPLY_TIMEOUT_MS },
       )
-      reset()
       return result
     } catch (error) {
       // Ensure the server side rolled back even when the give-up was

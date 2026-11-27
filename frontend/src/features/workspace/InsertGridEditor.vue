@@ -4,17 +4,16 @@
  * over the tab's insert buffer. Editing stages exactly like the data
  * grid — typing is the staging event, one Apply covers everything —
  * so the muscle memory carries over whole. This component owns what
- * is insert-specific: the row verbs (grow with the temporal seed,
- * remove), the multi-row TSV paste, and the constraint guidance the
- * header carries (required marks). The host owns the buffer and the
- * panel's open/collapse state.
+ * is insert-specific: the row verbs (grow, remove), the multi-row TSV
+ * paste, and the constraint guidance the header carries (required
+ * marks). The host owns the buffer and the panel's open/collapse state.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleOff, Copy, GripHorizontal, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
-import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
+import { type IdentityRowRef } from '@/components/data/draft-grid/refs'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
 import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
@@ -22,7 +21,7 @@ import { useDraftMenu, type MenuIO, type MenuItem } from '@/components/data/draf
 import { useDraftClear, useDraftFill, useDraftRowDelete } from '@/components/data/draft-grid/verbs'
 import type { ColumnMeta } from '@/api/metadata'
 import type { ResultColumn } from '@/api/query'
-import { insertSeed, stageInsertText } from '@/lib/insertColumn'
+import { stageInsertText } from '@/lib/insertColumn'
 import { mysqlDateKind } from '@/lib/dateInput'
 import { copyText } from '@/lib/clipboard'
 import type { useTableEdit } from './useTableEdit'
@@ -36,8 +35,8 @@ const props = defineProps<{
   /** The same projection the main grid renders (identical set ⇒
    *  shareable geometry). */
   columns: ResultColumn[]
-  /** Table-column metadata: required/default facts and the seed
-   *  rules; may be empty when the load failed. */
+  /** Table-column metadata: the required mark's facts; may be empty
+   *  when the load failed. */
   columnsMeta: ColumnMeta[]
   columnOrder: string[] | null
   hiddenColumns: string[]
@@ -118,10 +117,9 @@ const requiredColumns = computed(() =>
 
 // --- row verbs ---------------------------------------------------------
 
-/** Grow one row with the temporal seed; an in-flight apply returns ''. */
+/** Grow one row; an in-flight apply returns ''. */
 function growRow(): string {
-  const seed = insertSeed(props.columnsMeta)
-  return props.edit.addInsert(seed.length > 0 ? seed : undefined)
+  return props.edit.addInsert()
 }
 
 /** The handle's own press: capture the pointer here (the release then
@@ -154,8 +152,6 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   if (id) stageTyped(id, payload.column, payload.text)
 }
 
-const insertChannel = createDraftChannel()
-
 const insertRowRef = (rowIndex: number): IdentityRowRef<string> | null => {
   const id = props.edit.inserts.value[rowIndex]?.id
   return id ? { kind: 'identity', rowId: id } : null
@@ -166,14 +162,11 @@ const insertColumnName = (column: number): string | null =>
 
 /** A committed edit that began on a spanning selection: the value
  *  lands in every selected insert cell, staged like typing it. */
-const runInsertFill = useDraftFill(
-  () => ({
-    resolveRow: insertRowRef,
-    fieldAt: insertColumnName,
-    stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
-  }),
-  insertChannel,
-)
+const runInsertFill = useDraftFill(() => ({
+  resolveRow: insertRowRef,
+  fieldAt: insertColumnName,
+  stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
+}))
 
 const runInsertRowDelete = useDraftRowDelete(() => ({
   rowIdAt: (rowIndex) => props.edit.inserts.value[rowIndex]?.id ?? null,
@@ -189,15 +182,12 @@ const runInsertRowDelete = useDraftRowDelete(() => ({
 /** The bare Delete key on a selection: every selected insert cell
  *  clears — the empty-text rule runs per column, same as a committed
  *  empty edit ('' on strings, back to untouched elsewhere). */
-const runInsertClear = useDraftClear(
-  () => ({
-    resolveRow: insertRowRef,
-    fieldAt: insertColumnName,
-    clearAt: () => '',
-    stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
-  }),
-  insertChannel,
-)
+const runInsertClear = useDraftClear(() => ({
+  resolveRow: insertRowRef,
+  fieldAt: insertColumnName,
+  clearAt: () => '',
+  stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
+}))
 
 // --- the insert menu: the editor's own cell verbs ----------------------
 
@@ -291,7 +281,6 @@ const runInsertPaste = useDraftPaste(
     textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
     stage: (row, _rowIndex, field, text) => stageTyped(row.rowId, field, text),
   }),
-  insertChannel,
   () => {
     const focused = gridEl.value?.focusedCell ?? null
     const anchorColumn = focused?.column ?? gridEl.value?.selectedColumn ?? 0

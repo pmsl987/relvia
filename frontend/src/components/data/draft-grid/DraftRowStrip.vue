@@ -1,10 +1,10 @@
 <script setup lang="ts" generic="Id extends number | string">
 /**
  * The draft grid's left-edge row-verb strip: one verb per row (the
- * bin stages the delete, the undo restores where the plane has one),
- * the add verb riding the tail. The outer box clips below the grid's
- * header; the inner column mirrors the viewport's vertical scroll;
- * pointer events pass through except on buttons.
+ * button stages the delete, the restore icon shows where the host
+ * has an undo), the add verb riding the tail. The outer box clips
+ * below the grid's header; the inner column mirrors the viewport's
+ * vertical scroll; pointer events pass through except on buttons.
  */
 import { ref, watch } from 'vue'
 import { Plus, Trash2, Undo2 } from 'lucide-vue-next'
@@ -40,6 +40,7 @@ watch(
     const sync = (): void => {
       rowScrollTop.value = el.scrollTop
     }
+    sync() // the viewport may already be scrolled at attach
     el.addEventListener('scroll', sync, { passive: true })
     onCleanup(() => el.removeEventListener('scroll', sync))
   },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parsePasteMatrix, planPaste, type PasteIO } from './paste'
-import type { IdentityRowRef } from './channel'
+import type { IdentityRowRef } from './refs'
 
 describe('parsePasteMatrix', () => {
   it('splits on tabs and newlines and trims trailing empty lines', () => {

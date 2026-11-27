@@ -139,6 +139,95 @@ export function parseDateInput(
   return time === null ? null : { normalized: `${date} ${time}` }
 }
 
+/** True while typed text can still grow into a parseable input — the
+ *  validity ring holds off during typing (`2026-` is not wrong yet);
+ *  false once a complete slot already sits out of range (`25:`, `13`
+ *  in the month slot, a day the month has no room for) or the text
+ *  cannot continue at all (`abc`). */
+export function dateInputPrefixTolerable(
+  text: string,
+  kind: DateInputKind,
+  now: Date,
+): boolean {
+  const input = text.trim().replace(/(z|[+-]\d{2}:?\d{2})$/i, '')
+  if (input === '') return true
+  const keyword = input.toLowerCase()
+  if ('now'.startsWith(keyword) || 'today'.startsWith(keyword)) return true
+  if (parseDateInput(input, kind, now) !== null) return true
+  // Bare digits: the first slot mid-typing — the year (three digits
+  // are still growing toward four) or the hour (a second digit may
+  // still land inside 0-23).
+  if (/^\d+$/.test(input)) {
+    return kind === 'time' ? input.length === 1 || Number(input) <= 23 : input.length <= 3
+  }
+  if (/[^\d\s./:tT-]/i.test(input)) return false // a character no slot accepts
+  return halvesTolerable(input, now)
+}
+
+/** Walk the draft's segments in the parser's slot order: every
+ *  complete slot must sit in range; a partial last slot (or an open
+ *  trailing separator) only needs room to grow. */
+function halvesTolerable(input: string, now: Date): boolean {
+  const endsOpen = /[-/.: tT]$/.test(input)
+  const halves = input.split(/[ tT]/).filter((part) => part !== '')
+  if (halves.length === 0) return true
+  if (halves.length > 2) return false
+  if (halves.length === 1) {
+    const only = halves[0]
+    return only.includes(':')
+      ? timeHalfTolerable(only.split(':').filter((s) => s !== ''))
+      : dateHalfTolerable(only.split(/[-/.]/).filter((s) => s !== ''), endsOpen, true, now)
+  }
+  const [dateHalf, timeHalf] = halves
+  if (dateHalf.includes(':')) return false // time text before the date
+  return (
+    dateHalfTolerable(dateHalf.split(/[-/.]/).filter((s) => s !== ''), false, false, now) &&
+    timeHalfTolerable(timeHalf.split(':').filter((s) => s !== ''))
+  )
+}
+
+function timeHalfTolerable(segments: string[]): boolean {
+  if (segments.length === 0) return true
+  if (segments.length > 3) return false
+  const ceilings = [23, 59, 59]
+  for (let i = 0; i < segments.length; i++) {
+    const value = Number(segments[i])
+    if (value > ceilings[i]) return false
+  }
+  return true
+}
+
+function dateHalfTolerable(
+  segments: string[],
+  endsOpen: boolean,
+  singleAllowed: boolean,
+  now: Date,
+): boolean {
+  if (segments.length === 0) return true
+  if (segments.length > 3) return false
+  // A lone segment only continues legally while its separator is
+  // still expected (`2026-`); closed, it is a shape that never parses.
+  if (segments.length === 1) return singleAllowed && endsOpen
+  // A leading 4-digit run is the year slot (the parser's rule); a
+  // closed three-segment shape with a shorter leading run never parses.
+  const yearFirst = segments.length === 3 || segments[0].length === 4
+  if (segments.length === 3 && segments[0].length !== 4) return false
+  const year = yearFirst ? Number(segments[0]) : now.getFullYear()
+  const monthAt = yearFirst ? 1 : 0
+  for (let i = 0; i < segments.length; i++) {
+    const isLast = i === segments.length - 1
+    const width = yearFirst && i === 0 ? 4 : 2
+    const complete = !isLast || endsOpen || segments[i].length >= width
+    const value = Number(segments[i])
+    let ceiling: number
+    if (yearFirst && i === 0) ceiling = 9999
+    else if (i === monthAt) ceiling = 12
+    else ceiling = daysInMonth(year, Number(segments[monthAt]))
+    if (value > ceiling || (complete && value < 1)) return false
+  }
+  return true
+}
+
 /** The MySQL table of column-type → editor kind. Precision suffixes
  *  (`datetime(6)`) and case are tolerated; fractional seconds keep
  *  their digits on commit (the parser never widens or narrows them). */

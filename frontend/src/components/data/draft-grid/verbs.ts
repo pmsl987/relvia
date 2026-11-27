@@ -1,12 +1,11 @@
 /** The selection-scoped verbs — fill, clear, row delete — as shared
- *  walkthroughs over the faces' injections. The selection's cells
- *  carry raw column indices; the face's fieldAt/clearAt own the
- *  eligibility (PK exclusion, the clear whitelist, read-only marks).
- *  Guards (a running apply) stay with the host handler. */
+ *  walks over the hosts' injections. The selection's cells carry raw
+ *  column indices; the host's fieldAt/clearAt owns the eligibility
+ *  (PK exclusion, the clear whitelist, read-only marks). Guards (a
+ *  running apply) stay with the host handler. */
 
 import type { SelectionScope } from '@/components/data/useCellInteraction'
-import type { CellChange, RowRef } from './channel'
-import type { DraftChannel } from './channel'
+import type { CellChange, RowRef } from './refs'
 
 export interface FillPayload {
   text: string
@@ -44,8 +43,6 @@ function walkSelection<R extends RowRef>(
   payload: SelectionScope,
   io: SelectionIO<R>,
   textOf: (column: number) => string | null,
-  source: string,
-  channel: DraftChannel,
 ): void {
   const changes: CellChange<R>[] = []
   for (const { row, column } of payload.cells) {
@@ -56,16 +53,14 @@ function walkSelection<R extends RowRef>(
     changes.push({ row: resolved, field, after: io.stage(resolved, row, field, text) })
   }
   io.apply?.(changes)
-  channel.record(changes, source)
 }
 
 /** The committed edit's text lands in every selected cell. */
 export function useDraftFill<R extends RowRef>(
   io: () => SelectionIO<R>,
-  channel: DraftChannel,
 ): (payload: FillPayload) => void {
   return (payload) => {
-    walkSelection(payload.selection, io(), () => payload.text, 'fill', channel)
+    walkSelection(payload.selection, io(), () => payload.text)
   }
 }
 
@@ -73,10 +68,9 @@ export function useDraftFill<R extends RowRef>(
  *  column's own empty value. */
 export function useDraftClear<R extends RowRef>(
   io: () => ClearSelectionIO<R>,
-  channel: DraftChannel,
 ): (payload: ClearPayload) => void {
   return (payload) => {
-    walkSelection(payload.selection, io(), io().clearAt, 'clear', channel)
+    walkSelection(payload.selection, io(), io().clearAt)
   }
 }
 
@@ -89,13 +83,13 @@ export interface RowDeleteIO<Id = number> {
   deletedOf: (id: Id) => boolean
   deleteMany: (ids: Id[]) => void
   /** The selection size that batch-deletes; default 2 (a spanning
-   *  selection). The insert face batches any listed selection (1). */
+   *  selection). The insert grid batches any listed selection (1). */
   batchMinRows?: number
 }
 
 /** Ctrl/Cmd+Delete and the menu entries share this: a selection past
- *  the plane's threshold batch-deletes; a single row toggles where
- *  the plane has an undo. */
+ *  the host's threshold batch-deletes; a single row toggles where the
+ *  host has an undo. */
 export function useDraftRowDelete<Id = number>(
   io: () => RowDeleteIO<Id>,
 ): (payload: RowDeletePayload) => void {

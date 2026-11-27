@@ -1,7 +1,7 @@
 /** The draft grid's cell menu: the mechanism owns the scope snapshot
  *  (the anchor cell, the row identity, the selection's cells, its
  *  delete/restore buckets, the staged-cell revert targets) and the
- *  dispatch; the face declares the items — verb key, icon, label,
+ *  dispatch; the host declares the items — verb key, icon, label,
  *  visibility, disabled, and the verb body. Item order is render
  *  order. A menu verb runs against the snapshot taken at open time,
  *  after the menu closes. */

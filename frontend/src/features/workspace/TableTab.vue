@@ -39,17 +39,13 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
-import {
-  createDraftChannel,
-  type CellChange,
-  type CoordinateRowRef,
-} from '@/components/data/draft-grid/channel'
+import { type CellChange, type CoordinateRowRef } from '@/components/data/draft-grid/refs'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import { useDraftClear, useDraftFill } from '@/components/data/draft-grid/verbs'
 import { findGridMatches } from '@/lib/gridFind'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
-import { insertSeed, stageInsertText } from '@/lib/insertColumn'
+import { stageInsertText } from '@/lib/insertColumn'
 import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
@@ -88,6 +84,7 @@ const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 const {
   result,
   loading,
+  counting,
   error,
   cancelled,
   elapsedMs,
@@ -112,8 +109,11 @@ const {
 
 /** The busy overlay waits out the grace window — a fast page swap or
  *  refresh repaints in place with no flash; only a load slow enough
- *  to wonder about paints over the tab. */
+ *  to wonder about paints over the tab. The COUNT leg of a
+ *  jump-to-last-page paints Stop without the overlay (the grid keeps
+ *  its current page). */
 const loadingPaint = delayedTrue(loading, 250)
+const stopPaint = computed(() => loadingPaint.value || counting.value)
 
 const {
   fkColumns,
@@ -191,8 +191,6 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
 }
 
-const dataChannel = createDraftChannel()
-
 const dataRowRef = (row: number): CoordinateRowRef => ({
   kind: 'coordinate',
   index: row,
@@ -216,15 +214,12 @@ const dataCellApply = (changes: CellChange<CoordinateRowRef>[]): void =>
 /** A committed edit that began on a spanning selection: one value
  *  staged into every selected cell — the batch entry typing already
  *  knows (the spreadsheet fill rule). */
-const runDataFill = useDraftFill(
-  () => ({
-    resolveRow: dataRowRef,
-    fieldAt: (column) => result.value?.columns[column]?.name ?? null,
-    stage: dataCellFold,
-    apply: dataCellApply,
-  }),
-  dataChannel,
-)
+const runDataFill = useDraftFill(() => ({
+  resolveRow: dataRowRef,
+  fieldAt: (column) => result.value?.columns[column]?.name ?? null,
+  stage: dataCellFold,
+  apply: dataCellApply,
+}))
 
 /** The bare Delete key on a selection: every scope cell clears to its
  *  column's empty value — the same rule a committed empty edit runs
@@ -243,7 +238,6 @@ const runDataClear = useDraftClear(
     stage: dataCellFold,
     apply: dataCellApply,
   }),
-  dataChannel,
 )
 
 // --- paste into the data grid: a TSV block stages cell edits --------
@@ -266,7 +260,6 @@ const runDataPaste = useDraftPaste(
     stage: dataCellFold,
     apply: dataCellApply,
   }),
-  dataChannel,
   () => {
     const focused = dataTableEl.value?.focusedCell ?? null
     const anchorColumn = focused?.column ?? dataTableEl.value?.selectedColumn ?? 0
@@ -287,7 +280,7 @@ const runDataPaste = useDraftPaste(
  *  stays with the input's native paste. The insert editor below has
  *  its own paste handler (row-growing) and stops the bubble. */
 function onGridPaste(event: ClipboardEvent): void {
-  if (edit.applying.value) return
+  if (applyBusy.value) return
   // The paste replaced the focused cell's content; its edit session
   // would clobber the staged values on blur — the draft is dead text.
   if (runDataPaste(event).handled) dataTableEl.value?.cancelEdit()
@@ -362,8 +355,7 @@ function onInsertToggle(): void {
     return
   }
   if (edit.inserts.value.length === 0) {
-    const seed = insertSeed(columnsMeta.value)
-    edit.addInsert(seed.length > 0 ? seed : undefined)
+    edit.addInsert()
   }
   insertPanelOpen.value = true
 }
@@ -388,14 +380,13 @@ const pendingModified = computed(
 )
 
 /** Revert drops everything staged — and, with the editor open, hands
- *  back its opening state: one fresh seeded row (an open editor with
- *  nothing in it reads as broken; manually removing every row is the
- *  user's call and stays empty). */
+ *  back its opening state: one fresh row (an open editor with nothing
+ *  in it reads as broken; manually removing every row is the user's
+ *  call and stays empty). */
 function onDiscard(): void {
   edit.reset()
   if (insertPanelShown.value && edit.inserts.value.length === 0) {
-    const seed = insertSeed(columnsMeta.value)
-    edit.addInsert(seed.length > 0 ? seed : undefined)
+    edit.addInsert()
   }
 }
 
@@ -452,14 +443,32 @@ function confirmApply(): void {
   void doApply()
 }
 
+// The apply transaction's full window: the RPC plus its trailing
+// refetch. Every lock that reads edit.applying (overlay, toolbar,
+// guards, grid editing) reads this instead — the transaction owns the
+// tab until its refetch has landed, with one overlay instead of an
+// applying→loading flicker in between.
+const applyingRefresh = ref(false)
+const applyBusy = computed(() => edit.applying.value || applyingRefresh.value)
+
 async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
-  // commit together. A refetch in place afterwards — the rows around
-  // the applied edits stay in view, the inserted ones land where the
-  // server's order puts them and get revealed.
+  // commit together. The refetch then replaces the page in place —
+  // the staged washes hold the grid steady through the round trip,
+  // and the buffer clears only once the fresh page has landed (the
+  // values never flash back to the originals in between). The refetch
+  // is flagged so its epoch bump skips the drop notice: committed
+  // work is not a loss.
+  if (applyBusy.value) return // a second click must not replay the batch
   const applied = await edit.apply()
   if (!applied) return
-  refresh()
+  applyingRefresh.value = true
+  try {
+    await refresh()
+  } finally {
+    edit.reset()
+    applyingRefresh.value = false
+  }
   if (applied.inserted_rows > 0) {
     showInsertNotice(t('edit.insertedToast', { rows: applied.inserted_rows }))
     revealInserted(applied.inserted_keys)
@@ -484,6 +493,9 @@ watch(
 const reloadGuard = ref<(() => void) | null>(null)
 
 function guardReload(action: () => void): void {
+  // The apply transaction owns the tab: a reload in flight would
+  // supersede its trailing refetch and strand the buffer clear.
+  if (applyBusy.value) return
   // Only the edits channel loses work on a reload (insert rows are
   // id-addressed and survive) — a lone staged insert needs no guard.
   if (edit.pending.value.rows - edit.pending.value.inserted === 0) {
@@ -517,10 +529,10 @@ const filterBarEl = ref<InstanceType<typeof FilterBar> | null>(null)
 // Tab-strip mirror: this tab's busy/dirty status lives in the store so
 // the strip can signal it while another tab is active.
 watch(
-  [loading, edit.applying, () => edit.pending.value.rows],
+  [loading, applyBusy, () => edit.pending.value.rows],
   () => {
     workspace.setTabStatus(props.tab.id, {
-      busy: loading.value || edit.applying.value,
+      busy: loading.value || applyBusy.value,
       pending: edit.pending.value.rows,
     })
   },
@@ -979,6 +991,10 @@ const {
 // stage clears it (the watch below).
 const droppedRows = ref(0)
 
+// Column metadata failed at mount: no primary key, the grid is
+// read-only — the footer keeps the reason visible.
+const metadataReadonly = ref(false)
+
 // Pending rows, not buffer size: a staged delete must also clear the
 // dropped-rows notice.
 watch(
@@ -992,10 +1008,11 @@ watch(
 // staged indices would merge onto (and apply against) the new rows,
 // so the edits channel drops — with the notice above when something
 // was lost. Insert rows are id-addressed and survive the swap (one
-// channel's reload must not eat the other's staged work), and a
-// channel's apply empties it before the reload lands, so neither
-// path shows the notice.
+// channel's reload must not eat the other's staged work). An apply's
+// own trailing refetch is exempt: its buffer is committed work the
+// apply flow clears itself, not a loss to announce.
 watch(pageEpoch, () => {
+  if (applyingRefresh.value) return
   droppedRows.value = edit.dropEdits()
 })
 
@@ -1039,8 +1056,10 @@ onMounted(async () => {
     )
     primaryKey.value = columnsMeta.value.find((column) => column.is_primary)?.name
   } catch {
-    // Column metadata is decorative (PK badge); the query result carries
-    // the authoritative column list.
+    // No metadata means no primary key: the grid is read-only for this
+    // tab's life (editable gates on primaryKey). The query result still
+    // carries the authoritative column list; the footer names the loss.
+    metadataReadonly.value = true
   }
   await load()
 })
@@ -1089,10 +1108,10 @@ onMounted(async () => {
           variant="primary"
           size="sm"
           class="h-6"
-          @click="loadingPaint ? cancelLoad() : filterBarEl?.run()"
+          @click="stopPaint ? cancelLoad() : filterBarEl?.run()"
         >
-          <component :is="loadingPaint ? CircleStop : Play" class="size-3" />
-          {{ loadingPaint ? t('workspace.stop') : t('filter.run') }}
+          <component :is="stopPaint ? CircleStop : Play" class="size-3" />
+          {{ stopPaint ? t('workspace.stop') : t('filter.run') }}
         </UiButton>
       </div>
 
@@ -1200,7 +1219,7 @@ onMounted(async () => {
           :column-order="columnOrder"
           :data-epoch="pageEpoch"
           :scroll-reset-epoch="scrollEpoch"
-          :editable="editable && !edit.applying.value"
+          :editable="editable && !applyBusy"
           :changed-cells="changedCells"
           :deleted-rows="edit.deletedRows.value"
           :column-comments="columnComments"
@@ -1297,7 +1316,7 @@ onMounted(async () => {
           size="sm"
           class="h-6"
           :class="insertPanelShown ? 'bg-foreground/5 text-foreground' : ''"
-          :disabled="loading || edit.applying.value"
+          :disabled="loading || applyBusy"
           @click="onInsertToggle"
         >
           <Plus class="size-3" />
@@ -1311,7 +1330,7 @@ onMounted(async () => {
           :disabled="
             !editable ||
             loading ||
-            edit.applying.value ||
+            applyBusy ||
             selectionOwner === 'insert' ||
             selectedDataRows.length === 0
           "
@@ -1329,7 +1348,7 @@ onMounted(async () => {
           :variant="edit.pending.value.rows > 0 ? 'primary' : 'ghost'"
           size="sm"
           class="h-6"
-          :disabled="loading || edit.applying.value || edit.pending.value.rows === 0"
+          :disabled="loading || applyBusy || edit.pending.value.rows === 0"
           @click="onApply"
         >
           <Check class="size-3" />
@@ -1340,7 +1359,7 @@ onMounted(async () => {
           size="sm"
           class="h-6"
           :class="edit.pending.value.rows > 0 ? 'text-error-text' : ''"
-          :disabled="loading || edit.applying.value || edit.pending.value.rows === 0"
+          :disabled="loading || applyBusy || edit.pending.value.rows === 0"
           @click="onDiscard"
         >
           <Undo2 class="size-3" />
@@ -1437,6 +1456,7 @@ onMounted(async () => {
       :apply-error="edit.applyError.value"
       :dropped-rows="droppedRows"
       :apply-cancelled="edit.applyCancelled.value"
+      :metadata-readonly="metadataReadonly"
     />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
@@ -1456,7 +1476,7 @@ onMounted(async () => {
          edits mid-commit; Stop rolls the transaction back, the buffer
          survives. Never coexists with the loading overlay: onApply
          awaits the apply before reloading -->
-    <UiOverlay v-if="edit.applying.value">
+    <UiOverlay v-if="applyBusy">
       <Loader2 class="size-4 animate-spin text-muted-foreground" />
       <span class="ml-2 text-xs text-muted-foreground">{{ t('edit.applying') }}</span>
       <button
@@ -1684,7 +1704,12 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
-    <UiToast v-if="insertNotice" :message="insertNotice" @close="insertNotice = ''" />
+    <UiToast
+      v-if="insertNotice"
+      :message="insertNotice"
+      tone="success"
+      @close="insertNotice = ''"
+    />
     <!-- export completion / failure: the file's landing spot is its own
          durable record; this only announces the row count -->
     <UiToast

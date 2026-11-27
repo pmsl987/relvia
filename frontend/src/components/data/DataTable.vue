@@ -34,7 +34,13 @@ import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
-import { dateYmd, parseDateInput, type DateInputKind } from '@/lib/dateInput'
+import { cellDisplay, isNull } from '@/lib/cellDisplay'
+import {
+  dateInputPrefixTolerable,
+  dateYmd,
+  parseDateInput,
+  type DateInputKind,
+} from '@/lib/dateInput'
 import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './cellEditor'
 import { locateComboOption, moveComboHighlight } from './comboBoxList'
 import ComboCellList from './ComboCellList.vue'
@@ -258,22 +264,16 @@ const headerHeight = computed(() => {
 })
 const headerLines = computed(() => showHeaderTypes.value || showHeaderComments.value)
 
-function isNullish(value: unknown): boolean {
-  return value === null || value === undefined
-}
-
 function display(value: unknown): string {
-  if (isNullish(value)) return settings.nullStyle === 'empty' ? '' : 'NULL'
-  if (value === '') return ''
   if (isBinaryValue(value)) return binaryLabel(value)
-  return String(value)
+  return cellDisplay(value, settings.nullStyle)
 }
 
 /** Focus-mode cell text: NULL drops to empty — the caret must not sit
  *  inside a literal 'NULL' (typing would stage it); the NULL marker
  *  moves to the placeholder instead. */
 function focusDisplay(value: unknown): string {
-  return isNullish(value) ? '' : display(value)
+  return isNull(value) ? '' : display(value)
 }
 
 const viewport = ref<HTMLElement | null>(null)
@@ -498,7 +498,11 @@ const editResolution = computed<{ normalized: string } | 'invalid' | null>(() =>
     props.cellEditor?.(props.columns[focusedCell.value.column], focusedRowValues()),
   )
   if (!kind) return null
-  return parseDateInput(editDraft.value, kind, new Date()) ?? 'invalid'
+  const parsed = parseDateInput(editDraft.value, kind, new Date())
+  if (parsed) return parsed
+  // A draft still growing (`2026-`) is not wrong yet — the red ring
+  // waits for a complete slot out of range or an unparseable text.
+  return dateInputPrefixTolerable(editDraft.value, kind, new Date()) ? null : 'invalid'
 })
 
 // The focused column's editor, narrowed: the date kind drives the
@@ -775,6 +779,21 @@ const overlayStyle = computed(() =>
       { left: '0px', top: '0px', visibility: 'hidden' as const },
 )
 
+// Placement is frame-merged: scroll and resize coalesce into one
+// placeOverlay per frame instead of one per event.
+let overlayFrame = 0
+function scheduleOverlay(): void {
+  if (overlayFrame) return
+  overlayFrame = requestAnimationFrame(() => {
+    overlayFrame = 0
+    if (overlayOpen.value) void placeOverlay()
+  })
+}
+function cancelOverlayFrame(): void {
+  if (overlayFrame) cancelAnimationFrame(overlayFrame)
+  overlayFrame = 0
+}
+
 watch(editorPanelOpen, (open) => {
   if (open) void placeOverlay()
   else overlayAnchor.value = null
@@ -784,8 +803,26 @@ watch(comboOpen, (open) => {
   else overlayAnchor.value = null
 })
 watch(chipText, (text) => {
-  if (text !== null) void placeOverlay()
+  if (text !== null) scheduleOverlay()
   else if (!editorPanelOpen.value && !comboOpen.value) overlayAnchor.value = null
+})
+
+/** The overlay's open state: open re-anchors on window resize (the
+ *  anchor is viewport geometry), close drops the listener and any
+ *  pending frame. */
+const overlayOpen = computed(
+  () => editorPanelOpen.value || comboOpen.value || chipText.value !== null,
+)
+watch(overlayOpen, (open) => {
+  if (open) window.addEventListener('resize', scheduleOverlay)
+  else {
+    window.removeEventListener('resize', scheduleOverlay)
+    cancelOverlayFrame()
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', scheduleOverlay)
+  cancelOverlayFrame()
 })
 
 // Computed options: the row count changes with every page load, and the
@@ -1362,7 +1399,7 @@ function onScroll(): void {
   // in column-window grains, the box tracks every pixel.
   stickPaneBox()
   // A teleported overlay must follow its cell across scrolls.
-  if (editorPanelOpen.value || comboOpen.value || chipText.value !== null) void placeOverlay()
+  scheduleOverlay()
 }
 
 /** Right-click on a header: select the column and hand the menu to
@@ -2030,12 +2067,13 @@ function cellClasses(column: string, value: unknown): string[] {
     // The binary placeholder is a marker, not data — always the muted
     // italic, whatever the NULL style says.
     isBinaryValue(value) ||
-    (isNullish(value) && settings.nullStyle === 'italic-gray')
+    (isNull(value) && settings.nullStyle === 'italic-gray')
       ? 'text-muted-foreground/60 italic'
       : '',
     // Bold only: the primary key has no navigation, so an underline
-    // would read as a link (or worse, strikethrough) — FK keeps its
-    // dashed underline because that click jumps.
+    // would read as a link (or worse, strikethrough). The FK marks
+    // identity (which column is a relation endpoint), not a clickable
+    // affordance — jumps live in the cell menu.
     props.primaryKeys?.includes(column) ? 'font-semibold text-foreground' : '',
     fkSet.value.has(column)
       ? 'text-primary underline decoration-dashed underline-offset-2'
@@ -2475,11 +2513,11 @@ defineExpose({
                  offset source is not a single quantity. Do not retry
                  blind CSS derivation. -->
             <input
-              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index]?.[view.index] ?? null)"
+              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index]?.[view.index])"
               :placeholder="
                 editing
                   ? ''
-                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index]?.[view.index] ?? null))
+                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index]?.[view.index]))
               "
               :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-data text-foreground not-italic outline-none"
@@ -2498,7 +2536,7 @@ defineExpose({
                         ? 'ring-success'
                         : 'ring-primary')
                   : 'bg-primary/25 caret-transparent',
-                !editing && isNullish(rows[virtualRow.index]?.[view.index] ?? null)
+                !editing && isNull(rows[virtualRow.index]?.[view.index])
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
                   : '',
@@ -2621,7 +2659,7 @@ defineExpose({
                 v-if="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
                 class="absolute inset-0 flex items-center px-2"
                 :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
-                :title="display(rows[virtualRow.index]?.[view.index] ?? null)"
+                :title="display(rows[virtualRow.index]?.[view.index])"
               >
                 <component
                   :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
@@ -2630,7 +2668,7 @@ defineExpose({
                 />
               </div>
               <template v-else>
-                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index] ?? null)) }}
+                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index])) }}
               </template>
             </template>
           </div>
