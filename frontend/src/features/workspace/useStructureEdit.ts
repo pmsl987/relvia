@@ -44,6 +44,75 @@ import {
 /** Milliseconds a quiet draft waits before asking for a plan. */
 const PLAN_DEBOUNCE_MS = 150
 
+/** The draft rows' shared verbs — add, insert-before, stage-delete,
+ *  restore — parameterized by the row factory; the field-level
+ *  staging (stageField / unstageField and their index siblings) keeps
+ *  its own per-facet dispatch, only the row-level machinery shares. */
+interface DraftRows<Row extends { id: number; origin: string | null; deleted?: boolean }> {
+  draft: { value: Row[] }
+  newRow: () => Row
+  onAdded?: (row: Row) => void
+}
+
+function draftRowVerbs<Row extends { id: number; origin: string | null; deleted?: boolean }>(
+  rows: DraftRows<Row>,
+  epoch: { value: number },
+  selectedRowId: { value: number | null },
+) {
+  function add(): Row {
+    const row = rows.newRow()
+    rows.draft.value.push(row)
+    rows.onAdded?.(row)
+    selectedRowId.value = row.id
+    return row
+  }
+
+  function insertBefore(rowId: number): void {
+    const index = rows.draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = rows.newRow()
+    rows.draft.value.splice(index, 0, row)
+    rows.onAdded?.(row)
+    selectedRowId.value = row.id
+    epoch.value++
+  }
+
+  /** A live row stays dimmed and reversible until the apply; a
+   *  brand-new row is deleted outright (nothing of it is on the
+   *  server). Splicing a row away re-seats the selection. */
+  function stageDelete(rowId: number): void {
+    const index = rows.draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = rows.draft.value[index]
+    if (row.deleted) return
+    if (row.origin === null) {
+      rows.draft.value.splice(index, 1)
+      epoch.value++
+      if (selectedRowId.value === rowId) {
+        selectedRowId.value =
+          rows.draft.value[Math.min(index, rows.draft.value.length - 1)]?.id ?? null
+      }
+      return
+    }
+    row.deleted = true
+  }
+
+  function stageDeletes(rowIds: number[]): void {
+    for (const rowId of rowIds) stageDelete(rowId)
+  }
+
+  function unstageDelete(rowId: number): void {
+    const row = rows.draft.value.find((candidate) => candidate.id === rowId)
+    if (row) row.deleted = false
+  }
+
+  function unstageDeletes(rowIds: number[]): void {
+    for (const rowId of rowIds) unstageDelete(rowId)
+  }
+
+  return { add, insertBefore, stageDelete, unstageDelete, stageDeletes, unstageDeletes }
+}
+
 export function useStructureEdit(tab: {
   connectionId: string
   schema: string
@@ -297,8 +366,8 @@ export function useStructureEdit(tab: {
     stashOfRow(rowId).set(familyWordOf(after.head), after.params)
   }
 
-  function addColumn(): void {
-    const row: StructureDraftColumn = {
+  function newColumnRow(): StructureDraftColumn {
+    return {
       id: nextRowId.value++,
       origin: null,
       name: '',
@@ -313,73 +382,15 @@ export function useStructureEdit(tab: {
       collation: '',
       invisible: 'off',
     }
-    draft.value.push(row)
-    selectedRowId.value = row.id
   }
 
-  /** Stage the delete: a live column stays in the draft, dimmed and
-   *  inert (the data grid's staged-delete mind — reversible until the
-   *  apply), and leaves the payload as a drop; a brand-new row is
-   *  deleted outright (nothing of it is on the server). The bill's
-   *  data-loss tier and its table-name ritual are the guard — every
-   *  row drops, primary keys and generated columns included. */
-  function stageDelete(rowId: number): void {
-    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = draft.value[index]
-    if (row.deleted) return
-    if (row.origin === null) {
-      draft.value.splice(index, 1)
-      structureEpoch.value++
-      if (selectedRowId.value === rowId) {
-        selectedRowId.value = draft.value[Math.min(index, draft.value.length - 1)]?.id ?? null
-      }
-      return
-    }
-    row.deleted = true
-  }
-
-  /** Stage the delete over a spanning selection — same per-row rules
-   *  as stageDelete. */
-  function stageDeletes(rowIds: number[]): void {
-    for (const rowId of rowIds) stageDelete(rowId)
-  }
-
-  /** Undo a staged delete — the row rejoins the payload unchanged. */
-  function unstageDelete(rowId: number): void {
-    const row = draft.value.find((candidate) => candidate.id === rowId)
-    if (row) row.deleted = false
-  }
-
-  /** Undo staged deletes over a spanning selection. */
-  function unstageDeletes(rowIds: number[]): void {
-    for (const rowId of rowIds) unstageDelete(rowId)
-  }
-
-  /** Insert a fresh row above the addressed one (the tail-add verb's
-   *  positional sibling; the plan places adds by draft order). */
-  function insertColumnBefore(rowId: number): void {
-    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row: StructureDraftColumn = {
-      id: nextRowId.value++,
-      origin: null,
-      name: '',
-      type: '',
-      nullable: true,
-      default: null,
-      comment: '',
-      primary: false,
-      autoIncrement: 'off',
-      onUpdate: '',
-      charset: '',
-      collation: '',
-      invisible: 'off',
-    }
-    draft.value.splice(index, 0, row)
-    selectedRowId.value = row.id
-    structureEpoch.value++
-  }
+  const columnRows = draftRowVerbs({ draft, newRow: newColumnRow }, structureEpoch, selectedRowId)
+  const addColumn = columnRows.add
+  const insertColumnBefore = columnRows.insertBefore
+  const stageDelete = columnRows.stageDelete
+  const stageDeletes = columnRows.stageDeletes
+  const unstageDelete = columnRows.unstageDelete
+  const unstageDeletes = columnRows.unstageDeletes
 
   /** Move one row one seat up or down. The plan reads the draft's
    *  order as the intended column order (AFTER/FIRST clauses). */
@@ -470,8 +481,8 @@ export function useStructureEdit(tab: {
     }
   }
 
-  function addIndex(): void {
-    const row: StructureDraftIndex = {
+  function newIndexRow(): StructureDraftIndex {
+    return {
       id: nextIndexRowId.value++,
       origin: null,
       name: '',
@@ -481,49 +492,17 @@ export function useStructureEdit(tab: {
       invisible: '',
       comment: null,
     }
-    indexDraft.value.push(row)
-    derivedIndexNames.add(row.id)
-    selectedRowId.value = row.id
   }
 
-  function insertIndexBefore(rowId: number): void {
-    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row: StructureDraftIndex = {
-      id: nextIndexRowId.value++,
-      origin: null,
-      name: '',
-      kind: '',
-      unique: false,
-      partsText: '',
-      invisible: '',
-      comment: null,
-    }
-    indexDraft.value.splice(index, 0, row)
-    derivedIndexNames.add(row.id)
-    selectedRowId.value = row.id
-    structureEpoch.value++
-  }
-
-  /** Same mind as the column face: a live index stays dimmed and
-   *  reversible until the apply; a brand-new row is deleted outright. */
-  function stageIndexDelete(rowId: number): void {
-    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = indexDraft.value[index]
-    if (row.deleted) return
-    if (row.origin === null) {
-      indexDraft.value.splice(index, 1)
-      structureEpoch.value++
-      return
-    }
-    row.deleted = true
-  }
-
-  function unstageIndexDelete(rowId: number): void {
-    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
-    if (row) row.deleted = false
-  }
+  const indexRows = draftRowVerbs(
+    { draft: indexDraft, newRow: newIndexRow, onAdded: (row) => derivedIndexNames.add(row.id) },
+    structureEpoch,
+    selectedRowId,
+  )
+  const addIndex = indexRows.add
+  const insertIndexBefore = indexRows.insertBefore
+  const stageIndexDelete = indexRows.stageDelete
+  const unstageIndexDelete = indexRows.unstageDelete
 
   /** One field's unstage — the draft field returns to the live value
    *  (the three-state words fold to untouched; parts recomposes the
