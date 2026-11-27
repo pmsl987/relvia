@@ -1,12 +1,10 @@
 /** The draft grid's cell menu: the mechanism owns the scope snapshot
  *  (the anchor cell, its raw value, the row identity, the selection's
  *  cells, its delete/restore buckets, the staged-cell revert targets)
- *  and the dispatch; the host declares the items — verb key, icon,
- *  label, visibility, disabled, and the verb body. Item order is
- *  render order; divider entries break the run of items. A menu verb
- *  runs against the snapshot taken at open time, after the menu
- *  closes; an io that can go stale (the data face's page version)
- *  guards the dispatch — a stale pick only closes the menu. */
+ *  and the dispatch; the host declares the entries — verb key, icon,
+ *  label, visibility, disabled, and the verb body. Entry order is
+ *  render order; dividers break the run. A verb runs against the
+ *  snapshot taken at open time, after the menu closes. */
 
 import { shallowRef, type Ref } from 'vue'
 import type { Component } from 'vue'
@@ -43,6 +41,7 @@ export interface MenuScope<Id = number> {
   unstageCellBatch: MenuCellTarget<Id>[] | null
 }
 
+/** A leaf entry: one verb with its body. */
 export interface MenuItem<Id = number> {
   /** The verb's vocabulary key — doubles as the render key and the
    *  label's i18n base. */
@@ -51,16 +50,24 @@ export interface MenuItem<Id = number> {
   label: (scope: MenuScope<Id>) => string
   visible?: (scope: MenuScope<Id>) => boolean
   disabled?: (scope: MenuScope<Id>) => boolean
-  run?: (scope: MenuScope<Id>) => void
-  /** Submenu children derived at render; an entry with children has
-   *  no run of its own. */
-  children?: (scope: MenuScope<Id>) => MenuItem<Id>[]
+  run: (scope: MenuScope<Id>) => void
   /** The right-aligned tail note (a count, a planned marker). */
   note?: (scope: MenuScope<Id>) => string
   /** The dimmed entry style (a planned placeholder). */
   muted?: boolean
   /** Monospace label (a target's qualified name). */
   mono?: boolean
+}
+
+/** A submenu entry: its children derive at render time. */
+export interface MenuGroup<Id = number> {
+  verb: string
+  icon: Component
+  label: (scope: MenuScope<Id>) => string
+  visible?: (scope: MenuScope<Id>) => boolean
+  /** The right-aligned tail note (a count). */
+  note?: (scope: MenuScope<Id>) => string
+  children: (scope: MenuScope<Id>) => MenuItem<Id>[]
 }
 
 /** A separator between runs of items. */
@@ -71,16 +78,13 @@ export interface MenuDivider<Id = number> {
   visible?: (scope: MenuScope<Id>) => boolean
 }
 
-export type MenuEntry<Id = number> = MenuItem<Id> | MenuDivider<Id>
+export type MenuEntry<Id = number> = MenuItem<Id> | MenuGroup<Id> | MenuDivider<Id>
 
 export interface MenuIO<Id = number> {
   /** The staging gate — a locked surface keeps the menu from opening.
    *  Absent on planes without a lock. */
   locked?: () => boolean
   rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
-  /** The snapshot's staleness test, run at pick time — a world change
-   *  between open and pick (a page swap) voids the pick. Absent: the
-   *  snapshot never goes stale. */
   /** The revert capability — the column's draft field plus the row's
    *  fields currently staged away from their live values. Absent: the
    *  revert entries never appear (the face stages no diff to revert). */

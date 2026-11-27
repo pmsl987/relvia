@@ -279,9 +279,16 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedCells.value = cells
   }
 
-  /** The data index's column name; the set and the columns array share
-   *  the address space. */
-  const columnNameAt = (index: number): string => props.columns[index]?.name ?? ''
+  /** The numeric cells named: an index without a column yields no cell
+   *  (the set and the columns array share the address space — a miss
+   *  is a stale index, never an anonymous cell). */
+  const namedCells = (
+    cells: Array<{ row: number; column: number }>,
+  ): Array<{ row: number; column: string }> =>
+    cells.flatMap(({ row, column }) => {
+      const name = props.columns[column]?.name
+      return name === undefined ? [] : [{ row, column: name }]
+    })
 
   /** The scope's cells named: the raw numeric capture becomes the
    *  host-facing shape once, here. */
@@ -290,7 +297,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     cells: Array<{ row: number; column: number }>
   }): SelectionScope => ({
     rows: raw.rows,
-    cells: raw.cells.map(({ row, column }) => ({ row, column: columnNameAt(column) })),
+    cells: namedCells(raw.cells),
   })
 
   /** The selection as rows + data-index cells, derived from the set or
@@ -1313,9 +1320,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       const focus = focusedCell.value
       // A bare focus (no spanning selection, no pick) is the single-cell
       // scope — the selection degrades to the focus, same as copy does.
-      const scope =
-        selectionScope() ??
-        (focus ? { rows: [focus.row], cells: [{ row: focus.row, column: columnNameAt(focus.column) }] } : null)
+      const scope = selectionScope() ?? (focus ? { rows: [focus.row], cells: namedCells([focus]) } : null)
       if (!scope || !focus) return
       host.events.selectionClear({ selection: scope })
       return
@@ -1418,7 +1423,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       const rows = props.rows.map((_, row) => row)
       const scope = {
         rows,
-        cells: rows.flatMap((row) => picks.map((column) => ({ row, column: columnNameAt(column) }))),
+        cells: namedCells(rows.flatMap((row) => picks.map((column) => ({ row, column })))),
       }
       if (event.ctrlKey || event.metaKey) {
         host.events.rowDelete({ row: rows[0], selection: scope })

@@ -2,15 +2,16 @@
 /**
  * The draft grid's cell menu renderer: the declared entries in order,
  * visibility filtered against the open scope; dividers break the run,
- * child entries fold into a submenu. A verb runs against the scope
- * snapshot after the menu closes; a stale snapshot (the io's own
- * test) voids the pick — the menu closes and nothing runs.
+ * groups fold into a submenu. A verb runs against the scope snapshot
+ * after the menu closes; the renderer's staleness test (an open-time
+ * snapshot whose world has moved on) voids the pick — the menu closes
+ * and nothing runs.
  */
 import { computed } from 'vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
-import type { MenuEntry, MenuScope, MenuItem } from './menu'
+import type { MenuEntry, MenuGroup, MenuScope, MenuItem } from './menu'
 
 const props = defineProps<{
   entries: MenuEntry<Id>[]
@@ -27,9 +28,9 @@ const visibleEntries = computed(() => {
   return props.entries.filter((entry) => (entry.visible ? entry.visible(open) : true))
 })
 
-/** The child list renders live from the entry's own derivation. */
-function childrenOf(item: MenuItem<Id>): MenuItem<Id>[] {
-  return item.children && props.scope ? item.children(props.scope) : []
+/** The child list renders live from the group's own derivation. */
+function childrenOf(group: MenuGroup<Id>): MenuItem<Id>[] {
+  return props.scope ? group.children(props.scope) : []
 }
 
 function run(item: MenuItem<Id>): void {
@@ -37,7 +38,7 @@ function run(item: MenuItem<Id>): void {
   if (!open) return
   emit('close')
   if (props.stale?.(open)) return
-  item.run?.(open)
+  item.run(open)
 }
 </script>
 

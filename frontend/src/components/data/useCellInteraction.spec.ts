@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
 import type { ResultColumn } from '@/api/query'
 import { useCellInteraction } from './useCellInteraction'
-import { cellSetHas, cellSetKeyList, cellSetSize } from './cellSelection'
+import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize } from './cellSelection'
 
 // The machine is tested headless: the viewport stays null (every DOM
 // query no-ops) except where a case explicitly fakes the editing
@@ -241,6 +241,19 @@ describe('pointer selection', () => {
     // survive the inspection click
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
     expect(grid.selectionAnchor.value).toEqual({ row: 1, column: 1 })
+  })
+
+  it('an index past the columns yields no named cell, never an anonymous one', () => {
+    const { grid, events } = focused()
+    let set = cellSetAdd(cellSet(), 0, 1)
+    set = cellSetAdd(set, 0, 99) // a stale index the pruners would have dropped
+    grid.selectedCells.value = set
+    grid.contextMenuCell(mouse(90, 90, 1300), 'name', 1, 'a', 0)
+    expect(events.cellMenu).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: { rows: [0], cells: [{ row: 0, column: 'name' }] },
+      }),
+    )
   })
 
   it('a right-click outside the range re-anchors on the clicked cell', () => {

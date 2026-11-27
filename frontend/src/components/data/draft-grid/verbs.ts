@@ -1,6 +1,6 @@
 /** The selection-scoped verbs — fill, clear, row delete — as shared
- *  walks over the hosts' injections. The selection's cells carry raw
- *  column indices; the host's fieldAt/clearAt owns the eligibility
+ *  walks over the hosts' injections. The selection's cells carry
+ *  column names; the host's fieldAt/clearAt owns the eligibility
  *  (PK exclusion, the clear whitelist, read-only marks). Guards (a
  *  running apply) stay with the host handler. */
 

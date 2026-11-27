@@ -980,7 +980,8 @@ const dataMenuIO: MenuIO<CoordinateRowRef> = {
 
 const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
 
-/** A page swap between open and pick voids the snapshot. */
+/** The renderer's staleness test: a page swap between open and pick
+ *  voids the snapshot. */
 const dataMenuStale = (scope: MenuScope<CoordinateRowRef>): boolean =>
   scope.rowId.pageEpoch !== pageEpoch.value
 
@@ -1010,7 +1011,8 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
   {
     verb: 'cellMenu.copySelection',
     icon: Copy,
-    visible: (scope) => scope.selectedCells.length > 0,
+    // An all-NULL selection's TSV is empty — nothing to copy, no entry.
+    visible: (scope) => scope.selectedCells.length > 0 && scope.text !== '',
     label: () => t('cellMenu.copySelection'),
     run: (scope) => copyText(scope.text),
   },
@@ -1677,7 +1679,7 @@ onMounted(async () => {
     <!-- cell context menu: the mechanism renders the declared entries —
          relation jumps lead, staging actions follow, the planned
          copy/filter groups fold into submenus. A pick after a page
-         swap is stale and voids itself (the io's epoch test). -->
+         swap is stale and voids itself (the renderer's epoch test). -->
     <DraftCellMenu
       :entries="dataMenuEntries"
       :scope="dataMenu"
