@@ -34,6 +34,7 @@ import DataTable from '@/components/data/DataTable.vue'
 import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
+import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
 import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/data/draft-grid/menu'
 import {
   useDraftClear,
@@ -612,20 +613,6 @@ function withSeatSlide(verb: () => void): void {
   verb()
   gridEl.value?.slideRows(seatMoves(before, edit.draft.value.map((row) => row.id)))
 }
-const rowScrollTop = ref(0)
-
-watch(
-  () => gridEl.value?.viewport,
-  (el, _, onCleanup) => {
-    if (!el) return
-    const sync = (): void => {
-      rowScrollTop.value = el.scrollTop
-    }
-    el.addEventListener('scroll', sync, { passive: true })
-    onCleanup(() => el.removeEventListener('scroll', sync))
-  },
-  { immediate: true },
-)
 
 // --- the seat drag: the grid's trailing grip column reports the
 // press; the draft is the live preview — the grid reflows on every
@@ -1126,9 +1113,8 @@ const runIndexPaste = useDraftPaste(
     resolveRow: (index) => {
       const existing = edit.indexDraft.value[index]
       if (existing) return { kind: 'identity', rowId: existing.id }
-      edit.addIndex()
-      const grown = edit.indexDraft.value[edit.indexDraft.value.length - 1]
-      return grown ? { kind: 'identity', rowId: grown.id } : null
+      const grown = edit.addIndex()
+      return { kind: 'identity', rowId: grown.id }
     },
     textFieldAt: (slot) => {
       const column = indexColumns[slot]?.name
@@ -1152,20 +1138,6 @@ function onIndexPaste(event: ClipboardEvent): void {
 // one delete verb per row plus the tail add; staged deletes restore. ---
 
 const indexGridEl = ref<InstanceType<typeof DataTable> | null>(null)
-const indexRowScrollTop = ref(0)
-
-watch(
-  () => indexGridEl.value?.viewport,
-  (el, _, onCleanup) => {
-    if (!el) return
-    const sync = (): void => {
-      indexRowScrollTop.value = el.scrollTop
-    }
-    el.addEventListener('scroll', sync, { passive: true })
-    onCleanup(() => el.removeEventListener('scroll', sync))
-  },
-  { immediate: true },
-)
 
 function onAddIndex(): void {
   if (!editLocked.value) edit.addIndex()
@@ -1482,53 +1454,19 @@ const indexMenuItems: MenuItem[] = [
                grid's trailing grip column. The grid carries a one-row
                bottom pad so the scrolled-to-bottom tail verb row comes
                into view — the grid's own scroll height ends at its
-               last row. The outer box clips below the grid's header;
-               the inner column translates with the vertical scroll;
-               pointer events pass through except on buttons -->
-          <div
-            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
-            :style="{ marginTop: gridEl?.headerHeight ?? '1.75rem' }"
-          >
-            <div
-              class="flex flex-col bg-card"
-              :style="{ transform: `translateY(${-rowScrollTop}px)` }"
-            >
-              <div
-                v-for="row in edit.draft.value"
-                :key="row.id"
-                class="flex items-center justify-center"
-                :style="{ height: ROW_HEIGHT + 'px' }"
-              >
-                <!-- the verb follows the row's state: a staged-deleted
-                     row carries the restore, its tint carries the
-                     warning -->
-                <button
-                  class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
-                  :class="row.deleted ? 'text-warning-text/70' : ''"
-                  :disabled="editLocked"
-                  :title="
-                    row.deleted
-                      ? t('structure.undeleteField')
-                      : t('structure.menu.removeField')
-                  "
-                  @click="row.deleted ? edit.unstageDelete(row.id) : edit.stageDelete(row.id)"
-                >
-                  <Undo2 v-if="row.deleted" class="size-2.5" />
-                  <Trash2 v-else class="size-2.5" />
-                </button>
-              </div>
-              <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
-                <button
-                  class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
-                  :disabled="editLocked"
-                  :title="t('structure.addColumn')"
-                  @click="onAddColumn"
-                >
-                  <Plus class="size-2.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+               last row. -->
+          <DraftRowStrip
+            :rows="edit.draft.value.map((row) => ({ id: row.id, deleted: row.deleted === true }))"
+            :viewport="gridEl?.viewport ?? null"
+            :top-offset="gridEl?.headerHeight ?? '1.75rem'"
+            can-restore
+            :disabled="editLocked"
+            :remove-title="t('structure.menu.removeField')"
+            :restore-title="t('structure.undeleteField')"
+            :add-title="t('structure.addColumn')"
+            @toggle="(id, restore) => (restore ? edit.unstageDelete(id) : edit.stageDelete(id))"
+            @add="onAddColumn"
+          />
         </div>
         <!-- the options facet: table-level attributes as a vertical
              form — the table comment's home (a low-frequency edit
@@ -1583,47 +1521,18 @@ const indexMenuItems: MenuItem[] = [
           <!-- the index strip: same geometry and vocabulary as the
                fields facet's (Trash2 stages the delete, Undo2
                restores, the tail Plus adds) -->
-          <div
-            class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
-            :style="{ marginTop: indexGridEl?.headerHeight ?? '1.75rem' }"
-          >
-            <div
-              class="flex flex-col bg-card"
-              :style="{ transform: `translateY(${-indexRowScrollTop}px)` }"
-            >
-              <div
-                v-for="row in edit.indexDraft.value"
-                :key="row.id"
-                class="flex items-center justify-center"
-                :style="{ height: ROW_HEIGHT + 'px' }"
-              >
-                <button
-                  class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
-                  :class="row.deleted ? 'text-warning-text/70' : ''"
-                  :disabled="editLocked"
-                  :title="
-                    row.deleted
-                      ? t('structure.undeleteIndex')
-                      : t('structure.menu.removeIndex')
-                  "
-                  @click="row.deleted ? edit.unstageIndexDelete(row.id) : edit.stageIndexDelete(row.id)"
-                >
-                  <Undo2 v-if="row.deleted" class="size-2.5" />
-                  <Trash2 v-else class="size-2.5" />
-                </button>
-              </div>
-              <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
-                <button
-                  class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
-                  :disabled="editLocked"
-                  :title="t('structure.addIndex')"
-                  @click="onAddIndex"
-                >
-                  <Plus class="size-2.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+          <DraftRowStrip
+            :rows="edit.indexDraft.value.map((row) => ({ id: row.id, deleted: row.deleted === true }))"
+            :viewport="indexGridEl?.viewport ?? null"
+            :top-offset="indexGridEl?.headerHeight ?? '1.75rem'"
+            can-restore
+            :disabled="editLocked"
+            :remove-title="t('structure.menu.removeIndex')"
+            :restore-title="t('structure.undeleteIndex')"
+            :add-title="t('structure.addIndex')"
+            @toggle="(id, restore) => (restore ? edit.unstageIndexDelete(id) : edit.stageIndexDelete(id))"
+            @add="onAddIndex"
+          />
         </div>
         <!-- the other facets are placeholders until their batches land -->
         <div v-else class="flex flex-1 items-center justify-center">

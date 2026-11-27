@@ -9,14 +9,15 @@
  * header carries (required marks). The host owns the buffer and the
  * panel's open/collapse state.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CircleOff, Copy, GripHorizontal, Plus, Trash2 } from 'lucide-vue-next'
+import { CircleOff, Copy, GripHorizontal, Trash2 } from 'lucide-vue-next'
 import DataTable from '@/components/data/DataTable.vue'
 import { applyOrder, pinnedFirst, ROW_HEIGHT } from '@/components/data/columnSizing'
 import { createDraftChannel, type IdentityRowRef } from '@/components/data/draft-grid/channel'
 import { useDraftPaste } from '@/components/data/draft-grid/paste'
 import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
+import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
 import { useDraftMenu, type MenuIO, type MenuItem } from '@/components/data/draft-grid/menu'
 import { useDraftClear, useDraftFill, useDraftRowDelete } from '@/components/data/draft-grid/verbs'
 import type { ColumnMeta } from '@/api/metadata'
@@ -83,25 +84,6 @@ defineExpose({
   focusedCell: computed(() => gridEl.value?.focusedCell ?? null),
 })
 
-// --- per-row remove: a narrow column floating over the grid's left
-// edge (the eye lands there), following the grid's vertical scroll.
-// It borrows the leftmost pinned cell's padding strip — 16px that is
-// almost always blank. ---
-const rowScrollTop = ref(0)
-
-watch(
-  () => gridEl.value?.viewport,
-  (el, _, onCleanup) => {
-    if (!el) return
-    const sync = (): void => {
-      rowScrollTop.value = el.scrollTop
-    }
-    el.addEventListener('scroll', sync, { passive: true })
-    onCleanup(() => el.removeEventListener('scroll', sync))
-  },
-  { immediate: true },
-)
-
 // --- projections for the second grid ---------------------------------
 
 /** The buffer's rows as the grid eats them: values projected onto the
@@ -147,16 +129,6 @@ function growRow(): string {
 function onHandleDown(event: PointerEvent): void {
   if (event.target instanceof HTMLElement) event.target.setPointerCapture(event.pointerId)
   emit('resizeBegin', event)
-}
-
-/** Remove rows by index, highest first — each removal shifts the
- *  rows below it, so an ascending list would resolve its later
- *  indices against the already-shrinking array. */
-function removeRows(indices: number[]): void {
-  for (const index of [...indices].sort((a, b) => b - a)) {
-    const row = props.edit.inserts.value[index]
-    if (row) props.edit.removeInsert(row.id)
-  }
 }
 
 // --- cell wiring -------------------------------------------------------
@@ -381,39 +353,16 @@ function onPaste(event: ClipboardEvent): void {
          the tail — the edge is the row-verbs strip. The outer box is
          a fixed clip window over the grid's viewport area (below the
          grip strip and the header; rows must not paint past the
-         editor onto the verb bar), the inner column translates with
-         the grid's vertical scroll. Pointer events pass through to
-         the grid except on the buttons. -->
-    <div
-      class="pointer-events-none absolute bottom-0 left-0 top-0 z-30 w-6 overflow-hidden border-r border-border"
-      :style="{ marginTop: `calc(0.75rem + ${gridEl?.headerHeight ?? '1.75rem'})` }"
-    >
-      <div class="flex flex-col bg-card" :style="{ transform: `translateY(${-rowScrollTop}px)` }">
-        <div
-          v-for="(row, index) in edit.inserts.value"
-          :key="row.id"
-          class="flex items-center justify-center"
-          :style="{ height: ROW_HEIGHT + 'px' }"
-        >
-          <button
-            class="pointer-events-auto flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
-            :title="t('edit.removeRow')"
-            @click="removeRows([index])"
-          >
-            <Trash2 class="size-2.5" />
-          </button>
-        </div>
-        <div class="flex items-center justify-center" :style="{ height: ROW_HEIGHT + 'px' }">
-          <button
-            class="pointer-events-auto rounded p-0.5 text-muted-foreground/70 hover:bg-foreground/5 hover:text-foreground"
-            :title="t('edit.addRow')"
-            @click="growRow"
-          >
-            <Plus class="size-2.5" />
-          </button>
-        </div>
-      </div>
-    </div>
+         editor onto the verb bar). -->
+    <DraftRowStrip
+      :rows="edit.inserts.value.map((row) => ({ id: row.id, deleted: false }))"
+      :viewport="gridEl?.viewport ?? null"
+      :top-offset="`calc(0.75rem + ${gridEl?.headerHeight ?? '1.75rem'})`"
+      :remove-title="t('edit.removeRow')"
+      :add-title="t('edit.addRow')"
+      @toggle="(id) => edit.removeInsert(id)"
+      @add="growRow"
+    />
 
     <!-- the editor's own cell verbs; the data grid's filter/jump verbs
          have no meaning over rows that do not exist yet -->
