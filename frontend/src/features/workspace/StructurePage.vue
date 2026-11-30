@@ -44,7 +44,7 @@ import {
   type RowDeletePayload,
   type SelectionIO,
 } from '@/components/grid/draft/verbs'
-import IndexPartsPopover from './IndexPartsPopover.vue'
+import IndexPartsOverlay from './IndexPartsOverlay.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/grid/columnSizing'
 import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelection'
@@ -1685,7 +1685,7 @@ const indexMenuItems: MenuItem[] = [
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->
-    <IndexPartsPopover
+    <IndexPartsOverlay
       v-if="partsPopover"
       :text="partsPopover.text"
       :columns="edit.original.value.map((candidate) => candidate.name)"

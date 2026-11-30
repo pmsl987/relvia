@@ -8,7 +8,7 @@
 import { computed, ref } from 'vue'
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
-import IndexPartsPopover from '@/features/workspace/IndexPartsPopover.vue'
+import IndexPartsOverlay from '@/features/workspace/IndexPartsOverlay.vue'
 
 /** The demo table's columns (a long text column demonstrates prefixes). */
 const COLUMN_WORDS = ['id', 'name', 'category', 'created_at', 'payload', 'meta_json']
@@ -63,7 +63,7 @@ function onAnchorClick(): void {
       </template>
     </DocSection>
 
-    <IndexPartsPopover
+    <IndexPartsOverlay
       v-if="open"
       :text="text"
       :columns="COLUMN_WORDS"

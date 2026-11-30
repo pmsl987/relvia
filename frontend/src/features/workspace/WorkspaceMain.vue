@@ -12,10 +12,10 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { copyText } from '@/lib/clipboard'
 import { desktopAllowClose } from '@/api/rpc'
-import TableTab from './TableTab.vue'
-import QueryTab from './QueryTab.vue'
-import StructureTab from './StructureTab.vue'
-import RelationsView from '@/features/relations/RelationsView.vue'
+import TablePage from './TablePage.vue'
+import QueryPage from './QueryPage.vue'
+import StructurePage from './StructurePage.vue'
+import RelationsPage from '@/features/relations/RelationsPage.vue'
 import WorkspaceEmpty from './WorkspaceEmpty.vue'
 import { useTabDrag } from './useTabDrag'
 import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
@@ -365,19 +365,19 @@ function copyTabName(): void {
          tabs; the cache set is bounded by the open tabs themselves. -->
     <div class="flex min-h-0 min-w-0 flex-1">
       <KeepAlive v-for="tab in workspace.tabs" :key="tab.id">
-        <TableTab
+        <TablePage
           v-if="tab.kind === 'table' && tab.id === workspace.activeTabId"
           :tab="tab"
         />
-        <StructureTab
+        <StructurePage
           v-else-if="tab.kind === 'structure' && tab.id === workspace.activeTabId"
           :tab="tab"
         />
-        <QueryTab
+        <QueryPage
           v-else-if="tab.kind === 'query' && tab.id === workspace.activeTabId"
           :tab="tab"
         />
-        <RelationsView
+        <RelationsPage
           v-else-if="tab.kind === 'canvas' && tab.id === workspace.activeTabId"
         />
       </KeepAlive>

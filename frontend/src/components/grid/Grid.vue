@@ -56,7 +56,7 @@ import {
 } from '@/lib/dateInput'
 import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './interaction/cellEditor'
 import { locateComboOption, moveComboHighlight } from './interaction/comboBoxList'
-import ComboCellList from './interaction/ComboCellList.vue'
+import ComboCellOverlay from './interaction/ComboCellOverlay.vue'
 import {
   applyOrder,
   columnOffsets,
@@ -2734,7 +2734,7 @@ defineExpose({
                 @time-done="onPanelTimeDone"
                 @time-focusout="onPanelTimeFocusout"
               />
-              <ComboCellList
+              <ComboCellOverlay
                 v-if="comboOpen && comboItems.length > 0"
                 :ref="setComboListEl"
                 :style="[overlayStyle, { width: comboListWidth }]"

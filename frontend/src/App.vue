@@ -12,10 +12,10 @@ import ConnectionDialog from '@/features/connections/ConnectionDialog.vue'
 import SettingsDialog from '@/features/settings/SettingsDialog.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
-import CellPreview from '@/features/workspace/CellPreview.vue'
+import CellValuePanel from '@/features/workspace/CellValuePanel.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
-import WorkspaceView from '@/features/workspace/WorkspaceView.vue'
+import WorkspaceMain from '@/features/workspace/WorkspaceMain.vue'
 import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
 import { useSidebarResize } from '@/features/shell/useSidebarResize'
 import { useCommandPalette } from '@/features/shell/useCommandPalette'
@@ -198,7 +198,7 @@ onMounted(() => void relationsStore.loadEdges())
            chrome -->
       <div class="relative flex min-w-0 flex-1 flex-col shadow-sheet">
         <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <WorkspaceView
+          <WorkspaceMain
             @reveal-table="
               (payload) => schemaTree?.revealTable(payload.connectionId, payload.schema, payload.table)
             "
@@ -216,7 +216,7 @@ onMounted(() => void relationsStore.loadEdges())
           @resize="workspace.setBottomHeight"
           @resized="workspace.persist()"
         >
-          <CellPreview
+          <CellValuePanel
             :cell="workspace.previewCell"
             :edit-locked="!!workspace.tabStatus[workspace.previewCell?.tabId ?? '']?.busy"
             @edit="onPreviewEdit"

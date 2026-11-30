@@ -287,7 +287,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewEdit: null, // dock→tab edit channel, consumed by the owning tab
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
-    closeWindowRequested: false, // native-close handshake, answered by WorkspaceView
+    closeWindowRequested: false, // native-close handshake, answered by WorkspaceMain
     // The persisted state was unreadable and the session started from
     // scratch — the notice owes the user that fact (never persisted).
     workspaceReset: loadPersistedCorrupted,

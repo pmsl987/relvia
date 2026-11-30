@@ -2,7 +2,7 @@
 /**
  * Free-WHERE filter bar: transparent input text over a colored backdrop
  * (token colors + the unknown-column squiggle), the completion popup
- * (useWhereCompletion), and run. The tab (TableTab) owns the text;
+ * (useWhereCompletion), and run. The tab (TablePage) owns the text;
  * this bar is controlled.
  */
 import { computed, ref, watch } from 'vue'

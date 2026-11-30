@@ -62,7 +62,7 @@ const runs = [
         (tab-feet) bridge strip and card. Inactive tabs are transparent
         text. Strip: h-7 on bg-muted/40, wheel scrolls, drag reorders
         (the workspace wires those). The dirty dot marks staged edits;
-        a running tab takes tab-busy. Mirrors WorkspaceView's strip —
+        a running tab takes tab-busy. Mirrors WorkspaceMain's strip —
         keep the two in step when the grammar changes.
       </template>
     </DocSection>

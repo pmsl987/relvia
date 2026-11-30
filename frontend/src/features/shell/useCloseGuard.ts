@@ -2,7 +2,7 @@
  * Window-close guards. The browser path flips the native beforeunload
  * confirm while any tab holds unsaved work; the desktop path answers
  * the Go close hook instead (a clean workspace closes, a dirty one
- * defers to the quit dialog in WorkspaceView). Extracted so the shell
+ * defers to the quit dialog in WorkspaceMain). Extracted so the shell
  * stays assembly.
  */
 import { onMounted, onUnmounted } from 'vue'

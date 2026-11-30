@@ -255,7 +255,7 @@ let graph: Graph | null = null
 // Positions from the saved layout (persistent) override in-memory defaults.
 const nodePositions = new Map<string, { x: number; y: number }>()
 
-// Saved positions arrive asynchronously (loadLayout in RelationsView):
+// Saved positions arrive asynchronously (loadLayout in RelationsPage):
 // watch and apply, re-rendering nodes to their persisted locations.
 watch(
   () => props.savedPositions,

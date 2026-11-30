@@ -11,7 +11,7 @@ import { useI18n } from 'vue-i18n'
 import { GripVertical, Plus, Trash2 } from 'lucide-vue-next'
 import { composeIndexPartsText, parseIndexParts } from '@/lib/parseIndexParts'
 import { overlayPosition } from '@/components/grid/overlayAnchor'
-import ComboCellList from '@/components/grid/interaction/ComboCellList.vue'
+import ComboCellOverlay from '@/components/grid/interaction/ComboCellOverlay.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import type { StructureIndexPartInput } from '@/api/structure'
 
@@ -317,7 +317,7 @@ function removeRow(id: number): void {
                 @keydown="onWordInputKeydown($event, row)"
                 @mousedown="toggleList(row, $event)"
               />
-              <ComboCellList
+              <ComboCellOverlay
                 v-if="openListFor === row.id && columns.length > 0"
                 class="!absolute top-full left-0 mt-0.5 !w-full"
                 :options="columns"
