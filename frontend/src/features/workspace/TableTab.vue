@@ -5,7 +5,7 @@
  * plumbing around the query lifecycle (useTableQuery) — this component
  * is the composition layer, the pieces own their logic.
  */
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Check,
@@ -27,6 +27,7 @@ import {
   PinOff,
   Play,
   Plus,
+  RotateCcw,
   Table2,
   Trash2,
   TriangleAlert,
@@ -38,20 +39,29 @@ import UiDialog from '@/components/ui/UiDialog.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
-import DataTable from '@/components/data/DataTable.vue'
-import { applyOrder, pinnedFirst, reconcileOrder } from '@/components/data/columnSizing'
-import { cellSet, cellSetAdd } from '@/components/data/cellSelection'
-import { type CellChange, type CoordinateRowRef } from '@/components/data/draft-grid/refs'
-import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
-import { useDraftClear, useDraftFill, useDraftRowDelete, type SelectionIO } from '@/components/data/draft-grid/verbs'
-import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
-import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/data/draft-grid/menu'
+import Grid from '@/components/grid/Grid.vue'
+import { applyOrder, orderedDisplayColumns, pinnedFirst, reconcileOrder } from '@/components/grid/columnSizing'
+import { cellSet, cellSetAdd } from '@/components/grid/cellSelection'
+import { useGridActions, useGridInstance } from '@/components/grid/controller'
+import {
+  type CellChange,
+  type CoordinateRowRef,
+  type IdentityRowRef,
+} from '@/components/grid/draft/refs'
+import {
+  useDraftRowDelete,
+  type ClearPayload,
+  type FillPayload,
+  type RowDeletePayload,
+  type SelectionIO,
+} from '@/components/grid/draft/verbs'
+import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
+import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
 import { findGridMatches } from '@/lib/gridFind'
 import { copyText } from '@/lib/clipboard'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
 import { stageInsertText } from '@/lib/insertColumn'
-import InsertGridEditor from './InsertGridEditor.vue'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
@@ -62,10 +72,11 @@ import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
 import type { ExportFormat } from '@/lib/exportData'
-import ExportDialog from '@/components/data/ExportDialog.vue'
+import ExportDialog from '@/components/export/ExportDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useTableQuery } from './useTableQuery'
-import { useTableEdit } from './useTableEdit'
+import { useTableEdit, type DataRowRef } from './useTableEdit'
+import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
 import { useHeaderMenu } from './useHeaderMenu'
 import { useTableExport } from './useTableExport'
 
@@ -156,26 +167,65 @@ const edit = useTableEdit(() => ({
   schema: props.tab.schema,
   table: props.tab.table,
   primaryKeys: editable.value ? primaryKeys.value : [],
+  pageEpoch: pageEpoch.value,
   original: (row, column) => {
     const index = columnIndexOf(column)
     return index === -1 ? null : (result.value?.rows[row]?.[index] ?? null)
   },
 }))
 
-/** Rows with staged edits merged in; the untouched prefix shares arrays. */
+/** The live rows' count — the display array's prefix length; the staged
+ *  insert block rides after it (id-addressed, survives page swaps). */
+const pageRowCount = computed(() => result.value?.rows.length ?? 0)
+
+/** The insert block's membership version. A row joining, leaving, or
+ *  moving within the block shifts the display rows at and after the
+ *  seam — stale selection and focus coordinates must void the way a
+ *  page swap voids them, so the bump rides the grid's data-epoch
+ *  input. The watched key is the id sequence: net-length-neutral
+ *  membership changes still shift the seam. */
+const insertEpoch = ref(0)
+watch(
+  () => edit.inserts.value.map((row) => row.id).join('|'),
+  () => {
+    insertEpoch.value += 1
+  },
+)
+
+/** The staged insert rows projected onto the column array (undefined =
+ *  untouched, null = an explicit NULL) — the grid's trailing rows. */
+const insertRows = computed(() => {
+  const page = result.value
+  if (!page || edit.inserts.value.length === 0) return []
+  const indexByName = new Map(page.columns.map((column, index) => [column.name, index]))
+  return edit.inserts.value.map((row) => {
+    const cells: unknown[] = new Array(page.columns.length).fill(undefined)
+    for (const [name, value] of row.values) {
+      const index = indexByName.get(name)
+      if (index !== undefined) cells[index] = value
+    }
+    return cells
+  })
+})
+
+/** Rows with staged edits merged in and the insert block appended; the
+ *  untouched prefix shares arrays. */
 const displayRows = computed(() => {
   const page = result.value
-  if (!page || edit.buffer.value.size === 0) return page?.rows ?? []
-  return page.rows.map((row, index) => {
-    const cells = edit.buffer.value.get(index)
-    if (!cells) return row
-    const next = [...row]
-    for (const [column, value] of cells) {
-      const columnIndex = columnIndexOf(column)
-      if (columnIndex >= 0) next[columnIndex] = value
-    }
-    return next
-  })
+  const merged = (() => {
+    if (!page || edit.buffer.value.size === 0) return page?.rows ?? []
+    return page.rows.map((row, index) => {
+      const cells = edit.buffer.value.get(index)
+      if (!cells) return row
+      const next = [...row]
+      for (const [column, value] of cells) {
+        const columnIndex = columnIndexOf(column)
+        if (columnIndex >= 0) next[columnIndex] = value
+      }
+      return next
+    })
+  })()
+  return insertRows.value.length > 0 ? [...merged, ...insertRows.value] : merged
 })
 
 const changedCells = computed(() => {
@@ -188,10 +238,33 @@ const changedCells = computed(() => {
       if (columnIndex >= 0) cellSetAdd(changed, row, columnIndex)
     }
   }
+  // An insert row marks whole — every cell paints the unsaved green,
+  // the structure grids' new-row design (not just the typed cells).
+  const columnCount = page.columns.length
+  edit.inserts.value.forEach((_row, offset) => {
+    for (let column = 0; column < columnCount; column += 1) {
+      cellSetAdd(changed, pageRowCount.value + offset, column)
+    }
+  })
   return changed
 })
 
+/** The display rows' two identities: live rows by page coordinate, the
+ *  trailing block by insert id (insertBlock.ts owns the seam). The one
+ *  kind test — every consumer routes through here. */
+function resolveDisplayRow(rowIndex: number): DataRowRef | null {
+  if (rowIndex < 0) return null
+  if (rowIndex < pageRowCount.value) return dataRowRef(rowIndex)
+  return insertBlockRowAt(edit.inserts.value, pageRowCount.value, rowIndex)
+}
+
 function onCellEdit(payload: { row: number; column: string; text: string }): void {
+  const ref = resolveDisplayRow(payload.row)
+  if (!ref) return
+  if (ref.kind === 'identity') {
+    stageInsertText(edit, result.value?.columns ?? [], ref.rowId, payload.column, payload.text)
+    return
+  }
   edit.stageCell(payload.row, payload.column, emptyValue(payload.text, payload.column))
 }
 
@@ -226,70 +299,131 @@ const dataWalkIO: SelectionIO<CoordinateRowRef> = {
   apply: dataCellApply,
 }
 
-/** A committed edit that began on a spanning selection: one value
- *  staged into every selected cell — the batch entry typing already
- *  knows (the spreadsheet fill rule). */
-const runDataFill = useDraftFill(() => ({ ...dataWalkIO }))
+/** The data grid's wiring bundle: fill and clear walk the live rows
+ *  (the primary key drops out of the clear — read-only by contract,
+ *  and a whole-row selection always spans it); the paste clamps to
+ *  the loaded page (updates cannot grow the table). The row delete
+ *  rides Ctrl/Cmd+Delete, one modifier heavier. */
+const dataActions = useGridActions<CoordinateRowRef>(
+  () => dataTableEl.value,
+  () => ({
+    walk: dataWalkIO,
+    clearAt: (column) => (primaryKeys.value.includes(column) ? null : ''),
+    paste: {
+      columnCount: displayColumns.value.length,
+      resolveRow: (index) => (index < pageRowCount.value ? dataRowRef(index) : null),
+      textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
+      stage: dataCellFold,
+      apply: dataCellApply,
+    },
+    slotOf: (column) => displayColumns.value.findIndex((entry) => entry.index === column),
+  }),
+)
 
-/** The bare Delete key on a selection: every scope cell clears to its
- *  column's empty value — the same rule a committed empty edit runs
- *  ('' on strings, NULL elsewhere, where '' is not representable). The
- *  primary key drops out (read-only by contract, and a whole-row
- *  selection always spans it); the row delete rides Ctrl/Cmd+Delete,
- *  one modifier heavier. */
-const runDataClear = useDraftClear(() => ({
-  ...dataWalkIO,
-  clearAt: (column) => (primaryKeys.value.includes(column) ? null : ''),
-}))
+// --- the insert block's own selection verbs: the same walks with the
+// insert fold (stageInsertText owns the empty-text rule) and no PK
+// exclusion — a new row takes its key from the user. ---
+
+const insertWalkIO: SelectionIO<IdentityRowRef<string>> = {
+  resolveRow: (rowIndex) => insertBlockRowAt(edit.inserts.value, pageRowCount.value, rowIndex),
+  fieldAt: (column) => column,
+  stage: (row, _rowIndex, field, text) => stageInsertText(edit, result.value?.columns ?? [], row.rowId, field, text),
+}
+
+/** The insert block's bundle: the same walks with the insert fold
+ *  (stageInsertText owns the empty-text rule), no PK exclusion — a new
+ *  row takes its key from the user; the paste grows the block, one new
+ *  row per overflow line. */
+const insertActions = useGridActions<IdentityRowRef<string>>(
+  () => dataTableEl.value,
+  () => ({
+    walk: insertWalkIO,
+    clearAt: () => '',
+    paste: {
+      columnCount: displayColumns.value.length,
+      resolveRow: (index) =>
+        insertBlockPasteRow(edit.inserts.value, pageRowCount.value, index, () => edit.addInsert()),
+      textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
+      stage: (row, _rowIndex, field, text) =>
+        stageInsertText(edit, result.value?.columns ?? [], row.rowId, field, text),
+    },
+    slotOf: (column) => displayColumns.value.findIndex((entry) => entry.index === column),
+  }),
+)
+
+/** A selection may span the seam: the cells split by row kind, each
+ * side walks its own verbs, one gesture covers both. */
+function splitSelection(
+  selection: FillPayload['selection'],
+): { live: FillPayload['selection']; fresh: FillPayload['selection'] } {
+  const live = pageRowCount.value
+  const cells = selection.cells
+  return {
+    live: { ...selection, cells: cells.filter((cell) => cell.row < live) },
+    fresh: { ...selection, cells: cells.filter((cell) => cell.row >= live) },
+  }
+}
+
+function onSelectionFill(payload: FillPayload): void {
+  const { live, fresh } = splitSelection(payload.selection)
+  edit.runGesture(() => {
+    if (live.cells.length > 0) dataActions.onSelectionFill({ ...payload, selection: live })
+    if (fresh.cells.length > 0) insertActions.onSelectionFill({ ...payload, selection: fresh })
+  })
+}
+
+function onSelectionClear(payload: ClearPayload): void {
+  const { live, fresh } = splitSelection(payload.selection)
+  edit.runGesture(() => {
+    if (live.cells.length > 0) dataActions.onSelectionClear({ ...payload, selection: live })
+    if (fresh.cells.length > 0) insertActions.onSelectionClear({ ...payload, selection: fresh })
+  })
+}
 
 // --- paste into the data grid: a TSV block stages cell edits --------
 
 /** The grid's display order (the pinned pane leads) with each column's
  *  raw index — the paste anchor resolves against what the eye sees. */
-const displayColumns = computed(() => {
-  const all = result.value?.columns ?? []
-  const ordered = pinnedFirst(applyOrder(all, columnOrder.value), hiddenColumns.value, pinnedColumns.value)
-  const indexByName = new Map(all.map((column, index) => [column.name, index]))
-  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
-})
-
-const runDataPaste = useDraftPaste(
-  () => ({
-    columnCount: displayColumns.value.length,
-    // The loaded page cannot grow — updates stop at its last row.
-    resolveRow: (index) => (index < displayRows.value.length ? dataRowRef(index) : null),
-    textFieldAt: (slot) => displayColumns.value[slot]?.column.name ?? null,
-    stage: dataCellFold,
-    apply: dataCellApply,
-  }),
-  () => focusedAnchor(dataTableEl.value, (column) =>
-    displayColumns.value.findIndex((entry) => entry.index === column),
+const displayColumns = computed(() =>
+  orderedDisplayColumns(
+    result.value?.columns ?? [],
+    columnOrder.value,
+    hiddenColumns.value,
+    pinnedColumns.value,
   ),
 )
 
 /** A paste with structure (tab or newline) stages cell by cell from
  *  the anchor — the focused cell, the picked column's first row, or
- *  the grid's top-left — clamped to the loaded rows and the visible
- *  columns (updates cannot grow the table). A plain single value
- *  stays with the input's native paste. The insert editor below has
- *  its own paste handler (row-growing) and stops the bubble. */
+ *  the grid's top-left. An anchor in the live rows clamps to the
+ *  loaded page (updates cannot grow the table); an anchor in the
+ *  insert block grows it. A plain single value stays with the input's
+ *  native paste. The paste replaced the focused cell's content — the
+ *  controller aborts the edit session, the draft is dead text. */
 function onGridPaste(event: ClipboardEvent): void {
-  if (applyBusy.value) return
-  // The paste replaced the focused cell's content; its edit session
-  // would clobber the staged values on blur — the draft is dead text.
-  if (runDataPaste(event).handled) dataTableEl.value?.cancelEdit()
+  if (!dataGrid.view.editable) return
+  const anchor = dataTableEl.value?.focusedCell ?? null
+  const insertAnchor = anchor !== null && resolveDisplayRow(anchor.row)?.kind === 'identity'
+  if (insertAnchor) edit.runGesture(() => insertActions.onPaste(event))
+  else dataActions.onPaste(event)
 }
 
-// --- insert editor: a second, real grid below the data (same
-// component, so the interactions are the grid's own), over the same
-// edit buffer — typing stages, one Apply covers everything. The
-// panel's open state is view-only: collapsing keeps the rows staged
-// (the footer count reminds), only Discard drops them. ---
-const insertPanelOpen = ref(false)
+// --- new rows: staged inserts render as the grid's trailing block
+// (the row-kind router above); the verbs below are its entry points.
+// The block exists only while rows are staged — the add verb grows
+// it, removing the last row empties it. ---
 
-/** One width map for both grids — the geometries stay identical, the
- *  columns line up row-for-row above and below. */
-const widthOverrides = ref<Record<string, number>>({})
+/** The verb bar's add verb: one fresh row at the block's end, revealed
+ *  into view (typing is the staging event; an all-empty row never
+ *  enters the change set). The reveal waits a tick — the scroll target
+ *  only exists once the new row has rendered its share of the
+ *  content height. */
+function onAddRow(): void {
+  const id = edit.addInsert()
+  if (id === '') return // an apply owns the buffer while in flight
+  const row = pageRowCount.value + edit.inserts.value.length - 1
+  void nextTick(() => dataTableEl.value?.revealRow(row))
+}
 
 // The insert-landing announcement: the rows may not be visible (the
 // active WHERE filters them out), so the count needs a channel that
@@ -300,61 +434,22 @@ function showInsertNotice(message: string): void {
   insertNotice.value = message
 }
 
+/** The grid's manual column widths — the controlled map the header
+ *  resize writes and the layout order reads. */
+const widthOverrides = ref<Record<string, number>>({})
 
-// --- the panel's height: drag the handle row. Session state (not
-// persisted — the dock's height is a standing tool, this panel is a
-// task). ---
-const insertPanelHeight = ref(192)
-
-function onPanelResizeBegin(event: PointerEvent): void {
-  event.preventDefault()
-  const startY = event.clientY
-  const startHeight = insertPanelHeight.value
-  // The panel grows into the data grid's space; the cap measured once
-  // at the start (the whole column — grid + panel — minus a
-  // kept-alive 120px grid) holds for the whole drag.
-  const gridEl = dataTableEl.value?.$el as HTMLElement | undefined
-  const total = gridEl?.parentElement?.clientHeight ?? 720
-  const move = (moveEvent: PointerEvent): void => {
-    const grow = startY - moveEvent.clientY
-    insertPanelHeight.value = Math.min(Math.max(120, startHeight + grow), Math.max(240, total - 120))
-  }
-  const release = (): void => {
-    document.removeEventListener('pointermove', move)
-    document.removeEventListener('pointerup', release)
-    document.removeEventListener('pointercancel', release)
-    delete document.body.dataset.cursorLock
-    document.body.style.cursor = ''
-  }
-  document.body.dataset.cursorLock = '1'
-  document.body.style.cursor = 'row-resize'
-  document.addEventListener('pointermove', move)
-  document.addEventListener('pointerup', release)
-  document.addEventListener('pointercancel', release)
+/** Row removal by refs: live rows stage their delete (restorable),
+ *  insert rows drop out of the block (undoable through the ledger);
+ *  one gesture covers a mixed batch. */
+function removeRowsByRefs(refs: DataRowRef[]): void {
+  edit.runGesture(() => {
+    const { liveRows, insertIds } = partitionRowRefs(refs)
+    for (const id of insertIds) edit.removeInsert(id)
+    if (liveRows.length > 0) edit.stageDeletes(liveRows)
+  })
 }
 
-/** The editor's visible state. Purely the toggle's flag: view state
- *  is not content state — a Revert (or removing every row) empties
- *  the grid but never collapses the panel; closing is the toggle's
- *  verb alone. */
-const insertPanelShown = computed(() => insertPanelOpen.value && !!result.value)
-
-/** The verb bar's insert toggle: opens the editor — growing the
- *  first row when nothing is staged, the label promises a row — and
- *  collapses it back; staged rows survive the collapse. Growing a
- *  row inside the open editor is the remove-strip's tail +. */
-function onInsertToggle(): void {
-  if (insertPanelOpen.value) {
-    insertPanelOpen.value = false
-    return
-  }
-  if (edit.inserts.value.length === 0) {
-    edit.addInsert()
-  }
-  insertPanelOpen.value = true
-}
-
-/** The data rows the grid holds selected — the − verb's targets. A
+/** The rows the grid holds selected — the trash verb's targets. A
  *  picked column spans every loaded row; an empty selection falls
  *  back to the focused row. */
 const selectedDataRows = computed(() => {
@@ -365,23 +460,25 @@ const selectedDataRows = computed(() => {
   return [...rows]
 })
 
+/** The row verbs' gate as a boolean: a drag rewrites the row list on
+ *  every crossing, and a stable boolean keeps those rewrites from
+ *  re-rendering the host template. */
+const hasSelectedRows = computed(() => selectedDataRows.value.length > 0)
+
 function onDeleteSelectedRows(): void {
-  if (selectedDataRows.value.length > 0) edit.stageDeletes(selectedDataRows.value)
+  const refs = selectedDataRows.value
+    .map((row) => resolveDisplayRow(row))
+    .filter((ref): ref is DataRowRef => ref !== null)
+  if (refs.length > 0) removeRowsByRefs(refs)
 }
 
 const pendingModified = computed(
   () => edit.pending.value.rows - edit.pending.value.deleted - edit.pending.value.inserted,
 )
 
-/** Revert drops everything staged — and, with the editor open, hands
- *  back its opening state: one fresh row (an open editor with nothing
- *  in it reads as broken; manually removing every row is the user's
- *  call and stays empty). */
+/** Revert drops everything staged. */
 function onDiscard(): void {
   edit.reset()
-  if (insertPanelShown.value && edit.inserts.value.length === 0) {
-    edit.addInsert()
-  }
 }
 
 /** After a successful apply, the inserted rows land where the
@@ -539,7 +636,30 @@ onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
   if (edit.applying.value) void edit.cancelApply()
   else if (loading.value) void cancelLoad()
+  document.removeEventListener('keydown', onUndoKeydown)
 })
+
+// Ctrl/Cmd+Z undoes one gesture, Ctrl/Cmd+Y re-applies the last
+// undone one; an editable target keeps the input's native undo (a
+// live edit session's input is focused, so it is covered by the same
+// check). A KeepAlive-deactivated tab keeps its document listener —
+// only the active tab answers.
+function onUndoKeydown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey) return
+  if (props.tab.id !== workspace.activeTabId) return
+  if (loading.value || applyBusy.value) return
+  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
+  if (event.key === 'z') {
+    if (!edit.canUndo.value) return
+    event.preventDefault()
+    edit.undo()
+  } else if (event.key === 'y') {
+    if (!edit.canRedo.value) return
+    event.preventDefault()
+    edit.redo()
+  }
+}
+onMounted(() => document.addEventListener('keydown', onUndoKeydown))
 
 // A replacing load invalidates the focused-cell mirror in the bottom
 // dock — the projected cell belongs to a result set about to disappear.
@@ -548,39 +668,25 @@ watch(loading, (busy) => {
 })
 
 // Preview-panel wiring: the grid's live projection lands in the dock
-// tagged with this tab; edits made in the dock come back through the
-// store channel and stage into the same buffer as grid edits (spec:
-// both ends write one buffer, committing on blur).
+// tagged with this tab; a focused insert-row cell carries the insert
+// origin (the value is the staged projection, dock-side edits route
+// back into the insert channel); edits made in the dock come back
+// through the store channel and stage into the same buffer as grid
+// edits (spec: both ends write one buffer, committing on blur).
 function onCellFocus(
   cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
 ): void {
-  workspace.previewCell = cell ? { ...cell, tabId: props.tab.id } : null
-}
-
-/** Same mirror for the insert editor's focused cell — the child tags
- *  the projection with the insert origin; edits route back into the
- *  insert buffer below. */
-function onInsertCellFocus(
-  cell: {
-    row: number
-    column: string
-    type: string
-    value: unknown
-    editable?: boolean
-    origin: 'insert'
-  } | null,
-): void {
-  workspace.previewCell = cell ? { ...cell, tabId: props.tab.id } : null
-}
-
-// The insert editor folding away kills its focused cell — the dock must
-// not keep mirroring a row that no longer renders.
-watch(insertPanelShown, (shown) => {
-  const cell = workspace.previewCell
-  if (!shown && cell?.origin === 'insert' && cell.tabId === props.tab.id) {
+  if (!cell) {
     workspace.previewCell = null
+    return
   }
-})
+  const fresh = resolveDisplayRow(cell.row)?.kind === 'identity'
+  workspace.previewCell = {
+    ...cell,
+    tabId: props.tab.id,
+    ...(fresh ? { origin: 'insert' as const } : {}),
+  }
+}
 
 watch(
   () => workspace.previewEdit,
@@ -588,7 +694,7 @@ watch(
     if (!request || request.tabId !== props.tab.id) return
     workspace.previewEdit = null
     if (request.origin === 'insert') {
-      const id = edit.inserts.value[request.row]?.id
+      const id = edit.inserts.value[request.row - pageRowCount.value]?.id
       if (id) stageInsertText(edit, result.value?.columns ?? [], id, request.column, request.text)
       return
     }
@@ -746,6 +852,35 @@ const pinnedColumns = ref<Set<string>>(new Set())
  *  changes; a template spread would hand children a fresh array per
  *  patch and invalidate their derivations on every parent render. */
 const hiddenColumnsList = computed(() => [...hiddenColumns.value])
+
+/** The data grid's machine instance. The props literal is built whole
+ *  on every machine read and the machine reads at assembly (its watch
+ *  sources evaluate immediately) — the block sits below every const
+ *  the literal names. */
+const dataGrid = useGridInstance({
+  engine: () => dataTableEl.value,
+  props: () => ({
+    rows: displayRows.value,
+    columns: result.value?.columns ?? [],
+    editable: editable.value,
+    primaryKeys: primaryKeys.value,
+    fkColumns: fkColumns.value,
+    deletedRows: edit.deletedRows.value,
+    hiddenColumns: hiddenColumnsList.value,
+    dataEpoch: pageEpoch.value + insertEpoch.value,
+  }),
+  busy: () => applyBusy.value,
+  events: {
+    cellEdit: onCellEdit,
+    cellFocus: onCellFocus,
+    cellMenu: (payload) => onDataMenu(payload),
+    rowDelete: onRowDelete,
+    selectionFill: onSelectionFill,
+    selectionClear: onSelectionClear,
+    // The data grid hosts no checkbox columns today.
+    cellActivate: () => {},
+  },
+})
 const pinnedColumnsList = computed(() => [...pinnedColumns.value])
 
 /** The user's arranged column order (names), null for the table's
@@ -842,64 +977,7 @@ const {
 // Column visibility rides a right-edge panel at the table's full
 // height (ColumnPanel); changes are seen live on the grid next to it.
 const columnsPanel = ref(false)
-const dataTableEl = useTemplateRef<InstanceType<typeof DataTable>>('dataTableEl')
-
-// --- the two grids share one geometry, so they share one column
-// window: each viewport mirrors the other's horizontal scroll. The
-// mirror compares values instead of arming flags — a written-back
-// scroll event finds both sides equal and no-ops, so there is no
-// loop to guard and a drift self-heals on the next event. ---
-const insertGridEl = ref<InstanceType<typeof InsertGridEditor> | null>(null)
-
-/** Which grid the user's hands are in — the last grid whose focus
- *  moved owns the selection. The data-delete verb must not fire on
- *  the main grid's stale focus while the user is working in the
- *  insert editor below: its trash reads as "remove what I selected"
- *  and the wrong target is a destructive surprise. */
-const selectionOwner = ref<'data' | 'insert'>('data')
-watch(
-  () => dataTableEl.value?.focusedCell,
-  (cell) => {
-    if (cell) selectionOwner.value = 'data'
-  },
-)
-watch(
-  () => insertGridEl.value?.focusedCell,
-  (cell) => {
-    if (cell) selectionOwner.value = 'insert'
-  },
-)
-
-function bindGridLockstep(): (() => void) | undefined {
-  const main = dataTableEl.value?.viewport
-  const insert = insertGridEl.value?.viewport
-  if (!main || !insert) return undefined
-  const mirror = (from: HTMLElement, to: HTMLElement) => () => {
-    if (Math.abs(to.scrollLeft - from.scrollLeft) >= 0.5) to.scrollLeft = from.scrollLeft
-  }
-  const mainToInsert = mirror(main, insert)
-  const insertToMain = mirror(insert, main)
-  main.addEventListener('scroll', mainToInsert)
-  insert.addEventListener('scroll', insertToMain)
-  return () => {
-    main.removeEventListener('scroll', mainToInsert)
-    insert.removeEventListener('scroll', insertToMain)
-  }
-}
-
-// The editor mounts with the panel (v-if), so the bind follows the
-// element pair's availability; a collapse detaches the insert side
-// and the cleanup drops the stale mirror.
-let unbindLockstep: (() => void) | undefined
-watch(
-  () => [dataTableEl.value, insertGridEl.value],
-  () => {
-    unbindLockstep?.()
-    unbindLockstep = bindGridLockstep()
-  },
-)
-
-onBeforeUnmount(() => unbindLockstep?.())
+const dataTableEl = useTemplateRef<InstanceType<typeof Grid>>('dataTableEl')
 
 function onColumnsClick(): void {
   columnsPanel.value = !columnsPanel.value
@@ -963,51 +1041,79 @@ function doHideColumn(name: string): void {
 }
 
 // --- cell context menu: the mechanism owns the scope snapshot and
-// the dispatch; the entries declare the data face's verbs. Row
-// identity is the page coordinate + the epoch it was captured under —
-// a pick after a page swap is stale and voids itself. ---
-const dataMenuIO: MenuIO<CoordinateRowRef> = {
+// the dispatch; the entries declare the host's verbs. Row identity
+// is the display row's kind — live rows by page coordinate + the
+// epoch it was captured under (a pick after a page swap is stale and
+// voids itself), insert rows by id. ---
+const dataMenuIO: MenuIO<DataRowRef> = {
   rowAt: (rowIndex) => {
-    const rowCount = result.value?.rows.length ?? 0
-    if (rowIndex < 0 || rowIndex >= rowCount) return null
-    return { id: dataRowRef(rowIndex), deleted: edit.deletedRows.value.has(rowIndex) }
+    const ref = resolveDisplayRow(rowIndex)
+    if (!ref) return null
+    return {
+      id: ref,
+      deleted: ref.kind === 'coordinate' && edit.deletedRows.value.has(ref.index),
+      isNew: ref.kind === 'identity',
+    }
   },
   revert: {
     fieldOf: (column) => column,
-    stagedFieldsOf: (rowRef) => new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
+    stagedFieldsOf: (rowRef) =>
+      rowRef.kind === 'identity'
+        ? new Set(edit.inserts.value.find((row) => row.id === rowRef.rowId)?.values.keys() ?? [])
+        : new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
   },
 }
 
 const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
 
 /** The renderer's staleness test: a page swap between open and pick
- *  voids the snapshot. */
-const dataMenuStale = (scope: MenuScope<CoordinateRowRef>): boolean =>
-  scope.rowId.pageEpoch !== pageEpoch.value
+ *  voids the snapshot (insert rows are id-addressed — no epoch to
+ *  drift). */
+const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
+  scope.rowId.kind === 'coordinate' && scope.rowId.pageEpoch !== pageEpoch.value
 
-/** The staging entries' shared gate: a read-only table or a running
- *  apply keeps the menu open but drops its staging entries. */
-const dataStageGate = computed(() => editable.value && !applyBusy.value)
+/** The staging entries' shared gate — the instance's folded editable
+ *  projection (a read-only table or a running apply keeps the menu
+ *  open but drops its staging entries). */
+const dataStageGate = computed(() => dataGrid.view.editable)
 
 /** The cells a set-null may touch: the selection's non-key cells on
  *  live rows, else the clicked cell alone (a key is never null — a
  *  provable failure the verb excludes; deleted rows are owned by
- *  their delete). */
+ *  their delete). Insert rows take their key from the user — every
+ *  cell is eligible there. */
 function nullEligibleCells(
-  scope: MenuScope<CoordinateRowRef>,
+  scope: MenuScope<DataRowRef>,
 ): Array<{ row: number; column: string }> {
-  if (scope.selectedCells.length > 0) {
-    return scope.selectedCells.filter(
-      (cell) => !primaryKeys.value.includes(cell.column) && !edit.deletedRows.value.has(cell.row),
-    )
-  }
+  const cellEligible = (cell: { row: number; column: string }): boolean =>
+    resolveDisplayRow(cell.row)?.kind === 'identity' ||
+    (!primaryKeys.value.includes(cell.column) && !edit.deletedRows.value.has(cell.row))
+  if (scope.selectedCells.length > 0) return scope.selectedCells.filter(cellEligible)
   const clicked = { row: scope.rowIndex, column: scope.column }
-  return primaryKeys.value.includes(clicked.column) || edit.deletedRows.value.has(clicked.row)
-    ? []
-    : [clicked]
+  return cellEligible(clicked) ? [clicked] : []
 }
 
-const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
+/** The live coordinate of a revert target — insert rows never carry
+ * one (the menu suppresses their revert targets). */
+function liveIndexOf(ref: DataRowRef): number | null {
+  return ref.kind === 'coordinate' ? ref.index : null
+}
+
+/** Set-NULL by cell: live rows stage through the page channel, insert
+ *  cells through the insert channel — one gesture covers a mixed
+ *  selection. */
+function stageNullsByCell(cells: Array<{ row: number; column: string }>): void {
+  edit.runGesture(() => {
+    const live = cells.filter((cell) => resolveDisplayRow(cell.row)?.kind === 'coordinate')
+    if (live.length > 0) edit.stageNulls(live)
+    for (const cell of cells) {
+      const ref = resolveDisplayRow(cell.row)
+      if (ref?.kind === 'identity') edit.stageInsertCell(ref.rowId, cell.column, null)
+    }
+  })
+}
+
+const dataMenuEntries: MenuEntry<DataRowRef>[] = [
   {
     verb: 'cellMenu.copySelection',
     icon: Copy,
@@ -1026,7 +1132,10 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
   {
     verb: 'cellMenu.related',
     icon: Table2,
-    visible: (scope) => jumpTargets(scope.column, scope.value).length > 0,
+    // A jump filters the target table by a live row's value — insert
+    // rows have no row to jump from yet.
+    visible: (scope) =>
+      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
     label: () => t('cellMenu.related'),
     note: (scope) => String(jumpTargets(scope.column, scope.value).length),
     children: (scope) =>
@@ -1041,7 +1150,8 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
   {
     verb: 'dataMenu.divider2',
     divider: true,
-    visible: (scope) => jumpTargets(scope.column, scope.value).length > 0,
+    visible: (scope) =>
+      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
   },
   {
     verb: 'cellMenu.undo',
@@ -1050,7 +1160,8 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
     label: () => t('cellMenu.undo'),
     run: (scope) => {
       const target = scope.unstageCell
-      if (target) edit.unstageCell(target.rowId.index, target.field)
+      const row = target ? liveIndexOf(target.rowId) : null
+      if (row !== null && target) edit.unstageCell(row, target.field)
     },
   },
   {
@@ -1061,20 +1172,27 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
       (scope.unstageCellBatch?.length ?? 0) > 1
         ? t('cellMenu.undoChanges', { count: scope.unstageCellBatch?.length ?? 0 })
         : t('cellMenu.undo'),
-    run: (scope) =>
-      edit.unstageCells(
-        (scope.unstageCellBatch ?? []).map((target) => ({
-          row: target.rowId.index,
-          column: target.field,
-        })),
-      ),
+    run: (scope) => {
+      const targets = scope.unstageCellBatch ?? []
+      // Live rows revert through the page channel, insert cells through
+      // the insert channel — one gesture covers a mixed selection.
+      edit.runGesture(() => {
+        const live = targets
+          .map((target) => ({ row: liveIndexOf(target.rowId), column: target.field }))
+          .filter((target): target is { row: number; column: string } => target.row !== null)
+        if (live.length > 0) edit.unstageCells(live)
+        for (const target of targets) {
+          if (target.rowId.kind === 'identity') edit.unstageInsertCell(target.rowId.rowId, target.field)
+        }
+      })
+    },
   },
   {
     verb: 'cellMenu.setNull',
     icon: CircleOff,
     visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && nullEligibleCells(scope).length === 1,
     label: () => t('cellMenu.setNull'),
-    run: (scope) => edit.stageNulls(nullEligibleCells(scope)),
+    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
   },
   {
     verb: 'cellMenu.setNulls',
@@ -1084,7 +1202,7 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
       nullEligibleCells(scope).length > 1
         ? t('cellMenu.setNulls', { count: nullEligibleCells(scope).length })
         : t('cellMenu.setNull'),
-    run: (scope) => edit.stageNulls(nullEligibleCells(scope)),
+    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
   },
   {
     verb: 'cellMenu.undeleteRow',
@@ -1095,22 +1213,29 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
         ? t('cellMenu.undeleteRows', { count: scope.restoreBatchIds.length })
         : t('cellMenu.undeleteRow'),
     run: (scope) => {
-      if (scope.restoreBatchIds) edit.unstageDeletes(scope.restoreBatchIds.map((ref) => ref.index))
-      else edit.unstageDelete(scope.rowId.index)
+      const rows = (scope.restoreBatchIds ?? [])
+        .map((ref) => liveIndexOf(ref))
+        .filter((row): row is number => row !== null)
+      if (rows.length > 0) edit.unstageDeletes(rows)
+      else {
+        const row = liveIndexOf(scope.rowId)
+        if (row !== null) edit.unstageDelete(row)
+      }
     },
   },
   {
+    // Live rows stage their delete; insert rows drop out of the block.
     verb: 'cellMenu.deleteRow',
     icon: Trash2,
-    visible: (scope) => dataStageGate.value && (!scope.rowDeleted || scope.removeBatchIds !== null),
-    label: (scope) =>
-      scope.removeBatchIds && scope.removeBatchIds.length > 1
-        ? t('cellMenu.deleteRows', { count: scope.removeBatchIds.length })
-        : t('cellMenu.deleteRow'),
-    run: (scope) => {
-      if (scope.removeBatchIds) edit.stageDeletes(scope.removeBatchIds.map((ref) => ref.index))
-      else edit.stageDelete(scope.rowId.index)
+    visible: (scope) =>
+      dataStageGate.value &&
+      (scope.rowId.kind === 'identity' || (!scope.rowDeleted || scope.removeBatchIds !== null)),
+    label: (scope) => {
+      const count = scope.removeBatchIds?.length ?? 1
+      if (count > 1) return t('cellMenu.deleteRows', { count })
+      return scope.rowId.kind === 'identity' ? t('edit.removeRow') : t('cellMenu.deleteRow')
     },
+    run: (scope) => removeRowsByRefs(scope.removeBatchIds ?? [scope.rowId]),
   },
   {
     verb: 'dataMenu.divider3',
@@ -1166,14 +1291,34 @@ const dataMenuEntries: MenuEntry<CoordinateRowRef>[] = [
 ]
 
 /** Ctrl/Cmd+Delete shares the menu's staging primitives; the key is
- *  immediate — no snapshot, no staleness. */
-const onRowDelete = useDraftRowDelete(() => ({
-  rowIdAt: (rowIndex) => rowIndex,
-  deleteOne: (row) => edit.stageDelete(row),
-  restoreOne: (row) => edit.unstageDelete(row),
-  deletedOf: (row) => edit.deletedRows.value.has(row),
-  deleteMany: (rows) => edit.stageDeletes(rows),
+ *  immediate — no snapshot, no staleness. Live rows keep the single-row
+ *  toggle; a lone listed insert row removes itself (the listed row, not
+ *  the focus row the single path would take). */
+const runRowDelete = useDraftRowDelete<DataRowRef>(() => ({
+  rowIdAt: (rowIndex) => resolveDisplayRow(rowIndex),
+  deleteOne: (ref) => removeRowsByRefs([ref]),
+  restoreOne: (ref) => {
+    const row = liveIndexOf(ref)
+    if (row !== null) edit.unstageDelete(row)
+  },
+  deletedOf: (ref) => {
+    const row = liveIndexOf(ref)
+    return row !== null && edit.deletedRows.value.has(row)
+  },
+  deleteMany: (refs) => removeRowsByRefs(refs),
 }))
+
+function onRowDelete(payload: RowDeletePayload): void {
+  const listed = payload.selection?.rows ?? []
+  if (listed.length === 1) {
+    const ref = resolveDisplayRow(listed[0]!)
+    if (ref?.kind === 'identity') {
+      removeRowsByRefs([ref])
+      return
+    }
+  }
+  runRowDelete(payload)
+}
 
 // Rows dropped by a replacing load, for the footer notice; a fresh
 // stage clears it (the watch below).
@@ -1201,7 +1346,10 @@ watch(
 // apply flow clears itself, not a loss to announce.
 watch(pageEpoch, () => {
   if (applyingRefresh.value) return
-  droppedRows.value = edit.dropEdits()
+  // The confirmed-reload path already dropped and counted; a second
+  // drop finding nothing must not erase its notice.
+  const dropped = edit.dropEdits()
+  if (dropped > 0) droppedRows.value = dropped
 })
 
 // A page flip replaces the rows under the edits channel — the same
@@ -1392,36 +1540,29 @@ onMounted(async () => {
         @menu="onPanelMenu"
       />
 
-      <div class="relative flex min-h-0 min-w-0 flex-1 flex-col" @paste="onGridPaste" @keydown="onGridAreaKeydown">
-        <DataTable
+      <div class="relative flex min-h-0 min-w-0 flex-1 flex-col" @keydown="onGridAreaKeydown">
+        <Grid
           v-if="result"
           ref="dataTableEl"
+          :instance="dataGrid"
           :columns="result.columns"
           :rows="displayRows"
-          :primary-keys="primaryKeys"
-          :fk-columns="fkColumns"
           :cell-editor="dateCellEditor"
           :sort="sort"
           :hidden-columns="hiddenColumnsList"
           :pinned-columns="pinnedColumnsList"
           :column-order="columnOrder"
-          :data-epoch="pageEpoch"
+          :data-epoch="pageEpoch + insertEpoch"
           :scroll-reset-epoch="scrollEpoch"
-          :editable="editable && !applyBusy"
           :changed-cells="changedCells"
           :deleted-rows="edit.deletedRows.value"
+          :new-row-count="edit.inserts.value.length"
           :column-comments="columnComments"
           :width-overrides="widthOverrides"
-          :ghost-scrollbar="insertPanelShown"
           @update-width-overrides="widthOverrides = $event"
-          @cell-menu="onDataMenu"
           @header-menu="onHeaderMenu"
           @reorder="onPanelReorder"
-          @cell-focus="onCellFocus"
-          @cell-edit="onCellEdit"
-          @selection-fill="runDataFill"
-          @selection-clear="runDataClear"
-          @row-delete="onRowDelete"
+          @paste="onGridPaste"
         />
         <!-- user aborted: quiet state, not the red error panel -->
         <UiStatePanel
@@ -1451,34 +1592,6 @@ onMounted(async () => {
           @step="stepFind"
           @close="closeFind"
         />
-
-        <!-- insert editor: a second grid below the data — its own
-             header (field names where the rows are, required stars),
-             rows faintly different, one shared verb set. The main
-             grid's scrollbar ghosts away; the editor's bar is the
-             pair's one visible scrollbar and scrolls both through
-             lockstep. The dashed hairline is the only seam. -->
-        <div
-          v-if="insertPanelShown && result"
-          class="flex shrink-0 flex-col border-t border-dashed border-border/70"
-          :style="{ height: insertPanelHeight + 'px' }"
-        >
-          <InsertGridEditor
-            ref="insertGridEl"
-            :edit="edit"
-            :columns="result.columns"
-            :columns-meta="columnsMeta"
-            :column-order="columnOrder"
-            :hidden-columns="hiddenColumnsList"
-            :pinned-columns="pinnedColumnsList"
-            :column-comments="columnComments"
-            :width-overrides="widthOverrides"
-            @update-width-overrides="widthOverrides = $event"
-            @reorder="onPanelReorder"
-            @resize-begin="onPanelResizeBegin"
-            @cell-focus="onInsertCellFocus"
-          />
-        </div>
       </div>
     </div>
 
@@ -1486,12 +1599,10 @@ onMounted(async () => {
          one place, at the grid's foot — add and remove rows, commit
          the edits channel, drop everything staged. Styled after the
          action row above (same container rhythm, same button form,
-         same grouping: row verbs | commit verbs); the insert editor
-         sits directly above (its own commit stays in its handle
-         row); the staged counts ride beside their verbs, and the
-         result's stats and pager ride the right — a read-only table's
-         bar carries the view line alone. The footer below stays a
-         pure readout. -->
+         same grouping: row verbs | commit verbs); the staged counts
+         ride beside their verbs, and the result's stats and pager
+         ride the right — a read-only table's bar carries the view
+         line alone. The footer below stays a pure readout. -->
     <div
       v-if="result"
       class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5"
@@ -1503,9 +1614,8 @@ onMounted(async () => {
           variant="ghost"
           size="sm"
           class="h-6"
-          :class="insertPanelShown ? 'bg-foreground/5 text-foreground' : ''"
           :disabled="loading || applyBusy"
-          @click="onInsertToggle"
+          @click="onAddRow"
         >
           <Plus class="size-3" />
           {{ t('edit.addRow') }}
@@ -1514,14 +1624,8 @@ onMounted(async () => {
           variant="ghost"
           size="sm"
           class="h-6"
-          :title="selectionOwner === 'insert' ? t('edit.deleteSelectedBlocked') : t('edit.deleteSelected')"
-          :disabled="
-            !editable ||
-            loading ||
-            applyBusy ||
-            selectionOwner === 'insert' ||
-            selectedDataRows.length === 0
-          "
+          :title="t('edit.deleteSelected')"
+          :disabled="!editable || loading || applyBusy || !hasSelectedRows"
           @click="onDeleteSelectedRows"
         >
           <Trash2 class="size-3" />
@@ -1550,8 +1654,19 @@ onMounted(async () => {
           :disabled="loading || applyBusy || edit.pending.value.rows === 0"
           @click="onDiscard"
         >
-          <Undo2 class="size-3" />
+          <RotateCcw class="size-3" />
           {{ t('edit.discard') }}
+        </UiButton>
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          title="Ctrl+Z"
+          :disabled="loading || applyBusy || !edit.canUndo.value"
+          @click="edit.undo()"
+        >
+          <Undo2 class="size-3" />
+          {{ t('edit.undo') }}
         </UiButton>
       </div>
       <span

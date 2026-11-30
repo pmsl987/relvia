@@ -7,7 +7,7 @@
  */
 
 import type { DateInputKind } from '@/lib/dateInput'
-import type { ResultColumn } from '@/api/query'
+import type { GridColumn } from '../contract'
 import type { Component } from 'vue'
 
 export type CellEditor =
@@ -25,7 +25,7 @@ export type CellEditor =
  *  options follow the row's type family); implementations may ignore
  *  them. */
 export type CellEditorFn = (
-  column: ResultColumn,
+  column: GridColumn,
   row: readonly unknown[] | null,
 ) => CellEditor | null
 

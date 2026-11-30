@@ -26,30 +26,29 @@ import {
   ListTree,
   Plus,
   Quote,
+  RotateCcw,
   CircleStop,
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
-import DataTable from '@/components/data/DataTable.vue'
-import { identityRowAt, type IdentityRowRef } from '@/components/data/draft-grid/refs'
-import { focusedAnchor, useDraftPaste } from '@/components/data/draft-grid/paste'
-import DraftCellMenu from '@/components/data/draft-grid/DraftCellMenu.vue'
-import DraftRowStrip from '@/components/data/draft-grid/DraftRowStrip.vue'
-import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/data/draft-grid/menu'
+import Grid from '@/components/grid/Grid.vue'
+import { identityRowAt, type IdentityRowRef } from '@/components/grid/draft/refs'
+import { useGridActions, useGridInstance } from '@/components/grid/controller'
+import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
+import DraftRowStrip from '@/components/grid/draft/DraftRowStrip.vue'
+import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/grid/draft/menu'
 import {
-  useDraftClear,
-  useDraftFill,
   useDraftRowDelete,
   type ClearPayload,
   type FillPayload,
   type RowDeletePayload,
   type SelectionIO,
-} from '@/components/data/draft-grid/verbs'
+} from '@/components/grid/draft/verbs'
 import IndexPartsPopover from './IndexPartsPopover.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
-import { ROW_HEIGHT } from '@/components/data/columnSizing'
-import { cellSet, cellSetAdd, type CellSet } from '@/components/data/cellSelection'
-import { seatMoves, seatTargetAt } from '@/components/data/rowMotion'
+import { ROW_HEIGHT } from '@/components/grid/columnSizing'
+import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelection'
+import { seatMoves, seatTargetAt } from '@/components/grid/rowMotion'
 import SqlTextView from './SqlTextView.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
@@ -70,11 +69,11 @@ import {
 import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
 import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
 import { unsignedInHead, withUnsignedInHead } from '@/lib/mysqlTypes'
-import type { CellEditorFn } from '@/components/data/cellEditor'
+import type { CellEditorFn } from '@/components/grid/interaction/cellEditor'
+import type { GridColumn } from '@/components/grid/contract'
 import { RpcError } from '@/api/rpc'
 import type { StructureApplyResult } from '@/api/structure'
 import type { StructureField } from '@/lib/structureDiff'
-import type { ResultColumn } from '@/api/query'
 import type { StructureTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useStructureEdit } from './useStructureEdit'
@@ -95,7 +94,35 @@ onMounted(() => {
   void edit.load()
   window.addEventListener('mousemove', onPreviewResizeMove)
   window.addEventListener('mouseup', onPreviewResizeEnd)
+  document.addEventListener('keydown', onUndoKeydown)
 })
+
+// Ctrl/Cmd+Z undoes one gesture on the active facet, Ctrl/Cmd+Y
+// re-applies the last undone one; an editable target keeps the input's
+// native undo (a live edit session's input is focused, so it is
+// covered by the same check). A KeepAlive-deactivated tab keeps its
+// document listener — only the active tab answers.
+function onUndoKeydown(event: KeyboardEvent): void {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey) return
+  if (props.tab.id !== workspace.activeTabId) return
+  if (editLocked.value) return
+  if (activeSection.value !== 'fields' && activeSection.value !== 'indexes') return
+  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
+  const onFields = activeSection.value === 'fields'
+  const undoable = onFields ? edit.canUndoFields.value : edit.canUndoIndexes.value
+  const redoable = onFields ? edit.canRedoFields.value : edit.canRedoIndexes.value
+  if (event.key === 'z') {
+    if (!undoable) return
+    event.preventDefault()
+    if (onFields) edit.undoFields()
+    else edit.undoIndexes()
+  } else if (event.key === 'y') {
+    if (!redoable) return
+    event.preventDefault()
+    if (onFields) edit.redoFields()
+    else edit.redoIndexes()
+  }
+}
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
 // apply flag rides the busy marker — the data tab's contract.
@@ -117,6 +144,7 @@ onBeforeUnmount(() => {
   clearMirror()
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
+  document.removeEventListener('keydown', onUndoKeydown)
   window.removeEventListener('mousemove', onPreviewResizeMove)
   window.removeEventListener('mouseup', onPreviewResizeEnd)
 })
@@ -136,15 +164,15 @@ const activeSection = ref<Section>('fields')
  *  reads as three columns — the family, its parameters (Value), and
  *  unsigned — and Key rides after Default, the read order the row's
  *  story tells. */
-const structureColumns: ResultColumn[] = [
-  { name: 'Field', type: 'text', nullable: true },
-  { name: 'Type', type: 'text', nullable: true },
-  { name: 'Value', type: 'text', nullable: true },
-  { name: 'Unsigned', type: 'text', nullable: true },
-  { name: 'Null', type: 'text', nullable: true },
-  { name: 'Default', type: 'text', nullable: true },
-  { name: 'Key', type: 'text', nullable: true },
-  { name: 'Comment', type: 'text', nullable: true },
+const structureColumns: GridColumn[] = [
+  { name: 'Field', type: 'text' },
+  { name: 'Type', type: 'text' },
+  { name: 'Value', type: 'text' },
+  { name: 'Unsigned', type: 'text' },
+  { name: 'Null', type: 'text' },
+  { name: 'Default', type: 'text' },
+  { name: 'Key', type: 'text' },
+  { name: 'Comment', type: 'text' },
 ]
 
 /** The columns each editable field paints — the type field owns
@@ -218,7 +246,7 @@ const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
  *  invisibility keeps the icon branch and its whole-cell click. */
 const KEY_TOGGLE_OFF_ICON = { icon: Key, class: 'invisible' }
 
-function structureCellIcon(column: ResultColumn, value: unknown) {
+function structureCellIcon(column: GridColumn, value: unknown) {
   if (column.name !== 'Key') return null
   if (typeof value === 'boolean') {
     // The toggle's own paint: the key glyph checked, a ghost unchecked —
@@ -401,21 +429,29 @@ const runFieldsRowDelete = useDraftRowDelete(() => ({
 }))
 
 function onGridRowDelete(payload: RowDeletePayload): void {
-  if (edit.applying.value) return
+  if (!fieldsStageGate.value) return
   runFieldsRowDelete(payload)
 }
 
-const runFieldsPaste = useDraftPaste(
+/** The fields grid's bundle: the walks stage into the draft buffer;
+ *  the structured paste clamps to the draft's rows and the grid's
+ *  columns, the read-only Key column consuming its field without
+ *  staging so a whole-row copy keeps its column alignment. */
+const fieldsActions = useGridActions<IdentityRowRef<number>>(
+  () => gridEl.value,
   () => ({
-    columnCount: structureColumns.length,
-    resolveRow: fieldsRowRef,
-    textFieldAt: (slot) => {
-      const column = structureColumns[slot]?.name
-      return column !== undefined && columnToField[column] !== undefined ? column : null
+    walk: fieldsWalkIO,
+    clearAt: (column) => SELECTION_CLEAR_TEXT[column] ?? null,
+    paste: {
+      columnCount: structureColumns.length,
+      resolveRow: fieldsRowRef,
+      textFieldAt: (slot) => {
+        const column = structureColumns[slot]?.name
+        return column !== undefined && columnToField[column] !== undefined ? column : null
+      },
+      stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
     },
-    stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
   }),
-  () => focusedAnchor(gridEl.value),
 )
 
 /** Structured paste — the data grid's contract: text carrying tabs or
@@ -425,10 +461,8 @@ const runFieldsPaste = useDraftPaste(
  *  The read-only Key column consumes its field without staging, so a
  *  whole-row copy from a tabular source keeps its column alignment. */
 function onGridPaste(event: ClipboardEvent): void {
-  if (edit.applying.value) return
-  // The paste replaced the focused cell's content; its edit session
-  // would clobber the staged values on blur — the draft is dead text.
-  if (runFieldsPaste(event).staged > 0) gridEl.value?.cancelEdit()
+  if (!fieldsStageGate.value) return
+  edit.runGesture('draft', () => fieldsActions.onPaste(event))
 }
 
 /** A spanning selection's batch verbs. Fill writes the typed text
@@ -450,21 +484,14 @@ const fieldsWalkIO: SelectionIO<IdentityRowRef<number>> = {
   stage: (_row, rowIndex, field, text) => stageText(rowIndex, field, text),
 }
 
-const runFieldsFill = useDraftFill(() => ({ ...fieldsWalkIO }))
-
-const runFieldsClear = useDraftClear(() => ({
-  ...fieldsWalkIO,
-  clearAt: (column) => SELECTION_CLEAR_TEXT[column] ?? null,
-}))
-
 function onGridSelectionFill(payload: FillPayload): void {
-  if (edit.applying.value) return
-  runFieldsFill(payload)
+  if (!fieldsStageGate.value) return
+  edit.runGesture('draft', () => fieldsActions.onSelectionFill(payload))
 }
 
 function onGridSelectionClear(payload: ClearPayload): void {
-  if (edit.applying.value) return
-  runFieldsClear(payload)
+  if (!fieldsStageGate.value) return
+  edit.runGesture('draft', () => fieldsActions.onSelectionClear(payload))
 }
 
 // --- the bottom-dock mirror: the text-semantic cells project into
@@ -587,7 +614,7 @@ function copyPreview(): void {
 // left edge (the insert editor's vocabulary — the eye lands there),
 // following the grid's vertical scroll. ---
 
-const gridEl = ref<InstanceType<typeof DataTable> | null>(null)
+const gridEl = ref<InstanceType<typeof Grid> | null>(null)
 
 /** Run one order-changing verb with the settle slide: the pre-move ids
  *  are captured, the verb mutates, and the grid slides every displaced
@@ -628,6 +655,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   edit.selectedRowId.value = rowId
   dragRowId.value = rowId
   edit.holdPlan() // the SQL regenerates once on release, not per swap
+  edit.beginGesture('draft') // the whole drag lands as one action
   const startY = event.clientY
   let travelled = false
   const move = (e: PointerEvent): void => {
@@ -652,6 +680,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     window.removeEventListener('pointercancel', up)
     dragRowId.value = null
     endGripDrag = null
+    edit.endGesture('draft') // the drag's one action lands here
     edit.releasePlan() // the gesture's one replan
     // The settle cue on top of the slide: the landed row breathes once
     // (the reveal language, viewport untouched) while its siblings
@@ -679,7 +708,7 @@ function onGripPress(row: number, event: PointerEvent): void {
 // --- the cell menu: the editor's own cell verbs ------------------------
 
 const fieldsMenuIO: MenuIO = {
-  locked: () => editLocked.value,
+  locked: () => surfaceLocked.value,
   rowAt: (rowIndex) => {
     const row = edit.draft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -727,6 +756,7 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.paste',
     icon: ClipboardPaste,
+    visible: () => fieldsStageGate.value,
     label: () => t('structure.menu.paste'),
     run: (scope) => {
       void menuPasteIntoCell(scope)
@@ -735,21 +765,22 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'cellMenu.setNull',
     icon: CircleOff,
-    visible: (scope) => scope.column === 'Default' && defaultCellWritable(scope) && !scope.rowDeleted,
+    visible: (scope) =>
+      fieldsStageGate.value && scope.column === 'Default' && defaultCellWritable(scope) && !scope.rowDeleted,
     label: () => t('cellMenu.setNull'),
     run: (scope) => menuStageDefault(scope.rowIndex, null),
   },
   {
     verb: 'cellMenu.setEmptyString',
     icon: Quote,
-    visible: (scope) => scope.column === 'Default' && !scope.rowDeleted,
+    visible: (scope) => fieldsStageGate.value && scope.column === 'Default' && !scope.rowDeleted,
     label: () => t('cellMenu.setEmptyString'),
     run: (scope) => menuStageDefault(scope.rowIndex, ''),
   },
   {
     verb: 'structure.menu.revertCell',
     icon: Undo2,
-    visible: (scope) => scope.unstageCell !== null,
+    visible: (scope) => fieldsStageGate.value && scope.unstageCell !== null,
     label: () => t('structure.menu.revertCell'),
     run: (scope) => {
       if (scope.unstageCell) edit.unstageField(scope.unstageCell.rowId, scope.unstageCell.field)
@@ -758,33 +789,32 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.revertCells',
     icon: Undo2,
-    visible: (scope) => scope.unstageCellBatch !== null,
+    visible: (scope) => fieldsStageGate.value && scope.unstageCellBatch !== null,
     label: (scope) => t('structure.menu.revertCells', { count: scope.unstageCellBatch?.length ?? 0 }),
     run: (scope) => {
-      for (const cell of scope.unstageCellBatch ?? []) edit.unstageField(cell.rowId, cell.field)
+      edit.runGesture('draft', () => {
+        for (const cell of scope.unstageCellBatch ?? []) edit.unstageField(cell.rowId, cell.field)
+      })
     },
   },
   {
     verb: 'structure.menu.addField',
     icon: Plus,
+    visible: () => fieldsStageGate.value,
     label: () => t('structure.menu.addField'),
-    run: () => {
-      if (!editLocked.value) edit.addColumn()
-    },
+    run: () => edit.addColumn(),
   },
   {
     verb: 'structure.menu.insertField',
     icon: CornerDownRight,
-    visible: (scope) => !scope.rowDeleted,
+    visible: (scope) => fieldsStageGate.value && !scope.rowDeleted,
     label: () => t('structure.menu.insertField'),
-    run: (scope) => {
-      if (!editLocked.value) edit.insertColumnBefore(scope.rowId)
-    },
+    run: (scope) => edit.insertColumnBefore(scope.rowId),
   },
   {
     verb: 'structure.menu.removeField',
     icon: Trash2,
-    visible: (scope) => !scope.rowDeleted,
+    visible: (scope) => fieldsStageGate.value && !scope.rowDeleted,
     label: (scope) =>
       scope.removeBatchIds
         ? t('structure.menu.removeFields', { count: scope.removeBatchIds.length })
@@ -797,7 +827,7 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.restoreFields',
     icon: Undo2,
-    visible: (scope) => scope.restoreBatchIds !== null,
+    visible: (scope) => fieldsStageGate.value && scope.restoreBatchIds !== null,
     label: (scope) => t('structure.menu.restoreFields', { count: scope.restoreBatchIds?.length ?? 0 }),
     run: (scope) => {
       if (scope.restoreBatchIds) edit.unstageDeletes(scope.restoreBatchIds)
@@ -806,6 +836,7 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.moveUp',
     icon: ArrowUp,
+    visible: () => fieldsStageGate.value,
     label: () => t('structure.menu.moveUp'),
     disabled: (scope) => !(scope.rowIndex > 0 && !scope.rowDeleted),
     run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, -1)),
@@ -813,6 +844,7 @@ const fieldsMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.moveDown',
     icon: ArrowDown,
+    visible: () => fieldsStageGate.value,
     label: () => t('structure.menu.moveDown'),
     disabled: (scope) => !(scope.rowIndex < edit.draft.value.length - 1 && !scope.rowDeleted),
     run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, 1)),
@@ -896,6 +928,40 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
  *  reload/rebuild. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
 
+/** The fields grid's machine instance: assembled here; the seven
+ *  machine events are the callbacks below. The props literal is built
+ *  whole on every machine read and the machine reads at assembly (its
+ *  watch sources evaluate immediately) — the block sits below every
+ *  const the literal names. */
+const fieldsGrid = useGridInstance({
+  engine: () => gridEl.value,
+  props: () => ({
+    rows: structureRows.value,
+    columns: structureColumns,
+    editable: !surfaceLocked.value,
+    movedRows: movedRows.value,
+    deletedRows: deletedRows.value,
+    dataEpoch: edit.structureEpoch.value,
+  }),
+  busy: () => edit.applying.value,
+  events: {
+    cellEdit: onGridEdit,
+    cellFocus: onGridFocus,
+    cellMenu: (payload) => onGridMenu(payload),
+    rowDelete: onGridRowDelete,
+    selectionFill: onGridSelectionFill,
+    selectionClear: onGridSelectionClear,
+    cellActivate: ({ row, column }) => {
+      const col = structureColumns[column]
+      if (col) onGridToggle({ row, column: col.name })
+    },
+  },
+})
+
+/** The staging verbs' shared gate — the instance's folded editable
+ *  projection (a locked surface or a running apply drops them). */
+const fieldsStageGate = computed(() => fieldsGrid.view.editable)
+
 /** The selected row's live column — the attribute form's untouched
  *  baseline (fallback values and staged marks read it). */
 function liveColumnOf(row: { origin: string | null }): {
@@ -923,8 +989,8 @@ function onAttributeStage(
 // The grid's columns, slot maps, and the text verbs' mappings derive
 // from the spec in lib/indexGridColumns — one entry per column.
 
-const indexColumns: ResultColumn[] = INDEX_COLUMN_SPEC.map(
-  ({ name }): ResultColumn => ({ name, type: 'text', nullable: true }),
+const indexColumns: GridColumn[] = INDEX_COLUMN_SPEC.map(
+  ({ name }): GridColumn => ({ name, type: 'text' }),
 )
 
 const indexColumnToField: Record<string, string> = Object.fromEntries(
@@ -941,6 +1007,10 @@ const indexWidthOverrides = ref<Record<string, number>>({
   Unique: 70,
   Columns: 220,
 })
+
+/** The index staging verbs' shared gate — the fields facet's gate at
+ *  index vocabulary. */
+const indexStageGate = computed(() => indexGrid.view.editable)
 
 /** Header labels — the structure.fields vocabulary's index siblings. */
 const indexHeaderLabels = computed<Record<string, string>>(() => ({
@@ -1031,9 +1101,7 @@ const runIndexRowDelete = useDraftRowDelete(() => ({
   deleteOne: (id) => edit.stageIndexDelete(id),
   restoreOne: (id) => edit.unstageIndexDelete(id),
   deletedOf: (id) => edit.indexDraft.value.find((row) => row.id === id)?.deleted === true,
-  deleteMany: (ids) => {
-    for (const id of ids) edit.stageIndexDelete(id)
-  },
+  deleteMany: (ids) => edit.stageIndexDeletes(ids),
 }))
 
 function onIndexRowDelete(payload: RowDeletePayload): void {
@@ -1058,52 +1126,75 @@ const indexWalkIO: SelectionIO<IdentityRowRef<number>> = {
   stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
 }
 
-const runIndexFill = useDraftFill(() => ({ ...indexWalkIO }))
+/** The index grid's machine instance. */
+const indexGrid = useGridInstance({
+  engine: () => indexGridEl.value,
+  props: () => ({
+    rows: indexRows.value,
+    columns: indexColumns,
+    editable: !surfaceLocked.value,
+    deletedRows: indexDeletedRows.value,
+    dataEpoch: edit.structureEpoch.value,
+  }),
+  busy: () => edit.applying.value,
+  events: {
+    cellEdit: onIndexEdit,
+    cellMenu: (payload) => onIndexMenu(payload),
+    rowDelete: onIndexRowDelete,
+    selectionFill: onIndexSelectionFill,
+    selectionClear: onIndexSelectionClear,
+    cellActivate: ({ row, column }) => {
+      const col = indexColumns[column]
+      if (col) onIndexToggle({ row, column: col.name })
+    },
+  },
+})
 
-const runIndexClear = useDraftClear(() => ({
-  ...indexWalkIO,
-  clearAt: (column) => INDEX_SELECTION_CLEAR_TEXT[column] ?? null,
-}))
+/** The index grid's bundle: the walks stage by row id (a paste that
+ *  grew the draft stages the row it grew, not the walked index); the
+ *  paste extends — lines past the draft's end create a new index each,
+ *  appended in order. */
+const indexActions = useGridActions<IdentityRowRef<number>>(
+  () => indexGridEl.value,
+  () => ({
+    walk: indexWalkIO,
+    clearAt: (column) => INDEX_SELECTION_CLEAR_TEXT[column] ?? null,
+    paste: {
+      columnCount: indexColumns.length,
+      resolveRow: (index) => {
+        const existing = edit.indexDraft.value[index]
+        if (existing) return { kind: 'identity', rowId: existing.id }
+        const grown = edit.addIndex()
+        return { kind: 'identity', rowId: grown.id }
+      },
+      textFieldAt: (slot) => {
+        const column = indexColumns[slot]?.name
+        return column !== undefined && INDEX_TEXT_COLUMNS[column] !== undefined ? column : null
+      },
+      stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
+    },
+  }),
+)
 
 function onIndexSelectionFill(payload: FillPayload): void {
-  if (edit.applying.value) return
-  runIndexFill(payload)
+  if (!indexStageGate.value) return
+  edit.runGesture('index', () => indexActions.onSelectionFill(payload))
 }
 
 function onIndexSelectionClear(payload: ClearPayload): void {
-  if (edit.applying.value) return
-  runIndexClear(payload)
+  if (!indexStageGate.value) return
+  edit.runGesture('index', () => indexActions.onSelectionClear(payload))
 }
 
-const runIndexPaste = useDraftPaste(
-  () => ({
-    columnCount: indexColumns.length,
-    // The paste extends: lines past the draft's end create a new index
-    // each (the insert editor's anchor-paste mind), appended in order.
-    resolveRow: (index) => {
-      const existing = edit.indexDraft.value[index]
-      if (existing) return { kind: 'identity', rowId: existing.id }
-      const grown = edit.addIndex()
-      return { kind: 'identity', rowId: grown.id }
-    },
-    textFieldAt: (slot) => {
-      const column = indexColumns[slot]?.name
-      return column !== undefined && INDEX_TEXT_COLUMNS[column] !== undefined ? column : null
-    },
-    stage: (row, _rowIndex, field, text) => stageIndexCell(row.rowId, field, text),
-  }),
-  () => focusedAnchor(indexGridEl.value),
-)
-
 function onIndexPaste(event: ClipboardEvent): void {
-  if (edit.applying.value) return
-  runIndexPaste(event)
+  if (!indexStageGate.value) return
+  edit.runGesture('index', () => indexActions.onPaste(event))
 }
 
 // --- the index strip's verbs: the fields facet's left-edge vocabulary,
 // one delete verb per row plus the tail add; staged deletes restore. ---
 
-const indexGridEl = ref<InstanceType<typeof DataTable> | null>(null)
+const indexGridEl = ref<InstanceType<typeof Grid> | null>(null)
 
 function onAddIndex(): void {
   if (!editLocked.value) edit.addIndex()
@@ -1124,7 +1215,7 @@ function stagedIndexFields(rowId: number): Set<string> {
 }
 
 const indexMenuIO: MenuIO = {
-  locked: () => editLocked.value,
+  locked: () => surfaceLocked.value,
   rowAt: (rowIndex) => {
     const row = edit.indexDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -1202,6 +1293,7 @@ const indexMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.paste',
     icon: ClipboardPaste,
+    visible: () => indexStageGate.value,
     label: () => t('structure.menu.paste'),
     run: (scope) => {
       void indexPasteIntoCell(scope)
@@ -1210,7 +1302,7 @@ const indexMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.revertCell',
     icon: Undo2,
-    visible: (scope) => scope.unstageCell !== null,
+    visible: (scope) => indexStageGate.value && scope.unstageCell !== null,
     label: () => t('structure.menu.revertCell'),
     run: (scope) => {
       if (scope.unstageCell) edit.unstageIndexField(scope.unstageCell.rowId, scope.unstageCell.field)
@@ -1219,58 +1311,57 @@ const indexMenuItems: MenuItem[] = [
   {
     verb: 'structure.menu.revertCells',
     icon: Undo2,
-    visible: (scope) => scope.unstageCellBatch !== null,
+    visible: (scope) => indexStageGate.value && scope.unstageCellBatch !== null,
     label: (scope) => t('structure.menu.revertCells', { count: scope.unstageCellBatch?.length ?? 0 }),
     run: (scope) => {
-      for (const cell of scope.unstageCellBatch ?? []) edit.unstageIndexField(cell.rowId, cell.field)
+      edit.runGesture('index', () => {
+        for (const cell of scope.unstageCellBatch ?? []) edit.unstageIndexField(cell.rowId, cell.field)
+      })
     },
   },
   {
     verb: 'structure.menu.removeIndexes',
     icon: Trash2,
-    visible: (scope) => scope.removeBatchIds !== null,
+    visible: (scope) => indexStageGate.value && scope.removeBatchIds !== null,
     label: (scope) => t('structure.menu.removeIndexes', { count: scope.removeBatchIds?.length ?? 0 }),
     run: (scope) => {
-      for (const id of scope.removeBatchIds ?? []) edit.stageIndexDelete(id)
+      edit.stageIndexDeletes(scope.removeBatchIds ?? [])
     },
   },
   {
     verb: 'structure.menu.restoreIndexes',
     icon: Undo2,
-    visible: (scope) => scope.restoreBatchIds !== null,
+    visible: (scope) => indexStageGate.value && scope.restoreBatchIds !== null,
     label: (scope) => t('structure.menu.restoreIndexes', { count: scope.restoreBatchIds?.length ?? 0 }),
     run: (scope) => {
-      for (const id of scope.restoreBatchIds ?? []) edit.unstageIndexDelete(id)
+      edit.unstageIndexDeletes(scope.restoreBatchIds ?? [])
     },
   },
   {
     verb: 'structure.menu.addIndex',
     icon: Plus,
+    visible: () => indexStageGate.value,
     label: () => t('structure.menu.addIndex'),
-    run: () => {
-      if (!editLocked.value) edit.addIndex()
-    },
+    run: () => edit.addIndex(),
   },
   {
     verb: 'structure.menu.insertIndex',
     icon: CornerDownRight,
-    visible: (scope) => !scope.rowDeleted,
+    visible: (scope) => indexStageGate.value && !scope.rowDeleted,
     label: () => t('structure.menu.insertIndex'),
-    run: (scope) => {
-      if (!editLocked.value) edit.insertIndexBefore(scope.rowId)
-    },
+    run: (scope) => edit.insertIndexBefore(scope.rowId),
   },
   {
     verb: 'structure.menu.removeIndex',
     icon: Trash2,
-    visible: (scope) => !scope.rowDeleted,
+    visible: (scope) => indexStageGate.value && !scope.rowDeleted,
     label: () => t('structure.menu.removeIndex'),
     run: (scope) => edit.stageIndexDelete(scope.rowId),
   },
   {
     verb: 'structure.undeleteIndex',
     icon: Undo2,
-    visible: (scope) => scope.rowDeleted,
+    visible: (scope) => indexStageGate.value && scope.rowDeleted,
     label: () => t('structure.undeleteIndex'),
     run: (scope) => edit.unstageIndexDelete(scope.rowId),
   },
@@ -1326,8 +1417,25 @@ const indexMenuItems: MenuItem[] = [
           :disabled="surfaceLocked || edit.dirtyCount.value === 0"
           @click="edit.resetAll()"
         >
-          <Undo2 class="size-2.5" />
+          <RotateCcw class="size-2.5" />
           {{ t('edit.discard') }}
+        </UiButton>
+        <UiButton
+          v-if="activeSection === 'fields' || activeSection === 'indexes'"
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          title="Ctrl+Z"
+          :disabled="
+            editLocked ||
+            (activeSection === 'fields'
+              ? !edit.canUndoFields.value
+              : !edit.canUndoIndexes.value)
+          "
+          @click="activeSection === 'fields' ? edit.undoFields() : edit.undoIndexes()"
+        >
+          <Undo2 class="size-3" />
+          {{ t('edit.undo') }}
         </UiButton>
         <span
           v-if="edit.dirtyCount.value > 0"
@@ -1380,13 +1488,12 @@ const indexMenuItems: MenuItem[] = [
         <div
           v-else-if="activeSection === 'fields'"
           class="relative flex min-h-0 flex-1 flex-col"
-          @paste="onGridPaste"
         >
-          <DataTable
+          <Grid
             ref="gridEl"
+            :instance="fieldsGrid"
             :columns="structureColumns"
             :rows="structureRows"
-            :editable="!editLocked"
             :cell-editor="structureCellEditor"
             :cell-icon="structureCellIcon"
             :header-labels="structureHeaderLabels"
@@ -1396,20 +1503,13 @@ const indexMenuItems: MenuItem[] = [
             :header-comments="false"
             :changed-cells="changedCells"
             :deleted-rows="deletedRows"
-            :moved-rows="movedRows"
             :data-epoch="edit.structureEpoch.value"
             :width-overrides="widthOverrides"
             :bottom-pad="ROW_HEIGHT"
             :row-grip="t('structure.dragRow')"
             @update-width-overrides="widthOverrides = $event"
             @grip-press="onGripPress"
-            @cell-edit="onGridEdit"
-            @cell-toggle="onGridToggle"
-            @cell-focus="onGridFocus"
-            @cell-menu="onGridMenu"
-            @row-delete="onGridRowDelete"
-            @selection-fill="onGridSelectionFill"
-            @selection-clear="onGridSelectionClear"
+            @paste="onGridPaste"
           />
           <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
             {{ t('workspace.loading') }}
@@ -1459,11 +1559,11 @@ const indexMenuItems: MenuItem[] = [
              left-edge delete/tail-add, the cell menu); PRIMARY is not
              a row here (the fields face's key marks carry it) -->
         <div v-else-if="activeSection === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
-          <DataTable
+          <Grid
             ref="indexGridEl"
+            :instance="indexGrid"
             :columns="indexColumns"
             :rows="indexRows"
-            :editable="!editLocked"
             :cell-editor="indexCellEditor"
             :header-labels="indexHeaderLabels"
             :corner-menu="false"
@@ -1476,13 +1576,7 @@ const indexMenuItems: MenuItem[] = [
             :width-overrides="indexWidthOverrides"
             :bottom-pad="ROW_HEIGHT"
             @update-width-overrides="indexWidthOverrides = $event"
-            @cell-edit="onIndexEdit"
-            @cell-toggle="onIndexToggle"
             @cell-action="onIndexAction"
-            @cell-menu="onIndexMenu"
-            @row-delete="onIndexRowDelete"
-            @selection-fill="onIndexSelectionFill"
-            @selection-clear="onIndexSelectionClear"
             @paste="onIndexPaste"
           />
           <!-- the index strip: same geometry and vocabulary as the

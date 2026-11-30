@@ -8,7 +8,7 @@
  */
 import { ref, watch } from 'vue'
 import { Plus, Trash2, Undo2 } from 'lucide-vue-next'
-import { ROW_HEIGHT } from '@/components/data/columnSizing'
+import { ROW_HEIGHT } from '@/components/grid/columnSizing'
 
 const props = defineProps<{
   rows: Array<{ id: Id; deleted: boolean }>

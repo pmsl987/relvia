@@ -5,7 +5,7 @@ import { Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
 import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
-import DriverIcon from '@/components/data/DriverIcon.vue'
+import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import { rpcErrorMessage } from '@/lib/errors'
 import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
 
@@ -122,7 +122,7 @@ onMounted(load)
         <div
           class="flex size-7 shrink-0 items-center justify-center rounded bg-muted"
         >
-          <DriverIcon :driver="config.driver" class="size-4" />
+          <UiDriverIcon :driver="config.driver" class="size-4" />
         </div>
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2">

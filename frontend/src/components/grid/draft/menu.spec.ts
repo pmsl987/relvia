@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { useDraftMenu, type MenuIO } from './menu'
-import type { CellMenuPayload } from '@/components/data/useCellInteraction'
+import type { CellMenuPayload } from '../contract'
 
 // The scope snapshot is the contract: the hosts' verbs run against it
 // after the menu closes, so the buckets, the revert targets and the

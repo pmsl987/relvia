@@ -23,6 +23,8 @@ import {
   type StructurePlan,
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
+import { fold, undo as popTail, type DraftAction, type DraftOp } from '@/components/grid/draft/ledger'
+import type { IdentityRowRef } from '@/components/grid/draft/refs'
 import { uuid } from '@/lib/id'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
@@ -44,75 +46,6 @@ import {
 /** Milliseconds a quiet draft waits before asking for a plan. */
 const PLAN_DEBOUNCE_MS = 150
 
-/** The draft rows' shared verbs — add, insert-before, stage-delete,
- *  restore — parameterized by the row factory; the field-level
- *  staging (stageField / unstageField and their index siblings) keeps
- *  its own per-facet dispatch, only the row-level machinery shares. */
-interface DraftRows<Row extends { id: number; origin: string | null; deleted?: boolean }> {
-  draft: { value: Row[] }
-  newRow: () => Row
-  onAdded?: (row: Row) => void
-}
-
-function draftRowVerbs<Row extends { id: number; origin: string | null; deleted?: boolean }>(
-  rows: DraftRows<Row>,
-  epoch: { value: number },
-  selectedRowId: { value: number | null },
-) {
-  function add(): Row {
-    const row = rows.newRow()
-    rows.draft.value.push(row)
-    rows.onAdded?.(row)
-    selectedRowId.value = row.id
-    return row
-  }
-
-  function insertBefore(rowId: number): void {
-    const index = rows.draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = rows.newRow()
-    rows.draft.value.splice(index, 0, row)
-    rows.onAdded?.(row)
-    selectedRowId.value = row.id
-    epoch.value++
-  }
-
-  /** A live row stays dimmed and reversible until the apply; a
-   *  brand-new row is deleted outright (nothing of it is on the
-   *  server). Splicing a row away re-seats the selection. */
-  function stageDelete(rowId: number): void {
-    const index = rows.draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const row = rows.draft.value[index]
-    if (row.deleted) return
-    if (row.origin === null) {
-      rows.draft.value.splice(index, 1)
-      epoch.value++
-      if (selectedRowId.value === rowId) {
-        selectedRowId.value =
-          rows.draft.value[Math.min(index, rows.draft.value.length - 1)]?.id ?? null
-      }
-      return
-    }
-    row.deleted = true
-  }
-
-  function stageDeletes(rowIds: number[]): void {
-    for (const rowId of rowIds) stageDelete(rowId)
-  }
-
-  function unstageDelete(rowId: number): void {
-    const row = rows.draft.value.find((candidate) => candidate.id === rowId)
-    if (row) row.deleted = false
-  }
-
-  function unstageDeletes(rowIds: number[]): void {
-    for (const rowId of rowIds) unstageDelete(rowId)
-  }
-
-  return { add, insertBefore, stageDelete, unstageDelete, stageDeletes, unstageDeletes }
-}
-
 export function useStructureEdit(tab: {
   connectionId: string
   schema: string
@@ -128,9 +61,34 @@ export function useStructureEdit(tab: {
   /** The live secondary indexes (PRIMARY excluded — the columns face's
    *  key marks carry it); the index face's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
-  const draft = ref<StructureDraftColumn[]>([])
-  const indexDraft = ref<StructureDraftIndex[]>([])
-  const tableComment = ref('')
+  /** The faces' ledgers: one gesture appends one action, and the draft
+   *  views are the folds over the staged snapshots. A gesture in
+   *  progress collects its ops beside the log; the fold reads the
+   *  would-be state, so mid-gesture guards see it. */
+  const draftBase = ref<StructureDraftColumn[]>([])
+  const draftActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const draftRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const draftGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
+  const effectiveDraftActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
+    draftGesture.value !== null
+      ? [...draftActions.value, { ops: draftGesture.value }]
+      : draftActions.value,
+  )
+  const draft = computed<StructureDraftColumn[]>(() =>
+    fold(draftBase.value, effectiveDraftActions.value),
+  )
+  const indexDraftBase = ref<StructureDraftIndex[]>([])
+  const indexActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const indexRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const indexGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
+  const effectiveIndexActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
+    indexGesture.value !== null
+      ? [...indexActions.value, { ops: indexGesture.value }]
+      : indexActions.value,
+  )
+  const indexDraft = computed<StructureDraftIndex[]>(() =>
+    fold(indexDraftBase.value, effectiveIndexActions.value),
+  )
   const nextRowId = ref(1)
   const nextIndexRowId = ref(1)
   /** New index rows whose name still rides the derived suggestion —
@@ -166,10 +124,11 @@ export function useStructureEdit(tab: {
   }
 
   function rebuildDraft(): void {
-    draft.value = draftFromColumns(original.value)
+    draftBase.value = draftFromColumns(original.value)
+    draftActions.value = []
+    draftRedo.value = []
     nextRowId.value = original.value.length + 1
-    tableComment.value = originalTableComment.value
-    selectedRowId.value = draft.value[0]?.id ?? null
+    selectedRowId.value = draftBase.value[0]?.id ?? null
     paramStashByRow.clear()
     structureEpoch.value++
   }
@@ -221,9 +180,11 @@ export function useStructureEdit(tab: {
   }
 
   function rebuildIndexDraft(): void {
-    indexDraft.value = draftFromIndexes(originalIndexes.value)
+    indexDraftBase.value = draftFromIndexes(originalIndexes.value)
+    indexActions.value = []
+    indexRedo.value = []
     indexRowIdByName.clear()
-    for (const row of indexDraft.value) indexRowIdByName.set(row.name, row.id)
+    for (const row of indexDraftBase.value) indexRowIdByName.set(row.name, row.id)
     derivedIndexNames.clear()
   }
 
@@ -287,6 +248,157 @@ export function useStructureEdit(tab: {
     return stash
   }
 
+  const columnRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
+
+  /** The faces' commit points — any new content clears the redo side. */
+  function commitDraft(action: DraftAction<IdentityRowRef<number>>): void {
+    draftRedo.value = []
+    draftActions.value = [...draftActions.value, action]
+  }
+
+  function commitIndex(action: DraftAction<IdentityRowRef<number>>): void {
+    indexRedo.value = []
+    indexActions.value = [...indexActions.value, action]
+  }
+
+  function appendDraftAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
+    if (draftGesture.value !== null) {
+      draftGesture.value = [...draftGesture.value, ...ops]
+      return
+    }
+    commitDraft({ ops })
+  }
+
+  function appendIndexAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
+    if (indexGesture.value !== null) {
+      indexGesture.value = [...indexGesture.value, ...ops]
+      return
+    }
+    commitIndex({ ops })
+  }
+
+  /** One gesture = one action on one face's log: a multi-verb body (a
+   *  growing paste, a menu's per-cell loop) lands as a single undo
+   *  step. Nested calls join the outer gesture. */
+  function runGesture<Face extends 'draft' | 'index', T>(
+    face: Face,
+    body: () => T,
+  ): T {
+    const open = face === 'draft' ? draftGesture : indexGesture
+    if (open.value !== null) return body()
+    open.value = []
+    try {
+      return body()
+    } finally {
+      const ops = open.value
+      open.value = null
+      if (ops.length > 0) {
+        const action = { ops }
+        if (face === 'draft') commitDraft(action)
+        else commitIndex(action)
+      }
+    }
+  }
+
+  /** The grip drag brackets its pointermoves: open at the press, close
+   *  at the release — the whole drag is one action. Idempotent. */
+  function beginGesture(face: 'draft' | 'index'): void {
+    const open = face === 'draft' ? draftGesture : indexGesture
+    if (open.value === null) open.value = []
+  }
+
+  function endGesture(face: 'draft' | 'index'): void {
+    const open = face === 'draft' ? draftGesture : indexGesture
+    const ops = open.value
+    open.value = null
+    if (ops !== null && ops.length > 0) {
+      const action = { ops }
+      if (face === 'draft') commitDraft(action)
+      else commitIndex(action)
+    }
+  }
+
+  /** Pop the face log's tail action onto the face's redo side — the
+   *  last gesture leaves. A drag gesture still open owns the log;
+   *  undo stands down. */
+  function undoFields(): void {
+    if (draftGesture.value !== null || draftActions.value.length === 0) return
+    draftRedo.value = [draftActions.value[draftActions.value.length - 1]!, ...draftRedo.value]
+    draftActions.value = popTail(draftActions.value)
+  }
+
+  function undoIndexes(): void {
+    if (indexGesture.value !== null || indexActions.value.length === 0) return
+    indexRedo.value = [indexActions.value[indexActions.value.length - 1]!, ...indexRedo.value]
+    indexActions.value = popTail(indexActions.value)
+  }
+
+  /** Re-apply the face's last undone gesture. */
+  function redoFields(): void {
+    if (draftGesture.value !== null || draftRedo.value.length === 0) return
+    commitDraft(draftRedo.value[0]!)
+    draftRedo.value = draftRedo.value.slice(1)
+  }
+
+  function redoIndexes(): void {
+    if (indexGesture.value !== null || indexRedo.value.length === 0) return
+    commitIndex(indexRedo.value[0]!)
+    indexRedo.value = indexRedo.value.slice(1)
+  }
+
+  const canUndoFields = computed(
+    () => !applying.value && draftGesture.value === null && draftActions.value.length > 0,
+  )
+  const canUndoIndexes = computed(
+    () => !applying.value && indexGesture.value === null && indexActions.value.length > 0,
+  )
+  const canRedoFields = computed(
+    () => !applying.value && draftGesture.value === null && draftRedo.value.length > 0,
+  )
+  const canRedoIndexes = computed(
+    () => !applying.value && indexGesture.value === null && indexRedo.value.length > 0,
+  )
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture costs no undo step). */
+  function stageWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (!row) return
+    const record = row as unknown as Record<string, unknown>
+    const ops = writes
+      .filter((write) => record[write.field] !== write.after)
+      .map((write) => ({
+        kind: 'cell' as const,
+        row: columnRef(rowId),
+        field: write.field,
+        after: write.after,
+      }))
+    if (ops.length > 0) appendDraftAction(ops)
+  }
+
+  /** The comment's ledger entry: consecutive writes merge into the
+   *  tail action — one typing run is one gesture. */
+  function stageTableComment(text: string): void {
+    const log = draftActions.value
+    const tail = log[log.length - 1]
+    if (tail && tail.ops.length === 1 && tail.ops[0].kind === 'tableComment') {
+      draftActions.value = [...log.slice(0, -1), { ops: [{ kind: 'tableComment', after: text }] }]
+      return
+    }
+    appendDraftAction([{ kind: 'tableComment', after: text }])
+  }
+
+  const tableComment = computed({
+    get: () => {
+      let comment = originalTableComment.value
+      for (const action of draftActions.value) {
+        for (const op of action.ops) if (op.kind === 'tableComment') comment = op.after
+      }
+      return comment
+    },
+    set: (text: string) => stageTableComment(text),
+  })
+
   function stageField(rowId: number, field: StructureField, value: string | boolean | null): void {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
@@ -307,19 +419,19 @@ export function useStructureEdit(tab: {
         else if (['false', '0'].includes(lowered)) nullable = true
       }
       if (nullable === null) return
-      row.nullable = nullable
+      stageWrites(rowId, [{ field: 'nullable', after: nullable }])
       return
     }
     if (field === 'primary') {
       if (typeof value !== 'boolean') return
-      row.primary = value
+      stageWrites(rowId, [{ field: 'primary', after: value }])
       return
     }
     // The default field carries null and the empty string as distinct
     // states — the cell's vocabulary layer (mysqlDefaults) folds text
     // before staging; the value lands here as given.
     if (field === 'default') {
-      row.default = typeof value === 'string' ? value : null
+      stageWrites(rowId, [{ field: 'default', after: typeof value === 'string' ? value : null }])
       return
     }
     if (field === 'type') {
@@ -329,28 +441,31 @@ export function useStructureEdit(tab: {
       // fill. Both sides of the swap sync to the stash.
       const stash = stashOfRow(rowId)
       const before = splitTypeText(row.type)
-      row.type = withTypeHeadStashed(String(value ?? ''), (family) => stash.get(family))
-      const after = splitTypeText(row.type)
+      const next = withTypeHeadStashed(String(value ?? ''), (family) => stash.get(family))
+      const after = splitTypeText(next)
       stash.set(familyWordOf(before.head), before.params)
       stash.set(familyWordOf(after.head), after.params)
+      stageWrites(rowId, [{ field: 'type', after: next }])
       return
     }
     const text = typeof value === 'string' ? value : value == null ? '' : String(value)
-    if (field === 'name') row.name = text.trim()
-    else if (field === 'comment') row.comment = text
+    if (field === 'name') stageWrites(rowId, [{ field: 'name', after: text.trim() }])
+    else if (field === 'comment') stageWrites(rowId, [{ field: 'comment', after: text }])
     else if (field === 'auto_increment') {
-      if (value === 'on' || value === 'off') row.autoIncrement = value
+      if (value === 'on' || value === 'off') stageWrites(rowId, [{ field: 'autoIncrement', after: value }])
     } else if (field === 'invisible') {
-      if (value === 'on' || value === 'off') row.invisible = value
+      if (value === 'on' || value === 'off') stageWrites(rowId, [{ field: 'invisible', after: value }])
     } else if (field === 'on_update') {
-      row.onUpdate = text
+      stageWrites(rowId, [{ field: 'onUpdate', after: text }])
     } else if (field === 'charset') {
       // The form stages the pair through the one field: a staged
       // charset text carries "charset" or "charset:collation" — the
       // empty string hands the pair back to the table default.
       const [charsetPart, collationPart] = text.split(':')
-      row.charset = charsetPart ?? ''
-      row.collation = collationPart ?? ''
+      stageWrites(rowId, [
+        { field: 'charset', after: charsetPart ?? '' },
+        { field: 'collation', after: collationPart ?? '' },
+      ])
     }
   }
 
@@ -361,9 +476,10 @@ export function useStructureEdit(tab: {
   function stageTypeParams(rowId: number, text: string): void {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
-    row.type = withTypeParams(row.type, text)
-    const after = splitTypeText(row.type)
+    const next = withTypeParams(row.type, text)
+    const after = splitTypeText(next)
     stashOfRow(rowId).set(familyWordOf(after.head), after.params)
+    stageWrites(rowId, [{ field: 'type', after: next }])
   }
 
   function newColumnRow(): StructureDraftColumn {
@@ -384,13 +500,73 @@ export function useStructureEdit(tab: {
     }
   }
 
-  const columnRows = draftRowVerbs({ draft, newRow: newColumnRow }, structureEpoch, selectedRowId)
-  const addColumn = columnRows.add
-  const insertColumnBefore = columnRows.insertBefore
-  const stageDelete = columnRows.stageDelete
-  const stageDeletes = columnRows.stageDeletes
-  const unstageDelete = columnRows.unstageDelete
-  const unstageDeletes = columnRows.unstageDeletes
+  /** The tail add — the new row appends; the prefix's coordinates
+   *  survive (no epoch bump) and the selection rides to the row. */
+  function addColumn(): StructureDraftColumn {
+    const row = newColumnRow()
+    appendDraftAction([{ kind: 'rowAdd', row: columnRef(row.id), entity: row }])
+    selectedRowId.value = row.id
+    return row
+  }
+
+  /** The insert-before add: the row lands at the anchor's seat (add
+   *  then move — the reducer's two ops); the reshape bumps the epoch. */
+  function insertColumnBefore(rowId: number): void {
+    const seat = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (seat < 0) return
+    const row = newColumnRow()
+    appendDraftAction([
+      { kind: 'rowAdd', row: columnRef(row.id), entity: row },
+      { kind: 'rowMove', row: columnRef(row.id), to: seat },
+    ])
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** A live row dims reversibly; a brand-new row leaves the view. A
+   *  removal reshapes the view — the epoch bumps, and the selection
+   *  re-seats at a removed row's place. The gesture's rows share one
+   *  action (one undo step). */
+  function stageDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    let reshaped = false
+    let removedSelectedSeat: number | null = null
+    for (const rowId of rowIds) {
+      const row = draft.value.find((candidate) => candidate.id === rowId)
+      if (!row || row.deleted) continue
+      if (row.origin === null) {
+        reshaped = true
+        if (selectedRowId.value === rowId) {
+          removedSelectedSeat = draft.value.findIndex((candidate) => candidate.id === rowId)
+        }
+      }
+      ops.push({ kind: 'rowDelete', row: columnRef(rowId) })
+    }
+    if (ops.length === 0) return
+    appendDraftAction(ops)
+    if (!reshaped) return
+    structureEpoch.value++
+    if (removedSelectedSeat === null) return
+    const remaining = draft.value
+    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
+  }
+
+  function stageDelete(rowId: number): void {
+    stageDeletes([rowId])
+  }
+
+  function unstageDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    for (const rowId of rowIds) {
+      const row = draft.value.find((candidate) => candidate.id === rowId)
+      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: columnRef(rowId) })
+    }
+    if (ops.length > 0) appendDraftAction(ops)
+  }
+
+  function unstageDelete(rowId: number): void {
+    unstageDeletes([rowId])
+  }
 
   /** Move one row one seat up or down. The plan reads the draft's
    *  order as the intended column order (AFTER/FIRST clauses). */
@@ -398,9 +574,8 @@ export function useStructureEdit(tab: {
     const index = draft.value.findIndex((candidate) => candidate.id === rowId)
     const target = index + direction
     if (index < 0 || target < 0 || target >= draft.value.length) return
-    const [row] = draft.value.splice(index, 1)
-    draft.value.splice(target, 0, row)
-    selectedRowId.value = row.id
+    appendDraftAction([{ kind: 'rowMove', row: columnRef(rowId), to: target }])
+    selectedRowId.value = rowId
     structureEpoch.value++
   }
 
@@ -411,26 +586,24 @@ export function useStructureEdit(tab: {
     if (index < 0) return
     const target = Math.max(0, Math.min(targetIndex, draft.value.length - 1))
     if (target === index) return
-    const [row] = draft.value.splice(index, 1)
-    draft.value.splice(target, 0, row)
-    selectedRowId.value = row.id
+    appendDraftAction([{ kind: 'rowMove', row: columnRef(rowId), to: target }])
+    selectedRowId.value = rowId
     structureEpoch.value++
   }
 
   /** One field's unstage for the columns face — the draft field
    *  returns to the live column's value. False when there is nothing
-   *  to unstage (deleted or brand-new row, unknown field, already
-   *  live). */
+   *  to return to: a deleted or brand-new row, or an unknown field. */
   function unstageField(rowId: number, field: string): boolean {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted || row.origin === null) return false
     const live = original.value.find((column) => column.name === row.origin)
     if (!live) return false
-    if (field === 'name') row.name = live.name
-    else if (field === 'type') row.type = live.type
-    else if (field === 'nullable') row.nullable = live.nullable
-    else if (field === 'default') row.default = live.default ?? null
-    else if (field === 'comment') row.comment = live.comment
+    if (field === 'name') stageWrites(rowId, [{ field, after: live.name }])
+    else if (field === 'type') stageWrites(rowId, [{ field, after: live.type }])
+    else if (field === 'nullable') stageWrites(rowId, [{ field, after: live.nullable }])
+    else if (field === 'default') stageWrites(rowId, [{ field, after: live.default ?? null }])
+    else if (field === 'comment') stageWrites(rowId, [{ field, after: live.comment }])
     else return false
     return true
   }
@@ -452,6 +625,25 @@ export function useStructureEdit(tab: {
     return columns.length > 0 ? `idx_${columns.join('_')}` : ''
   }
 
+  const indexRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture costs no undo step). */
+  function stageIndexWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
+    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row) return
+    const record = row as unknown as Record<string, unknown>
+    const ops = writes
+      .filter((write) => record[write.field] !== write.after)
+      .map((write) => ({
+        kind: 'cell' as const,
+        row: indexRef(rowId),
+        field: write.field,
+        after: write.after,
+      }))
+    if (ops.length > 0) appendIndexAction(ops)
+  }
+
   /** Stage one index field. The fields mirror the wire: name/kind are
    *  text (kind folds to lowercase on stage — the wire's vocabulary),
    *  unique toggles through null (first flip stages the live flag's
@@ -461,23 +653,29 @@ export function useStructureEdit(tab: {
     const row = indexDraft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
     if (field === 'name') {
-      row.name = String(value).trim()
       derivedIndexNames.delete(rowId)
+      stageIndexWrites(rowId, [{ field, after: String(value).trim() }])
     } else if (field === 'kind') {
-      row.kind = String(value).trim().toLowerCase()
+      stageIndexWrites(rowId, [{ field, after: String(value).trim().toLowerCase() }])
     } else if (field === 'unique') {
       if (typeof value !== 'boolean') return
-      row.unique = value
+      stageIndexWrites(rowId, [{ field, after: value }])
     } else if (field === 'parts') {
-      row.partsText = String(value)
+      // The diff's field word is "parts"; the row's own property is
+      // partsText — the op writes the property.
+      const writes: Array<{ field: string; after: unknown }> = [
+        { field: 'partsText', after: String(value) },
+      ]
       if (derivedIndexNames.has(rowId)) {
-        const derived = deriveIndexName(row.partsText)
-        if (derived !== '') row.name = derived
+        const derived = deriveIndexName(String(value))
+        if (derived !== '') writes.push({ field: 'name', after: derived })
       }
+      stageIndexWrites(rowId, writes)
     } else if (field === 'invisible') {
-      if (value === 'on' || value === 'off') row.invisible = value
+      if (value !== 'on' && value !== 'off') return
+      stageIndexWrites(rowId, [{ field, after: value }])
     } else if (field === 'comment') {
-      row.comment = String(value)
+      stageIndexWrites(rowId, [{ field, after: String(value) }])
     }
   }
 
@@ -494,31 +692,91 @@ export function useStructureEdit(tab: {
     }
   }
 
-  const indexRows = draftRowVerbs(
-    { draft: indexDraft, newRow: newIndexRow, onAdded: (row) => derivedIndexNames.add(row.id) },
-    structureEpoch,
-    selectedRowId,
-  )
-  const addIndex = indexRows.add
-  const insertIndexBefore = indexRows.insertBefore
-  const stageIndexDelete = indexRows.stageDelete
-  const unstageIndexDelete = indexRows.unstageDelete
+  /** The tail add — the new row appends; the prefix's coordinates
+   *  survive (no epoch bump) and the selection rides to the row. */
+  function addIndex(): StructureDraftIndex {
+    const row = newIndexRow()
+    appendIndexAction([{ kind: 'rowAdd', row: indexRef(row.id), entity: row }])
+    derivedIndexNames.add(row.id)
+    selectedRowId.value = row.id
+    return row
+  }
+
+  /** The insert-before add: the row lands at the anchor's seat (add
+   *  then move — the reducer's two ops); the reshape bumps the epoch
+   *  (stored coordinates stop matching). */
+  function insertIndexBefore(rowId: number): void {
+    const seat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (seat < 0) return
+    const row = newIndexRow()
+    appendIndexAction([
+      { kind: 'rowAdd', row: indexRef(row.id), entity: row },
+      { kind: 'rowMove', row: indexRef(row.id), to: seat },
+    ])
+    derivedIndexNames.add(row.id)
+    selectedRowId.value = row.id
+    structureEpoch.value++
+  }
+
+  /** A live row dims reversibly; a brand-new row leaves the view. A
+   *  removal reshapes the view — the epoch bumps, and the selection
+   *  re-seats at a removed row's place. The gesture's rows share one
+   *  action (one undo step). */
+  function stageIndexDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    let reshaped = false
+    let removedSelectedSeat: number | null = null
+    for (const rowId of rowIds) {
+      const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+      if (!row || row.deleted) continue
+      if (row.origin === null) {
+        reshaped = true
+        if (selectedRowId.value === rowId) {
+          removedSelectedSeat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+        }
+      }
+      ops.push({ kind: 'rowDelete', row: indexRef(rowId) })
+    }
+    if (ops.length === 0) return
+    appendIndexAction(ops)
+    if (!reshaped) return
+    structureEpoch.value++
+    if (removedSelectedSeat === null) return
+    const remaining = indexDraft.value
+    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
+  }
+
+  function stageIndexDelete(rowId: number): void {
+    stageIndexDeletes([rowId])
+  }
+
+  function unstageIndexDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    for (const rowId of rowIds) {
+      const row = indexDraft.value.find((candidate) => candidate.id === rowId)
+      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: indexRef(rowId) })
+    }
+    if (ops.length > 0) appendIndexAction(ops)
+  }
+
+  function unstageIndexDelete(rowId: number): void {
+    unstageIndexDeletes([rowId])
+  }
 
   /** One field's unstage — the draft field returns to the live value
    *  (the three-state words fold to untouched; parts recomposes the
-   *  live list). False when there is nothing to unstage: a deleted or
-   *  brand-new row (nothing live to return to), an unknown field, or
-   *  a field already carrying the live value. */
+   *  live list). False when there is nothing to return to: a deleted
+   *  or brand-new row, or an unknown field. */
   function unstageIndexField(rowId: number, field: string): boolean {
     const row = indexDraft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted || row.origin === null) return false
     const live = originalIndexes.value.find((candidate) => candidate.name === row.origin)
     if (!live) return false
-    if (field === 'name') row.name = live.name
-    else if (field === 'kind') row.kind = ''
-    else if (field === 'unique') row.unique = null
-    else if (field === 'parts') row.partsText = renderIndexParts(live)
-    else if (field === 'comment') row.comment = null
+    if (field === 'name') stageIndexWrites(rowId, [{ field, after: live.name }])
+    else if (field === 'kind') stageIndexWrites(rowId, [{ field, after: '' }])
+    else if (field === 'unique') stageIndexWrites(rowId, [{ field, after: null }])
+    else if (field === 'parts') stageIndexWrites(rowId, [{ field: 'partsText', after: renderIndexParts(live) }])
+    else if (field === 'comment') stageIndexWrites(rowId, [{ field, after: null }])
     else return false
     return true
   }
@@ -744,7 +1002,9 @@ export function useStructureEdit(tab: {
     addIndex,
     insertIndexBefore,
     stageIndexDelete,
+    stageIndexDeletes,
     unstageIndexDelete,
+    unstageIndexDeletes,
     unstageIndexField,
     stageDelete,
     stageDeletes,
@@ -761,6 +1021,17 @@ export function useStructureEdit(tab: {
     keyMarkByRow,
     livePrimaryKey,
     structureEpoch,
+    runGesture,
+    beginGesture,
+    endGesture,
+    undoFields,
+    undoIndexes,
+    redoFields,
+    redoIndexes,
+    canUndoFields,
+    canUndoIndexes,
+    canRedoFields,
+    canRedoIndexes,
     plan,
     planError,
     planning,

@@ -28,7 +28,7 @@ import {
   Table as TableIcon,
   Trash2,
 } from 'lucide-vue-next'
-import DriverIcon from '@/components/data/DriverIcon.vue'
+import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import {
   deleteConnection,
   listConnections,
@@ -40,7 +40,7 @@ import { showPlannedNotice } from '@/lib/plannedNotice'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
 import { useQueryLease } from '@/lib/queryLease'
 import { exportFullSet } from '@/lib/exportRun'
-import ExportDialog from '@/components/data/ExportDialog.vue'
+import ExportDialog from '@/components/export/ExportDialog.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -761,7 +761,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
               v-if="connectionStates[connection.id]?.status === 'loading'"
               class="size-3 shrink-0 animate-spin text-muted-foreground"
             />
-            <DriverIcon
+            <UiDriverIcon
               v-else
               :driver="connection.driver"
               :state="driverIconState(connection.id)"

@@ -2,17 +2,23 @@
  * Edit buffer for one table tab: cell edits, row deletes, and new rows
  * staged in memory (the server knows nothing until apply), the
  * changed-cell bookkeeping the grid renders from, and the apply
- * lifecycle. Display value = buffer ?? original; a cell reverted to
- * its original leaves the buffer (no no-op UPDATEs); a replacing load
- * (dataEpoch) drops the buffer; clearing a cell means NULL. New rows
- * stage the same way — typing into an insert row's cell is the staging
- * event, an all-empty row never enters the change set — so one Apply
- * covers updates, deletes, and inserts alike.
+ * lifecycle. The staged state is a gesture log (draft-grid/ledger) —
+ * each staging verb appends one action, and the view is the fold of
+ * the log over the loaded page. Display value = buffer ?? original; a
+ * cell reverted to its original leaves the view (no no-op UPDATEs); a
+ * replacing load (dropEdits) drops the page-indexed actions; clearing
+ * a cell means NULL. New rows stage the same way — typing into an
+ * insert row's cell is the staging event, an all-empty row never
+ * enters the change set — so one Apply covers updates, deletes, and
+ * inserts alike.
  */
 import { computed, ref } from 'vue'
 import { RpcError } from '@/api/rpc'
 import { applyErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
+import type { DraftAction, DraftOp } from '@/components/grid/draft/ledger'
+import { undo as popTail } from '@/components/grid/draft/ledger'
+import type { CoordinateRowRef, IdentityRowRef } from '@/components/grid/draft/refs'
 import {
   applyChanges,
   cancelQuery,
@@ -30,6 +36,80 @@ export interface InsertRow {
   values: Map<string, unknown>
 }
 
+/** The data grid's op addresses: live rows by page coordinate, insert
+ *  rows by id. */
+export type DataRowRef = CoordinateRowRef | IdentityRowRef<string>
+type DataAction = DraftAction<DataRowRef>
+type DataOp = DraftOp<DataRowRef>
+
+/** A value no staged cell can carry — the drop count folds against it
+ *  so the count reads the log as the outgoing page held it (the
+ *  replacing page may already sit under the fold). */
+const neverEqual = Symbol()
+
+/** The staged view: the log's fold over the loaded page. The reader is
+ *  the page itself — a cell op replaying against the original it
+ *  equals leaves no override (the unstage cancels through the log). */
+function foldDataPage(
+  actions: readonly DataAction[],
+  original: (row: number, column: string) => unknown,
+): { buffer: Map<number, Map<string, unknown>>; deletedRows: Set<number>; inserts: InsertRow[] } {
+  const buffer = new Map<number, Map<string, unknown>>()
+  const deletedRows = new Set<number>()
+  const inserts: InsertRow[] = []
+  const insertById = new Map<string, InsertRow>()
+  for (const action of actions) {
+    for (const op of action.ops) {
+      if (op.kind === 'cell') {
+        if (op.row.kind === 'identity') {
+          const row = insertById.get(op.row.rowId)
+          if (!row) continue
+          // undefined returns the cell to untouched; null is an
+          // explicit NULL; a string is a real value.
+          if (op.after === undefined) row.values.delete(op.field)
+          else row.values.set(op.field, op.after)
+        } else {
+          const row = op.row.index
+          if (deletedRows.has(row)) continue // a staged delete owns the row
+          let cells = buffer.get(row)
+          if (valuesEqual(op.after, original(row, op.field))) {
+            if (cells?.delete(op.field) && cells.size === 0) buffer.delete(row)
+          } else {
+            if (!cells) {
+              cells = new Map()
+              buffer.set(row, cells)
+            }
+            cells.set(op.field, op.after)
+          }
+        }
+      } else if (op.kind === 'rowDelete') {
+        if (op.row.kind === 'identity') {
+          const row = insertById.get(op.row.rowId)
+          if (!row) continue
+          insertById.delete(op.row.rowId)
+          inserts.splice(inserts.indexOf(row), 1)
+        } else {
+          const row = op.row.index
+          if (deletedRows.has(row)) continue
+          deletedRows.add(row)
+          // the staged cells are meaningless with the row gone
+          buffer.delete(row)
+        }
+      } else if (op.kind === 'rowRestore') {
+        if (op.row.kind === 'coordinate') deletedRows.delete(op.row.index)
+        // insert rows have no restore — the verb never emits one
+      } else if (op.kind === 'rowAdd') {
+        const entity = op.entity as InsertRow
+        const row: InsertRow = { id: entity.id, values: new Map(entity.values) }
+        inserts.push(row)
+        insertById.set(row.id, row)
+      }
+      // rowMove: the data grid never moves rows
+    }
+  }
+  return { buffer, deletedRows, inserts }
+}
+
 export function useTableEdit(context: () => {
   connectionId: string
   schema: string
@@ -40,14 +120,84 @@ export function useTableEdit(context: () => {
   primaryKeys?: string[]
   /** The original cell value as loaded: (row, column) => value. */
   original: (row: number, column: string) => unknown
+  /** The loaded page's version, stamped onto the coordinate actions.
+   *  A replacing load drops those actions (dropEdits); the fold does
+   *  not re-check the stamp. */
+  pageEpoch?: number
 }) {
-  // row -> (column -> staged value); null stages NULL.
-  const buffer = ref(new Map<number, Map<string, unknown>>())
-  // Rows staged for delete, keyed by row index like the buffer.
-  const deletedRows = ref(new Set<number>())
-  // Staged new rows, oldest first; ids are the identity (no row
-  // numbers — the rows live outside the loaded data).
-  const inserts = ref<InsertRow[]>([])
+  // One gesture appends one action; the staged view is the fold.
+  const actions = ref<DataAction[]>([])
+  /** Undone gestures, redo head first; any new content clears it. */
+  const redoStack = ref<DataAction[]>([])
+  /** A gesture in progress collects its ops here; the view folds the
+   *  open gesture with the log, so mid-gesture guards read the
+   *  would-be state. */
+  const gestureOps = ref<DataOp[] | null>(null)
+  const effectiveActions = computed<DataAction[]>(() =>
+    gestureOps.value !== null ? [...actions.value, { ops: gestureOps.value }] : actions.value,
+  )
+  const view = computed(() =>
+    foldDataPage(effectiveActions.value, (row, column) => context().original(row, column)),
+  )
+  const buffer = computed(() => view.value.buffer)
+  const deletedRows = computed(() => view.value.deletedRows)
+  const inserts = computed(() => view.value.inserts)
+
+  /** The coordinate ref one data action addresses a live row by. */
+  function dataRef(row: number): CoordinateRowRef {
+    return { kind: 'coordinate', index: row, pageEpoch: context().pageEpoch ?? 0 }
+  }
+
+  function commit(ops: DataOp[]): void {
+    invalidateBatch()
+    redoStack.value = []
+    actions.value = [...actions.value, { ops }]
+  }
+
+  function appendAction(ops: DataOp[]): void {
+    if (gestureOps.value !== null) {
+      gestureOps.value = [...gestureOps.value, ...ops]
+      return
+    }
+    commit(ops)
+  }
+
+  /** One gesture = one action: a multi-verb body (a growing paste, a
+   *  menu's per-cell loop) lands as a single undo step. Nested calls
+   *  join the outer gesture. */
+  function runGesture<T>(body: () => T): T {
+    if (gestureOps.value !== null) return body()
+    gestureOps.value = []
+    try {
+      return body()
+    } finally {
+      const ops = gestureOps.value
+      gestureOps.value = null
+      if (ops.length > 0) commit(ops)
+    }
+  }
+
+  /** Pop the tail action onto the redo stack — the last gesture's
+   *  staging leaves the log (the transaction window owns the log; undo
+   *  stands down). */
+  function undo(): void {
+    if (applying.value || actions.value.length === 0) return
+    invalidateBatch()
+    redoStack.value = [actions.value[actions.value.length - 1]!, ...redoStack.value]
+    actions.value = popTail(actions.value)
+  }
+
+  /** Re-apply the last undone gesture. */
+  function redo(): void {
+    if (applying.value || redoStack.value.length === 0) return
+    invalidateBatch()
+    const head = redoStack.value[0]!
+    redoStack.value = redoStack.value.slice(1)
+    actions.value = [...actions.value, head]
+  }
+
+  const canUndo = computed(() => !applying.value && actions.value.length > 0)
+  const canRedo = computed(() => !applying.value && redoStack.value.length > 0)
 
   /** The buffer as row changes for the wire; null when nothing is staged.
    *  The full change-set envelope (schema/table/keys) is assembled at
@@ -106,32 +256,27 @@ export function useTableEdit(context: () => {
     () => pending.value.cells + pending.value.inserted + pending.value.deleted,
   )
 
-  /** The one staging engine: per cell, staging the original unstages
-   *  (equality drop), staged-deleted rows are untouchable, and the
-   *  whole batch lands in a single buffer swap. Every staging entry —
-   *  single cell, selection batch, column fill — routes here, so the
-   *  cell semantics live in exactly one place. */
+  /** The one staging engine: per cell, staged-deleted rows are
+   *  untouchable, and the whole batch lands as one action. Reverting a
+   *  cell to its original appends the cancel op — the fold drops the
+   *  override on replay; with nothing staged the gesture is a no-op.
+   *  Every staging entry — single cell, selection batch, column fill —
+   *  routes here, so the cell semantics live in exactly one place. */
   function stageCells(edits: Array<{ row: number; column: string; value: unknown }>): void {
     if (applying.value) return // the transaction owns the buffer while in flight
-    const next = new Map(buffer.value)
+    const viewNow = view.value
+    const ops: DataOp[] = []
     for (const change of edits) {
-      if (deletedRows.value.has(change.row)) continue // a staged delete owns the row
-      const original = context().original(change.row, change.column)
-      const rowCells = next.get(change.row)
-      if (valuesEqual(change.value, original)) {
-        if (!rowCells?.has(change.column)) continue
-        const pruned = new Map(rowCells)
-        pruned.delete(change.column)
-        if (pruned.size === 0) next.delete(change.row)
-        else next.set(change.row, pruned)
-      } else {
-        const staged = new Map(rowCells ?? [])
-        staged.set(change.column, change.value)
-        next.set(change.row, staged)
+      if (viewNow.deletedRows.has(change.row)) continue // a staged delete owns the row
+      if (
+        valuesEqual(change.value, context().original(change.row, change.column)) &&
+        !viewNow.buffer.get(change.row)?.has(change.column)
+      ) {
+        continue // the original with nothing staged: nothing to cancel
       }
+      ops.push({ kind: 'cell', row: dataRef(change.row), field: change.column, after: change.value })
     }
-    invalidateBatch()
-    buffer.value = next
+    if (ops.length > 0) appendAction(ops)
   }
 
   /** Stage one cell. Reverting to the original value unstages it. */
@@ -157,30 +302,28 @@ export function useTableEdit(context: () => {
     )
   }
 
-  /** Batch row deletes (the selection's): each deleted row leaves by
-   *  its original key, so its staged cells are meaningless — and
-   *  un-deleting does not restore them (the user re-edits). */
+  /** Batch row deletes (the selection's): one action for the gesture;
+   *  each deleted row's staged cells are meaningless — and un-deleting
+   *  does not restore them (the user re-edits). */
   function stageDeletes(rows: number[]): void {
     if (applying.value) return // the transaction owns the buffer while in flight
-    const nextDeleted = new Set(deletedRows.value)
-    const nextBuffer = new Map(buffer.value)
+    const ops: DataOp[] = []
     for (const row of rows) {
-      if (nextDeleted.has(row)) continue
-      nextDeleted.add(row)
-      nextBuffer.delete(row)
+      if (view.value.deletedRows.has(row)) continue
+      ops.push({ kind: 'rowDelete', row: dataRef(row) })
     }
-    invalidateBatch()
-    deletedRows.value = nextDeleted
-    buffer.value = nextBuffer
+    if (ops.length > 0) appendAction(ops)
   }
 
-  /** Batch un-deletes (the selection's staged rows). */
+  /** Batch un-deletes (the selection's staged rows), one action. */
   function unstageDeletes(rows: number[]): void {
     if (applying.value) return // the transaction owns the buffer while in flight
-    const next = new Set(deletedRows.value)
-    for (const row of rows) next.delete(row)
-    invalidateBatch()
-    deletedRows.value = next
+    const ops: DataOp[] = []
+    for (const row of rows) {
+      if (!view.value.deletedRows.has(row)) continue
+      ops.push({ kind: 'rowRestore', row: dataRef(row) })
+    }
+    if (ops.length > 0) appendAction(ops)
   }
 
   function stageDelete(row: number): void {
@@ -200,45 +343,47 @@ export function useTableEdit(context: () => {
   }
 
   /** Unstage every cell of one column (hide-with-discard) in both
-   *  channels — the buffer and the insert rows; rows left empty leave
-   *  the buffer. Deleted rows are row-level state, not touched. */
+   *  channels — the page cells cancel through the log, the insert
+   *  cells return to untouched; rows left empty leave the view.
+   *  Deleted rows are row-level state, not touched. One action. */
   function unstageColumn(column: string): void {
     if (applying.value) return // the transaction owns the buffer while in flight
-    const next = new Map<number, Map<string, unknown>>()
-    for (const [row, cells] of buffer.value) {
-      if (!cells.has(column)) {
-        next.set(row, cells)
-        continue
+    const original = context().original
+    const ops: DataOp[] = []
+    for (const [row, cells] of view.value.buffer) {
+      if (cells.has(column)) {
+        ops.push({ kind: 'cell', row: dataRef(row), field: column, after: original(row, column) })
       }
-      const pruned = new Map(cells)
-      pruned.delete(column)
-      if (pruned.size > 0) next.set(row, pruned)
     }
-    for (const row of inserts.value) {
-      if (row.values.has(column)) setInsertValues(row.id, (values) => values.delete(column))
+    for (const row of view.value.inserts) {
+      if (row.values.has(column)) {
+        ops.push({ kind: 'cell', row: { kind: 'identity', rowId: row.id }, field: column, after: undefined })
+      }
     }
-    invalidateBatch()
-    buffer.value = next
+    if (ops.length > 0) appendAction(ops)
   }
 
   /** Drop every staged edit. */
   function reset(): void {
-    buffer.value = new Map()
-    deletedRows.value = new Set()
-    inserts.value = []
+    actions.value = []
+    redoStack.value = []
     invalidateBatch()
   }
 
-  /** Drop only the row-index-addressed channels (cell edits + row
-   *  deletes): a replacing load made those indices stale. Insert rows
-   *  are id-addressed and survive — a reload must not eat the rows
-   *  the other channel still holds. Returns the dropped row count for
-   *  the notice. */
+  /** Drop only the page-coordinate ops (cell edits + row deletes): a
+   *  replacing load made those indices stale. A mixed gesture keeps its
+   *  insert-side ops; the insert rows' id-addressed actions survive — a
+   *  reload must not eat the rows the other channel still holds.
+   *  Returns the dropped row count for the notice. */
   function dropEdits(): number {
-    const dropped = buffer.value.size + deletedRows.value.size
+    const staged = foldDataPage(actions.value, () => neverEqual)
+    const dropped = staged.buffer.size + staged.deletedRows.size
     if (dropped === 0) return 0
-    buffer.value = new Map()
-    deletedRows.value = new Set()
+    actions.value = actions.value.flatMap((action) => {
+      const ops = action.ops.filter((op) => op.kind !== 'tableComment' && op.row.kind === 'identity')
+      return ops.length > 0 ? [{ ops }] : []
+    })
+    redoStack.value = []
     invalidateBatch()
     return dropped
   }
@@ -253,8 +398,7 @@ export function useTableEdit(context: () => {
   function addInsert(): string {
     if (applying.value) return ''
     const row: InsertRow = { id: uuid(), values: new Map() }
-    invalidateBatch()
-    inserts.value = [...inserts.value, row]
+    appendAction([{ kind: 'rowAdd', row: { kind: 'identity', rowId: row.id }, entity: row }])
     return row.id
   }
 
@@ -263,30 +407,25 @@ export function useTableEdit(context: () => {
    *  value). unstageInsertCell returns a cell to untouched. */
   function stageInsertCell(id: string, column: string, value: string | null): void {
     if (applying.value) return
-    setInsertValues(id, (values) => values.set(column, value))
+    const row = view.value.inserts.find((candidate) => candidate.id === id)
+    if (!row || row.values.get(column) === value) return
+    appendAction([{ kind: 'cell', row: { kind: 'identity', rowId: id }, field: column, after: value }])
   }
 
   /** Unstage one insert-row cell (revert to untouched). */
   function unstageInsertCell(id: string, column: string): void {
-    setInsertValues(id, (values) => values.delete(column))
+    if (applying.value) return // the transaction owns the buffer while in flight
+    const row = view.value.inserts.find((candidate) => candidate.id === id)
+    if (!row || !row.values.has(column)) return
+    appendAction([{ kind: 'cell', row: { kind: 'identity', rowId: id }, field: column, after: undefined }])
   }
 
-  /** Remove one insert row entirely (Esc on an empty row, the row's
-   *  remove affordance); a typed row discards its cells with it. */
+  /** Remove one insert row entirely (the strip's remove verb, the
+   *  menu's remove row); a typed row discards its cells with it. */
   function removeInsert(id: string): void {
     if (applying.value) return
-    invalidateBatch()
-    inserts.value = inserts.value.filter((insert) => insert.id !== id)
-  }
-
-  function setInsertValues(id: string, mutate: (values: Map<string, unknown>) => void): void {
-    const row = inserts.value.find((insert) => insert.id === id)
-    if (!row) return
-    const values = new Map(row.values)
-    mutate(values)
-    row.values = values
-    invalidateBatch()
-    inserts.value = [...inserts.value]
+    if (!view.value.inserts.some((row) => row.id === id)) return
+    appendAction([{ kind: 'rowDelete', row: { kind: 'identity', rowId: id } }])
   }
 
   const applying = ref(false)
@@ -419,6 +558,11 @@ export function useTableEdit(context: () => {
     removeInsert,
     reset,
     dropEdits,
+    runGesture,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
     apply,
     cancelApply,
   }

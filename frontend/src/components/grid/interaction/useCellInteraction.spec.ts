@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
-import type { ResultColumn } from '@/api/query'
+import type { GridColumn } from '../contract'
 import { useCellInteraction } from './useCellInteraction'
-import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize } from './cellSelection'
+import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize, type CellSet } from '../cellSelection'
 
-// The machine is tested headless: the viewport stays null (every DOM
-// query no-ops) except where a case explicitly fakes the editing
-// input. State, not DOM, is the contract here. The drag auto-scroll is
+// The machine is tested headless: the engine command stubs are inert
+// (no DOM lives in this suite). State, not DOM, is the contract. The
+// drag auto-scroll is
 // frame-driven and headless has no frames — the rAF stub never fires
 // the callback, so the loop stays dormant through every drag below;
 // the pointer tracker needs only the listener pair to exist, and the
@@ -21,10 +21,10 @@ vi.stubGlobal('document', {
   execCommand: () => {},
 })
 
-const columns: ResultColumn[] = [
-  { name: 'id', type: 'INT', nullable: false },
-  { name: 'name', type: 'VARCHAR', nullable: true },
-  { name: 'note', type: 'TEXT', nullable: true },
+const columns: GridColumn[] = [
+  { name: 'id', type: 'INT' },
+  { name: 'name', type: 'VARCHAR' },
+  { name: 'note', type: 'TEXT' },
 ]
 
 const defaultRows = (): unknown[][] => [
@@ -93,26 +93,41 @@ function harness(
     cellMenu: vi.fn(),
     rowDelete: vi.fn(),
   }
-  const viewport = ref<HTMLElement | null>(null)
+  const commands = {
+    focusEditInput: vi.fn(),
+    selectEditValue: vi.fn(),
+    stageEditValue: vi.fn(),
+    scrollCellIntoView: vi.fn(),
+    topRenderedRow: vi.fn<(column: number) => number | null>(() => null),
+    focusViewport: vi.fn(),
+    viewportRect: vi.fn(() => null),
+    scrollBy: vi.fn(),
+    hitTest: vi.fn(() => null),
+  }
   const grid = useCellInteraction({
     props,
     events,
-    viewport,
     focusDisplay: (value) => (value === null || value === undefined ? '' : String(value)),
+    ...commands,
     ...hostExtra,
   })
-  return { props, events, viewport, grid }
+  return { props, events, commands, grid }
 }
 
-/** Fake a viewport rendering the given identity keys ("row,col") —
- *  the pick typing entry reads the virtualizer's window through a
- *  query, and headless has no real rows to find. */
+/** Fake the engine's virtual-window read rendering the given identity
+ *  keys ("row,col") — the pick typing entry reads it, and headless
+ *  has no real rows to find. */
 function renderCells(h: ReturnType<typeof harness>, keys: string[]): void {
-  h.viewport.value = {
-    querySelectorAll: () => keys.map((cell) => ({ dataset: { cell } })),
-    querySelector: () => null,
-    focus: () => {},
-  } as unknown as HTMLElement
+  h.commands.topRenderedRow.mockImplementation((column: number) => {
+    let top: number | null = null
+    for (const key of keys) {
+      if (!key.endsWith(`,${column}`)) continue
+      const row = Number(key.slice(0, key.indexOf(',')))
+      if (h.props.deletedRows?.has(row)) continue
+      if (top === null || row < top) top = row
+    }
+    return top
+  })
 }
 
 /** A focused cell at (row, column) with no selection left over. */
@@ -177,6 +192,51 @@ describe('pointer selection', () => {
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     grid.endDrag()
     expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '1,0', '1,1'])
+  })
+
+  it('a same-cell extension keeps the set wholesale', () => {
+    const { grid } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    grid.hoverCell(mouse(120, 100, 1005), 0, 0)
+    const before = grid.selectedCells.value
+    grid.hoverCell(mouse(125, 105, 1010), 0, 0)
+    expect(grid.selectedCells.value).toBe(before)
+    grid.hoverCell(mouse(130, 110, 1015), 0, 2)
+    expect(grid.selectedCells.value).not.toBe(before)
+    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,1', '0,2', '1,1', '1,2'])
+  })
+
+  it('selectedRows covers the shapes without the cell listing', () => {
+    const empty = harness([])
+    expect(empty.grid.selectedRows.value).toEqual([])
+    // a picked column on an empty table still names no row
+    empty.grid.selectColumn(0)
+    expect(empty.grid.selectedRows.value).toEqual([])
+
+    const { grid } = focused()
+    expect(grid.selectedRows.value).toEqual([])
+    grid.pressCell(mouse(100, 100, 1100, { shiftKey: true }), 0, 0)
+    expect(grid.selectedRows.value).toEqual([0, 1])
+    grid.selectColumn(2)
+    expect(grid.selectedRows.value).toEqual([0, 1, 2])
+  })
+
+  it('pureRectangle marks the standing rectangle and nothing else', async () => {
+    const { grid, props } = harness()
+    grid.pressCell(mouse(100, 100, 1000), 1, 1)
+    expect(grid.pureRectangle.value).toBe(false)
+    grid.hoverCell(mouse(120, 100, 1005), 0, 2)
+    expect(grid.pureRectangle.value).toBe(true)
+    grid.endDrag()
+    // a hidden column prunes the set; the pruned set becomes the base
+    // and the rectangle is no longer pure
+    props.hiddenColumns = ['note']
+    await nextTick()
+    expect(grid.pureRectangle.value).toBe(false)
+    // a split selection accumulates into the base from its first toggle
+    const split = harness()
+    split.grid.pressCell(mouse(100, 100, 1000, { ctrlKey: true }), 0, 0)
+    expect(split.grid.pureRectangle.value).toBe(false)
   })
 
   it('a click on the drag origin collapses the selection and edits', () => {
@@ -564,8 +624,6 @@ describe('keyboard navigation', () => {
   it('editing horizontal arrows never leave the cell (even at the edge)', () => {
     const h = harness()
     const { grid, events } = focused(h, 1, 1)
-    const input = { selectionStart: 0, selectionEnd: 0, value: 'abc', focus: vi.fn(), setSelectionRange: vi.fn(), select: vi.fn(), scrollIntoView: vi.fn() }
-    h.viewport.value = { querySelector: () => input } as unknown as HTMLElement
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'abc' } } as unknown as Event)
     // collapsed at the left edge: still the caret's stroke, not the grid's
@@ -778,10 +836,8 @@ describe('column pick', () => {
 
   it('the pick parks DOM focus on the viewport', () => {
     const h = harness()
-    const focus = vi.fn()
-    h.viewport.value = { focus } as unknown as HTMLElement
     h.grid.selectColumn(1)
-    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(h.commands.focusViewport).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -1497,5 +1553,65 @@ describe('paging keys', () => {
     h.grid.cellKeydown(home)
     expect(h.grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     expect(home.preventDefault).not.toHaveBeenCalled()
+  })
+})
+
+describe('mutex invariants', () => {
+  // The guard battery: after every gesture the two exclusions hold —
+  // editing owns the cell (no selection, no pick) and a pick owns the
+  // header (no focus, no selection). A gesture that forgets its
+  // clearing turns one of these red.
+  function assertInvariants(grid: {
+    editing: { value: boolean }
+    selectedCells: { value: CellSet }
+    selectedColumns: { value: Set<number> }
+    focusedCell: { value: unknown }
+  }): void {
+    if (grid.editing.value) {
+      expect(cellSetSize(grid.selectedCells.value)).toBe(0)
+      expect(grid.selectedColumns.value.size).toBe(0)
+    }
+    if (grid.selectedColumns.value.size > 0) {
+      expect(grid.focusedCell.value).toBeNull()
+      expect(cellSetSize(grid.selectedCells.value)).toBe(0)
+    }
+  }
+
+  it('every edit entry leaves no selection or pick behind', () => {
+    const entries: Array<(grid: ReturnType<typeof useCellInteraction>) => void> = [
+      (grid) => grid.cellKeydown(key('F2')),
+      (grid) => grid.cellKeydown(key('a')),
+      (grid) => grid.cellKeydown(key('Enter')),
+    ]
+    for (const enter of entries) {
+      const { grid } = focused()
+      enter(grid)
+      assertInvariants(grid)
+      expect(grid.editing.value).toBe(true)
+    }
+  })
+
+  it('a pick drops the focus and a press drops the pick', () => {
+    const h = focused()
+    h.grid.selectColumn(1)
+    assertInvariants(h.grid)
+    expect(h.grid.selectedColumns.value.size).toBe(1)
+    expect(h.grid.focusedCell.value).toBeNull()
+    h.grid.pressCell(mouse(100, 100, 1000), 2, 2)
+    h.grid.endDrag()
+    assertInvariants(h.grid)
+    expect(h.grid.selectedColumns.value.size).toBe(0)
+    expect(h.grid.focusedCell.value).toEqual({ row: 2, column: 2 })
+  })
+
+  it('an epoch bump clears an open session entirely', async () => {
+    const h = focused()
+    h.grid.cellKeydown(key('F2'))
+    expect(h.grid.editing.value).toBe(true)
+    h.props.dataEpoch += 1
+    await nextTick()
+    assertInvariants(h.grid)
+    expect(h.grid.editing.value).toBe(false)
+    expect(h.grid.focusedCell.value).toBeNull()
   })
 })

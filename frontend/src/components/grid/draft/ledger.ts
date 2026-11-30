@@ -1,0 +1,90 @@
+/** The staged-state ledger: each user gesture appends one action, and
+ *  the face's draft view is the fold of the actions over its live
+ *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Undo is
+ *  the log minus its tail. Faces own eligibility and the folded values
+ *  (a cell op's `after` is the face-folded value); the reducer knows
+ *  none of the vocabularies. */
+
+import type { RowRef } from './refs'
+
+/** One user gesture — the undo unit. Its ops replay in order. */
+export interface DraftAction<R extends RowRef = RowRef> {
+  ops: DraftOp<R>[]
+}
+
+export type DraftOp<R extends RowRef = RowRef> =
+  /** A field write on the addressed row (null = an explicit NULL). */
+  | { kind: 'cell'; row: R; field: string; after: unknown }
+  /** A live row takes the staged-delete flag; a brand-new row (an
+   *  empty origin) leaves the view outright. */
+  | { kind: 'rowDelete'; row: R }
+  | { kind: 'rowRestore'; row: R }
+  /** A brand-new row joins at the tail; its seat comes from a
+   *  following rowMove when the gesture names one. */
+  | { kind: 'rowAdd'; row: R; entity: unknown }
+  /** The row re-seats at `to` (clamped to the view's length). */
+  | { kind: 'rowMove'; row: R; to: number }
+  /** A surface-level field beside the rows (the table comment); not
+   *  row-domain — the face reads the log beside the fold. */
+  | { kind: 'tableComment'; after: string }
+
+/** The draft row's shared spine: the stable id, the live origin (null
+ *  = born in this draft), the staged-delete flag. */
+export interface DraftRowSpine {
+  id: number | string
+  origin: string | null
+  deleted?: boolean
+}
+
+function refIndexOf(rows: Array<{ id: number | string }>, ref: RowRef): number {
+  if (ref.kind === 'identity') return rows.findIndex((row) => row.id === ref.rowId)
+  return ref.index
+}
+
+/** The full replay: rows clone off the snapshot, ops apply in order.
+ *  A cell write on a deleted row stages nothing; ops addressing a row
+ *  the view no longer holds no-op. The snapshot and the log stay
+ *  untouched. */
+export function fold<E extends DraftRowSpine>(
+  live: readonly E[],
+  actions: readonly DraftAction[],
+): E[] {
+  const rows: E[] = live.map((row) => ({ ...row }))
+  for (const action of actions) {
+    for (const op of action.ops) {
+      if (op.kind === 'cell') {
+        const index = refIndexOf(rows, op.row)
+        const row = rows[index]
+        if (!row || row.deleted) continue
+        ;(row as unknown as Record<string, unknown>)[op.field] = op.after
+      } else if (op.kind === 'rowDelete') {
+        const index = refIndexOf(rows, op.row)
+        const row = rows[index]
+        if (!row || row.deleted) continue
+        if (row.origin === null) rows.splice(index, 1)
+        else row.deleted = true
+      } else if (op.kind === 'rowRestore') {
+        const index = refIndexOf(rows, op.row)
+        const row = rows[index]
+        if (row) row.deleted = false
+      } else if (op.kind === 'rowAdd') {
+        rows.push({ ...(op.entity as E) })
+      } else if (op.kind === 'rowMove') {
+        const index = refIndexOf(rows, op.row)
+        if (index < 0 || index >= rows.length) continue
+        const to = Math.max(0, Math.min(op.to, rows.length - 1))
+        if (to === index) continue
+        const [row] = rows.splice(index, 1)
+        rows.splice(to, 0, row as E)
+      }
+      // tableComment: not row-domain — the face reads the log beside
+      // the fold
+    }
+  }
+  return rows
+}
+
+/** Drop the tail action — the last gesture's ops leave the log. */
+export function undo<R extends RowRef>(actions: readonly DraftAction<R>[]): DraftAction<R>[] {
+  return actions.slice(0, -1)
+}

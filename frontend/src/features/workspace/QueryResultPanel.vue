@@ -1,14 +1,15 @@
 <script setup lang="ts">
 /**
  * Result side of a query tab: a history selector (newest run first)
- * over the grid. The grid itself is the shared virtualized DataTable;
+ * over the grid. The grid itself is the shared virtualized grid engine;
  * non-tabular outcomes (error, abort, empty) read differently from
  * rows on purpose.
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleStop, History, Loader2, TriangleAlert, X } from 'lucide-vue-next'
-import DataTable from '@/components/data/DataTable.vue'
+import Grid from '@/components/grid/Grid.vue'
+import { useGridInstance } from '@/components/grid/controller'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiStatePanel from '@/components/ui/UiStatePanel.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -33,9 +34,23 @@ const workspace = useWorkspaceStore()
 const selected = computed(() => props.entries.find((entry) => entry.id === props.selectedId) ?? null)
 
 // Switching runs replaces the grid's rows; the epoch tells the shared
-// DataTable that cell coordinates went stale (same contract as the
+// the grid engine that cell coordinates went stale (same contract as the
 // table tab's page epoch).
 const dataEpoch = ref(0)
+const gridEl = ref<InstanceType<typeof Grid> | null>(null)
+const gridInstance = useGridInstance({
+  engine: () => gridEl.value,
+  props: () => ({
+    rows: selected.value?.result?.rows ?? [],
+    columns: selected.value?.result?.columns ?? [],
+    dataEpoch: dataEpoch.value,
+  }),
+  events: {
+    cellFocus: (cell) => {
+      workspace.previewCell = cell
+    },
+  },
+})
 watch(
   () => props.selectedId,
   () => {
@@ -104,12 +119,13 @@ function outcomeText(entry: HistoryEntry): string {
 
     <!-- selected run -->
     <template v-if="selected">
-      <DataTable
+      <Grid
         v-if="selected.result"
+        ref="gridEl"
+        :instance="gridInstance"
         :columns="selected.result.columns"
         :rows="selected.result.rows"
         :data-epoch="dataEpoch"
-        @cell-focus="workspace.previewCell = $event"
       />
       <UiStatePanel
         v-else-if="selected.state === 'failed'"

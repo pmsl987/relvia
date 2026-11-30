@@ -1,5 +1,5 @@
 /**
- * Cell-interaction state machine for DataTable: the focused cell, the
+ * Cell-interaction state machine for the grid engine: the focused cell, the
  * rectangular selection, the drag that spans it, the column pick and
  * the edit session. Every rule about how these states combine lives
  * here; the component keeps rendering and lifecycle only.
@@ -20,10 +20,13 @@
  * body, lands after our own focus() and steals the caret. Prevented,
  * the grid is the only focus authority.
  */
-import { computed, nextTick, ref, watch, type Ref } from 'vue'
-import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
+import { computed, nextTick, ref, watch } from 'vue'
+import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
+import type { GridColumn } from '../contract'
 import { copyText } from '@/lib/clipboard'
-import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetSize, cellSetToggle, type CellSet } from './cellSelection'
+import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from '../contract'
+import type { CellMenuPayload, SelectionScope } from '../contract'
+import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
 
 /** Live projection of the focused cell for the preview dock: emitted
  *  on focus change and on every value move while editing. */
@@ -40,35 +43,13 @@ export interface FocusedProjection {
 export interface CellInteractionProps {
   editable?: boolean
   rows: unknown[][]
-  columns: ResultColumn[]
+  columns: GridColumn[]
   /** Every primary-key member — the provable-failure exclusions
    *  (pick fill, Delete clear) drop key columns. */
   primaryKeys?: string[]
   deletedRows?: Set<number>
   hiddenColumns?: string[]
   dataEpoch?: number
-}
-
-/** A finished selection handed to the host: every touched row (the
- *  delete/batch-row vocabulary) and the selected cells as
- *  row + column-name pairs, rows ascending, columns in display order
- *  — a split selection is not an interval, the list is the truth. */
-export interface SelectionScope {
-  rows: number[]
-  cells: Array<{ row: number; column: string }>
-}
-
-/** The cell menu's open payload: the clicked cell plus the kept
- *  selection's projection (the TSV for the copy entry, null without a
- *  spanning selection). */
-export interface CellMenuPayload {
-  x: number
-  y: number
-  row: number
-  column: string
-  value: unknown
-  selectionText: string | null
-  selection: SelectionScope | null
 }
 
 /** Outbound events; the component wraps its emit. */
@@ -95,14 +76,31 @@ export interface CellInteractionEvents {
 export interface CellInteractionHost {
   props: CellInteractionProps
   events: CellInteractionEvents
-  /** The scroll container: the machine queries it for the focused
-   *  cell's input (container query, not a per-item ref — virtual rows
-   *  remount and would null it). */
-  viewport: Ref<HTMLElement | null>
-  /** Width of the frozen pane, when the host pins columns —
-   *  scrollIntoView cannot see sticky siblings, so keyboard navigation
-   *  corrects the landing itself. */
-  paneInset?: () => number
+  // --- the engine command channel: the machine never touches the DOM ---
+
+  /** Focus the editor input hosted by the cell at the address, caret
+   *  at the tail; a checkbox editor hosts the keyboard without a text
+   *  selection. */
+  focusEditInput: (row: number, column: number) => void
+  /** Select the editing input's whole value (the replace entry). */
+  selectEditValue: (row: number, column: number) => void
+  /** Pre-render sync of the cell's editor input: the typing entry's
+   *  first keystroke lands before Vue re-renders. */
+  stageEditValue: (row: number, column: number, text: string, readOnly: boolean) => void
+  /** Scroll a cell into view, clearing the sticky pane. */
+  scrollCellIntoView: (row: number, column: number) => void
+  /** The first rendered, non-deleted row of a column — the virtual
+   *  window read. */
+  topRenderedRow: (column: number) => number | null
+  /** Focus the scrolling viewport itself (the keyboard's entry). */
+  focusViewport: () => void
+  /** The scrolling viewport's client rect (the drag ramps read it). */
+  viewportRect: () => { left: number; top: number; right: number; bottom: number } | null
+  /** Scroll the viewport by a delta (the drag's edge ramp). */
+  scrollBy: (dx: number, dy: number) => void
+  /** The cell under a client point, scrollbar-aware, null past the
+   *  grid. */
+  hitTest: (x: number, y: number) => { row: number; column: number } | null
   /** Data-column indexes in display order (pins pull columns to the
    *  front, hides remove them): keyboard column walking follows the
    *  eye, not the table's declaration order. Absent = table order. */
@@ -149,16 +147,6 @@ export interface CellInteractionHost {
 const DRAG_DEAD_ZONE_PX = 4
 const DRAG_SWIPE_PX = 16
 const DRAG_DELAY_MS = 120
-/** Auto-scroll band: inside this rim the viewport chases the drag
- *  (every grid since Excel), ramping from rest at the band's inner
- *  edge to full speed at the viewport rim — deep enough to reach,
- *  narrow enough not to fire on edge-adjacent work. */
-export const DRAG_EDGE_PX = 48
-/** Full-speed auto-scroll per frame, per axis: horizontal chases wide
- *  tables (a sweep covers dozens of columns), vertical only 28px rows
- *  — the axes earned different speeds, the horizontal one user-tuned
- *  twice. The horizontal pair serves the header drag's scroll too. */
-export const DRAG_SPEED_X_PX = 36
 const DRAG_SPEED_Y_PX = 24
 
 export function useCellInteraction(host: CellInteractionHost) {
@@ -341,8 +329,15 @@ export function useCellInteraction(host: CellInteractionHost) {
   /** The selection's covered rows: a cell selection spans its own
    *  rows, a picked column spans every loaded row, nothing picked
    *  yields none — hosts fall back to the focused row. Row verbs read
-   *  this projection, the same source the keyboard path walks. */
-  const selectedRows = computed(() => selectionScope()?.rows ?? [])
+   *  this projection, the same source the keyboard path walks. Rows
+   *  alone; the cell listing stays with the scope fold
+   *  (selectionScope). */
+  const selectedRows = computed(() => {
+    const cells = selectedCells.value
+    if (cells.size > 0) return cellSetRows(cells)
+    if (selectedColumns.value.size === 0 || props.rows.length === 0) return []
+    return props.rows.map((_, row) => row)
+  })
 
   // --- selection checkpoint: the only writers of anchor, extent and
   // the set ---
@@ -381,8 +376,13 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Move the extent alone (a started drag, a shift extend) and
-   *  re-materialize the set: the base plus the active rectangle. */
+   *  re-materialize the set: the base plus the active rectangle. An
+   *  unchanged extent leaves the set wholesale — the drag loop and
+   *  the hover path both restate the standing cell, and downstream
+   *  derivations key on the set's identity. */
   function extendSelection(cell: { row: number; column: number }): void {
+    const standing = selectionExtent.value
+    if (standing?.row === cell.row && standing?.column === cell.column) return
     const anchor = selectionAnchor.value
     selectionExtent.value = { ...cell }
     if (!anchor) return
@@ -397,6 +397,21 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
   }
 
+  /** Whether the set is exactly the live anchor-extent rectangle (an
+   *  empty accumulated base, no picks, distinct endpoints): bounds
+   *  readers may take the endpoints without walking the set. */
+  const pureRectangle = computed(() => {
+    if (selectionBase.value.size !== 0) return false
+    const anchor = selectionAnchor.value
+    const extent = selectionExtent.value
+    if (!anchor || !extent) return false
+    return anchor.row !== extent.row || anchor.column !== extent.column
+  })
+
+  // The mutex invariants (SPEC-grid-layers.md §6.3): editing excludes
+  // the selection and the pick; a pick excludes the focus and the
+  // selection. Every gesture entry restores them — the invariant
+  // battery in the spec suite goes red when a gesture forgets one.
   function clearSelection(): void {
     selectionAnchor.value = null
     selectionExtent.value = null
@@ -405,15 +420,6 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   // --- edit session ---
-
-  function editingInput(): HTMLInputElement | null {
-    const cell = focusedCell.value
-    if (!cell) return null
-    return (
-      host.viewport.value?.querySelector<HTMLInputElement>(`[data-cell="${cell.row},${cell.column}"] input`) ??
-      null
-    )
-  }
 
   /** A key-column member — the provable-failure exclusions read this. */
   const isKeyColumn = (index: number): boolean =>
@@ -460,24 +466,29 @@ export function useCellInteraction(host: CellInteractionHost) {
     const initial = replace && editFill.value ? '' : host.focusDisplay(raw)
     clearSelection()
     selectedColumns.value = new Set()
-    const input = editingInput()
     editing.value = true
     editDraft.value = initial
     editBaseline.value = initial
     editDiverged.value = false
     publishedDraft = null
-    // Sync the DOM before returning: the typing entry's first keystroke
-    // lands before Vue re-renders, so both the stale value and the
-    // selected-state readonly must go now, or that keystroke is lost.
-    if (input) {
-      if (input.value !== initial) input.value = initial
-      input.readOnly = false
-    }
+    // Sync the input before returning: the typing entry's first
+    // keystroke lands before Vue re-renders, so both the stale value
+    // and the selected-state readonly must go now, or that keystroke
+    // is lost.
+    if (cell) host.stageEditValue(cell.row, cell.column, initial, false)
     // The caret keeps the position its entry left: navigation and a
     // click on a fresh cell land at the tail (the input mounts after
     // the click, so the native caret placement never happens); a click
     // on the already-selected cell parks it at the insertion spot; a
     // dblclick selects the whole value.
+  }
+
+  /** The widget picks (the combo, the calendar, the time merge)
+   *  replace the draft out of band — the diverged flag recomputes
+   *  against the baseline. */
+  function replaceDraft(text: string): void {
+    editDraft.value = text
+    editDiverged.value = editDraft.value !== editBaseline.value
   }
 
   /** Commit the session. False = the draft was rejected (an editor's
@@ -615,21 +626,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // Scroll even when clamped to the same cell: the focus can sit
     // outside the viewport after a scroll, and the boundary stroke is
     // the user's way back.
-    void nextTick(() => {
-      const container = host.viewport.value
-      const cell = container?.querySelector(`[data-cell="${row},${column}"]`)
-      if (!cell || !container) return
-      cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      // scrollIntoView knows nothing of the sticky pane: a cell it
-      // parks at the viewport's left edge sits hidden behind the pane.
-      // Shift the view until the cell clears it (frozen cells are
-      // pinned — their rect already sits past the pane).
-      const inset = host.paneInset?.() ?? 0
-      if (inset > 0) {
-        const rel = cell.getBoundingClientRect().left - container.getBoundingClientRect().left
-        if (rel < inset) container.scrollLeft -= inset - rel
-      }
-    })
+    void nextTick(() => host.scrollCellIntoView(row, column))
   }
 
   // --- pointer actions ---
@@ -708,19 +705,6 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  lands on the container (or nothing), never a cell. Hit-tested,
    *  not computed: the scrolled geometry (sticky pane, per-column
    *  widths) is the layout engine's truth. */
-  function cellUnderPointer(container: HTMLElement): { row: number; column: number } | null {
-    const rect = container.getBoundingClientRect()
-    const hBar = container.offsetHeight - container.clientHeight
-    const vBar = container.offsetWidth - container.clientWidth
-    const x = Math.min(Math.max(dragPointer.x, rect.left), rect.right - vBar - 1)
-    const y = Math.min(Math.max(dragPointer.y, rect.top), rect.bottom - hBar - 1)
-    const element = document.elementFromPoint(x, y)
-    const cell = (element as HTMLElement | null)?.closest('[data-cell]')
-    if (!cell) return null
-    const [row, column] = (cell.getAttribute('data-cell') ?? '').split(',').map(Number)
-    return Number.isInteger(row) && Number.isInteger(column) ? { row, column } : null
-  }
-
   /** Document-level pointer tracking while the drag runs (see
    *  dragPointer above for why not cell hovers). */
   function trackDragPointer(event: MouseEvent): void {
@@ -732,12 +716,11 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  selection through a hit-test — the pointer never moves during
    *  the scroll, so no hover ever arrives to do it. */
   function dragScrollStep(): void {
-    const container = host.viewport.value
-    if (!dragStarted.value || !container) {
+    const rect = host.viewportRect()
+    if (!dragStarted.value || !rect) {
       dragScrollRaf = 0
       return
     }
-    const rect = container.getBoundingClientRect()
     // Clamped ramp: rest at the band's inner rim, full speed at the
     // viewport rim and beyond it — a flung pointer leaves the viewport,
     // and distance past the rim must not outrun full speed.
@@ -745,13 +728,12 @@ export function useCellInteraction(host: CellInteractionHost) {
       full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const xDepth = dragPointer.x - rect.left
     const xFromRight = rect.right - dragPointer.x
-    if (xDepth < xFromRight) container.scrollLeft -= speed(DRAG_SPEED_X_PX, xDepth)
-    else container.scrollLeft += speed(DRAG_SPEED_X_PX, xFromRight)
+    const dx = xDepth < xFromRight ? -speed(DRAG_SPEED_X_PX, xDepth) : speed(DRAG_SPEED_X_PX, xFromRight)
     const yDepth = dragPointer.y - rect.top
     const yFromBottom = rect.bottom - dragPointer.y
-    if (yDepth < yFromBottom) container.scrollTop -= speed(DRAG_SPEED_Y_PX, yDepth)
-    else container.scrollTop += speed(DRAG_SPEED_Y_PX, yFromBottom)
-    const cell = cellUnderPointer(container)
+    const dy = yDepth < yFromBottom ? -speed(DRAG_SPEED_Y_PX, yDepth) : speed(DRAG_SPEED_Y_PX, yFromBottom)
+    host.scrollBy(dx, dy)
+    const cell = host.hitTest(dragPointer.x, dragPointer.y)
     if (cell) extendSelection(cell)
     dragScrollRaf = requestAnimationFrame(dragScrollStep)
   }
@@ -799,7 +781,8 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  replace entry, where plain typing appends. */
   function doubleClickCell(): void {
     beginEdit()
-    if (editing.value) editingInput()?.select()
+    const cell = focusedCell.value
+    if (editing.value && cell) host.selectEditValue(cell.row, cell.column)
   }
 
   /** Any release ends the drag — including one outside the grid,
@@ -884,7 +867,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedColumns.value = next
     clearFocus()
     clearSelection()
-    host.viewport.value?.focus({ preventScroll: true })
+    host.focusViewport()
   }
 
   function selectColumn(columnIndex: number): void {
@@ -1016,19 +999,18 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  reads as its edge row), hit-tested per frame because the scroll
    *  moves rows under a still pointer. */
   function rowDragStep(): void {
-    const container = host.viewport.value
-    if (!rowDragStarted.value || !container) {
+    const rect = host.viewportRect()
+    if (!rowDragStarted.value || !rect) {
       rowDragRaf = 0
       return
     }
-    const rect = container.getBoundingClientRect()
     const speed = (full: number, depth: number) =>
       full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const yDepth = dragPointer.y - rect.top
     const yFromBottom = rect.bottom - dragPointer.y
-    if (yDepth < yFromBottom) container.scrollTop -= speed(DRAG_SPEED_Y_PX, yDepth)
-    else container.scrollTop += speed(DRAG_SPEED_Y_PX, yFromBottom)
-    const cell = cellUnderPointer(container)
+    const dy = yDepth < yFromBottom ? -speed(DRAG_SPEED_Y_PX, yDepth) : speed(DRAG_SPEED_Y_PX, yFromBottom)
+    host.scrollBy(0, dy)
+    const cell = host.hitTest(dragPointer.x, dragPointer.y)
     if (cell) spanRows(rowDragAnchor.value ?? cell.row, cell.row)
     rowDragRaf = requestAnimationFrame(rowDragStep)
   }
@@ -1466,28 +1448,19 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
   }
 
-  /** The topmost rendered, non-deleted row of a column — the anchor a
-   *  pick's typing entry borrows to host the editor. Rendered cells
-   *  carry identity keys, so a viewport query reads the virtualizer's
-   *  own window without reaching into it. */
+  /** The engine's virtual-window read (the command channel). */
   function topRenderedRow(column: number): number | null {
-    const nodes = host.viewport.value?.querySelectorAll(`[data-cell$=",${column}"]`)
-    if (!nodes?.length) return null
-    let top: number | null = null
-    for (const node of nodes) {
-      const key = (node as HTMLElement).dataset.cell ?? ''
-      const row = Number(key.slice(0, key.indexOf(',')))
-      if (Number.isNaN(row) || props.deletedRows?.has(row)) continue
-      if (top === null || row < top) top = row
-    }
-    return top
+    return host.topRenderedRow(column)
   }
 
   // --- projections and environment rules ---
 
   // Live projection of the focused cell — the draft while editing,
   // the merged value otherwise — so the preview dock follows
-  // keystroke by keystroke, not only on focus arrival.
+  // keystroke by keystroke, not only on focus arrival. An undefined
+  // passes through: an insert row's untouched cell has no value yet
+  // and reads blank dock-side; only an explicit null is the NULL
+  // mirror (live pages carry string|null, never undefined).
   const focusedProjection = computed<FocusedProjection | null>(() => {
     const cell = focusedCell.value
     if (!cell) return null
@@ -1497,7 +1470,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       column: column?.name ?? '',
       type: column?.type ?? '',
       editable: !!props.editable && !props.deletedRows?.has(cell.row),
-      value: editing.value ? editDraft.value : (props.rows[cell.row]?.[cell.column] ?? null),
+      value: editing.value ? editDraft.value : props.rows[cell.row]?.[cell.column],
     }
   })
 
@@ -1506,22 +1479,10 @@ export function useCellInteraction(host: CellInteractionHost) {
   })
 
   // On every focus change: swap in the input with the caret at the
-  // end (see editingInput for why a container query).
+  // end (the engine owns the input element).
   watch(focusedCell, (cell) => {
     if (!cell) return
-    void nextTick(() => {
-      const input = host.viewport.value?.querySelector<HTMLInputElement>(
-        `[data-cell="${cell.row},${cell.column}"] input`,
-      )
-      if (!input) return
-      input.focus()
-      // A checkbox cell hosts the keyboard for its column — it has no
-      // text selection (setSelectionRange throws on it).
-      if (input.type === 'text') {
-        const end = input.value.length
-        input.setSelectionRange(end, end)
-      }
-    })
+    void nextTick(() => host.focusEditInput(cell.row, cell.column))
   })
 
   // Rows replaced (new page / refresh): the stored coordinates no
@@ -1568,6 +1529,10 @@ export function useCellInteraction(host: CellInteractionHost) {
             if (!hiddenIndexes.has(column)) cellSetAdd(kept, row, column)
           }
         }
+        // The base follows the prune: a stale base would resurrect a
+        // hidden column on the next extension, and the set would stop
+        // matching the live rectangle.
+        selectionBase.value = kept
         selectedCells.value = kept
       }
     },
@@ -1584,6 +1549,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionAnchor,
     selectionExtent,
     selectedCells,
+    pureRectangle,
     isAllSelected,
     selectedColumn,
     selectedRows,
@@ -1600,6 +1566,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // paste); the draft is stale the moment the buffer is written
     // under it.
     cancelEdit,
+    replaceDraft,
     // commit a dangling edit and drop the focus — the deactivation verb
     // (a KeepAlive freeze must not park a focused editor input)
     clearFocus,

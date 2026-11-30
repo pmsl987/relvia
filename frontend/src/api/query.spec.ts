@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { RpcError, rpc } from '@/api/rpc'
-import { applyChanges, binaryLabel, execSql, isBinaryValue } from './query'
+import { applyChanges, execSql } from './query'
+import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
 
 vi.mock('@/api/rpc', async (importOriginal) => ({
   // RpcError stays real — the timeout branch checks instanceof it.

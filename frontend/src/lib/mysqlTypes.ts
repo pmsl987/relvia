@@ -40,6 +40,17 @@ export const NUMERIC_TYPE_FAMILIES: readonly string[] = [
   'double',
 ]
 
+/** Whether a column of this type carries magnitude-comparable values
+ *  (the grid's right-aligned display convention). Keyword match stays
+ *  immune to modifier order ("UNSIGNED BIGINT" vs "BIGINT UNSIGNED" —
+ *  the driver reports the former). */
+export function isMagnitudeType(type: string): boolean {
+  const upper = type.toUpperCase()
+  return ['INT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'YEAR'].some((keyword) =>
+    upper.includes(keyword),
+  )
+}
+
 /** A type text in two parts: the family with its modifiers (the Type
  *  cell) and the parameters inside the parentheses (the Value cell) —
  *  null when the type carries none. */

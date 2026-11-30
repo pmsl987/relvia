@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Dev-only interaction probe (#/dev/grid): a real DataTable over mock
+ * Dev-only interaction probe (#/dev/grid): a real grid over mock
  * data, with the component's live state (focus / edit session /
  * selection / drag) mirrored beside it and the emitted events logged
  * below. Built to reproduce and verify cell-interaction behavior with
@@ -9,12 +9,13 @@
  * wrote" before anything else.
  */
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
-import DataTable from '@/components/data/DataTable.vue'
-import { cellSet, cellSetAdd, cellSetClone, type CellSet } from '@/components/data/cellSelection'
+import Grid from '@/components/grid/Grid.vue'
+import { useGridInstance } from '@/components/grid/controller'
+import { cellSet, cellSetAdd, cellSetClone, type CellSet } from '@/components/grid/cellSelection'
 import type { ResultColumn } from '@/api/query'
 
 const loadedAt = new Date().toLocaleTimeString()
-const grid = useTemplateRef<InstanceType<typeof DataTable>>('grid')
+const grid = useTemplateRef<InstanceType<typeof Grid>>('grid')
 
 // Raw DOM event stream: which mouse/drag events actually reach the
 // document and in what order — a swallowed mouseup (native text drag)
@@ -90,6 +91,21 @@ function onCellEdit(payload: { row: number; column: string; text: string }): voi
   log(`cellEdit ${payload.row},${payload.column} = ${JSON.stringify(payload.text)}`)
 }
 
+const gridInstance = useGridInstance({
+  engine: () => grid.value,
+  props: () => ({
+    rows: rows.value,
+    columns,
+    editable: true,
+    primaryKeys: ['id'],
+  }),
+  events: {
+    cellEdit: onCellEdit,
+    cellFocus: (cell) => log(`cellFocus ${cell ? cell.row + ',' + cell.column : 'null'}`),
+    rowDelete: ({ row }) => log(`rowDelete ${row}`),
+  },
+})
+
 interface LogEntry {
   t: string
   text: string
@@ -148,19 +164,15 @@ const state = computed(() => [
           <span class="w-3 font-mono">{{ pinCount }}</span>
         </label>
       </div>
-      <DataTable
+      <Grid
         ref="grid"
         class="flex-1"
+        :instance="gridInstance"
         :columns="columns"
         :rows="rows"
-        :primary-keys="['id']"
-        :editable="true"
         :changed-cells="changedCells"
         :column-comments="columnComments"
         :pinned-columns="pinned"
-        @cell-edit="onCellEdit"
-        @cell-focus="(cell) => log(`cellFocus ${cell ? cell.row + ',' + cell.column : 'null'}`)"
-        @row-delete="({ row }) => log(`rowDelete ${row}`)"
       />
     </div>
     <aside class="flex w-72 shrink-0 flex-col border-l border-border">

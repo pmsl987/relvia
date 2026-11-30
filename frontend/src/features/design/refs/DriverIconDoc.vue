@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
-import DriverIcon from '@/components/data/DriverIcon.vue'
+import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import mongodbOriginal from 'devicon/icons/mongodb/mongodb-original.svg?url'
 import redisOriginal from 'devicon/icons/redis/redis-original.svg?url'
 import sqliteOriginal from 'devicon/icons/sqlite/sqlite-original.svg?url'
@@ -26,7 +26,7 @@ const sizes = ['size-3.5', 'size-4', 'size-5'] as const
     <DocSection title="Brand marks">
       <div class="flex max-w-xl flex-wrap items-center gap-4">
         <div class="flex w-20 flex-col items-center gap-1">
-          <DriverIcon driver="mysql" class="size-5" />
+          <UiDriverIcon driver="mysql" class="size-5" />
           <span class="text-3xs text-muted-foreground">mysql</span>
         </div>
         <div
@@ -51,7 +51,7 @@ const sizes = ['size-3.5', 'size-4', 'size-5'] as const
       <div class="flex max-w-xl flex-col gap-2">
         <div v-for="tone in tones" :key="tone" class="flex items-center gap-4">
           <span class="w-12 text-3xs text-muted-foreground">{{ tone }}</span>
-          <DriverIcon
+          <UiDriverIcon
             v-for="size in sizes"
             :key="size"
             driver="mysql"

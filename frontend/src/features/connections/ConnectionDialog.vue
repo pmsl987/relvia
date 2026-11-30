@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
-import DriverIcon from '@/components/data/DriverIcon.vue'
+import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
@@ -124,7 +124,7 @@ async function submit(): Promise<void> {
             "
             @click="selectDriver(driver)"
           >
-            <DriverIcon :driver="driver.value" state="brand" class="size-4" />
+            <UiDriverIcon :driver="driver.value" state="brand" class="size-4" />
             {{ driver.label }}
           </button>
         </nav>

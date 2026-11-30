@@ -8,8 +8,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowUpRight, Loader2, RotateCw, TriangleAlert, X } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
-import DataTable from '@/components/data/DataTable.vue'
-import { columnWidth, ROW_HEIGHT } from '@/components/data/columnSizing'
+import Grid from '@/components/grid/Grid.vue'
+import { useGridInstance } from '@/components/grid/controller'
+import { columnWidth, ROW_HEIGHT } from '@/components/grid/columnSizing'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { toSqlLiteral } from './whereParser'
@@ -30,6 +31,20 @@ const emit = defineEmits<{ close: [] }>()
 
 const PAGE_SIZE = 100
 const result = ref<QueryResult | null>(null)
+// A retry replaces the grid's rows; the epoch tells the engine that
+// cell coordinates went stale (same contract as the table tab's page
+// epoch).
+const dataEpoch = ref(0)
+const gridEl = ref<InstanceType<typeof Grid> | null>(null)
+const gridInstance = useGridInstance({
+  engine: () => gridEl.value,
+  props: () => ({
+    rows: result.value?.rows ?? [],
+    columns: result.value?.columns ?? [],
+    dataEpoch: dataEpoch.value,
+  }),
+  events: {},
+})
 const loading = ref(false)
 const error = ref('')
 
@@ -45,6 +60,7 @@ async function load(): Promise<void> {
       page: { offset: 0, limit: PAGE_SIZE },
       include_total: true,
     })
+    dataEpoch.value++
   } catch (e) {
     error.value = e instanceof RpcError ? rpcErrorMessage(e) : String(e)
     result.value = null
@@ -101,7 +117,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
         <!-- body -->
         <div class="relative flex min-h-0 flex-1 flex-col">
-          <DataTable v-if="result" :columns="result.columns" :rows="result.rows" />
+          <Grid
+            v-if="result"
+            ref="gridEl"
+            :instance="gridInstance"
+            :columns="result.columns"
+            :rows="result.rows"
+          />
           <div v-else-if="error" class="flex flex-1 flex-col items-center justify-center gap-2 p-6">
             <TriangleAlert class="size-5 text-error-text" />
             <p class="max-w-lg select-text break-words text-center font-mono text-xs text-error-text">

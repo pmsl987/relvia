@@ -8,8 +8,11 @@
  * content.
  *
  * Cell interaction (focus / selection / drag / edit session) is a
- * state machine owned by useCellInteraction; this component binds its
- * actions to the DOM and renders its state.
+ * state machine assembled by the controller and handed over as the
+ * `instance` prop; this component renders its view, reads the
+ * instance's decoration bundle, and routes gestures to its handlers
+ * through the delegation block. It owns no machine and reads no host
+ * fact — the capability packages live in the middle layer.
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import type { Component, ComponentPublicInstance } from 'vue'
@@ -33,18 +36,27 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
-import { binaryLabel, isBinaryValue, type ResultColumn } from '@/api/query'
+import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
+import { isMagnitudeType } from '@/lib/mysqlTypes'
+import type { GridColumn } from './contract'
 import { cellDisplay, isNull } from '@/lib/cellDisplay'
-import { cellSetHas, cellSetRows, cellSetSize, type CellSet } from './cellSelection'
+import { cellSetHas, cellSetSize, type CellSet } from './cellSelection'
+import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from './contract'
+import type { GridInstance, RowTone } from './contract'
+import {
+  rectangleSelectionBounds,
+  walkSelectionBounds,
+  type SelectionBounds,
+} from './selectionBounds'
 import {
   dateInputPrefixTolerable,
   dateYmd,
   parseDateInput,
   type DateInputKind,
 } from '@/lib/dateInput'
-import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './cellEditor'
-import { locateComboOption, moveComboHighlight } from './comboBoxList'
-import ComboCellList from './ComboCellList.vue'
+import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './interaction/cellEditor'
+import { locateComboOption, moveComboHighlight } from './interaction/comboBoxList'
+import ComboCellList from './interaction/ComboCellList.vue'
 import {
   applyOrder,
   columnOffsets,
@@ -56,25 +68,17 @@ import {
   scrolledColumnRange,
 } from './columnSizing'
 import { parseTransformY, seatInView, slideFromOffset } from './rowMotion'
-import DateCellPanel from './DateCellPanel.vue'
 import { overlayPosition } from './overlayAnchor'
-import { applyPanelDatePick, mergePanelTime } from './calendarGrid'
-import {
-  DRAG_EDGE_PX,
-  DRAG_SPEED_X_PX,
-  useCellInteraction,
-  type CellMenuPayload,
-  type SelectionScope,
-} from './useCellInteraction'
-
+import { applyPanelDatePick, mergePanelTime } from './interaction/calendarGrid'
+import DateCellOverlay from './interaction/DateCellOverlay.vue'
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
-  columns: ResultColumn[]
+  /** The assembled machine the controller hands over — the engine
+   *  renders its view and routes gestures to its handlers. */
+  instance: GridInstance
+  columns: GridColumn[]
   rows: unknown[][]
-  primaryKeys?: string[]
-  /** Columns that are relation endpoints (FK-style cells). */
-  fkColumns?: string[]
   /** The per-column in-cell editor: the host maps a column onto the
    *  editor its dialect supports (the date/time kinds, a combobox, a
    *  checkbox); null keeps the plain text input. The grid stays
@@ -84,11 +88,11 @@ const props = withDefaults(defineProps<{
   /** The host's per-column hint for a cell that paints empty — the
    *  focused input carries it as its placeholder; null keeps the
    *  grid's own text. */
-  cellHint?: (column: ResultColumn) => string | null
+  cellHint?: (column: GridColumn) => string | null
   /** The icon a cell paints instead of its text (null keeps text): a
    *  read-only mark column — the structure grid's key marks. The
    *  value stays the text's (the title and the copy payload). */
-  cellIcon?: (column: ResultColumn, value: unknown) => { icon: Component; class?: string } | null
+  cellIcon?: (column: GridColumn, value: unknown) => { icon: Component; class?: string } | null
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -109,13 +113,15 @@ const props = withDefaults(defineProps<{
    *  back to the top-left. A refetch of the same query bumps dataEpoch
    *  alone and keeps the scroll. */
   scrollResetEpoch?: number
-  /** False on tables the host cannot edit (no single-column PK). */
-  editable?: boolean
   /** Staged cells (rows mapped to data-column indexes) rendered with
    *  the unsaved marker. */
   changedCells?: CellSet
   /** Rows staged for delete, rendered dimmed; the host owns the set. */
   deletedRows?: Set<number>
+  /** The trailing block of new rows (staged inserts): the block's rows
+   *  carry the `*` gutter mark (the green body is the host's
+   *  changed-cells wash, the structure grids' new-row design). */
+  newRowCount?: number
   /** Column comments (name → text) for the header's comment line — the
    *  metadata side channel; query-result grids have none. */
   columnComments?: Record<string, string>
@@ -127,20 +133,6 @@ const props = withDefaults(defineProps<{
    *  runs two grids over one table passes one map so the geometries
    *  stay identical. */
   widthOverrides?: Record<string, number>
-  /** Column names an INSERT may not omit — the header carries the
-   *  required flag (a quiet mark over the name, the cells stay
-   *  clean); undefined = no marking. */
-  requiredColumns?: string[]
-  /** A class on every row body — the uncommitted marker for a second
-   *  grid's rows. Hosts pass an edge accent (a left border): it must
-   *  not fight the row tints' backgrounds, both live on the row. */
-  rowWash?: string
-  /** Ghost the viewport's scrollbar: the lane stays (exact width
-   *  parity with a lockstep sibling), the thumb paints nothing.
-   *  Scrolling itself is untouched — wheel, touch, and programmatic
-   *  lockstep all keep working; the sibling's visible bar scrolls
-   *  the pair. */
-  ghostScrollbar?: boolean
   /** False hides the corner slot's table-options button — the slot
    *  itself stays (column alignment above and below depends on it).
    *  For sub-view grids (a selection strip) whose settings live with
@@ -159,9 +151,6 @@ const props = withDefaults(defineProps<{
    *  it (never over the scrollbar). The press emits gripPress; the
    *  host owns the drag. */
   rowGrip?: string
-  /** Rows whose seat moved from the source order, by row index — the
-   *  grip verb's standing mark on the row tint. */
-  movedRows?: Set<number>
   /** Instance pin for the row-number gutter — absent follows the
    *  global settings store; pinned hosts decouple from its flips. */
   rowNumbers?: boolean
@@ -178,24 +167,11 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-  /** Right-click on a cell — the host renders the cell menu (relation
-   *  jumps included). `row` addresses the buffer for staging actions;
-   *  `selectionText` carries the TSV when the click kept a spanning
-   *  selection (the menu's copy entry) and `selection` its bounds (the
-   *  batch staging actions), null otherwise. */
-  cellMenu: [payload: CellMenuPayload]
+  /** A paste landed inside the grid surface (the viewport's listener;
+   *  the host routes it to its paste bundles). */
+  paste: [event: ClipboardEvent]
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string }]
-  /** Projection of the focused cell for the preview panel (null =
-   *  none). Emitted on focus change AND while the value moves — the
-   *  dock mirrors the cell live. `editable`/`row` let the host route
-   *  preview-side edits back into its buffer. */
-  cellFocus: [
-    cell: { row: number; column: string; type: string; value: unknown; editable?: boolean } | null,
-  ]
-  /** A committed cell edit; the host maps empty text to '' or NULL by
-   *  the column's type. */
-  cellEdit: [payload: { row: number; column: string; text: string }]
   /** The text editor's trailing action button was pressed (the
    *  calendar entry's decoration slot); the host summons its overlay.
    *  The payload carries the CELL's box (the overlay aligns to the
@@ -208,20 +184,6 @@ const emit = defineEmits<{
       column: string
     },
   ]
-  /** A direct activation on a no-edit column's cell (the checkbox
-   *  editor's toggle); the host stages the flip. */
-  cellToggle: [payload: { row: number; column: string }]
-  /** A committed edit that began on a spanning selection: the typed
-   *  text fills every cell of the selection captured at edit entry —
-   *  the host stages the batch. */
-  selectionFill: [payload: { text: string; selection: SelectionScope }]
-  /** The bare Delete key on a non-editing selection: every scope cell
-   *  clears (the host maps clear to its column's empty value — '' on
-   *  strings, NULL elsewhere). Ctrl/Cmd+Delete keeps the row delete. */
-  selectionClear: [payload: { selection: SelectionScope }]
-  /** Delete pressed with a cell focused and not editing; the host
-   *  stages the row delete — batch over `selection` when one spans. */
-  rowDelete: [payload: { row: number; selection: SelectionScope | null }]
   /** A press on the trailing seat column's grip — button-filtered,
    *  row-addressed; the drag gesture lives with the host. */
   gripPress: [row: number, event: PointerEvent]
@@ -234,8 +196,6 @@ const emit = defineEmits<{
    *  `widthOverrides` write it back. */
   updateWidthOverrides: [widths: Record<string, number>]
 }>()
-
-const fkSet = computed(() => new Set(props.fkColumns ?? []))
 
 // NULL rendering follows the user's preference; text and style are one
 // contract (an "empty" NULL must not keep the italic gray telling it
@@ -310,86 +270,215 @@ function onHoverScroll(): void {
   if (hoveredRow.value !== -1) hoveredRow.value = rowAtY(pointerY)
 }
 
-const {
-  focusedCell,
-  editing,
-  cancelEdit,
-  clearFocus,
-  composing,
-  editDraft,
-  editBaseline,
-  editDiverged,
-  selectionAnchor,
-  selectionExtent,
-  selectedCells,
-  isAllSelected,
-  selectedColumn,
-  selectedRows,
-  selectedColumns,
-  fillPendingKeys,
-  pendingFillText,
-  dragArmed,
-  dragStarted,
-  pressCell,
-  hoverCell,
-  clickCell,
-  doubleClickCell,
-  contextMenuCell,
-  endDrag,
-  resetDrag,
-  selectColumn,
-  toggleSelectAll,
-  toggleColumn,
-  pressRowHeader,
-  hoverRowHeader,
-  endRowDrag,
-  cellKeydown,
-  editInput,
-  editBlur,
-  compositionStart,
-  compositionEnd,
-  columnKeydown,
-} = useCellInteraction({
-  props,
-  events: {
-    cellEdit: (payload) => emit('cellEdit', payload),
-    cellActivate: (payload) => {
-      const column = props.columns[payload.column]
-      if (column) emit('cellToggle', { row: payload.row, column: column.name })
-    },
-    selectionFill: (payload) => emit('selectionFill', payload),
-    selectionClear: (payload) => emit('selectionClear', payload),
-    cellFocus: (cell) => emit('cellFocus', cell),
-    cellMenu: (payload) => emit('cellMenu', payload),
-    rowDelete: (payload) => emit('rowDelete', payload),
-  },
-  viewport,
-  paneInset: () => paneWidth.value,
-  displayOrder: () => shownColumns.value.map(({ index }) => index),
-  // A slot the eye can see: the pane's own columns, plus scrolled
-  // columns past the pane's occlusion boundary. Only the pane occludes
-  // — the viewport edge does not: a column scrolled out of sight is
-  // still selected between two endpoints (a shift span keeps its
-  // interval; rows already work that way).
-  slotVisible: (slot) =>
-    slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value,
-  // The paging keys' stride: the viewport's row budget minus one —
-  // a page keeps a row of footing on screen when it lands.
-  viewportRows: () =>
-    Math.max(1, Math.floor((viewport.value?.clientHeight ?? 0) / ROW_HEIGHT) - 1),
-  focusDisplay,
-  resolveEdit: props.cellEditor
-    ? (column, text) => {
-        const kind = dateKindOf(props.cellEditor?.(props.columns[column], null))
-        if (!kind) return text
-        const parsed = parseDateInput(text, kind, new Date())
-        return parsed === null ? null : parsed.normalized
-      }
-    : undefined,
-  editBlurExcused: (event) => onSessionSurface(event.relatedTarget as Node | null),
-  editBlocked: (column, row) =>
-    isCheckboxCell(row ?? null, column) || isIconCell(row ?? null, column),
-})
+function displayOrder(): number[] {
+  return shownColumns.value.map(({ index }) => index)
+}
+// The paging keys' stride: the viewport's row budget minus one — a
+// page keeps a row of footing on screen when it lands.
+function viewportRows(): number {
+  return Math.max(1, Math.floor((viewport.value?.clientHeight ?? 0) / ROW_HEIGHT) - 1)
+}
+function resolveEdit(column: number, text: string): string | null {
+  const kind = dateKindOf(props.cellEditor?.(props.columns[column], null))
+  if (!kind) return text
+  const parsed = parseDateInput(text, kind, new Date())
+  return parsed === null ? null : parsed.normalized
+}
+function editBlurExcused(event: FocusEvent): boolean {
+  return onSessionSurface(event.relatedTarget as Node | null)
+}
+function editBlocked(column: number, row: number | null): boolean {
+  return isCheckboxCell(row, column) || isIconCell(row, column)
+}
+
+// The instance adapter: the machine lives in the controller (the
+// middle layer assembles the capability packages); the engine renders
+// the view's state and routes gestures to the handlers. The member
+// names are the template's contract.
+const view = props.instance.view
+const handlers = props.instance.handlers
+
+const focusedCell = computed(() => view.focusedCell)
+const editing = computed(() => view.editing)
+const composing = computed(() => view.composing)
+const editDraft = computed(() => view.editDraft)
+const editBaseline = computed(() => view.editBaseline)
+const editDiverged = computed(() => view.editDiverged)
+const selectionAnchor = computed(() => view.selectionAnchor)
+const selectionExtent = computed(() => view.selectionExtent)
+const selectedCells = computed(() => view.selectedCells)
+const pureRectangle = computed(() => view.pureRectangle)
+const isAllSelected = computed(() => view.isAllSelected)
+const selectedColumn = computed(() => view.selectedColumn)
+const selectedRows = computed(() => view.selectedRows)
+const selectedColumns = computed(() => view.selectedColumns)
+const dragArmed = computed(() => view.dragArmed)
+const dragStarted = computed(() => view.dragStarted)
+const pendingFillText = (row: number, index: number): string | null =>
+  view.pendingFillText(row, index)
+
+function cancelEdit(): void {
+  handlers.cancelEdit()
+}
+function replaceDraft(text: string): void {
+  handlers.replaceDraft(text)
+}
+function clearFocus(): void {
+  handlers.clearFocus()
+}
+function pressCell(event: MouseEvent, row: number, column: number): void {
+  handlers.pressCell(event, row, column)
+}
+function hoverCell(event: MouseEvent, row: number, column: number): void {
+  handlers.hoverCell(event, row, column)
+}
+function clickCell(event: MouseEvent, row: number, column: number): void {
+  handlers.clickCell(event, row, column)
+}
+function doubleClickCell(): void {
+  handlers.doubleClickCell()
+}
+function contextMenuCell(
+  event: MouseEvent,
+  column: string,
+  index: number,
+  value: unknown,
+  row: number,
+): void {
+  handlers.contextMenuCell(event, column, index, value, row)
+}
+function endDrag(event?: MouseEvent): void {
+  handlers.endDrag(event)
+}
+function resetDrag(): void {
+  handlers.resetDrag()
+}
+function selectColumn(index: number): void {
+  handlers.selectColumn(index)
+}
+function toggleSelectAll(): void {
+  handlers.toggleSelectAll()
+}
+function toggleColumn(index: number): void {
+  handlers.toggleColumn(index)
+}
+function pressRowHeader(event: MouseEvent, row: number): void {
+  handlers.pressRowHeader(event, row)
+}
+function hoverRowHeader(event: MouseEvent, row: number): void {
+  handlers.hoverRowHeader(event, row)
+}
+function endRowDrag(event?: MouseEvent): void {
+  handlers.endRowDrag(event)
+}
+function cellKeydown(event: KeyboardEvent): void {
+  handlers.cellKeydown(event)
+}
+function editInput(event: Event): void {
+  handlers.editInput(event)
+}
+function editBlur(event?: FocusEvent): void {
+  handlers.editBlur(event)
+}
+function compositionStart(event: CompositionEvent): void {
+  handlers.compositionStart(event)
+}
+function compositionEnd(event: CompositionEvent): void {
+  handlers.compositionEnd(event)
+}
+function columnKeydown(event: KeyboardEvent): void {
+  handlers.columnKeydown(event)
+}
+
+// --- the machine's command channel: every DOM touch lives here ---
+/** The editor input hosted by the cell at the address. */
+function editInputAt(row: number, column: number): HTMLInputElement | null {
+  return (
+    viewport.value?.querySelector<HTMLInputElement>(`[data-cell="${row},${column}"] input`) ?? null
+  )
+}
+function focusEditInput(row: number, column: number): void {
+  const input = editInputAt(row, column)
+  if (!input) return
+  input.focus()
+  // A checkbox cell hosts the keyboard for its column — it has no
+  // text selection (setSelectionRange throws on it).
+  if (input.type === 'text') {
+    const end = input.value.length
+    input.setSelectionRange(end, end)
+  }
+}
+function selectEditValue(row: number, column: number): void {
+  editInputAt(row, column)?.select()
+}
+function stageEditValue(row: number, column: number, text: string, readOnly: boolean): void {
+  const input = editInputAt(row, column)
+  if (!input) return
+  if (input.value !== text) input.value = text
+  input.readOnly = readOnly
+}
+/** Scroll a cell into view; scrollIntoView knows nothing of the
+ *  sticky pane — a cell it parks at the viewport's left edge sits
+ *  hidden behind the pane. Shift the view until the cell clears it
+ *  (frozen cells are pinned — their rect already sits past the pane). */
+function scrollCellIntoView(row: number, column: number): void {
+  const container = viewport.value
+  const cell = container?.querySelector(`[data-cell="${row},${column}"]`)
+  if (!cell || !container) return
+  cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const inset = paneWidth.value
+  if (inset > 0) {
+    const rel = cell.getBoundingClientRect().left - container.getBoundingClientRect().left
+    if (rel < inset) container.scrollLeft -= inset - rel
+  }
+}
+/** The first rendered, non-deleted row of a column — rendered cells
+ *  carry identity keys, so the query reads the virtualizer's own
+ *  window without reaching into it. */
+function topRenderedRow(column: number): number | null {
+  const nodes = viewport.value?.querySelectorAll(`[data-cell$=",${column}"]`)
+  if (!nodes?.length) return null
+  let top: number | null = null
+  for (const node of nodes) {
+    const key = (node as HTMLElement).dataset.cell ?? ''
+    const row = Number(key.slice(0, key.indexOf(',')))
+    if (Number.isNaN(row) || props.deletedRows?.has(row)) continue
+    if (top === null || row < top) top = row
+  }
+  return top
+}
+function focusViewport(): void {
+  viewport.value?.focus({ preventScroll: true })
+}
+function viewportRect(): { left: number; top: number; right: number; bottom: number } | null {
+  const container = viewport.value
+  if (!container) return null
+  const rect = container.getBoundingClientRect()
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+}
+function scrollBy(dx: number, dy: number): void {
+  const container = viewport.value
+  if (!container) return
+  container.scrollLeft += dx
+  container.scrollTop += dy
+}
+/** The cell under a client point, clamped into the scrollport minus
+ *  its bars — a fling past the rim reads as its edge row (a drag may
+ *  leave the viewport). */
+function hitTest(x: number, y: number): { row: number; column: number } | null {
+  const container = viewport.value
+  if (!container) return null
+  const rect = container.getBoundingClientRect()
+  const hBar = container.offsetHeight - container.clientHeight
+  const vBar = container.offsetWidth - container.clientWidth
+  const cx = Math.min(Math.max(x, rect.left), rect.right - vBar - 1)
+  const cy = Math.min(Math.max(y, rect.top), rect.bottom - hBar - 1)
+  const element = document.elementFromPoint(cx, cy)
+  const cell = (element as HTMLElement | null)?.closest('[data-cell]')
+  if (!cell) return null
+  const [row, column] = (cell.getAttribute('data-cell') ?? '').split(',').map(Number)
+  return Number.isInteger(row) && Number.isInteger(column) ? { row, column } : null
+}
 
 /**
  * Whether one cell is a checkbox cell: the column's editor answers
@@ -408,7 +497,7 @@ function isCheckboxCell(row: number | null, column: number): boolean {
  *  as is the host-declared display (the staged-deleted row's, or a
  *  derived paint the plan folds anyway). */
 function isCheckboxCellDisabled(row: number, column: number): boolean {
-  if (!props.editable || !props.cellEditor) return true
+  if (!props.instance.view.editable || !props.cellEditor) return true
   return (
     checkboxDisabledOf(props.cellEditor?.(props.columns[column], props.rows[row] ?? null)) ||
     props.deletedRows?.has(row) === true
@@ -421,6 +510,15 @@ function isCheckboxCellDisabled(row: number, column: number): boolean {
 function isIconCell(row: number | null, column: number): boolean {
   if (row === null || !props.cellIcon) return false
   return cellIconEntry(props.columns[column], props.rows[row] ?? null) !== null
+}
+
+/** The first display index of the trailing new-row block. */
+const newFromIndex = computed(() => props.rows.length - (props.newRowCount ?? 0))
+
+/** Whether a row belongs to the trailing block of staged inserts — the
+ *  uncommitted edge accent and the `*` gutter mark. */
+function isNewRow(row: number): boolean {
+  return row >= newFromIndex.value
 }
 
 function isFocusedCell(row: number, column: number): boolean {
@@ -526,13 +624,13 @@ const textAction = computed(() => {
 
 /** The action entry's press: report the cell's box (the host's overlay
  *  aligns to it — the combobox list's anchoring mind) with the cell's
- *  address. The button's positioned ancestor is the cell box. */
-function onActionClick(event: MouseEvent): void {
+ *  address. */
+function onActionClick(): void {
   if (!focusedCell.value) return
-  const box = (event.currentTarget as HTMLElement).offsetParent?.getBoundingClientRect()
-  if (!box) return
+  const rect = cellRect(focusedCell.value.row, focusedCell.value.column)
+  if (!rect) return
   emit('cellAction', {
-    cell: { left: box.left, top: box.top, right: box.right, bottom: box.bottom },
+    cell: rect,
     row: focusedCell.value.row,
     column: props.columns[focusedCell.value.column].name,
   })
@@ -573,8 +671,7 @@ function closeCombo(): void {
  *  CONTINUES (the pick suggests, the parameters stay typable; the
  *  caret sits at the text's tail for the `(` edits). */
 function onComboPick(option: string): void {
-  editDraft.value = option
-  editDiverged.value = option !== editBaseline.value
+  replaceDraft(option)
   closeCombo()
   // The pick replaced the draft out from under the input's DOM value;
   // re-focus parks the caret at the tail (the input may hold focus
@@ -658,8 +755,7 @@ function onEditKeydown(event: KeyboardEvent): void {
 function onPanelPick(dateText: string): void {
   const kind = dateKind.value
   if (!kind || kind === 'time') return
-  editDraft.value = applyPanelDatePick(editDraft.value, kind, dateText, new Date())
-  editDiverged.value = editDraft.value !== editBaseline.value
+  replaceDraft(applyPanelDatePick(editDraft.value, kind, dateText, new Date()))
   editorPanelOpen.value = false
 }
 
@@ -669,8 +765,7 @@ function onPanelPick(dateText: string): void {
 function onPanelTimeInput(timeText: string): void {
   const merged = mergePanelTime(editDraft.value, timeText, new Date())
   if (merged === null) return
-  editDraft.value = merged
-  editDiverged.value = editDraft.value !== editBaseline.value
+  replaceDraft(merged)
 }
 
 /** Enter/Tab in the time row: the cell input takes the keyboard back
@@ -741,6 +836,19 @@ const chipText = computed(() => {
   return resolution.normalized !== editDraft.value ? resolution.normalized : null
 })
 
+/** The query channel's cell geometry: the live client rect of the
+ *  cell at (row, raw index), null when the row is not rendered
+ *  (virtualization) or the session has moved on. */
+function cellRect(
+  row: number,
+  column: number,
+): { left: number; top: number; right: number; bottom: number } | null {
+  const el = viewport.value?.querySelector(`[data-cell="${row},${column}"]`)
+  if (!(el instanceof HTMLElement)) return null
+  const rect = el.getBoundingClientRect()
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+}
+
 /** Hidden until placed: the overlay renders unpositioned but sized
  *  (w-max keeps its natural box), gets measured, then anchored — the
  *  jump from the body corner never paints. The stale position stays
@@ -748,18 +856,16 @@ const chipText = computed(() => {
 async function placeOverlay(): Promise<void> {
   await nextTick()
   const cell = focusedCell.value
-  const cellEl = cell
-    ? viewport.value?.querySelector(`[data-cell="${cell.row},${cell.column}"]`)
-    : null
   const el = editorPanelOpen.value
     ? (panelEl?.$el as HTMLElement | undefined)
     : comboOpen.value
       ? comboListEl
       : chipEl
-  if (!cellEl || !el) return
-  const rect = cellEl.getBoundingClientRect()
+  if (!cell || !el) return
+  const rect = cellRect(cell.row, cell.column)
+  if (!rect) return
   overlayAnchor.value = overlayPosition(
-    { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
+    rect,
     { left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8 },
     { width: el.offsetWidth, height: el.offsetHeight },
   )
@@ -892,6 +998,7 @@ onDeactivated(() => {
   // native caret territory). The draft commits; nothing survives focus.
   clearFocus()
   resetDrag()
+  endResize()
   hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
 })
 
@@ -922,7 +1029,7 @@ function setColumnWidth(name: string, width: number): void {
   internalWidths.value = { ...internalWidths.value, [name]: width }
 }
 
-function effectiveWidth(column: ResultColumn): number {
+function effectiveWidth(column: GridColumn): number {
   return currentWidths()[column.name] ?? columnWidth(column)
 }
 
@@ -984,7 +1091,7 @@ const paneScrolls = computed(() => totalWidth.value > viewportWidth.value)
  *  scrolled cell differ only in positioning, never in content. */
 const gridCells = computed(() => {
   const cells: {
-    column: ResultColumn
+    column: GridColumn
     index: number
     slot: number
     left: number
@@ -1047,7 +1154,7 @@ let resizeColumnName = ''
 let resizeStartX = 0
 let resizeStartWidth = 0
 
-function beginResize(column: ResultColumn, event: MouseEvent): void {
+function beginResize(column: GridColumn, event: MouseEvent): void {
   event.preventDefault()
   event.stopPropagation() // the handle's press is a resize, not a header drag
   resizeColumnName = column.name
@@ -1101,7 +1208,7 @@ function cellFont(): string {
   return probe ? getComputedStyle(probe).font : ''
 }
 
-function autofitColumn(column: ResultColumn): void {
+function autofitColumn(column: GridColumn): void {
   const index = props.columns.findIndex((entry) => entry.name === column.name)
   if (index < 0) return
   const body = cellFont()
@@ -1494,21 +1601,22 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(revealRaf)
 })
 
-/** The row band: the focused cell's row at the selection wash's
- *  strength — it marks the current row but, borderless and full
- *  width, never reads as a selection extent; a staged delete outranks
- *  the band, the grip verb's moved mark rides just under it; the
- *  hover band ranks under both (the focus marks "where I am", a
- *  hover doesn't displace it) and over the zebra stripe (a view
- *  wash, not a state — odd rows only, so the first row keeps the
- *  card's own). */
+/** The row band's paint: one class per resolved tone — the focused
+ *  band marks the current row at the selection wash's strength but,
+ *  borderless and full width, never reads as a selection extent. The
+ *  zebra stripe is the fallback (a view wash, not a state — odd rows
+ *  only, so the first row keeps the card's own). */
+const ROW_TONE_CLASS: Record<RowTone, string> = {
+  'row-deleted': 'bg-error/15',
+  'row-moved': 'bg-muted/50',
+  'row-focused': 'bg-primary/10',
+  'row-hovered': 'bg-muted/40',
+}
+
 function rowTint(row: number): string {
-  if (props.deletedRows?.has(row)) return 'bg-error/15'
-  if (props.movedRows?.has(row)) return 'bg-muted/50'
-  if (focusedCell.value?.row === row) return 'bg-primary/10'
-  if (hoveredRow.value === row) return 'bg-muted/40'
-  if (settings.rowStripe && row % 2 === 1) return 'bg-muted/30'
-  return ''
+  const tone = bodyDecorations.value.rowTone(row)
+  if (tone) return ROW_TONE_CLASS[tone]
+  return settings.rowStripe && row % 2 === 1 ? 'bg-muted/30' : ''
 }
 
 /** Reveal one data row after an apply: scroll it to mid-viewport and
@@ -1613,17 +1721,18 @@ function previewText(row: number, index: number, value: unknown): unknown {
  *  same rank it holds on the row (under deleted, focused, and
  *  hovered). */
 function frozenCellBg(row: number, index: number): string {
+  const tone = bodyDecorations.value.rowTone(row)
   let base =
     settings.rowStripe && row % 2 === 1
       ? 'color-mix(in oklab, var(--muted) 30%, var(--card))'
       : 'var(--card)'
-  if (props.deletedRows?.has(row)) base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
-  else if (focusedCell.value?.row === row) {
+  if (tone === 'row-deleted') base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
+  else if (tone === 'row-focused') {
     base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'
-  } else if (hoveredRow.value === row) {
+  } else if (tone === 'row-hovered') {
     base = 'color-mix(in oklab, var(--muted) 40%, var(--card))'
   }
-  if (cellSetHas(fillPendingKeys.value, row, index)) {
+  if (bodyDecorations.value.isMarked(row, index, 'fill-pending')) {
     base = `color-mix(in oklab, var(--primary) 7%, ${base})`
   }
   if (cellSetHas(props.changedCells, row, index)) {
@@ -1676,17 +1785,6 @@ function onGutterWheel(event: WheelEvent): void {
   if (event.cancelable) event.preventDefault()
 }
 
-/** The gutter cell's own tint ladder — background states only: the
- *  deleted-row state outranks the view washes (two bg classes of
- *  equal specificity would resolve by stylesheet order, not by
- *  meaning). The row selection is NOT here: the gutter box (the third
- *  chase) owns it, riding above these tints like the band and pane
- *  boxes ride above the cells'. */
-function gutterTint(row: number): string {
-  if (props.deletedRows?.has(row)) return 'bg-error/15'
-  return rowTint(row)
-}
-
 // --- selection paints on the cells themselves — no overlay box, no
 // pane twin, no chase. The wash and the region border are one inline
 // box-shadow list: the fill via an oversized inset spread, the border
@@ -1699,7 +1797,7 @@ function gutterTint(row: number): string {
 // The paint is a SNAP on purpose: transitioning shadows repaint every
 // interpolating cell every frame, and the 999px spread makes each of
 // those paints large — one crossing animates dozens of cells and the
-// frame budget dies. Excel and Navicat snap per cell too. ---
+// frame budget dies. The spreadsheet convention snaps per cell too. ---
 const SELECTION_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%, transparent)'
 // A captured fill's queued cells while the edit session runs: the same
 // hue family as the editor ring (one operation), one step lighter than
@@ -1711,10 +1809,6 @@ const PENDING_FILL_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 
 const GHOST_COLUMN_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 5%, transparent)'
 const PANE_EDGE_SHADOW =
   '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
-
-function isSelected(row: number, index: number): boolean {
-  return cellSetHas(selectedCells.value, row, index) || selectedColumns.value.has(index)
-}
 
 /** A plain header click picks the column alone; Ctrl/Cmd+click toggles
  *  it into the pick — multi-column selection for the batch verbs. A
@@ -1735,19 +1829,30 @@ function headerClick(event: MouseEvent, index: number): void {
 function cellShadow(row: number, index: number, paneEdge: boolean, painted: boolean): string | undefined {
   const parts: string[] = []
   if (paneEdge) parts.push(PANE_EDGE_SHADOW)
-  if (painted && isSelected(row, index)) {
+  const marked = bodyDecorations.value.isMarked
+  if (painted && marked(row, index, 'selected')) {
     parts.push(SELECTION_WASH)
-    if (!isSelected(row - 1, index)) parts.push('inset 0 1px 0 0 var(--primary)')
-    if (!isSelected(row + 1, index)) parts.push('inset 0 -1px 0 0 var(--primary)')
-    if (!isSelected(row, index - 1)) parts.push('inset 1px 0 0 0 var(--primary)')
-    if (!isSelected(row, index + 1)) parts.push('inset -1px 0 0 0 var(--primary)')
+    if (!marked(row - 1, index, 'selected')) parts.push('inset 0 1px 0 0 var(--primary)')
+    if (!marked(row + 1, index, 'selected')) parts.push('inset 0 -1px 0 0 var(--primary)')
+    if (!marked(row, index - 1, 'selected')) parts.push('inset 1px 0 0 0 var(--primary)')
+    if (!marked(row, index + 1, 'selected')) parts.push('inset -1px 0 0 0 var(--primary)')
   }
-  if (cellSetHas(fillPendingKeys.value, row, index)) parts.push(PENDING_FILL_WASH)
-  if (headerDragged.value != null && props.columns[index]?.name === headerDragged.value) {
-    parts.push(GHOST_COLUMN_WASH)
-  }
+  if (marked(row, index, 'fill-pending')) parts.push(PENDING_FILL_WASH)
+  if (marked(row, index, 'ghost-column')) parts.push(GHOST_COLUMN_WASH)
   return parts.length > 0 ? parts.join(', ') : undefined
 }
+
+/** A slot the eye can see: the pane's own columns, plus scrolled
+ *  columns past the pane's occlusion boundary. Only the pane occludes
+ *  — the viewport edge does not: a column scrolled out of sight is
+ *  still selected between two endpoints (a shift span keeps its
+ *  interval; rows already work that way). */
+function slotVisible(slot: number): boolean {
+  return slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value
+}
+
+/** The data index of each shown column's slot. */
+const slotOfData = computed(() => new Map(shownColumns.value.map(({ index }, slot) => [index, slot])))
 
 /** The selection's bounding row/slot range within a slot band — the
  *  one derivation all three box projections speak. `slotIn` picks the
@@ -1755,42 +1860,31 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
  *  row-only view); a pick widens to full columns when no cells joined;
  *  the full-rectangle guard (optional — the gutter's box means "rows
  *  touched", which a split selection still has) keeps a box honest
- *  for the shapes a box cannot be. */
+ *  for the shapes a box cannot be. A pure rectangle takes its
+ *  endpoints (rectangleSelectionBounds); the walk owns every other
+ *  shape. */
 function selectionBounds(
   slotIn: (slot: number) => boolean,
   requireRectangle = true,
-): { rows: [number, number]; slots: [number, number] } | null {
-  const slotOfData = new Map(shownColumns.value.map(({ index }, slot) => [index, slot]))
-  let r1 = Infinity
-  let r2 = -Infinity
-  let s1 = Infinity
-  let s2 = -1
-  let count = 0
-  for (const [row, columns] of selectedCells.value) {
-    for (const column of columns) {
-      const slot = slotOfData.get(column)
-      if (slot === undefined || !slotIn(slot)) continue
-      r1 = Math.min(r1, row)
-      r2 = Math.max(r2, row)
-      s1 = Math.min(s1, slot)
-      s2 = Math.max(s2, slot)
-      count++
+): SelectionBounds | null {
+  if (pureRectangle.value) {
+    const anchor = selectionAnchor.value
+    const extent = selectionExtent.value
+    if (anchor && extent) {
+      const fast = rectangleSelectionBounds(anchor, extent, slotOfData.value, (slot) =>
+        slotVisible(slot) && slotIn(slot),
+      )
+      if (fast) return fast
     }
   }
-  if (count === 0 && selectedColumns.value.size > 0 && props.rows.length > 0) {
-    for (const pick of selectedColumns.value) {
-      const slot = slotOfData.get(pick)
-      if (slot === undefined || !slotIn(slot)) continue
-      r1 = 0
-      r2 = props.rows.length - 1
-      s1 = Math.min(s1, slot)
-      s2 = Math.max(s2, slot)
-      count += props.rows.length
-    }
-  }
-  if (count === 0) return null
-  if (requireRectangle && count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
-  return { rows: [r1, r2], slots: [s1, s2] }
+  return walkSelectionBounds(
+    selectedCells.value,
+    selectedColumns.value,
+    props.rows.length,
+    slotOfData.value,
+    slotIn,
+    requireRectangle,
+  )
 }
 
 /** The selection's scrolled band as one box — the chase's home turf.
@@ -1843,42 +1937,24 @@ const selectionPaneBox = computed(() => {
 /** Same handoff for the pane's cells. */
 const boxPaintsPane = computed(() => selectionPaneBox.value !== null)
 
-/** The gutter's own segment: the selection's touched rows, one box
- *  while they run contiguous — the third projection of the one chase,
- *  so the row handle lights up in step with the columns it stands for
- *  (the row numbers used to flip their class instantly beside gliding
- *  boxes). A split selection (Ctrl) falls to static per-run segments:
- *  the span covers rows nobody picked. */
-const gutterRuns = computed(() => {
-  const touched = new Set<number>(cellSetRows(selectedCells.value))
-  if (selectedColumns.value.size > 0 && props.rows.length > 0) {
-    for (let row = 0; row < props.rows.length; row++) touched.add(row)
-  }
-  if (touched.size === 0) return []
-  const sorted = [...touched].sort((a, b) => a - b)
-  const runs: Array<[number, number]> = []
-  let start = sorted[0]
-  let prev = sorted[0]
-  for (const row of sorted.slice(1)) {
-    if (row === prev + 1) {
-      prev = row
-      continue
-    }
-    runs.push([start, prev])
-    start = prev = row
-  }
-  runs.push([start, prev])
-  return runs
-})
+// ---- decorations: the contract surface the render reads. The
+// producers live in the controller; the aliases unwrap the instance's
+// bundle for the render (the template names stay untouched).
+
+const headerDecorations = computed(() => props.instance.decorations.header())
+
+const gutterDecorations = computed(() => props.instance.decorations.gutter())
+
+const bodyDecorations = computed(() => props.instance.decorations.body())
 
 const selectionGutterBox = computed(() => {
-  if (gutterRuns.value.length !== 1) return null
-  const [r1, r2] = gutterRuns.value[0]
+  if (gutterDecorations.value.length !== 1) return null
+  const { fromRow, toRow } = gutterDecorations.value[0]
   return {
     left: 0,
-    top: r1 * ROW_HEIGHT,
+    top: fromRow * ROW_HEIGHT,
     width: gutterWidth.value,
-    height: (r2 - r1 + 1) * ROW_HEIGHT,
+    height: (toRow - fromRow + 1) * ROW_HEIGHT,
   }
 })
 
@@ -1886,10 +1962,10 @@ const selectionGutterBox = computed(() => {
  *  chased box, painted instantly like the body's per-cell fallback for
  *  the shapes a box cannot be. */
 const splitGutterRuns = computed(() =>
-  gutterRuns.value.length > 1
-    ? gutterRuns.value.map(([r1, r2]) => ({
-        top: r1 * ROW_HEIGHT,
-        height: (r2 - r1 + 1) * ROW_HEIGHT,
+  gutterDecorations.value.length > 1
+    ? gutterDecorations.value.map(({ fromRow, toRow }) => ({
+        top: fromRow * ROW_HEIGHT,
+        height: (toRow - fromRow + 1) * ROW_HEIGHT,
       }))
     : [],
 )
@@ -2045,19 +2121,9 @@ onActivated(() => {
   }
 })
 
-/** Numeric types right-align (magnitude comparison convention).
- *  Keyword matching stays immune to modifier order ("UNSIGNED BIGINT"
- *  vs "BIGINT UNSIGNED" — the driver reports the former). */
-const NUMERIC_KEYWORDS = ['INT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'DOUBLE', 'YEAR']
-
-function isNumericColumn(type: string): boolean {
-  const upper = type.toUpperCase()
-  return NUMERIC_KEYWORDS.some((keyword) => upper.includes(keyword))
-}
-
 /** The cell's icon entry — null keeps the text paint. */
 function cellIconEntry(
-  column: ResultColumn,
+  column: GridColumn,
   value: unknown,
 ): { icon: Component; class?: string } | null {
   return props.cellIcon ? (props.cellIcon(column, value) ?? null) : null
@@ -2065,7 +2131,8 @@ function cellIconEntry(
 
 /** Style shared by the plain cell and its focused input — the NULL
  *  treatment and PK/FK decoration must read identically in both. */
-function cellClasses(column: string, value: unknown): string[] {
+function cellClasses(index: number, value: unknown): string[] {
+  const marks = bodyDecorations.value.columnMarks(index)
   return [
     // The binary placeholder is a marker, not data — always the muted
     // italic, whatever the NULL style says.
@@ -2077,8 +2144,8 @@ function cellClasses(column: string, value: unknown): string[] {
     // would read as a link (or worse, strikethrough). The FK marks
     // identity (which column is a relation endpoint), not a clickable
     // affordance — jumps live in the cell menu.
-    props.primaryKeys?.includes(column) ? 'font-semibold text-foreground' : '',
-    fkSet.value.has(column)
+    marks.includes('primary-key') ? 'font-semibold text-foreground' : '',
+    marks.includes('foreign-key')
       ? 'text-primary underline decoration-dashed underline-offset-2'
       : '',
   ]
@@ -2149,6 +2216,29 @@ defineExpose({
     dragStarted: dragStarted.value,
   })),
   revealColumn,
+  // The engine's transients the controller's decoration producers
+  // fold in (the surface query channel).
+  revealedColumn: () => revealedColumn.value || null,
+  ghostColumn: () => headerDragged.value,
+  hoveredRow: () => hoveredRow.value,
+  // The machine's command and query channel: the controller bridges
+  // the capability packages through these.
+  focusEditInput,
+  selectEditValue,
+  stageEditValue,
+  scrollCellIntoView,
+  topRenderedRow,
+  focusViewport,
+  viewportRect,
+  scrollBy,
+  hitTest,
+  displayOrder,
+  slotVisible,
+  viewportRows,
+  focusDisplay,
+  resolveEdit,
+  editBlurExcused,
+  editBlocked,
 })
 </script>
 
@@ -2196,8 +2286,8 @@ defineExpose({
           class="flex cursor-pointer flex-col px-2 font-semibold transition-colors"
           :class="[
             view.pinned ? 'sticky z-10 shrink-0' : 'absolute top-0',
-            selectedColumns.has(view.index) ? 'text-primary' : '',
-            view.column.name === revealedColumn ? 'column-flash' : '',
+            headerDecorations(view.index).includes('selected') ? 'text-primary' : '',
+            headerDecorations(view.index).includes('arrival-flash') ? 'column-flash' : '',
             view.pinned && view.slot === pinnedCount - 1 && paneScrolls ? 'pane-edge' : '',
             headerDragged === view.column.name
               ? 'cursor-grabbing z-20 bg-muted shadow-2'
@@ -2220,15 +2310,6 @@ defineExpose({
         >
           <div class="truncate" :class="headerLines ? 'h-5 leading-5' : 'h-7 leading-7'">
             {{ headerLabels?.[view.column.name] ?? view.column.name }}
-            <!-- required mark (insert hosts only): the header carries the
-                 constraint so the cells stay quiet -->
-            <span
-              v-if="requiredColumns?.includes(view.column.name)"
-              class="ml-0.5 font-bold text-error-text"
-              :title="t('edit.bandRequired')"
-            >
-              *
-            </span>
             <!-- pinned marker: state the eye can find without scrolling —
                  the pane's shadow only draws while the grid scrolls -->
             <Pin
@@ -2237,7 +2318,7 @@ defineExpose({
               :title="t('headerMenu.unfreeze')"
             />
             <span
-              v-if="primaryKeys?.includes(view.column.name)"
+              v-if="headerDecorations(view.index).includes('primary-key')"
               class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
             >
               PK
@@ -2306,7 +2387,7 @@ defineExpose({
             tabindex="-1"
             :data-index="virtualRow.index"
             class="absolute left-0 w-full cursor-default select-none border-b border-(--grid-line) pr-1.5 text-right text-muted-foreground/60"
-            :class="[gutterTint(virtualRow.index)]"
+            :class="[rowTint(virtualRow.index)]"
             :style="{
               top: virtualRow.start + 'px',
               height: ROW_HEIGHT + 'px',
@@ -2316,8 +2397,10 @@ defineExpose({
             @mouseover="hoverRowHeader($event, virtualRow.index)"
           >
             <!-- numbers only when asked for: the gutter's real job is
-                 the whole-row handle; the count is an option -->
-            <span v-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
+                 the whole-row handle; the count is an option. New rows
+                 carry the * identity mark with or without the counts. -->
+            <span v-if="isNewRow(virtualRow.index)">*</span>
+            <span v-else-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
           </button>
           <!-- the row selection's gutter segment — the chase's third
                projection, above the row-number tints like its siblings
@@ -2343,10 +2426,10 @@ defineExpose({
         ref="viewport"
         tabindex="-1"
         class="min-w-0 flex-1 overflow-auto select-text [scrollbar-gutter:stable] focus:outline-none"
-        :class="ghostScrollbar ? 'scrollbar-ghost' : ''"
         @scroll.passive="onScroll(); onHoverScroll()"
         @mousemove="onHoverMove"
         @mouseleave="hoveredRow = -1"
+        @paste="emit('paste', $event)"
       >
       <!-- explicit empty state: loaded-and-empty must read differently
            from still-loading (spinner) and from real NULL cells -->
@@ -2372,7 +2455,6 @@ defineExpose({
           class="absolute left-0 top-0 flex w-full border-b border-(--grid-line) font-mono text-data"
           :class="[
             rowTint(virtualRow.index),
-            rowWash ?? '',
             virtualRow.index === flashedRow ? 'row-flash' : '',
           ]"
           :style="{
@@ -2388,14 +2470,14 @@ defineExpose({
               view.pinned ? 'sticky z-10 h-full shrink-0' : 'absolute top-0 h-full',
               'truncate px-2',
               view.left > 0 ? 'border-l border-border/25' : '',
-              isNumericColumn(view.column.type) ? 'text-right' : '',
+              isMagnitudeType(view.column.type) ? 'text-right' : '',
               !view.pinned && cellSetHas(changedCells, virtualRow.index, view.index)
                 ? 'bg-success/15'
                 : '',
               view.column.name === revealedColumn ? 'column-flash' : '',
               headerDragged === view.column.name ? 'z-10' : '',
               ...cellClasses(
-                view.column.name,
+                view.index,
                 previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index] ?? null),
               ),
             ]"
@@ -2554,7 +2636,7 @@ defineExpose({
                 // the focused cell must not shift the glyphs: numeric
                 // columns keep the plain cell's right alignment; the
                 // calendar and chevron entries reserve the right edge
-                isNumericColumn(view.column.type) ? 'text-right' : '',
+                isMagnitudeType(view.column.type) ? 'text-right' : '',
                 editing &&
                   ((dateKind && dateKind !== 'time') || comboOptions !== null || textAction)
                   ? 'pr-6'
@@ -2615,7 +2697,7 @@ defineExpose({
               class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               :title="textAction.title"
               @mousedown.prevent
-              @click="onActionClick($event)"
+              @click="onActionClick"
               @dblclick.stop.prevent
             >
               <component :is="textAction.icon" class="size-2.5" />
@@ -2637,7 +2719,7 @@ defineExpose({
               >
                 → {{ chipText }}
               </div>
-              <DateCellPanel
+              <DateCellOverlay
                 v-if="editorPanelOpen && editing && dateKind && dateKind !== 'time'"
                 :ref="setPanelEl"
                 :style="overlayStyle"

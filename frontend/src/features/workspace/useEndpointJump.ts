@@ -7,7 +7,7 @@
 import { computed, ref } from 'vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore, type ColumnEndpoint } from '@/stores/relations'
-import { isBinaryValue } from '@/api/query'
+import { isBinaryValue } from '@/lib/cellDisplay'
 import { toSqlLiteral } from './whereParser'
 
 export interface JumpTarget {

@@ -25,7 +25,7 @@ export interface CellChange<R extends RowRef = RowRef> {
 /** The identity hosts' row lookup: the draft row at the index, its id
  *  as the ref. */
 export function identityRowAt<T>(
-  rows: Array<{ id: T }> | undefined,
+  rows: readonly { id: T }[] | undefined,
   index: number,
 ): IdentityRowRef<T> | null {
   const row = rows?.[index]

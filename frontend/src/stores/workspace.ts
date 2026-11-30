@@ -126,9 +126,10 @@ export interface PreviewCell {
   /** False (or absent) on hosts that cannot edit — the dock stays
    *  read-only for them. */
   editable?: boolean
-  /** 'insert' when the focused cell lives in the tab's insert editor
-   *  (row addresses that buffer, and the empty-text rule differs);
-   *  absent = the data grid. */
+  /** 'insert' when the focused cell lives in the grid's trailing insert
+   *  block (row is a display row; the host resolves it to the insert
+   *  buffer by id, and the empty-text rule differs); absent = a live
+   *  page row. */
   origin?: 'insert'
 }
 
@@ -138,8 +139,8 @@ export interface PreviewEdit {
   tabId: string
   row: number
   column: string
-  /** Raw text; empty string stages NULL on the data grid (same rule as
-   *  grid edits) and runs the insert empty-text rule on insert rows. */
+  /** Raw text; empty string stages NULL on live rows (same rule as grid
+   *  edits) and runs the insert empty-text rule on insert-block rows. */
   text: string
   seq: number
   /** Mirrors PreviewCell.origin — routes the edit to the right buffer. */

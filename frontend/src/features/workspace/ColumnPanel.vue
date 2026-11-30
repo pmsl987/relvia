@@ -34,7 +34,7 @@ import {
 import type { ColumnMeta } from '@/api/metadata'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
-import { applyOrder } from '@/components/data/columnSizing'
+import { applyOrder } from '@/components/grid/columnSizing'
 import { usePanelRowDrag } from './usePanelRowDrag'
 
 const props = defineProps<{

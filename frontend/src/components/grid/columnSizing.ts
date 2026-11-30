@@ -1,11 +1,25 @@
-import type { ResultColumn } from '@/api/query'
+import type { GridColumn } from './contract'
 
 /** Grid geometry shared by the data grid and its dialog-sized consumers. */
 export const ROW_HEIGHT = 28
 export const MIN_COLUMN_WIDTH = 60
 
+/** The display projection: the pinned-first, ordered, unhidden
+ *  columns with each one's raw index — what the eye sees. The paste
+ *  wiring resolves fields against the buffer through the raw index. */
+export function orderedDisplayColumns(
+  columns: GridColumn[],
+  order: string[] | null,
+  hidden: Set<string>,
+  pinned: Set<string>,
+): Array<{ column: GridColumn; index: number }> {
+  const ordered = pinnedFirst(applyOrder(columns, order), hidden, pinned)
+  const indexByName = new Map(columns.map((column, index) => [column.name, index]))
+  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
+}
+
 /** Column width by data type: text wide, numbers narrow. */
-export function columnWidth(column: ResultColumn): number {
+export function columnWidth(column: GridColumn): number {
   const type = column.type.toUpperCase()
   if (type.includes('CHAR') || type.includes('TEXT') || type.includes('JSON')) return 200
   if (type.includes('DATETIME') || type.includes('TIMESTAMP')) return 165

@@ -4,7 +4,7 @@
  *  (PK exclusion, the clear whitelist, read-only marks). Guards (a
  *  running apply) stay with the host handler. */
 
-import type { SelectionScope } from '@/components/data/useCellInteraction'
+import type { SelectionScope } from '../contract'
 import type { CellChange, RowRef } from './refs'
 
 export interface FillPayload {

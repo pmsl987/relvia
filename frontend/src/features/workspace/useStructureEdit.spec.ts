@@ -502,4 +502,46 @@ describe('useStructureEdit index staging', () => {
     edit.stageIndexField(added.id, 'parts', 'user_id, slug')
     expect(edit.indexDraft.value[1].name).toBe('k_custom') // the touch retired the derivation
   })
+
+  it('undo pops the last fields gesture; a comment typing run merges into one action', async () => {
+    const edit = await harness()
+    edit.stageField(edit.draft.value[1].id, 'comment', 'a')
+    edit.tableComment.value = 'one'
+    edit.tableComment.value = 'one two' // the typing run merges into the tail action
+    expect(edit.dirtyCount.value).toBe(2) // the cell + the merged comment run
+    edit.undoFields()
+    expect(edit.tableComment.value).toBe('the table') // the run leaves whole
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.undoFields()
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('redo re-applies the undone gesture; a rebuild clears both sides', async () => {
+    const edit = await harness()
+    edit.stageField(edit.draft.value[1].id, 'comment', 'a')
+    edit.undoFields()
+    expect(edit.dirtyCount.value).toBe(0)
+    expect(edit.canRedoFields.value).toBe(true)
+    edit.redoFields()
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.resetAll()
+    expect(edit.canRedoFields.value).toBe(false)
+  })
+
+  it('undoIndexes pops the delete; a bracketed gesture lands as one action', async () => {
+    const edit = await indexHarness()
+    edit.stageIndexDelete(edit.indexDraft.value[0].id)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.undoIndexes()
+    expect(edit.dirtyCount.value).toBe(0)
+
+    edit.beginGesture('index')
+    edit.addIndex()
+    edit.stageIndexField(edit.indexDraft.value[1].id, 'comment', 'x')
+    edit.endGesture('index')
+    expect(edit.dirtyCount.value).toBe(1) // the new row alone rides one action
+    edit.undoIndexes()
+    expect(edit.indexDraft.value).toHaveLength(1)
+    expect(edit.canUndoIndexes.value).toBe(false)
+  })
 })

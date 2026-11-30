@@ -32,7 +32,7 @@ import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
 
-// The cell-interaction probe: a live DataTable over mock data with its
+// The cell-interaction probe: a live grid over mock data with its
 // state mirrored — an interactive surface, not a static doc.
 const GridProbe = defineAsyncComponent(() => import('@/features/dev/GridProbe.vue'))
 

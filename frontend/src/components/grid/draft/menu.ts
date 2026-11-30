@@ -8,7 +8,7 @@
 
 import { shallowRef, type Ref } from 'vue'
 import type { Component } from 'vue'
-import type { CellMenuPayload, SelectionScope } from '@/components/data/useCellInteraction'
+import type { CellMenuPayload, SelectionScope } from '../contract'
 
 export interface MenuCellTarget<Id = number> {
   rowId: Id

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import DriverIcon from '@/components/data/DriverIcon.vue'
+import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -31,7 +31,7 @@ const name = ref('orders')
         <div class="flex gap-6">
           <div class="flex w-32 shrink-0 flex-col gap-1 border-r border-border pr-4">
             <span class="flex items-center gap-2 rounded bg-accent/60 px-2 py-1.5 text-sm">
-              <DriverIcon driver="mysql" state="brand" class="size-4" />
+              <UiDriverIcon driver="mysql" state="brand" class="size-4" />
               MySQL
             </span>
           </div>

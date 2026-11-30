@@ -293,6 +293,32 @@ describe('useTableEdit row delete', () => {
     })
   })
 
+  it('dropEdits keeps a mixed gesture’s insert-side ops', () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    edit.runGesture(() => {
+      edit.stageCell(0, 'name', 'x') // coordinate op
+      edit.stageInsertCell(id, 'name', 'typed') // identity op, same action
+    })
+    expect(edit.dropEdits()).toBe(1)
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: 'typed' }] }],
+    })
+  })
+
+  it('dropEdits keeps a mixed delete gesture’s insert removal', () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'typed')
+    edit.runGesture(() => {
+      edit.stageDelete(0) // coordinate op
+      edit.removeInsert(id) // identity op, same action
+    })
+    expect(edit.dropEdits()).toBe(1)
+    expect(edit.changeSet.value).toBeNull()
+    expect(edit.inserts.value).toHaveLength(0) // the removal must not resurrect
+  })
+
   it('discards the row’s staged cells when deleted', () => {
     const edit = harness([[1, 'a']])
     edit.stageCell(0, 'name', 'edited')
@@ -561,6 +587,121 @@ describe('useTableEdit insert rows', () => {
     expect(edit.pending.value.rows).toBe(2)
     edit.reset()
     expect(edit.pending.value.rows).toBe(0)
+  })
+})
+
+describe('useTableEdit undo and gestures', () => {
+  it('undo pops the last gesture — two solo stages take two undos', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageCell(0, 'name', 'x')
+    edit.stageCell(1, 'name', 'y')
+    expect(edit.canUndo.value).toBe(true)
+    edit.undo()
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [1], sets: [{ column: 'name', value: 'x' }] }],
+    })
+    edit.undo()
+    expect(edit.changeSet.value).toBeNull()
+    expect(edit.canUndo.value).toBe(false)
+    edit.undo() // an empty log pops nothing
+    expect(edit.canUndo.value).toBe(false)
+  })
+
+  it('a gesture wraps its verbs into one action — a growing paste undoes whole', () => {
+    const edit = harness([[1, 'a']])
+    edit.runGesture(() => {
+      const first = edit.addInsert()
+      const second = edit.addInsert()
+      edit.stageInsertCell(first, 'name', 'one')
+      edit.stageInsertCell(second, 'name', 'two')
+    })
+    expect(edit.pending.value).toEqual({ rows: 2, cells: 0, deleted: 0, inserted: 2 })
+    edit.undo()
+    expect(edit.inserts.value).toHaveLength(0)
+    expect(edit.changeSet.value).toBeNull()
+  })
+
+  it('mid-gesture guards read the would-be view: a grown row takes its cells', () => {
+    const edit = harness([[1, 'a']])
+    edit.runGesture(() => {
+      const id = edit.addInsert()
+      edit.stageInsertCell(id, 'name', 'typed')
+      edit.unstageInsertCell(id, 'name')
+    })
+    expect(edit.changeSet.value).toBeNull() // staged and reverted inside the gesture
+    expect(edit.inserts.value).toHaveLength(1) // the row itself stays
+  })
+
+  it('undo stands down while an apply runs, and rotates the batch id after one', async () => {
+    const edit = harness([[1, 'a']])
+    edit.stageCell(0, 'name', 'x')
+    const slow = held()
+    mockedApply.mockReturnValue(slow.promise)
+    const running = edit.apply()
+    edit.undo()
+    expect(edit.pending.value.rows).toBe(1) // the transaction owns the log
+    slow.resolve()
+    await running
+    const first = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    edit.undo()
+    edit.stageCell(0, 'name', 'y')
+    await edit.apply()
+    const next = mockedApply.mock.calls.at(-1)?.[0] as { batch_id?: string }
+    expect(next.batch_id).not.toBe(first.batch_id)
+  })
+  it('redo re-applies the undone gesture; new content clears the redo side', () => {
+    const edit = harness([
+      [1, 'a'],
+      [2, 'b'],
+    ])
+    edit.stageCell(0, 'name', 'x')
+    edit.undo()
+    expect(edit.canRedo.value).toBe(true)
+    edit.redo()
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [1], sets: [{ column: 'name', value: 'x' }] }],
+    })
+    expect(edit.canRedo.value).toBe(false)
+    edit.undo()
+    edit.stageCell(1, 'name', 'y') // new content clears the redo side
+    expect(edit.canRedo.value).toBe(false)
+    edit.redo() // nothing to redo
+    expect(edit.changeSet.value).toEqual({
+      updates: [{ key_values: [2], sets: [{ column: 'name', value: 'y' }] }],
+    })
+  })
+
+  it('dropEdits counts the staging as the outgoing page held it', () => {
+    const page = [[1, 'a']]
+    const edit = harness(page)
+    edit.stageCell(0, 'name', 'x')
+    page[0]?.splice(1, 1, 'x') // the replacing load lands before the epoch drop
+    expect(edit.dropEdits()).toBe(1)
+    expect(edit.changeSet.value).toBeNull()
+  })
+
+  it('restaging the same insert value is no gesture; unstaging freezes mid-apply', async () => {
+    const edit = harness([[1, 'a']])
+    const id = edit.addInsert()
+    edit.stageInsertCell(id, 'name', 'one')
+    edit.stageInsertCell(id, 'name', 'one') // same value: no second gesture
+    edit.undo()
+    expect(edit.changeSet.value).toBeNull() // one undo clears the cell
+    expect(edit.inserts.value).toHaveLength(1) // the row stays
+
+    edit.stageInsertCell(id, 'name', 'two')
+    const slow = held()
+    mockedApply.mockReturnValue(slow.promise)
+    const running = edit.apply()
+    edit.unstageInsertCell(id, 'name') // the transaction owns the log
+    expect(edit.changeSet.value).toEqual({
+      inserts: [{ values: [{ column: 'name', value: 'two' }] }],
+    })
+    slow.resolve()
+    await running
   })
 })
 

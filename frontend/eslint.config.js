@@ -30,4 +30,67 @@ export default [
       ],
     },
   },
+  {
+    // Grid is the engine component's sanctioned single-word name
+    // (ARCHITECTURE-FRONTEND.md §1.2); no native <grid> element exists,
+    // so the collision this rule guards against cannot occur.
+    files: ['src/components/grid/Grid.vue'],
+    rules: {
+      'vue/multi-word-component-names': 'off',
+    },
+  },
+  {
+    // The layering rules (ARCHITECTURE-FRONTEND.md §1.1) as a machine
+    // gate: components never import features.
+    files: ['src/components/**/*.{ts,vue}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/features', '**/features/**'],
+              message: 'components must not import features (ARCHITECTURE-FRONTEND.md §1.1).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    // The grid capability packages must not import each other
+    // (ARCHITECTURE-FRONTEND.md §1.2); shared shapes live at grid root.
+    files: ['src/components/grid/interaction/**/*.{ts,vue}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/grid/draft/**'],
+              message:
+                'the capability packages must not import each other; shared shapes live at grid root.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/components/grid/draft/**/*.{ts,vue}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['**/grid/interaction/**'],
+              message:
+                'the capability packages must not import each other; shared shapes live at grid root.',
+            },
+          ],
+        },
+      ],
+    },
+  },
 ]
