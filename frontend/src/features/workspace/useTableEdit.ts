@@ -14,7 +14,7 @@
  */
 import { computed, ref } from 'vue'
 import { RpcError } from '@/api/rpc'
-import { applyErrorMessage } from '@/lib/errors'
+import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import type { DraftAction, DraftOp } from '@/components/grid/draft/ledger'
 import { undo as popTail } from '@/components/grid/draft/ledger'
@@ -469,21 +469,6 @@ export function useTableEdit(context: () => {
     const changes = changeSet.value
     if (!info.primaryKeys?.length || !changes || applying.value) return null
     if (!batchId.value) batchId.value = uuid()
-    // The wire carries every staged insert row in display order — the
-    // ordinals map an apply failure's statement index back to the row
-    // the user sees.
-    const insertOrdinals = inserts.value.map((_, index) => index + 1)
-    const sent: {
-      updates?: RowUpdate[]
-      deletes?: RowDelete[]
-      inserts?: RowInsert[]
-      insertOrdinals?: number[]
-    } = {
-      updates: changes.updates,
-      deletes: changes.deletes,
-      inserts: changes.inserts,
-      insertOrdinals,
-    }
     applying.value = true
     applyError.value = ''
     applyCancelled.value = false
@@ -518,7 +503,7 @@ export function useTableEdit(context: () => {
         applyCancelled.value = true
       } else {
         applyError.value =
-          error instanceof RpcError ? applyErrorMessage(error, sent, info.primaryKeys ?? []) : String(error)
+          error instanceof RpcError ? rpcErrorMessage(error) : String(error)
       }
       return null
     } finally {

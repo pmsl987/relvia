@@ -1,6 +1,5 @@
 import { RpcError } from '@/api/rpc'
 import { i18n } from '@/lib/i18n'
-import { applyErrorParts, type StagedChanges } from '@/lib/applyError'
 
 /**
  * Translate a coded RPC error into a user-facing message.
@@ -39,20 +38,4 @@ export function structurePlanErrorMessage(error: RpcError): string {
     return t(key, params)
   }
   return rpcErrorMessage(error)
-}
-
-/**
- * An apply failure names its row: the statement index picks the
- * change-set row (by primary key); the reason is the driver's own
- * text, untranslated. Same fallback shape as rpcErrorMessage.
- */
-export function applyErrorMessage(
-  error: RpcError,
-  changes: StagedChanges,
-  pkColumns: string[],
-): string {
-  const { t, te } = i18n.global
-  const parts = applyErrorParts(error, changes, pkColumns)
-  if (te(parts.key)) return t(parts.key, parts.params)
-  return error.detail || error.code
 }

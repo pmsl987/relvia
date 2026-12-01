@@ -34,33 +34,33 @@ func (conn *Conn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (d
 	err := runWatched(ctx, conn.db, conn.dsn, func(leased *sql.Conn) error {
 		tx, err := leased.BeginTx(ctx, nil)
 		if err != nil {
-			return applyError("", err)
+			return applyError(err)
 		}
 		// The deferred rollback is a no-op once Commit succeeds.
 		defer func() { _ = tx.Rollback() }()
-		for index, update := range changes.Updates {
+		for _, update := range changes.Updates {
 			if err := applyRowUpdate(ctx, tx, changes, update); err != nil {
-				return applyError(fmt.Sprintf("update[%d]", index), err)
+				return applyError(err)
 			}
 			result.UpdatedRows++
 		}
-		for index, delete := range changes.Deletes {
+		for _, delete := range changes.Deletes {
 			if err := applyRowDelete(ctx, tx, changes, delete); err != nil {
-				return applyError(fmt.Sprintf("delete[%d]", index), err)
+				return applyError(err)
 			}
 			result.DeletedRows++
 		}
-		for index, insert := range changes.Inserts {
+		for _, insert := range changes.Inserts {
 			key, err := applyRowInsert(ctx, tx, changes, insert)
 			if err != nil {
-				return applyError(fmt.Sprintf("insert[%d]", index), err)
+				return applyError(err)
 			}
 			result.InsertedRows++
 			result.InsertedKeys = append(result.InsertedKeys, key)
 		}
 
 		if err := tx.Commit(); err != nil {
-			return applyError("commit", err)
+			return applyError(err)
 		}
 		return nil
 	})
@@ -159,7 +159,7 @@ func qualifiedTable(changes domain.ChangeSet) string {
 	return quoteIdent(changes.Schema) + "." + quoteIdent(changes.Table)
 }
 
-func applyError(where string, err error) error {
+func applyError(err error) error {
 	err = mapKilled(err)
 	if errors.Is(err, context.Canceled) {
 		// Cancellation escapes the coding funnel as the context error
@@ -167,9 +167,6 @@ func applyError(where string, err error) error {
 		return err
 	}
 	params := map[string]any{"reason": err.Error()}
-	if where != "" {
-		params["where"] = where
-	}
 	// The protocol-level code survives server localization; the text
 	// message does not.
 	var mysqlErr *mysql.MySQLError
