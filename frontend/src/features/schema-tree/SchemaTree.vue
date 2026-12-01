@@ -41,7 +41,7 @@ import { showPlannedNotice } from '@/lib/plannedNotice'
 import { exportFileName, type ExportFormat } from '@/lib/exportData'
 import { useQueryLease } from '@/lib/queryLease'
 import { exportFullSet } from '@/lib/exportRun'
-import ExportDialog from '@/components/export/ExportDialog.vue'
+import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -1056,7 +1056,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
     />
 
     <!-- advanced export (object level: the whole table) -->
-    <ExportDialog
+    <ExportWindow
       v-if="tableExportWizard"
       :connection-id="tableExportWizard.connectionId"
       :schema="tableExportWizard.schema"

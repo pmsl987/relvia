@@ -3,10 +3,10 @@
  * Window-style modal shell (settings, heavy forms): a large panel with
  * a header bar and a close button. The backdrop only dims and never
  * dismisses — a window closes via the corner X or Escape. Focus is
- * trapped inside. The window geometry comes from the caller's class;
- * #header overrides the default title bar. Dragging the header moves
- * the window (clamped so it can never escape the viewport); a fresh
- * mount opens centered.
+ * trapped inside. The window geometry comes from the caller's class.
+ * Dragging the header moves the window (clamped so it can never escape
+ * the viewport); a fresh mount opens centered. The #header slot
+ * replaces the title area only — the corner X is always the shell's.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { X } from 'lucide-vue-next'
@@ -108,21 +108,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         <!-- display:contents keeps the slot's layout free while still
              marking the drag region -->
         <div class="window-header contents">
-          <slot name="header">
-            <div
-              class="flex h-9 shrink-0 items-center justify-between border-b border-border px-3"
+          <div class="flex h-9 shrink-0 items-center border-b border-border px-3">
+            <slot name="header">
+              <span class="min-w-0 flex-1 truncate text-xs font-semibold">{{ title }}</span>
+            </slot>
+            <button
+              type="button"
+              class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              :aria-label="title"
+              @click="emit('close')"
             >
-              <span class="text-xs font-semibold">{{ title }}</span>
-              <button
-                type="button"
-                class="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-                :aria-label="title"
-                @click="emit('close')"
-              >
-                <X class="size-3" />
-              </button>
-            </div>
-          </slot>
+              <X class="size-3" />
+            </button>
+          </div>
         </div>
         <slot />
       </div>

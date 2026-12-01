@@ -8,7 +8,6 @@
  */
 import { computed, onMounted, ref, useTemplateRef, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from 'lucide-vue-next'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import AppearanceSection from './sections/AppearanceSection.vue'
@@ -82,19 +81,9 @@ function requestClose(): void {
     <!-- header mirrors the body's column split: the title owns the nav
          column (same width, same border) so the divider runs through -->
     <template #header>
-      <div class="flex h-9 shrink-0 items-center border-b border-border">
-        <div class="flex w-36 shrink-0 items-center border-r border-border px-3">
+      <div class="flex h-9 w-full shrink-0 items-center">
+        <div class="flex h-full w-36 shrink-0 items-center border-r border-border">
           <span class="text-xs font-semibold">{{ t('settings.title') }}</span>
-        </div>
-        <div class="flex min-w-0 flex-1 items-center justify-end px-4">
-          <button
-            type="button"
-            class="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-            :title="t('workspace.close')"
-            @click="emit('close')"
-          >
-            <X class="size-3" />
-          </button>
         </div>
       </div>
     </template>

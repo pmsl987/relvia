@@ -72,7 +72,7 @@ import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
 import type { ExportFormat } from '@/lib/exportData'
-import ExportDialog from '@/components/export/ExportDialog.vue'
+import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
@@ -1955,7 +1955,7 @@ onMounted(async () => {
     />
 
     <!-- advanced export: scope (all/loaded), format, encoding options -->
-    <ExportDialog
+    <ExportWindow
       v-if="exportWizard"
       :connection-id="tab.connectionId"
       :schema="tab.schema"

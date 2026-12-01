@@ -29,9 +29,10 @@ const open = ref(false)
         The backdrop only dims (no blur, no dismiss) — a window closes
         via the corner X or Escape; Tab cycles inside. Dragging the
         header moves the window (clamped to the viewport; reopening
-        re-centers). The header slot can override the default title
-        bar (the settings page aligns its title with the nav column
-        that way). Prompts and confirms are Dialogs, not Windows.
+        re-centers). The header slot replaces the title area only —
+        the corner X is always the shell's (the settings page aligns
+        its title with the nav column that way). Prompts and confirms
+        are Dialogs, not Windows.
       </template>
     </DocSection>
   </DocShell>
