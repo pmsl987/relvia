@@ -114,6 +114,7 @@ export default {
       value: 'Params',
       notNull: 'Not Null',
       key: 'Key',
+      indexes: 'Indexes',
       default: 'Default',
       comment: 'Comment',
     },

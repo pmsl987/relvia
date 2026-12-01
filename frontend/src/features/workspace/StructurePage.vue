@@ -133,7 +133,8 @@ const activeSection = ref<Section>('fields')
  *  translated — same convention as the inspector's raw values). Type
  *  reads as two columns — the family and its parameters (Value); the
  *  unsigned modifier lives in the right panel's form. Key rides after
- *  Default, the read order the row's story tells. */
+ *  Default, Indexes after Key — the key toggle and the index marks
+ *  are different concepts and keep different columns. */
 const structureColumns: GridColumn[] = [
   { name: 'Field', type: 'text' },
   { name: 'Type', type: 'text' },
@@ -141,20 +142,21 @@ const structureColumns: GridColumn[] = [
   { name: 'Null', type: 'text' },
   { name: 'Default', type: 'text' },
   { name: 'Key', type: 'text' },
+  { name: 'Indexes', type: 'text' },
   { name: 'Comment', type: 'text' },
 ]
 
 /** The columns each editable field paints — the type field owns two
- *  (the Key column paints the primary field's toggle; UNI/MUL
- *  marks stay read-only projections). Position has no cell — its seat
- *  mark lives on the drag grip, the verb's own home. */
+ *  (the Key column paints the primary field's toggle; the Indexes
+ *  column paints the UNI/MUL marks read-only). Position has no cell —
+ *  its seat mark lives on the drag grip, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
   type: [1, 2],
   nullable: [3],
   default: [4],
   primary: [5],
-  comment: [6],
+  comment: [7],
 }
 const columnToField: Record<string, StructureField> = {
   Field: 'name',
@@ -174,6 +176,7 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
   Null: t('structure.fields.notNull'),
   Default: t('structure.fields.default'),
   Key: t('structure.fields.key'),
+  Indexes: t('structure.fields.indexes'),
   Comment: t('structure.fields.comment'),
 }))
 
@@ -190,18 +193,18 @@ const structureCellEditor: CellEditorFn = (column, row) => {
     // Key cell's value carries the membership boolean.
     return { kind: 'checkbox', disabled: row?.[5] === true }
   }
-  // The Key cell toggles where the value is the membership boolean;
-  // rows with their own index mark (UNI/MUL) stay read-only.
-  if (column.name === 'Key' && typeof row?.[5] === 'boolean') return { kind: 'checkbox' }
+  // The Key cell is the membership toggle on every row — the index
+  // marks live in their own column now.
+  if (column.name === 'Key') return { kind: 'checkbox' }
   // The Default cell edits as plain text: a typed text is the literal,
   // an empty commit clears the default, the null and empty-string
   // states stage from the cell menu.
   return null
 }
 
-/** The Key cell's icon: the live key projection (PRI/UNI/MUL) as one
- *  glyph each — primary in the PK warning color — the word under the
- *  title. */
+/** The key marks' icons: the Key column's toggle paint (checked/ghost)
+ *  and the Indexes column's live projections (UNI/MUL), one glyph
+ *  each — primary in the PK warning color — the word under the title. */
 const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
   PRI: { icon: Key, class: 'text-warning-text' },
   UNI: { icon: Fingerprint, class: 'text-foreground' },
@@ -214,29 +217,24 @@ const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
 const KEY_TOGGLE_OFF_ICON = { icon: Key, class: 'invisible' }
 
 function structureCellIcon(column: GridColumn, value: unknown) {
-  if (column.name !== 'Key') return null
-  if (typeof value === 'boolean') {
+  if (column.name === 'Key') {
     // The toggle's own paint: the key glyph checked, a ghost unchecked —
     // an empty cell would hide the affordance.
-    return value ? KEY_MARK_ICONS.PRI : KEY_TOGGLE_OFF_ICON
+    return typeof value === 'boolean'
+      ? value
+        ? KEY_MARK_ICONS.PRI
+        : KEY_TOGGLE_OFF_ICON
+      : null
   }
-  return KEY_MARK_ICONS[String(value ?? '')] ?? null
-}
-
-/** The Key cell's value: the primary toggle's boolean on every row the
- *  key's membership addresses (a live member, or an unindexed column);
- *  rows carrying their own index keep the live projection (UNI/MUL) —
- *  a read-only mirror the editor never paints over. */
-function keyCellOf(row: typeof edit.draft.value[number]): boolean | string {
-  if (row.origin !== null) {
-    const mark = edit.keyMarkByRow.value.get(row.id) ?? ''
-    if (mark !== '' && mark !== 'PRI') return mark
-  }
-  return row.primary
+  if (column.name === 'Indexes') return KEY_MARK_ICONS[String(value ?? '')] ?? null
+  return null
 }
 
 function rowOf(row: typeof edit.draft.value[number]): unknown[] {
   const type = splitTypeText(row.type)
+  // The Indexes column paints the live mark minus the PRI word (the
+  // key column owns it) — a live-row projection, new rows read empty.
+  const mark = row.origin ? (edit.keyMarkByRow.value.get(row.id) ?? '') : ''
   return [
     row.name,
     withUnsignedInHead(type.head, false),
@@ -249,7 +247,8 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
     // for no default, the two-quote literal for the empty string,
     // anything else as itself — no state shares another's face.
     defaultCellText(row.default),
-    keyCellOf(row),
+    row.primary,
+    mark === 'PRI' ? '' : mark,
     row.comment,
   ]
 }
@@ -321,6 +320,7 @@ const widthOverrides = ref<Record<string, number>>({
   Value: 80,
   Null: 70,
   Key: 44,
+  Indexes: 44,
   Default: 150,
 })
 
@@ -366,11 +366,7 @@ function onGridToggle(payload: { row: number; column: string }): void {
     // filters it the way the Key column's read-only marks do.
     if (!row.primary) edit.stageField(row.id, 'nullable', !row.nullable)
   } else if (payload.column === 'Key') {
-    // The cellToggle also fires on the read-only mark cells (icon
-    // cells block editing); only the membership boolean toggles.
-    if (typeof keyCellOf(row) === 'boolean') {
-      edit.stageField(row.id, 'primary', !row.primary)
-    }
+    edit.stageField(row.id, 'primary', !row.primary)
   }
 }
 

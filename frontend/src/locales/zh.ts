@@ -113,6 +113,7 @@ export default {
       value: '参数',
       notNull: '不是NULL',
       key: '键',
+      indexes: '索引',
       default: '默认值',
       comment: '注释',
     },
