@@ -5,7 +5,7 @@
  * side. The per-component Doc pages carry the usage rules; this is the
  * flat matrix for regression passes.
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import UiBadge from '@/components/ui/UiBadge.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
@@ -21,6 +21,8 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
+import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import type { EditSessionContract } from '@/components/ui/verbBar'
 import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
 const dialogOpen = ref(false)
@@ -31,6 +33,21 @@ const sampleChecked = ref(true)
 const sampleScale = ref(100)
 const toastOpen = ref(false)
 const successToastOpen = ref(false)
+
+// The verb bar demo's idle session: static gates, no-op verbs.
+const verbBarContract: EditSessionContract = {
+  pending: computed(() => 3),
+  applying: ref(false),
+  canApply: computed(() => true),
+  canDiscard: computed(() => true),
+  canUndo: computed(() => true),
+  canRedo: computed(() => true),
+  apply: () => Promise.resolve(),
+  discard: () => {},
+  stop: () => {},
+  undo: () => {},
+  redo: () => {},
+}
 </script>
 
 <template>
@@ -199,6 +216,23 @@ const successToastOpen = ref(false)
       <div class="mt-2 h-24 overflow-hidden rounded border border-border">
         <UiStateBlock message="no results yet" />
       </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Pattern · Verb Bar
+      </h2>
+      <UiVerbBar :contract="verbBarContract" undoable>
+        <template #row-verbs>
+          <UiButton variant="ghost" size="sm" class="h-6">
+            <TableIcon class="size-3" />
+            row verb
+          </UiButton>
+        </template>
+        <template #counts>
+          <span class="ml-1.5 font-mono text-2xs font-medium text-foreground">3 changes</span>
+        </template>
+      </UiVerbBar>
     </section>
 
     <section class="mb-6">

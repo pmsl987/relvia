@@ -8,7 +8,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -27,7 +26,6 @@ import {
   PinOff,
   Play,
   Plus,
-  RotateCcw,
   Table2,
   Trash2,
   TriangleAlert,
@@ -74,6 +72,8 @@ import { delayedTrue } from '@/lib/delayedTrue'
 import type { ExportFormat } from '@/lib/exportData'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
 import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
@@ -542,6 +542,29 @@ function confirmApply(): void {
 const applyingRefresh = ref(false)
 const applyBusy = computed(() => edit.applying.value || applyingRefresh.value)
 
+// --- the edit verb bar's contract: the page's query locks fold into
+//     the gates; apply keeps the bulk-scale confirm ---
+const contract: EditSessionContract = {
+  pending: computed(() => edit.pending.value.rows),
+  applying: edit.applying,
+  canApply: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
+  canDiscard: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
+  canUndo: computed(() => !loading.value && !applyBusy.value && edit.canUndo.value),
+  canRedo: computed(() => !loading.value && !applyBusy.value && edit.canRedo.value),
+  apply: onApply,
+  discard: onDiscard,
+  stop: () => {
+    void edit.cancelApply()
+  },
+  undo: () => edit.undo(),
+  redo: () => edit.redo(),
+}
+
+useUndoKeys(
+  () => contract,
+  () => props.tab.id === workspace.activeTabId,
+)
+
 async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
   // commit together. The refetch then replaces the page in place —
@@ -636,30 +659,7 @@ onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
   if (edit.applying.value) void edit.cancelApply()
   else if (loading.value) void cancelLoad()
-  document.removeEventListener('keydown', onUndoKeydown)
 })
-
-// Ctrl/Cmd+Z undoes one gesture, Ctrl/Cmd+Y re-applies the last
-// undone one; an editable target keeps the input's native undo (a
-// live edit session's input is focused, so it is covered by the same
-// check). A KeepAlive-deactivated tab keeps its document listener —
-// only the active tab answers.
-function onUndoKeydown(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey) return
-  if (props.tab.id !== workspace.activeTabId) return
-  if (loading.value || applyBusy.value) return
-  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
-  if (event.key === 'z') {
-    if (!edit.canUndo.value) return
-    event.preventDefault()
-    edit.undo()
-  } else if (event.key === 'y') {
-    if (!edit.canRedo.value) return
-    event.preventDefault()
-    edit.redo()
-  }
-}
-onMounted(() => document.addEventListener('keydown', onUndoKeydown))
 
 // A replacing load invalidates the focused-cell mirror in the bottom
 // dock — the projected cell belongs to a result set about to disappear.
@@ -1603,13 +1603,17 @@ onMounted(async () => {
          ride beside their verbs, and the result's stats and pager
          ride the right — a read-only table's bar carries the view
          line alone. The footer below stays a pure readout. -->
-    <div
+    <!-- the write verb bar: the row verbs and the commit group ride
+         the shared bar (the structure tab's bar — one grammar); the
+         counts' breakdown and the view line (stats, pager) are this
+         page's slots -->
+    <UiVerbBar
       v-if="result"
-      class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5"
+      :contract="editable ? contract : undefined"
+      :undoable="editable"
       :class="loading ? 'relative z-30' : ''"
     >
-      <template v-if="editable">
-      <div class="flex items-center gap-0.5">
+      <template v-if="editable" #row-verbs>
         <UiButton
           variant="ghost"
           size="sm"
@@ -1631,64 +1635,29 @@ onMounted(async () => {
           <Trash2 class="size-3" />
           {{ t('cellMenu.deleteRow') }}
         </UiButton>
-      </div>
-
-      <div class="h-4 w-px shrink-0 bg-border" />
-
-      <div class="flex items-center gap-0.5">
-        <UiButton
-          :variant="edit.pending.value.rows > 0 ? 'primary' : 'ghost'"
-          size="sm"
-          class="h-6"
-          :disabled="loading || applyBusy || edit.pending.value.rows === 0"
-          @click="onApply"
+      </template>
+      <template v-if="editable" #counts>
+        <span
+          v-if="edit.pending.value.rows > 0"
+          class="flex items-center gap-1.5 font-mono font-medium text-2xs text-foreground"
         >
-          <Check class="size-3" />
-          {{ t('edit.apply') }}
-        </UiButton>
-        <UiButton
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          :class="edit.pending.value.rows > 0 ? 'text-error-text' : ''"
-          :disabled="loading || applyBusy || edit.pending.value.rows === 0"
-          @click="onDiscard"
-        >
-          <RotateCcw class="size-3" />
-          {{ t('edit.discard') }}
-        </UiButton>
-        <UiButton
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          title="Ctrl+Z"
-          :disabled="loading || applyBusy || !edit.canUndo.value"
-          @click="edit.undo()"
-        >
-          <Undo2 class="size-3" />
-          {{ t('edit.undo') }}
-        </UiButton>
-      </div>
-      <span
-        v-if="edit.pending.value.rows > 0"
-        class="flex items-center gap-1.5 font-mono font-medium text-2xs text-foreground"
-      >
-        <template v-if="pendingModified > 0">
-          {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
-        </template>
-        <template v-if="pendingModified > 0 && edit.pending.value.deleted > 0"> · </template>
-        <template v-if="edit.pending.value.deleted > 0">
-          {{ t('edit.deleted', { rows: edit.pending.value.deleted.toLocaleString() }) }}
-        </template>
-        <template v-if="edit.pending.value.inserted > 0 && (pendingModified > 0 || edit.pending.value.deleted > 0)">
-          ·
-        </template>
-        <template v-if="edit.pending.value.inserted > 0">
-          {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
-        </template>
-      </span>
+          <template v-if="pendingModified > 0">
+            {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
+          </template>
+          <template v-if="pendingModified > 0 && edit.pending.value.deleted > 0"> · </template>
+          <template v-if="edit.pending.value.deleted > 0">
+            {{ t('edit.deleted', { rows: edit.pending.value.deleted.toLocaleString() }) }}
+          </template>
+          <template v-if="edit.pending.value.inserted > 0 && (pendingModified > 0 || edit.pending.value.deleted > 0)">
+            ·
+          </template>
+          <template v-if="edit.pending.value.inserted > 0">
+            {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
+          </template>
+        </span>
       </template>
 
+      <template #append>
       <!-- the result's view line: the stats and the pager ride the
            verbs' right; the footer below keeps the pure readouts -->
       <div
@@ -1749,7 +1718,8 @@ onMounted(async () => {
           </button>
         </nav>
       </div>
-    </div>
+      </template>
+    </UiVerbBar>
 
     <!-- readout footer: the executed-SQL text and the apply-failure
          lines; the stats and the pager live on the verb bar above -->

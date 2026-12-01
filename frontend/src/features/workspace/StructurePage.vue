@@ -15,7 +15,6 @@ import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
   ArrowUp,
-  Check,
   CircleOff,
   ClipboardPaste,
   Copy,
@@ -26,8 +25,6 @@ import {
   ListTree,
   Plus,
   Quote,
-  RotateCcw,
-  CircleStop,
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
@@ -55,6 +52,8 @@ import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiToast from '@/components/ui/UiToast.vue'
+import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
 import { copyText } from '@/lib/clipboard'
@@ -94,35 +93,7 @@ onMounted(() => {
   initPreviewHeight()
   window.addEventListener('mousemove', onPreviewResizeMove)
   window.addEventListener('mouseup', onPreviewResizeEnd)
-  document.addEventListener('keydown', onUndoKeydown)
 })
-
-// Ctrl/Cmd+Z undoes one gesture on the active facet, Ctrl/Cmd+Y
-// re-applies the last undone one; an editable target keeps the input's
-// native undo (a live edit session's input is focused, so it is
-// covered by the same check). A KeepAlive-deactivated tab keeps its
-// document listener — only the active tab answers.
-function onUndoKeydown(event: KeyboardEvent): void {
-  if (!(event.ctrlKey || event.metaKey) || event.shiftKey) return
-  if (props.tab.id !== workspace.activeTabId) return
-  if (editLocked.value) return
-  if (activeSection.value !== 'fields' && activeSection.value !== 'indexes') return
-  if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable]')) return
-  const onFields = activeSection.value === 'fields'
-  const undoable = onFields ? edit.canUndoFields.value : edit.canUndoIndexes.value
-  const redoable = onFields ? edit.canRedoFields.value : edit.canRedoIndexes.value
-  if (event.key === 'z') {
-    if (!undoable) return
-    event.preventDefault()
-    if (onFields) edit.undoFields()
-    else edit.undoIndexes()
-  } else if (event.key === 'y') {
-    if (!redoable) return
-    event.preventDefault()
-    if (onFields) edit.redoFields()
-    else edit.redoIndexes()
-  }
-}
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
 // apply flag rides the busy marker — the data tab's contract.
@@ -144,7 +115,6 @@ onBeforeUnmount(() => {
   clearMirror()
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
-  document.removeEventListener('keydown', onUndoKeydown)
   window.removeEventListener('mousemove', onPreviewResizeMove)
   window.removeEventListener('mouseup', onPreviewResizeEnd)
 })
@@ -962,6 +932,51 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
  *  reload/rebuild. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
 
+// --- the edit verb bar's contract: the facet-routed undo stack; the
+//     page's locks fold into the gates ---
+const fieldsContract: EditSessionContract = {
+  pending: edit.dirtyCount,
+  applying: edit.applying,
+  canApply: computed(
+    () =>
+      !surfaceLocked.value &&
+      edit.dirtyCount.value > 0 &&
+      edit.plan.value !== null &&
+      !edit.planning.value &&
+      !edit.applying.value,
+  ),
+  canDiscard: computed(() => !surfaceLocked.value && edit.dirtyCount.value > 0),
+  canUndo: computed(() => !editLocked.value && edit.canUndoFields.value),
+  canRedo: computed(() => !editLocked.value && edit.canRedoFields.value),
+  apply: applyDraft,
+  discard: () => edit.resetAll(),
+  stop: () => {
+    void edit.cancelApply()
+  },
+  undo: () => edit.undoFields(),
+  redo: () => edit.redoFields(),
+}
+
+const indexesContract: EditSessionContract = {
+  ...fieldsContract,
+  canUndo: computed(() => !editLocked.value && edit.canUndoIndexes.value),
+  canRedo: computed(() => !editLocked.value && edit.canRedoIndexes.value),
+  undo: () => edit.undoIndexes(),
+  redo: () => edit.redoIndexes(),
+}
+
+const editContract = computed(() =>
+  activeSection.value === 'fields' ? fieldsContract : indexesContract,
+)
+const onStackedFacet = computed(
+  () => activeSection.value === 'fields' || activeSection.value === 'indexes',
+)
+
+useUndoKeys(
+  () => (onStackedFacet.value ? editContract.value : null),
+  () => props.tab.id === workspace.activeTabId,
+)
+
 /** The fields grid's machine instance: assembled here; the seven
  *  machine events are the callbacks below. The props literal is built
  *  whole on every machine read and the machine reads at assembly (its
@@ -1605,124 +1620,68 @@ const indexMenuItems: MenuItem[] = [
       </div>
 
       <!-- the write verb bar: the row verbs and the commit group at
-           the grid's foot (the data tab's verb bar — same container
-           rhythm, same button form, same grouping: row verbs | commit
-           verbs); the row verbs speak the active facet's vocabulary.
-           A running apply spins the apply verb and the stop verb takes
-           the discard seat — same geometry, no reflow. The staged
-           count rides beside the commit group, the undo stack follows
-           the active facet. -->
-      <div class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5">
-        <template v-if="activeSection === 'fields' || activeSection === 'indexes'">
-          <div class="flex items-center gap-0.5">
-            <UiButton
-              v-if="activeSection === 'fields'"
-              variant="ghost"
-              size="sm"
-              class="h-6"
-              :disabled="editLocked"
-              @click="onAddColumn"
-            >
-              <Plus class="size-3" />
-              {{ t('structure.addColumn') }}
-            </UiButton>
-            <UiButton
-              v-else
-              variant="ghost"
-              size="sm"
-              class="h-6"
-              :disabled="editLocked"
-              @click="onAddIndex"
-            >
-              <Plus class="size-3" />
-              {{ t('structure.addIndex') }}
-            </UiButton>
-            <UiButton
-              v-if="activeSection === 'fields'"
-              variant="ghost"
-              size="sm"
-              class="h-6"
-              :title="t('edit.deleteSelected')"
-              :disabled="editLocked || !hasSelectedFieldRows"
-              @click="onDeleteSelectedFieldRows"
-            >
-              <Trash2 class="size-3" />
-              {{ t('structure.menu.removeField') }}
-            </UiButton>
-            <UiButton
-              v-else
-              variant="ghost"
-              size="sm"
-              class="h-6"
-              :title="t('edit.deleteSelected')"
-              :disabled="editLocked || !hasSelectedIndexRows"
-              @click="onDeleteSelectedIndexRows"
-            >
-              <Trash2 class="size-3" />
-              {{ t('structure.menu.removeIndex') }}
-            </UiButton>
-          </div>
-          <div class="h-4 w-px shrink-0 bg-border" />
-        </template>
-        <div class="flex items-center gap-0.5">
+           the grid's foot (the data tab's verb bar — one grammar); the
+           row verbs speak the active facet's vocabulary, the undo
+           stack follows it, the staged count rides beside the commit
+           group. -->
+      <UiVerbBar :contract="editContract" :undoable="onStackedFacet">
+        <template v-if="onStackedFacet" #row-verbs>
           <UiButton
-            class="h-6"
-            :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
-            size="sm"
-            :loading="edit.applying.value"
-            :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value || edit.applying.value"
-            @click="applyDraft"
-          >
-            <Check v-if="!edit.applying.value" class="size-3" />
-            {{ t('edit.apply') }}
-          </UiButton>
-          <UiButton
-            v-if="edit.applying.value"
+            v-if="activeSection === 'fields'"
             variant="ghost"
             size="sm"
-            class="h-6 text-error-text"
-            @click="edit.cancelApply()"
+            class="h-6"
+            :disabled="editLocked"
+            @click="onAddColumn"
           >
-            <CircleStop class="size-3" />
-            {{ t('workspace.stop') }}
+            <Plus class="size-3" />
+            {{ t('structure.addColumn') }}
           </UiButton>
           <UiButton
             v-else
             variant="ghost"
             size="sm"
             class="h-6"
-            :class="edit.dirtyCount.value > 0 ? 'text-error-text' : ''"
-            :disabled="surfaceLocked || edit.dirtyCount.value === 0"
-            @click="edit.resetAll()"
+            :disabled="editLocked"
+            @click="onAddIndex"
           >
-            <RotateCcw class="size-2.5" />
-            {{ t('edit.discard') }}
+            <Plus class="size-3" />
+            {{ t('structure.addIndex') }}
           </UiButton>
           <UiButton
-            v-if="activeSection === 'fields' || activeSection === 'indexes'"
+            v-if="activeSection === 'fields'"
             variant="ghost"
             size="sm"
             class="h-6"
-            title="Ctrl+Z"
-            :disabled="
-              editLocked ||
-              (activeSection === 'fields'
-                ? !edit.canUndoFields.value
-                : !edit.canUndoIndexes.value)
-            "
-            @click="activeSection === 'fields' ? edit.undoFields() : edit.undoIndexes()"
+            :title="t('edit.deleteSelected')"
+            :disabled="editLocked || !hasSelectedFieldRows"
+            @click="onDeleteSelectedFieldRows"
           >
-            <Undo2 class="size-3" />
-            {{ t('edit.undo') }}
+            <Trash2 class="size-3" />
+            {{ t('structure.menu.removeField') }}
           </UiButton>
-        </div>
-        <span
-          v-if="edit.dirtyCount.value > 0"
-          class="ml-1.5 font-mono text-2xs font-medium text-foreground"
-        >
-          {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
-        </span>
-      </div>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :title="t('edit.deleteSelected')"
+            :disabled="editLocked || !hasSelectedIndexRows"
+            @click="onDeleteSelectedIndexRows"
+          >
+            <Trash2 class="size-3" />
+            {{ t('structure.menu.removeIndex') }}
+          </UiButton>
+        </template>
+        <template #counts>
+          <span
+            v-if="edit.dirtyCount.value > 0"
+            class="ml-1.5 font-mono text-2xs font-medium text-foreground"
+          >
+            {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
+          </span>
+        </template>
+      </UiVerbBar>
       <!-- lower band: the staged-SQL preview — the plan as one
            highlighted document (selection crosses statements the way a
            code editor's does), risk counts riding under it. The panel
