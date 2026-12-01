@@ -40,10 +40,10 @@ type StructureColumn struct {
 	Default *string `json:"default,omitempty"`
 	Comment string  `json:"comment"`
 	// Primary marks the row as a member of the draft's primary key:
-	// the marked rows in draft order (by final name) are the intended
-	// key. Live key membership resolves through the claiming rows (a
-	// rename carries the key with the column); equal keys plan no key
-	// clauses.
+	// the key's member order rides the draft's PrimaryColumns, falling
+	// back to the marked rows' draft order. Live key membership
+	// resolves through the claiming rows (a rename carries the key
+	// with the column); equal keys plan no key clauses.
 	Primary bool `json:"primary,omitempty"`
 	// AutoIncrement stages the AUTO_INCREMENT attribute in the wire's
 	// three-state form: "" = untouched (carry the live attribute),
@@ -117,6 +117,11 @@ type StructureIndex struct {
 type StructureDraft struct {
 	TableComment *string            `json:"table_comment,omitempty"`
 	Columns      []StructureColumn `json:"columns"`
+	// PrimaryColumns is the intended primary key's member order (final
+	// names). The server renders the key in this order when it carries
+	// every primary-marked column; a missing, stale, or partial list
+	// falls back to the marked rows' draft order.
+	PrimaryColumns []string `json:"primary_columns,omitempty"`
 	// Indexes is additive. Absent (nil) = no index edits; a non-nil
 	// slice is the target set — a live index it never claims is
 	// dropped (whole-face semantics, guarded by the bill review).

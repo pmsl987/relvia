@@ -243,6 +243,22 @@ describe('useStructureEdit staging', () => {
     edit.stageDeletes([999]) // unknown ids stage nothing
     expect(edit.dirtyCount.value).toBe(2)
   })
+
+  it('the primary key order follows the staging order (a re-claim moves to the tail)', async () => {
+    const edit = await harness()
+    const alpha = edit.addColumn()
+    const beta = edit.addColumn()
+    edit.stageField(alpha.id, 'name', 'alpha')
+    edit.stageField(beta.id, 'name', 'beta')
+    edit.stageField(beta.id, 'primary', true)
+    edit.stageField(alpha.id, 'primary', true)
+    // The staging order (beta first), not the row order and not names.
+    expect(edit.primaryColumns.value).toEqual(['id', 'beta', 'alpha'])
+    edit.stageField(beta.id, 'primary', false)
+    edit.stageField(beta.id, 'primary', true)
+    // A re-claim takes the tail again.
+    expect(edit.primaryColumns.value).toEqual(['id', 'alpha', 'beta'])
+  })
 })
 
 describe('useStructureEdit plan', () => {

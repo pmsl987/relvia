@@ -800,6 +800,36 @@ export function useStructureEdit(tab: {
     () => changes.value.length + indexChanges.value.length + (tableCommentChanged.value ? 1 : 0),
   )
 
+  /** The intended primary key's member order: the base's claimed rows
+   *  first (their order mirrors the live key's — the rows mirror the
+   *  table's column order), then the ledger's primary writes in
+   *  staging order — a claim moves the member to the tail, a release
+   *  removes it. The checkbox marks alone cannot carry order; this
+   *  rides the wire's primary_columns. */
+  const primaryColumns = computed<string[]>(() => {
+    const order: number[] = draftBase.value
+      .filter((row) => row.primary && row.origin)
+      .map((row) => row.id)
+    for (const action of effectiveDraftActions.value) {
+      for (const op of action.ops) {
+        if (op.kind !== 'cell' || op.field !== 'primary') continue
+        const at = order.indexOf(op.row.rowId)
+        if (op.after === true) {
+          if (at !== -1) order.splice(at, 1)
+          order.push(op.row.rowId)
+        } else if (at !== -1) {
+          order.splice(at, 1)
+        }
+      }
+    }
+    const names: string[] = []
+    for (const id of order) {
+      const row = draft.value.find((candidate) => candidate.id === id)
+      if (row?.primary && !row.deleted && !names.includes(row.name)) names.push(row.name)
+    }
+    return names
+  })
+
   /** Changed fields per draft row id — new rows mark all five fields
    *  (nothing of them is on the server yet). */
   const changedFieldsByRow = computed(() => {
@@ -829,6 +859,7 @@ export function useStructureEdit(tab: {
 
   const draftPayload = computed<StructureDraftInput>(() => ({
     table_comment: tableComment.value,
+    primary_columns: primaryColumns.value,
     columns: liveDraft.value.map((row) => ({
       origin: row.origin ?? '',
       name: row.name,
@@ -1017,6 +1048,7 @@ export function useStructureEdit(tab: {
     changes,
     indexChanges,
     dirtyCount,
+    primaryColumns,
     changedFieldsByRow,
     keyMarkByRow,
     livePrimaryKey,

@@ -127,6 +127,33 @@ func TestPrimaryKeyChange(t *testing.T) {
 			errCode: "pk_auto_increment",
 		},
 		{
+			name:   "the explicit member order carries",
+			live:   autoComposite,
+			livePK: []string{"id", "a"},
+			draft: domain.StructureDraft{
+				Columns: []domain.StructureColumn{
+					{Origin: "id", Name: "id", Type: "int", Primary: true},
+					{Origin: "a", Name: "a", Type: "int", Primary: true},
+				},
+				PrimaryColumns: []string{"a", "id"},
+			},
+			want: pkPlan{drop: true, add: []string{"a", "id"}, seats: []string{"a", "id"}},
+		},
+		{
+			name:   "a partial explicit list falls back to the draft order",
+			live:   autoComposite,
+			livePK: []string{"id", "a"},
+			draft: domain.StructureDraft{
+				Columns: []domain.StructureColumn{
+					{Origin: "id", Name: "id", Type: "int", Primary: true},
+					{Origin: "a", Name: "a", Type: "int", Primary: true},
+					{Origin: "b", Name: "b", Type: "int", Primary: true},
+				},
+				PrimaryColumns: []string{"b"},
+			},
+			want: pkPlan{drop: true, add: []string{"id", "a", "b"}, seats: []string{"id", "a", "b"}},
+		},
+		{
 			name:   "key column dropping removes the key with it",
 			live:   plainLive,
 			livePK: []string{"id"},

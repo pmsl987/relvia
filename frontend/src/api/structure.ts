@@ -78,6 +78,11 @@ export interface StructureIndexInput {
 export interface StructureDraftInput {
   table_comment?: string
   columns: StructureColumnInput[]
+  /** The intended primary key's member order (final names); the
+   *  server renders the key in this order when it carries every
+   *  primary-marked column, falling back to the columns' draft
+   *  order otherwise. */
+  primary_columns?: string[]
   /** Additive; absent = no index edits. Indexes the draft never
    *  claims are dropped — whole-face semantics, guarded by the bill
    *  review. */

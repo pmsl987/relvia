@@ -191,12 +191,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 			surviving = append(surviving, strings.TrimSpace(row.Name))
 		}
 	}
-	var add []string
-	for _, column := range draft.Columns {
-		if column.Primary {
-			add = append(add, strings.TrimSpace(column.Name))
-		}
-	}
+	add := orderedPrimaryColumns(draft)
 	if sameStrings(surviving, add) {
 		return pkPlan{seats: add}, nil
 	}
@@ -224,6 +219,42 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 
 	drop := len(livePK) > 0 && len(surviving) > 0
 	return pkPlan{drop: drop, add: add, seats: add}, nil
+}
+
+// orderedPrimaryColumns reads the intended key order: the draft's
+// explicit member list when it carries every primary-marked column,
+// else the marked rows in draft order.
+func orderedPrimaryColumns(draft domain.StructureDraft) []string {
+	names := make([]string, 0, len(draft.Columns))
+	for _, column := range draft.Columns {
+		if column.Primary {
+			names = append(names, strings.TrimSpace(column.Name))
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if len(draft.PrimaryColumns) == 0 {
+		return names
+	}
+	marked := make(map[string]bool, len(names))
+	for _, name := range names {
+		marked[name] = true
+	}
+	ordered := make([]string, 0, len(names))
+	seen := make(map[string]bool, len(names))
+	for _, name := range draft.PrimaryColumns {
+		name = strings.TrimSpace(name)
+		if !marked[name] || seen[name] {
+			continue
+		}
+		ordered = append(ordered, name)
+		seen[name] = true
+	}
+	if len(ordered) != len(names) {
+		return names // a stale or partial list falls back to the draft order
+	}
+	return ordered
 }
 
 func sameStrings(one, other []string) bool {
