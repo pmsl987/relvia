@@ -165,6 +165,44 @@ export const useRelationsStore = defineStore('relations', {
         .map((ref) => byKey.get(tableRefKey(ref)))
         .filter((table): table is MetaTable => table !== undefined)
     },
+
+    /** Composite node key → the column names that are relation endpoints
+     *  (manual ∪ declared FK) — one half of the working-set membership
+     *  test shared by the canvas cards and the tree markers. */
+    connectedColumnsByKey(state): Record<string, string[]> {
+      const map: Record<string, string[]> = {}
+      const note = (ref: TableRef, column: string) => {
+        ;(map[tableRefKey(ref)] ??= []).push(column)
+      }
+      for (const relation of state.relations) {
+        const [from, to] = relationEndpoints(relation)
+        note(from, relation.from_column)
+        note(to, relation.to_column)
+      }
+      for (const edge of state.fkEdges) {
+        const [from, to] = lookupEndpointRefs(edge)
+        note(from, edge.from_column)
+        note(to, edge.to_column)
+      }
+      return map
+    },
+
+    /** Set variants for O(1) membership checks. */
+    connectedColumnSets(): Record<string, Set<string>> {
+      const sets: Record<string, Set<string>> = {}
+      for (const [key, columns] of Object.entries(this.connectedColumnsByKey)) {
+        sets[key] = new Set(columns)
+      }
+      return sets
+    },
+
+    pinnedColumnSets(state): Record<string, Set<string>> {
+      const sets: Record<string, Set<string>> = {}
+      for (const [key, card] of Object.entries(state.pinnedColumns)) {
+        sets[key] = new Set(card.columns)
+      }
+      return sets
+    },
   },
 
   actions: {

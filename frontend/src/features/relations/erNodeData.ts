@@ -11,7 +11,7 @@
 import { computed, reactive } from 'vue'
 import type { ComputedRef } from 'vue'
 import { useRelationsStore, type PinnedCard } from '@/stores/relations'
-import { lookupEndpointRefs, relationEndpoints, tableRefKey, type TableRef } from '@/lib/relationModel'
+import { relationEndpoints, tableRefKey, type TableRef } from '@/lib/relationModel'
 
 /** One edge of a column's relation list (see columnRelationsIndex). */
 export interface ColumnRelation {
@@ -91,48 +91,21 @@ interface CardState {
 /** Lazy singleton: built on first use, when pinia is guaranteed active. */
 let cardState: CardState | null = null
 
-/** Store-derived card state shared by the canvas and every card. */
+/** Store-derived card state shared by the canvas and every card. The
+ *  column projections live on the store itself (the tree reads them
+ *  there too); this wrapper adds the canvas-only indexes. */
 export function useErCardState(): CardState {
   if (cardState) return cardState
   const store = useRelationsStore()
 
   cardState = {
-    connectedColumnsByKey: computed(() => {
-      const map: Record<string, string[]> = {}
-      const note = (ref: TableRef, column: string) => {
-        ;(map[tableRefKey(ref)] ??= []).push(column)
-      }
-      for (const relation of store.relations) {
-        const [from, to] = relationEndpoints(relation)
-        note(from, relation.from_column)
-        note(to, relation.to_column)
-      }
-      // Declared FK endpoints join the working set (their edges show too).
-      for (const edge of store.fkEdges) {
-        const [from, to] = lookupEndpointRefs(edge)
-        note(from, edge.from_column)
-        note(to, edge.to_column)
-      }
-      return map
-    }),
+    connectedColumnsByKey: computed(() => store.connectedColumnsByKey),
 
     pinnedColumnsByKey: computed(() => store.pinnedColumns),
 
-    connectedColumnSets: computed(() => {
-      const sets: Record<string, Set<string>> = {}
-      for (const [key, columns] of Object.entries(cardState!.connectedColumnsByKey.value)) {
-        sets[key] = new Set(columns)
-      }
-      return sets
-    }),
+    connectedColumnSets: computed(() => store.connectedColumnSets),
 
-    pinnedColumnSets: computed(() => {
-      const sets: Record<string, Set<string>> = {}
-      for (const [key, card] of Object.entries(cardState!.pinnedColumnsByKey.value)) {
-        sets[key] = new Set(card.columns)
-      }
-      return sets
-    }),
+    pinnedColumnSets: computed(() => store.pinnedColumnSets),
 
     columnRelationsIndex: computed(() => {
       const labels = store.connectionNameById

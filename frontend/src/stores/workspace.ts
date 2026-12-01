@@ -371,6 +371,20 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.previewEdit = { ...edit, seq: this.previewEdit ? this.previewEdit.seq + 1 : 1 }
     },
 
+    /** The dock's edit event, unwrapped from the focused-cell mirror and
+     *  routed to the owning tab (null when nothing is focused). */
+    stagePreviewEditFromCell(text: string): void {
+      const cell = this.previewCell
+      if (!cell?.tabId) return
+      this.stagePreviewEdit({
+        tabId: cell.tabId,
+        row: cell.row,
+        column: cell.column,
+        text,
+        origin: cell.origin,
+      })
+    },
+
     /** Mouse-back navigation: pop the tab history. Returns the tab to
      *  activate, or null when there is nowhere to go back to. */
     backTab(): string | null {

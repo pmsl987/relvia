@@ -6,6 +6,7 @@
  * (anchor for future row actions), a double-click opens the data view.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { RpcError } from '@/api/rpc'
 import {
@@ -50,7 +51,6 @@ import UiToast from '@/components/ui/UiToast.vue'
 import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { tableRefKey } from '@/lib/relationModel'
-import { useErCardState } from '@/features/relations/erNodeData'
 import {
   clearMetadataCache,
   fetchColumns,
@@ -83,7 +83,7 @@ const relationsStore = useRelationsStore()
 // The tree's presence lease: its export streams renew while the tree
 // lives, and the server reaps them when the tree unmounts.
 const lease = useQueryLease()
-const { connectedColumnSets, pinnedColumnSets } = useErCardState()
+const { connectedColumnSets, pinnedColumnSets } = storeToRefs(relationsStore)
 
 const connections = ref<ConnConfig[]>([])
 const loadingConnections = ref(true)
