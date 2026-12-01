@@ -2,49 +2,67 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { defineComponent, h } from 'vue'
+import { computed, defineComponent, h, ref } from 'vue'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import type { StructureTab } from '@/stores/workspace'
 import type { ColumnMeta } from '@/api/metadata'
 import type { StructurePlan } from '@/api/structure'
+import { invalidateColumns } from '@/api/metadata'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { PLAN_DEBOUNCE_MS } from './useStructureEdit'
 
 // happy-dom's localStorage clashes with the runner's file-backed one;
-// the stub also pins the locale (the assertions read zh strings).
+// the stub pins the locale and answers null for every other key (the
+// workspace store's corrupted-state path must not ride along).
 vi.stubGlobal('localStorage', {
-  getItem: () => 'zh',
+  getItem: (key: string) => (key === 'kingfisher.locale' ? 'zh' : null),
   setItem: () => {},
   removeItem: () => {},
 })
 
 const { i18n } = await import('@/lib/i18n')
 const { default: StructurePage } = await import('./StructurePage.vue')
+const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEditor')
 
 /**
  * The structure page's write-verb wiring: UI entry → session action →
- * visible gate state. The coverage standard (three axes):
+ * visible gate state. Coverage standard (three axes):
  *
- * 1. The write-verb inventory (the fields facet's verbs here; one
- *    main-path anchor each — a proof the wire connects).
- * 2. Every entry guard the verb actually has, one case each, written
- *    first — a write verb's danger lives in its guards ("able when it
- *    should not be"), not in the happy path. Guards shared by many
- *    verbs (editLocked, surfaceLocked) get one representative case,
- *    not one per verb.
+ * 1. The write-verb inventory, one main-path anchor per verb — a
+ *    proof the wire connects.
+ * 2. Every entry guard each verb actually has, one case each,
+ *    written first: a write verb's danger lives in its guards ("able
+ *    when it should not be"). Guards shared by many verbs
+ *    (editLocked, surfaceLocked) get one representative case.
  * 3. Bug sentinels: every fixed bug adds one case.
  *
- * Not covered here (their own layers): session semantics (the
- * composable's headless spec), server plan/apply semantics (the Go
- * tests), geometry (no layout engine in memory), read projections.
+ * Anchored here: the key toggle (order sentinel included), the null
+ * toggle, the type cell's live publish, add column, delete selected
+ * (both gates and the enabled path), apply (anchor, empty-draft
+ * guard, plan-missing guard, plan-error guard, in-apply lock, the
+ * stop click, the failure-keeps-buffer contract), discard, undo
+ * (discriminated from discard), redo, the unmount stop path.
+ *
+ * Known remainder, named: the grid's own template wiring (the real
+ * click/input DOM bindings — machine specs cover the handlers, a
+ * browser-level layer would cover the render; out of scope by the
+ * project's no-browser-tooling ruling), the cell-menu verbs' wiring,
+ * fill/paste/clear wiring, the grip drag reorder, the attribute
+ * form's staging wiring, the dock mirror, the table comment. Their
+ * semantics ride the headless specs; only their wiring is open.
+ *
+ * Not covered anywhere here: session semantics (the composable's
+ * headless spec), server plan/apply semantics (the Go tests),
+ * geometry (no layout engine in memory), read projections.
  *
  * The mocks: MSW intercepts /rpc at the HTTP boundary — the api
- * wrappers and the sessions run for real; only the responses are
- * fixtures typed as the wire shapes. The Grid renders as a stub (the
- * virtual scroller has no layout in memory); its expose carries the
- * host contract the machine reads through the engine (editBlocked,
- * focusDisplay, ...) so the driving surface stays the machine's own —
- * clickCell / cellKeydown / editInput, the same entry points the
- * machine's spec uses.
+ * wrappers and the sessions run for real; the responses are typed
+ * fixtures, and an unhandled request fails loudly. The Grid renders
+ * as a stub whose expose carries the real host contract: editBlocked
+ * derives from the real cellEditor/cellIcon mappings (not a
+ * hand-rolled copy), and the selection accessors are wired to a
+ * shared ref the tests drive.
  */
 
 const liveColumns: ColumnMeta[] = [
@@ -54,28 +72,42 @@ const liveColumns: ColumnMeta[] = [
 ]
 
 const emptyPlan: StructurePlan = { statements: [], worst_tier: 'instant', confirm_hash: 'hash-1' }
+const emptyApply = { statuses: [], applied: 0 }
 
-const captured = { plans: [] as Record<string, unknown>[], applies: [] as Record<string, unknown>[] }
+const captured = {
+  plans: [] as Record<string, unknown>[],
+  applies: [] as Record<string, unknown>[],
+  cancels: [] as Record<string, unknown>[],
+}
+
+const rpcBody = async (request: Request): Promise<{ method: string; params: Record<string, unknown> }> =>
+  (await request.json()) as { method: string; params: Record<string, unknown> }
+
+const ok = (data: unknown) => HttpResponse.json({ ok: true, data })
 
 const server = setupServer(
   http.post('*/rpc', async ({ request }) => {
-    const body = (await request.json()) as { method: string; params: Record<string, unknown> }
+    const body = await rpcBody(request)
     if (body.method === 'metadata.columns') {
-      return HttpResponse.json({ ok: true, data: liveColumns })
+      return ok(liveColumns)
     }
     if (body.method === 'metadata.table_info') {
-      return HttpResponse.json({
-        ok: true,
-        data: { properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] },
+      return ok({
+        properties: [],
+        indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
       })
     }
     if (body.method === 'structure.plan') {
       captured.plans.push(body.params)
-      return HttpResponse.json({ ok: true, data: emptyPlan })
+      return ok(emptyPlan)
     }
     if (body.method === 'structure.apply') {
       captured.applies.push(body.params)
-      return HttpResponse.json({ ok: true, data: { statuses: [], applied: 0 } })
+      return ok(emptyApply)
+    }
+    if (body.method === 'query.cancel') {
+      captured.cancels.push(body.params)
+      return ok({})
     }
     return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
   }),
@@ -90,14 +122,19 @@ const tab: StructureTab = {
 }
 
 /** The Grid's stand-in: no scroller in memory, but the expose carries
- *  the host contract the machine reads through the engine — the
- *  checkbox and icon columns act directly (editBlocked), the display
- *  reads answer from the rows. */
+ *  the host contract the machine reads through the engine. editBlocked
+ *  reads the real editor/icon mappings (the same rule Grid.vue
+ *  applies); the selection accessors answer from a shared ref the
+ *  tests drive. */
+const stubSelection = ref<{ row: number; column: number } | null>(null)
+
 const GridStub = defineComponent({
   name: 'GridStub',
   props: {
     columns: { type: Array, default: () => [] },
     rows: { type: Array, default: () => [] },
+    cellEditor: { type: Function, default: undefined },
+    cellIcon: { type: Function, default: undefined },
   },
   setup(props, { expose }) {
     expose({
@@ -124,10 +161,19 @@ const GridStub = defineComponent({
       topRenderedRow: () => -1,
       revealedColumn: () => null,
       hitTest: () => null,
+      selectedRows: computed(() => (stubSelection.value ? [stubSelection.value.row] : [])),
+      focusedCell: computed(() => stubSelection.value),
       editBlocked: (column: number, row: number | null) => {
-        void row
-        const name = (props.columns as Array<{ name: string }> | undefined)?.[column]?.name
-        return name === 'Key' || name === 'Null'
+        const col = (props.columns as Array<{ name: string }> | undefined)?.[column]
+        if (!col) return false
+        if (row === null) {
+          return isCheckboxEditor(props.cellEditor?.(col, null))
+        }
+        const value = (props.rows as unknown[][] | undefined)?.[row]?.[column] ?? null
+        return (
+          isCheckboxEditor(props.cellEditor?.(col, value as never)) ||
+          props.cellIcon?.(col, value) != null
+        )
       },
       focusDisplay: (row: number, column: number) =>
         String((props.rows as unknown[][] | undefined)?.[row]?.[column] ?? ''),
@@ -135,6 +181,8 @@ const GridStub = defineComponent({
     return () => h('div', { class: 'grid-stub' })
   },
 })
+
+const wrappers: VueWrapper[] = []
 
 async function mountPage(): Promise<VueWrapper> {
   setActivePinia(createPinia())
@@ -148,6 +196,7 @@ async function mountPage(): Promise<VueWrapper> {
       },
     },
   })
+  wrappers.push(wrapper)
   await flushPromises()
   return wrapper
 }
@@ -163,6 +212,16 @@ interface Machine {
 function machineOf(wrapper: VueWrapper): Machine {
   return (wrapper.vm.$ as unknown as { setupState: { fieldsGrid: { handlers: Machine } } })
     .setupState.fieldsGrid.handlers
+}
+
+/** The column index by name — the tests never hardcode positions, so
+ *  a column insertion cannot silently re-target the verbs. */
+function columnIndex(wrapper: VueWrapper, name: string): number {
+  const columns = (wrapper.vm.$ as unknown as { setupState: { structureColumns: Array<{ name: string }> } })
+    .setupState.structureColumns
+  const index = columns.findIndex((column) => column.name === name)
+  if (index === -1) throw new Error(`column ${name} not found`)
+  return index
 }
 
 function mouse(): MouseEvent {
@@ -185,12 +244,10 @@ function textInput(value: string): Event {
   return { target: { value } } as unknown as Event
 }
 
-/** The verb bar's button by its label text. */
 function verbButton(wrapper: VueWrapper, label: string) {
   return wrapper.findAll('button').find((button) => button.text().includes(label))
 }
 
-/** The staged-count readout: visible iff the draft holds changes. */
 function changesSpan(wrapper: VueWrapper) {
   return wrapper.findAll('span').find((span) => /处变更/.test(span.text()))
 }
@@ -199,41 +256,43 @@ function staged(wrapper: VueWrapper): boolean {
   return changesSpan(wrapper) !== undefined
 }
 
-/** The plan rides a debounce; a real beat settles it (the MSW round
- *  trip rides the same wait). */
 async function settlePlan(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  // Three beats of the real debounce: a real-timer wait keeps the MSW
+  // round trips honest, and the multiplier leaves CI headroom.
+  await new Promise((resolve) => setTimeout(resolve, PLAN_DEBOUNCE_MS * 3))
   await flushPromises()
 }
 
 beforeEach(() => {
+  stubSelection.value = null
   captured.plans.length = 0
   captured.applies.length = 0
-  server.listen({ onUnhandledRequest: 'bypass' })
+  captured.cancels.length = 0
+  invalidateColumns(tab.connectionId, tab.schema, tab.table)
+  server.listen({ onUnhandledRequest: 'error' })
 })
 
 afterEach(async () => {
+  for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+  invalidateColumns(tab.connectionId, tab.schema, tab.table)
   // Drain the strays (a debounced plan, a reload after apply) before
   // the server closes under them — an in-flight fetch at close reads
   // as an unhandled rejection.
-  await new Promise((resolve) => setTimeout(resolve, 250))
+  await new Promise((resolve) => setTimeout(resolve, PLAN_DEBOUNCE_MS * 2))
   await flushPromises()
   server.resetHandlers()
   server.close()
-  vi.restoreAllMocks()
 })
 
 describe('the fields facet write verbs', () => {
-  it('apply starts disabled — nothing staged, nothing to commit', async () => {
+  it('an empty draft keeps apply disabled — nothing staged, nothing to commit', async () => {
     const wrapper = await mountPage()
-    const apply = verbButton(wrapper, '提交')
-    expect(apply).toBeDefined()
-    expect(apply!.attributes('disabled')).toBeDefined()
+    expect(verbButton(wrapper, '提交')!.attributes('disabled')).toBeDefined()
   })
 
   it('the key cell stages primary membership; the staged count appears', async () => {
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 5)
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await flushPromises()
     expect(staged(wrapper)).toBe(true)
   })
@@ -241,8 +300,9 @@ describe('the fields facet write verbs', () => {
   it('the primary key order follows the toggling order (the plan payload carries it)', async () => {
     const wrapper = await mountPage()
     const machine = machineOf(wrapper)
-    machine.clickCell(mouse(), 2, 5) // gen claimed first
-    machine.clickCell(mouse(), 1, 5) // label claimed second
+    const key = columnIndex(wrapper, 'Key')
+    machine.clickCell(mouse(), 2, key) // gen claimed first
+    machine.clickCell(mouse(), 1, key) // label claimed second
     await settlePlan()
     const last = captured.plans.at(-1)
     expect(last?.primary_columns).toEqual(['id', 'gen', 'label'])
@@ -250,14 +310,14 @@ describe('the fields facet write verbs', () => {
 
   it('the null cell of a primary member is a locked display — the toggle lands nothing', async () => {
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 0, 3)
+    machineOf(wrapper).clickCell(mouse(), 0, columnIndex(wrapper, 'Null'))
     await flushPromises()
     expect(staged(wrapper)).toBe(false)
   })
 
   it('the null cell stages nullability off the key rows', async () => {
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 3)
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Null'))
     await flushPromises()
     expect(staged(wrapper)).toBe(true)
   })
@@ -265,7 +325,7 @@ describe('the fields facet write verbs', () => {
   it('the type cell publishes live while typing — the count appears before the commit', async () => {
     const wrapper = await mountPage()
     const machine = machineOf(wrapper)
-    machine.clickCell(mouse(), 1, 1)
+    machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Type'))
     machine.cellKeydown(key('F2'))
     machine.editInput(textInput('varchar(255)'))
     await flushPromises()
@@ -288,9 +348,20 @@ describe('the fields facet write verbs', () => {
     expect(remove!.attributes('disabled')).toBeDefined()
   })
 
+  it('delete selected with a selection stages the drop', async () => {
+    const wrapper = await mountPage()
+    stubSelection.value = { row: 1, column: 0 }
+    await flushPromises()
+    const remove = verbButton(wrapper, '删除字段')
+    expect(remove!.attributes('disabled')).toBeUndefined()
+    await remove!.trigger('click')
+    await flushPromises()
+    expect(staged(wrapper)).toBe(true)
+  })
+
   it('discard reverts the staged draft; the count disappears', async () => {
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 5)
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await flushPromises()
     expect(staged(wrapper)).toBe(true)
     await verbButton(wrapper, '全部还原')!.trigger('click')
@@ -298,53 +369,183 @@ describe('the fields facet write verbs', () => {
     expect(staged(wrapper)).toBe(false)
   })
 
-  it('undo pops the last staging gesture; the count disappears', async () => {
+  it('undo pops one gesture — two stagings survive one undo (not the discard wiring)', async () => {
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 5)
+    const machine = machineOf(wrapper)
+    machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    machine.clickCell(mouse(), 2, columnIndex(wrapper, 'Null'))
+    await flushPromises()
+    await verbButton(wrapper, '撤销')!.trigger('click')
+    await flushPromises()
+    expect(staged(wrapper)).toBe(true) // one gesture left
+    expect(changesSpan(wrapper)!.text()).toContain('1 处变更')
+  })
+
+  it('redo restores the undone gesture (the document keys ride the contract)', async () => {
+    const wrapper = await mountPage()
+    const workspace = useWorkspaceStore()
+    workspace.activeTabId = tab.id
+    const machine = machineOf(wrapper)
+    machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await flushPromises()
+    await verbButton(wrapper, '撤销')!.trigger('click')
+    await flushPromises()
+    expect(staged(wrapper)).toBe(false)
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, cancelable: true }))
     await flushPromises()
     expect(staged(wrapper)).toBe(true)
-    await verbButton(wrapper, '撤销')!.trigger('click')
+  })
+
+  it('apply unlocks once the plan lands; the commit carries the plan hash', async () => {
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    const apply = verbButton(wrapper, '提交')
+    expect(apply!.attributes('disabled')).toBeUndefined() // the gate opened
+    await apply!.trigger('click')
+    await flushPromises()
+    const commit = captured.applies.at(-1)
+    expect(commit?.confirm_hash).toBe('hash-1')
+  })
+
+  it('a missing plan keeps apply locked — the click commits nothing', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'structure.plan') {
+          return HttpResponse.json({ ok: false, error: { code: 'structure.plan_failed' } })
+        }
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    const apply = verbButton(wrapper, '提交')
+    expect(apply!.attributes('disabled')).toBeDefined()
+    await apply!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(0)
+  })
+
+  it('a failed load locks the surface: the error shows and staging lands nothing', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') {
+          return HttpResponse.json({ ok: false, error: { code: 'metadata.columns_failed' } })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    expect(wrapper.text()).not.toContain('varchar(50)') // the grid never got rows
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await flushPromises()
     expect(staged(wrapper)).toBe(false)
   })
 
-  it('apply rides the plan: the commit request carries the draft', async () => {
+  it('a failed apply keeps the staged draft — the retry contract', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return HttpResponse.json({ ok: false, error: { code: 'structure.apply_failed' } })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 5)
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await settlePlan()
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBeGreaterThan(0)
+    expect(staged(wrapper)).toBe(true) // the buffer survives for the retry
   })
 
-  it('during an apply the editing verbs lock and the stop verb takes the seat', async () => {
+  it('during an apply the editing verbs lock; the stop click cancels the query', async () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
-        const body = (await request.json()) as { method: string }
+        const body = await rpcBody(request)
         if (body.method === 'structure.apply') {
-          await new Promise((resolve) => setTimeout(resolve, 200))
-          return HttpResponse.json({ ok: true, data: { statuses: [], applied: 0 } })
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          return ok(emptyApply)
         }
-        if (body.method === 'metadata.columns') {
-          return HttpResponse.json({ ok: true, data: liveColumns })
-        }
+        if (body.method === 'metadata.columns') return ok(liveColumns)
         if (body.method === 'metadata.table_info') {
-          return HttpResponse.json({
-            ok: true,
-            data: { properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] },
-          })
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
-        return HttpResponse.json({ ok: true, data: {} })
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'query.cancel') {
+          captured.cancels.push(body.params)
+          return ok({})
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
     const wrapper = await mountPage()
-    machineOf(wrapper).clickCell(mouse(), 1, 5)
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await settlePlan()
     const commit = verbButton(wrapper, '提交')!.trigger('click')
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 60))
     expect(verbButton(wrapper, '停止')).toBeDefined()
     expect(verbButton(wrapper, '添加列')!.attributes('disabled')).toBeDefined()
+    await verbButton(wrapper, '停止')!.trigger('click')
+    await flushPromises()
+    expect(captured.cancels.length).toBeGreaterThan(0)
     await commit
+    await flushPromises()
+  })
+
+  it('unmounting mid-apply stops the in-flight query', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'structure.apply') {
+          await new Promise((resolve) => setTimeout(resolve, 300))
+          return ok(emptyApply)
+        }
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'query.cancel') {
+          captured.cancels.push(body.params)
+          return ok({})
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    const commit = verbButton(wrapper, '提交')!.trigger('click')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    wrapper.unmount()
+    await flushPromises()
+    expect(captured.cancels.length).toBeGreaterThan(0)
+    await commit.catch(() => {})
     await flushPromises()
   })
 })

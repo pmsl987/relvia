@@ -44,7 +44,7 @@ import {
 } from '@/lib/mysqlTypes'
 
 /** Milliseconds a quiet draft waits before asking for a plan. */
-const PLAN_DEBOUNCE_MS = 150
+export const PLAN_DEBOUNCE_MS = 150
 
 export function useStructureEdit(tab: {
   connectionId: string
