@@ -3,13 +3,13 @@
  * A table's structure tab: the column-level structure editor's host.
  * The fields facet is the working grid (the draft staged from the live
  * columns — edits land in the buffer, the changed cells carry the
- * unsaved mark), the strip below mirrors the selected row (same
- * buffer, second entry), and the preview band renders the server's
+ * unsaved mark), the right panel stages the selected row's rare
+ * attributes (same buffer), and the preview band renders the server's
  * plan for the draft. Commit applies the reviewed statements; while it
  * runs the apply verb holds its loading state beside the stop verb — a
  * stop leaves what executed in effect.
  */
-import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -35,7 +35,6 @@ import Grid from '@/components/grid/Grid.vue'
 import { identityRowAt, type IdentityRowRef } from '@/components/grid/draft/refs'
 import { useGridActions, useGridInstance } from '@/components/grid/controller'
 import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
-import DraftRowStrip from '@/components/grid/draft/DraftRowStrip.vue'
 import { useDraftMenu, type MenuIO, type MenuItem, type MenuScope } from '@/components/grid/draft/menu'
 import {
   useDraftRowDelete,
@@ -92,6 +91,7 @@ const loadingPaint = delayedTrue(edit.loading, 250)
 
 onMounted(() => {
   void edit.load()
+  initPreviewHeight()
   window.addEventListener('mousemove', onPreviewResizeMove)
   window.addEventListener('mouseup', onPreviewResizeEnd)
   document.addEventListener('keydown', onUndoKeydown)
@@ -161,31 +161,30 @@ const activeSection = ref<Section>('fields')
 
 /** Server-vocabulary attributes (the structure domain's words, not
  *  translated — same convention as the inspector's raw values). Type
- *  reads as three columns — the family, its parameters (Value), and
- *  unsigned — and Key rides after Default, the read order the row's
- *  story tells. */
+ *  reads as two columns — the family and its parameters (Value); the
+ *  unsigned modifier lives in the right panel's form. Key rides after
+ *  Default, the read order the row's story tells. */
 const structureColumns: GridColumn[] = [
   { name: 'Field', type: 'text' },
   { name: 'Type', type: 'text' },
   { name: 'Value', type: 'text' },
-  { name: 'Unsigned', type: 'text' },
   { name: 'Null', type: 'text' },
   { name: 'Default', type: 'text' },
   { name: 'Key', type: 'text' },
   { name: 'Comment', type: 'text' },
 ]
 
-/** The columns each editable field paints — the type field owns
- *  three (the Key column paints the primary field's toggle; UNI/MUL
+/** The columns each editable field paints — the type field owns two
+ *  (the Key column paints the primary field's toggle; UNI/MUL
  *  marks stay read-only projections). Position has no cell — its seat
  *  mark lives on the drag grip, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
-  type: [1, 2, 3],
-  nullable: [4],
-  default: [5],
-  primary: [6],
-  comment: [7],
+  type: [1, 2],
+  nullable: [3],
+  default: [4],
+  primary: [5],
+  comment: [6],
 }
 const columnToField: Record<string, StructureField> = {
   Field: 'name',
@@ -202,7 +201,6 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
   Field: t('structure.fields.name'),
   Type: t('structure.fields.type'),
   Value: t('structure.fields.value'),
-  Unsigned: t('structure.fields.unsigned'),
   Null: t('structure.fields.notNull'),
   Default: t('structure.fields.default'),
   Key: t('structure.fields.key'),
@@ -212,20 +210,19 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
 /** The per-cell in-cell editors (both grids share one mapping):
  *  the Type column suggests the dialect's families, the Default
  *  column its state words and the row's type family's common
- *  defaults — free text stays; the Null and Unsigned columns toggle
- *  directly on their always-on checkboxes. */
+ *  defaults — free text stays; the Null column toggles directly on
+ *  its always-on checkbox. */
 const structureCellEditor: CellEditorFn = (column, row) => {
   if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
   if (column.name === 'Null') {
     // A primary member's Null cell paints the plan's own fold (NOT
     // NULL whatever the draft flag says) — a display, not a verb; the
     // Key cell's value carries the membership boolean.
-    return { kind: 'checkbox', disabled: row?.[6] === true }
+    return { kind: 'checkbox', disabled: row?.[5] === true }
   }
-  if (column.name === 'Unsigned') return { kind: 'checkbox' }
   // The Key cell toggles where the value is the membership boolean;
   // rows with their own index mark (UNI/MUL) stay read-only.
-  if (column.name === 'Key' && typeof row?.[6] === 'boolean') return { kind: 'checkbox' }
+  if (column.name === 'Key' && typeof row?.[5] === 'boolean') return { kind: 'checkbox' }
   // The Default cell edits as plain text: a typed text is the literal,
   // an empty commit clears the default, the null and empty-string
   // states stage from the cell menu.
@@ -274,7 +271,6 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
     row.name,
     withUnsignedInHead(type.head, false),
     typeValueText(row.type),
-    unsignedInHead(type.head),
     // The Null column paints the rendered nullability — checked = the
     // constraint on; a primary member renders NOT NULL whatever its
     // draft flag says (the plan's own fold).
@@ -302,9 +298,9 @@ const deletedRows = computed(
 )
 
 /** The type field's marks land on the cells that actually changed
- *  display: the family word (Type), the parameters (Value), the
- *  unsigned modifier (Unsigned) — one toggle must not paint the two
- *  cells it never touched. */
+ *  display: the family word (Type), the parameters (Value) — the
+ *  unsigned modifier has no cell of its own (the right panel's
+ *  checkbox), so it marks the family word. */
 function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.value[number]): void {
   const live = edit.original.value.find((column) => column.name === row2.origin)
   if (!live) return
@@ -317,7 +313,7 @@ function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.val
     cellSetAdd(changed, row, 2)
   }
   if (unsignedInHead(rowParts.head) !== unsignedInHead(liveParts.head)) {
-    cellSetAdd(changed, row, 3)
+    cellSetAdd(changed, row, 1)
   }
 }
 
@@ -353,7 +349,6 @@ const changedCells = computed((): CellSet => {
 const widthOverrides = ref<Record<string, number>>({
   Type: 140,
   Value: 80,
-  Unsigned: 70,
   Null: 70,
   Key: 44,
   Default: 150,
@@ -376,7 +371,7 @@ function stageText(rowIndex: number, column: string, text: string): void {
     edit.stageField(row.id, 'default', defaultFromCellText(text))
   } else {
     const field = columnToField[column]
-    if (field) edit.stageField(row.id, field, text) // Key, Unsigned: read-only or checkbox
+    if (field) edit.stageField(row.id, field, text) // Key: read-only or checkbox
   }
 }
 
@@ -388,8 +383,8 @@ function onGridEdit(payload: { row: number; column: string; text: string }): voi
 }
 
 /** A direct toggle from a checkbox column — Null flips the
- *  constraint, Unsigned writes the family word's modifier (the only
- *  columns that emit this; the editor mapping says so). */
+ *  constraint (the only column that emits this; the editor mapping
+ *  says so). */
 function onGridToggle(payload: { row: number; column: string }): void {
   if (editLocked.value) return
   const row = edit.draft.value[payload.row]
@@ -406,12 +401,6 @@ function onGridToggle(payload: { row: number; column: string }): void {
     if (typeof keyCellOf(row) === 'boolean') {
       edit.stageField(row.id, 'primary', !row.primary)
     }
-  } else if (payload.column === 'Unsigned') {
-    // The modifier flips on the current type as it stands — the head
-    // carries its parameters through, no mainstream refill.
-    const parts = splitTypeText(row.type)
-    const head = withUnsignedInHead(parts.head, !unsignedInHead(parts.head))
-    edit.stageField(row.id, 'type', joinTypeText(head, parts.params))
   }
 }
 
@@ -467,11 +456,11 @@ function onGridPaste(event: ClipboardEvent): void {
 
 /** A spanning selection's batch verbs. Fill writes the typed text
  *  wherever the column has a field — the structured paste's mapping
- *  (Key and Unsigned carry none). Delete clears the columns whose
- *  empty value is a valid edit state (the Default folds to its
- *  no-clause state); Field and Type have no empty edit state (an
- *  empty name the plan refuses, an empty type carries the live one),
- *  and Null, Key, Unsigned are toggles and marks. */
+ *  (Key carries none). Delete clears the columns whose empty value is
+ *  a valid edit state (the Default folds to its no-clause state);
+ *  Field and Type have no empty edit state (an empty name the plan
+ *  refuses, an empty type carries the live one), and Null and Key are
+ *  toggles and marks. */
 const SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = {
   Value: '',
   Default: '',
@@ -497,7 +486,7 @@ function onGridSelectionClear(payload: ClearPayload): void {
 // --- the bottom-dock mirror: the text-semantic cells project into
 // the preview panel (the data tab's contract); the Type column
 // mirrors read-only (its combobox and the stash compose have no
-// dock-side spelling), Null, Unsigned, and Key carry no text. ---
+// dock-side spelling), Null and Key carry no text. ---
 
 const DOCK_MIRROR_COLUMNS = new Set(['Field', 'Type', 'Value', 'Default', 'Comment'])
 
@@ -575,6 +564,16 @@ watch(
 const previewBand = ref<HTMLElement | null>(null)
 const previewHeight = ref(96)
 let previewDrag: { startY: number; startHeight: number } | null = null
+
+/** The opening height: a third of the card, clamped into the drag's
+ *  own range — measured once at mount; a later window resize keeps
+ *  the user's drag as the height's authority. */
+function initPreviewHeight(): void {
+  const card = previewBand.value?.parentElement
+  if (!card) return
+  const max = Math.max(96, card.clientHeight - 208)
+  previewHeight.value = Math.max(48, Math.min(max, Math.floor(card.clientHeight / 3)))
+}
 
 function onPreviewResizeStart(event: MouseEvent): void {
   previewDrag = { startY: event.clientY, startHeight: previewHeight.value }
@@ -825,6 +824,13 @@ const fieldsMenuItems: MenuItem[] = [
     },
   },
   {
+    verb: 'structure.undeleteField',
+    icon: Undo2,
+    visible: (scope) => fieldsStageGate.value && scope.rowDeleted,
+    label: () => t('structure.undeleteField'),
+    run: (scope) => edit.unstageDelete(scope.rowId),
+  },
+  {
     verb: 'structure.menu.restoreFields',
     icon: Undo2,
     visible: (scope) => fieldsStageGate.value && scope.restoreBatchIds !== null,
@@ -851,9 +857,37 @@ const fieldsMenuItems: MenuItem[] = [
   },
 ]
 
-/** The left edge's tail verb — the same gate as every staging entry. */
+/** The verb bar's row add — the same gate as every staging entry; the
+ *  new tail row reveals into view (the data tab's add verb's same
+ *  reveal — the bar sits fixed, the row may land below the fold). */
 function onAddColumn(): void {
-  if (!editLocked.value) edit.addColumn()
+  if (!editLocked.value) {
+    const row = edit.addColumn()
+    void nextTick(() => {
+      const index = edit.draft.value.findIndex((candidate) => candidate.id === row.id)
+      if (index >= 0) gridEl.value?.revealRow(index)
+    })
+  }
+}
+
+/** The rows the fields grid holds selected — the remove verb's
+ *  targets; an empty selection falls back to the focused row (the
+ *  data tab's verb bar's same mind). */
+const selectedFieldRows = computed(() => {
+  const grid = gridEl.value
+  if (!grid) return []
+  const rows = grid.selectedRows ?? []
+  if (rows.length === 0 && grid.focusedCell) return [grid.focusedCell.row]
+  return [...rows]
+})
+
+const hasSelectedFieldRows = computed(() => selectedFieldRows.value.length > 0)
+
+function onDeleteSelectedFieldRows(): void {
+  const ids = selectedFieldRows.value
+    .map((rowIndex) => edit.draft.value[rowIndex]?.id)
+    .filter((id): id is number => id !== undefined)
+  edit.stageDeletes(ids)
 }
 
 const planErrorMessage = computed(() =>
@@ -965,6 +999,7 @@ const fieldsStageGate = computed(() => fieldsGrid.view.editable)
 /** The selected row's live column — the attribute form's untouched
  *  baseline (fallback values and staged marks read it). */
 function liveColumnOf(row: { origin: string | null }): {
+  type?: string
   charset?: string
   collation?: string
   extra?: string
@@ -974,14 +1009,23 @@ function liveColumnOf(row: { origin: string | null }): {
 }
 
 /** The attribute form's stage: the same buffer every grid edit takes —
- *  the plan channel's watch picks it up with the rest. */
+ *  the plan channel's watch picks it up with the rest. The unsigned
+ *  flag is not a draft field of its own: it flips the type head's
+ *  modifier (the head carries its parameters through, no mainstream
+ *  refill). */
 function onAttributeStage(
-  field: 'auto_increment' | 'invisible' | 'on_update' | 'charset',
+  field: 'auto_increment' | 'invisible' | 'on_update' | 'charset' | 'unsigned',
   value: string,
 ): void {
   if (editLocked.value) return
   const row = edit.selectedRow.value
   if (!row) return
+  if (field === 'unsigned') {
+    const parts = splitTypeText(row.type)
+    const head = withUnsignedInHead(parts.head, value === 'on')
+    edit.stageField(row.id, 'type', joinTypeText(head, parts.params))
+    return
+  }
   edit.stageField(row.id, field, value)
 }
 
@@ -1191,13 +1235,39 @@ function onIndexPaste(event: ClipboardEvent): void {
   edit.runGesture('index', () => indexActions.onPaste(event))
 }
 
-// --- the index strip's verbs: the fields facet's left-edge vocabulary,
-// one delete verb per row plus the tail add; staged deletes restore. ---
+// --- the index facet's row verbs: the verb bar's add/remove at index
+// vocabulary; staged deletes restore (the cell menu, the undo). ---
 
 const indexGridEl = ref<InstanceType<typeof Grid> | null>(null)
 
 function onAddIndex(): void {
-  if (!editLocked.value) edit.addIndex()
+  if (!editLocked.value) {
+    const row = edit.addIndex()
+    void nextTick(() => {
+      const index = edit.indexDraft.value.findIndex((candidate) => candidate.id === row.id)
+      if (index >= 0) indexGridEl.value?.revealRow(index)
+    })
+  }
+}
+
+/** The index grid's selected rows — the remove verb's targets; the
+ *  fields grid's same fallback (empty selection reads the focused
+ *  row). */
+const selectedIndexRows = computed(() => {
+  const grid = indexGridEl.value
+  if (!grid) return []
+  const rows = grid.selectedRows ?? []
+  if (rows.length === 0 && grid.focusedCell) return [grid.focusedCell.row]
+  return [...rows]
+})
+
+const hasSelectedIndexRows = computed(() => selectedIndexRows.value.length > 0)
+
+function onDeleteSelectedIndexRows(): void {
+  const ids = selectedIndexRows.value
+    .map((rowIndex) => edit.indexDraft.value[rowIndex]?.id)
+    .filter((id): id is number => id !== undefined)
+  edit.stageIndexDeletes(ids)
 }
 
 /** The index grid's own cell menu: copy, paste, revert, add, insert,
@@ -1380,77 +1450,14 @@ const indexMenuItems: MenuItem[] = [
     :class="edit.applying.value ? 'cursor-progress' : ''"
   >
     <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
-      <!-- the editor's toolbar: the commit group on the left (apply,
-           then revert-all, the staged count riding beside; a running
-           apply spins the apply verb and the stop verb takes the
-           revert-all seat — same geometry, no reflow). The row verbs
-           (add, remove) live on the grid's left edge strip, where the
-           eye already is -->
-      <div class="flex h-8 shrink-0 items-center gap-0.5 border-b border-border px-2">
-        <UiButton
-          class="h-6"
-          :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
-          size="sm"
-          :loading="edit.applying.value"
-          :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value || edit.applying.value"
-          @click="applyDraft"
-        >
-          <Check v-if="!edit.applying.value" class="size-3" />
-          {{ t('edit.apply') }}
-        </UiButton>
-        <UiButton
-          v-if="edit.applying.value"
-          variant="ghost"
-          size="sm"
-          class="h-6 text-error-text"
-          @click="edit.cancelApply()"
-        >
-          <CircleStop class="size-3" />
-          {{ t('workspace.stop') }}
-        </UiButton>
-        <UiButton
-          v-else
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          :class="edit.dirtyCount.value > 0 ? 'text-error-text' : ''"
-          :disabled="surfaceLocked || edit.dirtyCount.value === 0"
-          @click="edit.resetAll()"
-        >
-          <RotateCcw class="size-2.5" />
-          {{ t('edit.discard') }}
-        </UiButton>
-        <UiButton
-          v-if="activeSection === 'fields' || activeSection === 'indexes'"
-          variant="ghost"
-          size="sm"
-          class="h-6"
-          title="Ctrl+Z"
-          :disabled="
-            editLocked ||
-            (activeSection === 'fields'
-              ? !edit.canUndoFields.value
-              : !edit.canUndoIndexes.value)
-          "
-          @click="activeSection === 'fields' ? edit.undoFields() : edit.undoIndexes()"
-        >
-          <Undo2 class="size-3" />
-          {{ t('edit.undo') }}
-        </UiButton>
-        <span
-          v-if="edit.dirtyCount.value > 0"
-          class="ml-1.5 font-mono text-2xs font-medium text-foreground"
-        >
-          {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
-        </span>
-      </div>
-
       <!-- section strip: the inspector's sub-view vocabulary (quiet
            pills, accent on the active one); a running apply pins the
-           panel below the toolbar inert (pointer-events off, the
-           cursor carries the progress word) -->
+           panel below inert (pointer-events off, the cursor carries
+           the progress word). The row verbs and the commit verbs share
+           the verb bar at the grid's foot (the data tab's), the seat
+           grip lives in the grid's gutter -->
       <div
-        class="flex h-7 shrink-0 items-center gap-1 px-2"
+        class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
       >
         <button
@@ -1484,56 +1491,68 @@ const indexMenuItems: MenuItem[] = [
         />
         <!-- The grid stays mounted across a reload (its stale draft
              keeps the seat warm — no unmount/remount flash); the slow
-             load paints over it, the fast one swaps data in place. -->
-        <div
-          v-else-if="activeSection === 'fields'"
-          class="relative flex min-h-0 flex-1 flex-col"
-        >
-          <Grid
-            ref="gridEl"
-            :instance="fieldsGrid"
-            :columns="structureColumns"
-            :rows="structureRows"
-            :cell-editor="structureCellEditor"
-            :cell-icon="structureCellIcon"
-            :header-labels="structureHeaderLabels"
-            :corner-menu="false"
-            :row-numbers="false"
-            :header-types="false"
-            :header-comments="false"
-            :changed-cells="changedCells"
-            :deleted-rows="deletedRows"
-            :data-epoch="edit.structureEpoch.value"
-            :width-overrides="widthOverrides"
-            :bottom-pad="ROW_HEIGHT"
-            :row-grip="t('structure.dragRow')"
-            @update-width-overrides="widthOverrides = $event"
-            @grip-press="onGripPress"
-            @paste="onGridPaste"
-          />
-          <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
-            {{ t('workspace.loading') }}
-          </UiOverlay>
-          <!-- the left edge strip: one remove verb per row (the insert
-               editor's row-verbs vocabulary — the bin stages the
-               delete, the undo restores, the cell menu's same words),
-               the add verb riding the tail; the seat verb lives in the
-               grid's trailing grip column. The grid carries a one-row
-               bottom pad so the scrolled-to-bottom tail verb row comes
-               into view — the grid's own scroll height ends at its
-               last row. -->
-          <DraftRowStrip
-            :rows="edit.draft.value.map((row) => ({ id: row.id, deleted: row.deleted === true }))"
-            :viewport="gridEl?.viewport ?? null"
-            :top-offset="gridEl?.headerHeight ?? '1.75rem'"
-            can-restore
-            :disabled="editLocked"
-            :remove-title="t('structure.menu.removeField')"
-            :restore-title="t('structure.undeleteField')"
-            :add-title="t('structure.addColumn')"
-            @toggle="(id, restore) => (restore ? edit.unstageDelete(id) : edit.stageDelete(id))"
-            @add="onAddColumn"
-          />
+             load paints over it, the fast one swaps data in place. The
+             selected field's rare attributes ride the right panel, the
+             grid's own header line continued (same muted band, the
+             selected field's name in its place); the row verbs live in
+             the verb bar below, the seat grip in the grid's gutter. -->
+        <div v-else-if="activeSection === 'fields'" class="flex min-h-0 flex-1">
+          <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <Grid
+              ref="gridEl"
+              :instance="fieldsGrid"
+              :columns="structureColumns"
+              :rows="structureRows"
+              :cell-editor="structureCellEditor"
+              :cell-icon="structureCellIcon"
+              :header-labels="structureHeaderLabels"
+              :corner-menu="false"
+              :row-numbers="false"
+              :header-types="false"
+              :header-comments="false"
+              :changed-cells="changedCells"
+              :deleted-rows="deletedRows"
+              :data-epoch="edit.structureEpoch.value"
+              :width-overrides="widthOverrides"
+              :row-grip="t('structure.dragRow')"
+              @update-width-overrides="widthOverrides = $event"
+              @grip-press="onGripPress"
+              @paste="onGridPaste"
+            />
+            <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
+              {{ t('workspace.loading') }}
+            </UiOverlay>
+          </div>
+          <!-- the attributes panel: a resident shell — the empty state
+               is a caption, not an absence (the grid's width never
+               jumps on selection). The header line continues the grid
+               header's own face: the height comes from the grid
+               instance's exposed headerHeight (one source, no drift);
+               the muted band, the mono semibold label, and the bottom
+               rule are the header row's face in Grid.vue's template —
+               a change there is a change here. -->
+          <aside class="flex w-72 shrink-0 flex-col border-l border-border">
+            <div
+              class="flex shrink-0 items-center border-b border-border bg-muted/75 px-2"
+              :style="{ height: gridEl?.headerHeight ?? '1.75rem' }"
+            >
+              <span class="truncate font-mono text-xs font-semibold text-foreground">
+                {{ edit.selectedRow.value?.name ?? t('structure.shared.attributes') }}
+              </span>
+            </div>
+            <div class="flex min-h-0 flex-1 flex-col overflow-auto">
+              <StructureAttributeForm
+                v-if="edit.selectedRow.value"
+                :row="edit.selectedRow.value"
+                :live="liveColumnOf(edit.selectedRow.value)"
+                :disabled="editLocked"
+                @stage="onAttributeStage"
+              />
+              <p v-else class="m-auto px-3 text-center text-3xs text-muted-foreground">
+                {{ t('structure.shared.attributesEmpty') }}
+              </p>
+            </div>
+          </aside>
         </div>
         <!-- the options facet: table-level attributes as a vertical
              form — the table comment's home (a low-frequency edit
@@ -1556,7 +1575,7 @@ const indexMenuItems: MenuItem[] = [
         </div>
         <!-- the indexes facet: the secondary indexes as an editable
              grid — the fields facet's verbs at index vocabulary (the
-             left-edge delete/tail-add, the cell menu); PRIMARY is not
+             verb bar's add/remove, the cell menu); PRIMARY is not
              a row here (the fields face's key marks carry it) -->
         <div v-else-if="activeSection === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
           <Grid
@@ -1574,25 +1593,9 @@ const indexMenuItems: MenuItem[] = [
             :deleted-rows="indexDeletedRows"
             :data-epoch="edit.structureEpoch.value"
             :width-overrides="indexWidthOverrides"
-            :bottom-pad="ROW_HEIGHT"
             @update-width-overrides="indexWidthOverrides = $event"
             @cell-action="onIndexAction"
             @paste="onIndexPaste"
-          />
-          <!-- the index strip: same geometry and vocabulary as the
-               fields facet's (Trash2 stages the delete, Undo2
-               restores, the tail Plus adds) -->
-          <DraftRowStrip
-            :rows="edit.indexDraft.value.map((row) => ({ id: row.id, deleted: row.deleted === true }))"
-            :viewport="indexGridEl?.viewport ?? null"
-            :top-offset="indexGridEl?.headerHeight ?? '1.75rem'"
-            can-restore
-            :disabled="editLocked"
-            :remove-title="t('structure.menu.removeIndex')"
-            :restore-title="t('structure.undeleteIndex')"
-            :add-title="t('structure.addIndex')"
-            @toggle="(id, restore) => (restore ? edit.unstageIndexDelete(id) : edit.stageIndexDelete(id))"
-            @add="onAddIndex"
           />
         </div>
         <!-- the other facets are placeholders until their batches land -->
@@ -1601,21 +1604,125 @@ const indexMenuItems: MenuItem[] = [
         </div>
       </div>
 
-      <!-- middle band: the selected column's rare attributes as a
-           vertical form — the strip band's new tenant (the mirror grid
-           retired: the common attributes' wide editor is the main
-           grid's own cells now). Blocks appear by the row's type
-           family; nothing selected renders nothing. Stages ride the
-           same buffer every grid edit takes, so the plan follows. -->
-      <StructureAttributeForm
-        v-if="activeSection === 'fields' && edit.selectedRow.value"
-        data-structure-strip
-        class="shrink-0 border-t border-border bg-muted/40"
-        :row="edit.selectedRow.value"
-        :live="liveColumnOf(edit.selectedRow.value)"
-        :disabled="editLocked"
-        @stage="onAttributeStage"
-      />
+      <!-- the write verb bar: the row verbs and the commit group at
+           the grid's foot (the data tab's verb bar — same container
+           rhythm, same button form, same grouping: row verbs | commit
+           verbs); the row verbs speak the active facet's vocabulary.
+           A running apply spins the apply verb and the stop verb takes
+           the discard seat — same geometry, no reflow. The staged
+           count rides beside the commit group, the undo stack follows
+           the active facet. -->
+      <div class="flex shrink-0 items-center gap-2 border-t border-border px-2 py-0.5">
+        <template v-if="activeSection === 'fields' || activeSection === 'indexes'">
+          <div class="flex items-center gap-0.5">
+            <UiButton
+              v-if="activeSection === 'fields'"
+              variant="ghost"
+              size="sm"
+              class="h-6"
+              :disabled="editLocked"
+              @click="onAddColumn"
+            >
+              <Plus class="size-3" />
+              {{ t('structure.addColumn') }}
+            </UiButton>
+            <UiButton
+              v-else
+              variant="ghost"
+              size="sm"
+              class="h-6"
+              :disabled="editLocked"
+              @click="onAddIndex"
+            >
+              <Plus class="size-3" />
+              {{ t('structure.addIndex') }}
+            </UiButton>
+            <UiButton
+              v-if="activeSection === 'fields'"
+              variant="ghost"
+              size="sm"
+              class="h-6"
+              :title="t('edit.deleteSelected')"
+              :disabled="editLocked || !hasSelectedFieldRows"
+              @click="onDeleteSelectedFieldRows"
+            >
+              <Trash2 class="size-3" />
+              {{ t('structure.menu.removeField') }}
+            </UiButton>
+            <UiButton
+              v-else
+              variant="ghost"
+              size="sm"
+              class="h-6"
+              :title="t('edit.deleteSelected')"
+              :disabled="editLocked || !hasSelectedIndexRows"
+              @click="onDeleteSelectedIndexRows"
+            >
+              <Trash2 class="size-3" />
+              {{ t('structure.menu.removeIndex') }}
+            </UiButton>
+          </div>
+          <div class="h-4 w-px shrink-0 bg-border" />
+        </template>
+        <div class="flex items-center gap-0.5">
+          <UiButton
+            class="h-6"
+            :variant="edit.dirtyCount.value > 0 ? 'primary' : 'ghost'"
+            size="sm"
+            :loading="edit.applying.value"
+            :disabled="surfaceLocked || edit.dirtyCount.value === 0 || edit.plan.value === null || edit.planning.value || edit.applying.value"
+            @click="applyDraft"
+          >
+            <Check v-if="!edit.applying.value" class="size-3" />
+            {{ t('edit.apply') }}
+          </UiButton>
+          <UiButton
+            v-if="edit.applying.value"
+            variant="ghost"
+            size="sm"
+            class="h-6 text-error-text"
+            @click="edit.cancelApply()"
+          >
+            <CircleStop class="size-3" />
+            {{ t('workspace.stop') }}
+          </UiButton>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :class="edit.dirtyCount.value > 0 ? 'text-error-text' : ''"
+            :disabled="surfaceLocked || edit.dirtyCount.value === 0"
+            @click="edit.resetAll()"
+          >
+            <RotateCcw class="size-2.5" />
+            {{ t('edit.discard') }}
+          </UiButton>
+          <UiButton
+            v-if="activeSection === 'fields' || activeSection === 'indexes'"
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            title="Ctrl+Z"
+            :disabled="
+              editLocked ||
+              (activeSection === 'fields'
+                ? !edit.canUndoFields.value
+                : !edit.canUndoIndexes.value)
+            "
+            @click="activeSection === 'fields' ? edit.undoFields() : edit.undoIndexes()"
+          >
+            <Undo2 class="size-3" />
+            {{ t('edit.undo') }}
+          </UiButton>
+        </div>
+        <span
+          v-if="edit.dirtyCount.value > 0"
+          class="ml-1.5 font-mono text-2xs font-medium text-foreground"
+        >
+          {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
+        </span>
+      </div>
       <!-- lower band: the staged-SQL preview — the plan as one
            highlighted document (selection crosses statements the way a
            code editor's does), risk counts riding under it. The panel

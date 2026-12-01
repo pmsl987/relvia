@@ -129,8 +129,8 @@ export function unsignedInHead(head: string): boolean {
   return head.trim().split(/\s+/).some((word) => word.toLowerCase() === 'unsigned')
 }
 
-/** The head with its unsigned token set — the Unsigned column's
- *  toggle writes the family word's modifier, other tokens untouched. */
+/** The head with its unsigned token set — the attribute form's toggle
+ *  writes the family word's modifier, other tokens untouched. */
 export function withUnsignedInHead(head: string, on: boolean): string {
   const words = head.trim().split(/\s+/).filter((word) => word.toLowerCase() !== 'unsigned')
   if (on) words.push('unsigned')

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 /**
- * The selected field's rare attributes as a vertical form — the strip
- * band's tenant (the mirror grid retired with the batch that made the
+ * The selected field's rare attributes as a vertical form — the right
+ * panel's tenant (the mirror grid retired with the batch that made the
  * main grid the common attributes' editor). Blocks appear by the row's
- * type family: integer earns the auto-increment block, the datetime
- * family the on-update block, string families the charset block, a
- * generated column the read-only expression, every row the invisibility
- * toggle. The controls read and stage the draft fields; the wire's
- * plan channel renders the statements against the live table.
+ * type family: numeric families earn the unsigned and auto-increment
+ * blocks, the datetime family the on-update block, string families the
+ * charset block, a generated column the read-only expression, every
+ * row the invisibility toggle. The controls read and stage the draft
+ * fields; the wire's plan channel renders the statements against the
+ * live table.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -15,7 +16,7 @@ import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import UiFormField from '@/components/ui/UiFormField.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import type { StructureDraftColumn } from '@/lib/structureDiff'
-import { splitTypeText } from '@/lib/mysqlTypes'
+import { splitTypeText, unsignedInHead } from '@/lib/mysqlTypes'
 
 const props = defineProps<{
   /** The selected draft row; null renders nothing (the band's empty
@@ -24,6 +25,7 @@ const props = defineProps<{
   /** The live column — the untouched baseline the staged marks and
    *  the untouched-state fallbacks read against. */
   live: {
+    type?: string
     charset?: string
     collation?: string
     extra?: string
@@ -35,7 +37,10 @@ const emit = defineEmits<{
   /** One staged attribute: the field name plus the wire's state —
    *  'on'/'off' for the flags, the clause text for on-update, the
    *  charset (with optional ":collation") for the pair. */
-  stage: [field: 'auto_increment' | 'invisible' | 'on_update' | 'charset', value: string]
+  stage: [
+    field: 'auto_increment' | 'invisible' | 'on_update' | 'charset' | 'unsigned',
+    value: string,
+  ]
 }>()
 
 const { t } = useI18n()
@@ -47,6 +52,7 @@ const { t } = useI18n()
 // (binary/blob kinds have no character set at all).
 
 const INTEGER_FAMILIES = new Set(['tinyint', 'smallint', 'mediumint', 'int', 'integer', 'bigint'])
+const DECIMAL_FAMILIES = new Set(['decimal', 'numeric', 'float', 'double', 'real'])
 const DATETIME_FAMILIES = new Set(['datetime', 'timestamp'])
 const STRING_FAMILIES = new Set([
   'char', 'varchar', 'tinytext', 'text', 'mediumtext', 'longtext', 'enum', 'set',
@@ -56,6 +62,7 @@ const parts = computed(() => splitTypeText(props.row?.type ?? ''))
 const family = computed(() => parts.value.head.trim().split(/\s+/)[0]?.toLowerCase() ?? '')
 
 const isInteger = computed(() => INTEGER_FAMILIES.has(family.value))
+const isNumeric = computed(() => isInteger.value || DECIMAL_FAMILIES.has(family.value))
 const isDatetime = computed(() => DATETIME_FAMILIES.has(family.value))
 const isString = computed(() => STRING_FAMILIES.has(family.value))
 const isGenerated = computed(() => (props.live?.extra ?? '').includes('GENERATED'))
@@ -67,19 +74,40 @@ const hasRow = computed(() => props.row !== null)
 
 // --- values: the draft fields (always present — the draft stages the
 // wire's states from the live column at load); 'none' stages the
-// --- values: the draft fields (always present — the draft stages the
-// wire's states from the live column at load); 'none' stages the
 // on-update clause off, switching on keeps a live precision variant
 // verbatim and stages the bare word from nothing ---
 
 const autoIncrement = computed(() => props.row?.autoIncrement === 'on')
+
+/** The unsigned modifier rides the type head — the checkbox stages the
+ *  recomposed type (the grid's old toggle column's same mind). */
+const unsigned = computed(() => unsignedInHead(parts.value.head))
+const stagedUnsigned = computed(() => unsigned.value !== unsignedInHead(splitTypeText(props.live?.type ?? '').head))
+
 const onUpdate = computed(() => props.row?.onUpdate ?? '')
+
+/** The checkbox paints the clause's presence — the wire's 'none' (an
+ *  explicit off) reads as off, like the empty string. */
+const hasOnUpdate = computed(() => {
+  const value = props.row?.onUpdate ?? ''
+  return value !== '' && value !== 'none'
+})
+
+/** The live column's own clause — the switching-on checkbox restores
+ *  a precision variant verbatim (the draft's 'none' waystation does
+ *  not keep it; the live column is its source). */
+const liveOnUpdateClause = computed(() => {
+  const live = props.live?.extra ?? ''
+  const marker = live.indexOf('on update ')
+  return marker >= 0 ? live.slice(marker + 'on update '.length).trim() : ''
+})
 
 /** The clause a switching-on checkbox stages: a live precision
  *  variant keeps its own spelling, from nothing stages the bare
  *  word. */
 function stageOnUpdate(): string {
-  return onUpdate.value !== '' ? onUpdate.value : 'CURRENT_TIMESTAMP'
+  if (hasOnUpdate.value) return onUpdate.value
+  return liveOnUpdateClause.value !== '' ? liveOnUpdateClause.value : 'CURRENT_TIMESTAMP'
 }
 
 const charsetOptions = computed(() =>
@@ -108,12 +136,7 @@ function stageCharset(nextCharset: string): void {
 const stagedAutoIncrement = computed(
   () => (props.row?.autoIncrement === 'on') !== (props.live?.extra ?? '').includes('auto_increment'),
 )
-const stagedOnUpdate = computed(() => {
-  const live = props.live?.extra ?? ''
-  const marker = live.indexOf('on update ')
-  const liveClause = marker >= 0 ? live.slice(marker + 'on update '.length).trim() : ''
-  return (props.row?.onUpdate ?? '') !== liveClause
-})
+const stagedOnUpdate = computed(() => (props.row?.onUpdate ?? '') !== liveOnUpdateClause.value)
 const stagedCharset = computed(
   () => (props.row?.charset ?? props.live?.charset ?? '') !== (props.live?.charset ?? ''),
 )
@@ -127,6 +150,20 @@ const stagedInvisible = computed(
 
 <template>
   <div v-if="row && hasRow" class="flex flex-col px-2 py-1.5">
+    <!-- unsigned: the numeric families — the modifier rides the type
+         head, the checkbox stages the recomposed type -->
+    <UiFormField
+      v-if="isNumeric"
+      :label="t('structure.attributes.unsigned')"
+      :staged="stagedUnsigned"
+      :disabled="disabled"
+    >
+      <UiCheckbox
+        :model-value="unsigned"
+        @update:model-value="emit('stage', 'unsigned', $event ? 'on' : 'off')"
+      />
+    </UiFormField>
+
     <!-- auto increment: integer rows -->
     <UiFormField
       v-if="isInteger"
@@ -151,7 +188,7 @@ const stagedInvisible = computed(
       :disabled="disabled"
     >
       <UiCheckbox
-        :model-value="onUpdate !== ''"
+        :model-value="hasOnUpdate"
         @update:model-value="emit('stage', 'on_update', $event ? stageOnUpdate() : 'none')"
       />
     </UiFormField>
@@ -168,7 +205,7 @@ const stagedInvisible = computed(
         :model-value="charset"
         :options="charsetOptions"
         :disabled="disabled"
-        class="w-36"
+        class="w-full"
         @update:model-value="stageCharset($event)"
       />
     </UiFormField>
@@ -185,7 +222,7 @@ const stagedInvisible = computed(
         :model-value="collation"
         :options="collationOptions"
         :disabled="disabled"
-        class="w-52"
+        class="w-full"
         @update:model-value="emit('stage', 'charset', `${charset}:${$event}`)"
       />
     </UiFormField>

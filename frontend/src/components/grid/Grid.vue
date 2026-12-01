@@ -146,10 +146,10 @@ const props = withDefaults(defineProps<{
    *  sight; the pad buys that row back. Zero (absent) keeps the plain
    *  grid. */
   bottomPad?: number
-  /** The trailing seat column's tooltip text — presence adds the
-   *  column: a slim grip per row at the content's end, scrolled with
-   *  it (never over the scrollbar). The press emits gripPress; the
-   *  host owns the drag. */
+  /** The gutter's seat-verb tooltip text — presence turns the gutter
+   *  button per row into a slim drag grip (the row handle's own
+   *  column, outside the scroll). The press emits gripPress; the host
+   *  owns the drag. */
   rowGrip?: string
   /** Instance pin for the row-number gutter — absent follows the
    *  global settings store; pinned hosts decouple from its flips. */
@@ -184,7 +184,7 @@ const emit = defineEmits<{
       column: string
     },
   ]
-  /** A press on the trailing seat column's grip — button-filtered,
+  /** A press on the gutter's seat grip — button-filtered,
    *  row-addressed; the drag gesture lives with the host. */
   gripPress: [row: number, event: PointerEvent]
   /** A header drag landed: the column moves before `before` (null =
@@ -1059,13 +1059,9 @@ const shownColumns = computed(() => {
 const columnWidths = computed(() => shownColumns.value.map(({ column }) => effectiveWidth(column)))
 const offsets = computed(() => columnOffsets(columnWidths.value))
 const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
-/** The trailing seat column's width (the grip per row). */
-const GRIP_WIDTH = 24
-/** The content's scroll width: the columns plus the trailing seat
- *  column when the host adds one. */
-const contentWidth = computed(
-  () => totalWidth.value + (props.rowGrip !== undefined ? GRIP_WIDTH : 0),
-)
+/** The content's scroll width: the columns alone — the gutter (the
+ *  seat grip's home) lives outside the scroller. */
+const contentWidth = computed(() => totalWidth.value)
 
 // --- frozen pane: the pinned columns stay at the left edge while the
 // rest scroll. Sticky positioning does the pinning on the compositor —
@@ -1516,8 +1512,8 @@ function onHeaderContext(event: MouseEvent, column: string): void {
   emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
 
-/** The trailing seat column's press: button-filtered, row-addressed;
- *  the drag gesture lives with the host. The default is cancelled —
+/** The gutter seat grip's press: button-filtered, row-addressed; the
+ *  drag gesture lives with the host. The default is cancelled —
  *  the press must not start a text selection (the drag rides the
  *  pointer stream, not the mouse one). */
 function onGripDown(event: PointerEvent, row: number): void {
@@ -2356,13 +2352,6 @@ defineExpose({
             @mousedown="beginResize(view.column, $event)"
           />
         </div>
-        <!-- the trailing seat column's blank header: no pick, no
-             resize, no menu -->
-        <div
-          v-if="rowGrip !== undefined"
-          class="absolute top-0 border-l border-border/25"
-          :style="{ left: totalWidth + 'px', width: GRIP_WIDTH + 'px', height: headerHeight }"
-        />
       </div>
       </div>
     </div>
@@ -2380,28 +2369,56 @@ defineExpose({
           class="relative font-mono text-2xs"
           :style="{ height: virtualizer.getTotalSize() + 'px' }"
         >
-          <button
+          <template
             v-for="virtualRow in virtualizer.getVirtualItems()"
             :key="virtualRow.index"
-            type="button"
-            tabindex="-1"
-            :data-index="virtualRow.index"
-            class="absolute left-0 w-full cursor-default select-none border-b border-(--grid-line) pr-1.5 text-right text-muted-foreground/60"
-            :class="[rowTint(virtualRow.index)]"
-            :style="{
-              top: virtualRow.start + 'px',
-              height: ROW_HEIGHT + 'px',
-              lineHeight: ROW_HEIGHT + 'px',
-            }"
-            @mousedown="pressRowHeader($event, virtualRow.index)"
-            @mouseover="hoverRowHeader($event, virtualRow.index)"
           >
-            <!-- numbers only when asked for: the gutter's real job is
-                 the whole-row handle; the count is an option. New rows
-                 carry the * identity mark with or without the counts. -->
-            <span v-if="isNewRow(virtualRow.index)">*</span>
-            <span v-else-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
-          </button>
+            <!-- the seat-grip gutter: the host's seat verb starts here;
+                 a staged-deleted row's grip goes inert. The row tint
+                 keeps its projection — the gutter stays the row's own
+                 column, only the verb changes. -->
+            <button
+              v-if="rowGrip !== undefined"
+              type="button"
+              tabindex="-1"
+              :data-index="virtualRow.index"
+              class="absolute left-0 flex w-full cursor-grab select-none items-center justify-center border-b border-(--grid-line) text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground active:bg-foreground/15 active:text-foreground"
+              :class="[
+                rowTint(virtualRow.index),
+                deletedRows?.has(virtualRow.index) ? 'pointer-events-none opacity-30' : '',
+              ]"
+              :style="{
+                top: virtualRow.start + 'px',
+                height: ROW_HEIGHT + 'px',
+                lineHeight: ROW_HEIGHT + 'px',
+              }"
+              :title="rowGrip"
+              @pointerdown="onGripDown($event, virtualRow.index)"
+            >
+              <GripVertical class="size-3" />
+            </button>
+            <button
+              v-else
+              type="button"
+              tabindex="-1"
+              :data-index="virtualRow.index"
+              class="absolute left-0 w-full cursor-default select-none border-b border-(--grid-line) pr-1.5 text-right text-muted-foreground/60"
+              :class="[rowTint(virtualRow.index)]"
+              :style="{
+                top: virtualRow.start + 'px',
+                height: ROW_HEIGHT + 'px',
+                lineHeight: ROW_HEIGHT + 'px',
+              }"
+              @mousedown="pressRowHeader($event, virtualRow.index)"
+              @mouseover="hoverRowHeader($event, virtualRow.index)"
+            >
+              <!-- numbers only when asked for: the gutter's real job is
+                   the whole-row handle; the count is an option. New rows
+                   carry the * identity mark with or without the counts. -->
+              <span v-if="isNewRow(virtualRow.index)">*</span>
+              <span v-else-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
+            </button>
+          </template>
           <!-- the row selection's gutter segment — the chase's third
                projection, above the row-number tints like its siblings
                ride above the cells' -->
@@ -2765,20 +2782,6 @@ defineExpose({
               </template>
             </template>
           </div>
-          <!-- the trailing seat column's grip: the host's seat verb
-               starts here; a staged-deleted row's grip goes inert -->
-          <button
-            v-if="rowGrip !== undefined"
-            type="button"
-            tabindex="-1"
-            class="absolute top-0 flex h-full cursor-grab select-none items-center justify-center border-l border-border/25 text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground active:bg-foreground/15 active:text-foreground"
-            :class="deletedRows?.has(virtualRow.index) ? 'pointer-events-none opacity-30' : ''"
-            :style="{ left: totalWidth + 'px', width: GRIP_WIDTH + 'px' }"
-            :title="rowGrip"
-            @pointerdown="onGripDown($event, virtualRow.index)"
-          >
-            <GripVertical class="size-3" />
-          </button>
         </div>
         <!-- The scrolled band's selection: ONE box object (fill and
              border ride the same div, so they cannot desync), chased
