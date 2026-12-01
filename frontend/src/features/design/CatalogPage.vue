@@ -18,7 +18,7 @@ import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
@@ -188,7 +188,7 @@ const successToastOpen = ref(false)
         Pattern · State Panel
       </h2>
       <div class="h-40 overflow-hidden rounded border border-border">
-        <UiStatePanel
+        <UiStateBlock
           :icon="TriangleAlert"
           message="Error 1054: Unknown column 'status' in 'where clause'"
           tone="error"
@@ -197,7 +197,7 @@ const successToastOpen = ref(false)
         />
       </div>
       <div class="mt-2 h-24 overflow-hidden rounded border border-border">
-        <UiStatePanel message="no results yet" />
+        <UiStateBlock message="no results yet" />
       </div>
     </section>
 

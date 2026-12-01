@@ -24,7 +24,7 @@ import ResizeHandleDoc from './refs/ResizeHandleDoc.vue'
 import SelectDoc from './refs/SelectDoc.vue'
 import SliderDoc from './refs/SliderDoc.vue'
 import WindowDoc from './refs/WindowDoc.vue'
-import StatePanelDoc from './refs/StatePanelDoc.vue'
+import StateBlockDoc from './refs/StateBlockDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
@@ -61,7 +61,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'select', label: 'Select', component: SelectDoc },
       { key: 'slider', label: 'Slider', component: SliderDoc },
       { key: 'window', label: 'Window', component: WindowDoc },
-      { key: 'state', label: 'State Panel', component: StatePanelDoc },
+      { key: 'state', label: 'State Panel', component: StateBlockDoc },
       { key: 'tab', label: 'Tab', component: TabDoc },
     ],
   },

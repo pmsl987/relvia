@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Copy, Loader2 } from 'lucide-vue-next'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { execSql } from '@/api/query'
 import { delayedTrue } from '@/lib/delayedTrue'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -96,7 +96,7 @@ function copy(): void {
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="relative flex min-h-0 flex-1 flex-col p-2">
-      <UiStatePanel v-if="error" :message="error" tone="error" mono />
+      <UiStateBlock v-if="error" :message="error" tone="error" mono />
       <SqlTextView v-else-if="showText" :text="ddl" />
       <p v-else class="text-2xs text-muted-foreground">{{ t('workspace.loading') }}</p>
       <div

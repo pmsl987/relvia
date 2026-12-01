@@ -9,7 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { fetchTableInfo, type TableInfo } from '@/api/metadata'
 import { delayedTrue } from '@/lib/delayedTrue'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -77,7 +77,7 @@ const showList = computed(() => error.value === '' && info.value !== null)
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
     <div class="relative flex-1 overflow-auto p-2">
-      <UiStatePanel v-if="error" :message="error" tone="error" mono />
+      <UiStateBlock v-if="error" :message="error" tone="error" mono />
       <template v-else-if="showList">
         <div class="flex flex-col gap-0.5 text-2xs">
           <div v-for="property in info!.properties" :key="property.name" class="flex gap-2">

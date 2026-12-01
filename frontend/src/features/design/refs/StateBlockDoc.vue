@@ -3,7 +3,7 @@ import { ref } from 'vue'
 import { TriangleAlert } from 'lucide-vue-next'
 import DocSection from '../DocSection.vue'
 import DocShell from '../DocShell.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 
 const actions = ref(0)
 </script>
@@ -12,12 +12,12 @@ const actions = ref(0)
   <DocShell name="State Panel" purpose="Full-pane states: empty, loading, error. Never a blank rectangle.">
     <DocSection title="Neutral">
       <div class="h-24 overflow-hidden rounded border border-border">
-        <UiStatePanel message="no results yet — run a statement" />
+        <UiStateBlock message="no results yet — run a statement" />
       </div>
     </DocSection>
     <DocSection title="Error (mono, action)">
       <div class="h-32 overflow-hidden rounded border border-border">
-        <UiStatePanel
+        <UiStateBlock
           :icon="TriangleAlert"
           message="Error 1054: Unknown column 'status' in 'where clause'"
           tone="error"

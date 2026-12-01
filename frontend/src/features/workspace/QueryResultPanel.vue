@@ -11,7 +11,7 @@ import { CircleStop, History, Loader2, TriangleAlert, X } from 'lucide-vue-next'
 import Grid from '@/components/grid/Grid.vue'
 import { useGridInstance } from '@/components/grid/controller'
 import UiButton from '@/components/ui/UiButton.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { HistoryEntry } from './useSqlExecution'
 
@@ -127,7 +127,7 @@ function outcomeText(entry: HistoryEntry): string {
         :rows="selected.result.rows"
         :data-epoch="dataEpoch"
       />
-      <UiStatePanel
+      <UiStateBlock
         v-else-if="selected.state === 'failed'"
         :icon="TriangleAlert"
         :message="selected.error"
@@ -136,7 +136,7 @@ function outcomeText(entry: HistoryEntry): string {
         :action-label="t('workspace.retry')"
         @action="emit('rerun', selected.sql)"
       />
-      <UiStatePanel v-else :message="t('workspace.sqlState.cancelled')" />
+      <UiStateBlock v-else :message="t('workspace.sqlState.cancelled')" />
 
       <!-- status line of the selected run -->
       <div
@@ -152,6 +152,6 @@ function outcomeText(entry: HistoryEntry): string {
         </span>
       </div>
     </template>
-    <UiStatePanel v-else :message="t('workspace.sqlEmptyResult')" />
+    <UiStateBlock v-else :message="t('workspace.sqlEmptyResult')" />
   </div>
 </template>

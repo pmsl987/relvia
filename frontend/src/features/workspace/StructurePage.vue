@@ -54,7 +54,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
@@ -1474,7 +1474,7 @@ const indexMenuItems: MenuItem[] = [
         class="flex min-h-0 flex-1 flex-col"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
       >
-        <UiStatePanel
+        <UiStateBlock
           v-if="activeSection === 'fields' && edit.error.value"
           :message="edit.error.value"
           tone="error"

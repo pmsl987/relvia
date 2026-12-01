@@ -34,7 +34,7 @@ import {
   Undo2,
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
-import UiStatePanel from '@/components/ui/UiStatePanel.vue'
+import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -66,7 +66,7 @@ import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
-import FKCellDialog from './FKCellDialog.vue'
+import FKCellWindow from './FKCellWindow.vue'
 import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
@@ -1565,14 +1565,14 @@ onMounted(async () => {
           @paste="onGridPaste"
         />
         <!-- user aborted: quiet state, not the red error panel -->
-        <UiStatePanel
+        <UiStateBlock
           v-else-if="cancelled"
           :message="t('workspace.cancelled')"
           :action-label="t('workspace.retry')"
           @action="guardReload(refresh)"
         />
         <!-- query failed: the grid's "why is there no content" state -->
-        <UiStatePanel
+        <UiStateBlock
           v-else-if="error"
           :icon="TriangleAlert"
           :message="error"
@@ -1853,7 +1853,7 @@ onMounted(async () => {
     </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->
-    <FKCellDialog
+    <FKCellWindow
       v-if="dialogTarget"
       :connection-id="dialogTarget.connectionId"
       :schema="dialogTarget.schema"

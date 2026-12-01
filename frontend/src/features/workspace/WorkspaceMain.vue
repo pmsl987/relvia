@@ -16,7 +16,7 @@ import TablePage from './TablePage.vue'
 import QueryPage from './QueryPage.vue'
 import StructurePage from './StructurePage.vue'
 import RelationsPage from '@/features/relations/RelationsPage.vue'
-import WorkspaceEmpty from './WorkspaceEmpty.vue'
+import WorkspaceEmptyPage from './WorkspaceEmptyPage.vue'
 import { useTabDrag } from './useTabDrag'
 import { useWorkspaceStore, type WorkspaceTab } from '@/stores/workspace'
 
@@ -381,7 +381,7 @@ function copyTabName(): void {
           v-else-if="tab.kind === 'canvas' && tab.id === workspace.activeTabId"
         />
       </KeepAlive>
-      <WorkspaceEmpty
+      <WorkspaceEmptyPage
         v-if="!workspace.activeTab"
         @create-connection="emit('create-connection')"
         @open-palette="emit('open-palette')"
