@@ -8,18 +8,18 @@ import UiDock from '@/components/ui/UiDock.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
-import ConnectionDialog from '@/features/connections/ConnectionDialog.vue'
-import SettingsDialog from '@/features/settings/SettingsDialog.vue'
+import ConnectionWindow from '@/features/connections/ConnectionWindow.vue'
+import SettingsWindow from '@/features/settings/SettingsWindow.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import CellValuePanel from '@/features/workspace/CellValuePanel.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
 import WorkspaceMain from '@/features/workspace/WorkspaceMain.vue'
-import { useShellBehaviors } from '@/features/shell/useShellBehaviors'
-import { useSidebarResize } from '@/features/shell/useSidebarResize'
-import { useCommandPalette } from '@/features/shell/useCommandPalette'
-import { useCloseGuard } from '@/features/shell/useCloseGuard'
+import { useShellBehaviors } from '@/components/shell/useShellBehaviors'
+import { useSidebarResize } from '@/components/shell/useSidebarResize'
+import { useCommandPalette } from '@/components/shell/useCommandPalette'
+import { useCloseGuard } from '@/components/shell/useCloseGuard'
 import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
 import {
@@ -297,13 +297,13 @@ onMounted(() => void relationsStore.loadEdges())
       @edit="openConnectionForm"
       @close="closeConnections"
     />
-    <ConnectionDialog
+    <ConnectionWindow
       v-if="connectionForm"
       :editing="connectionForm.editing"
       @close="connectionForm = null"
       @saved="closeConnectionForm"
     />
-    <SettingsDialog v-if="settingsOpen" @close="settingsOpen = false" />
+    <SettingsWindow v-if="settingsOpen" @close="settingsOpen = false" />
 
     <!-- command palette: Ctrl+K summon, entries from the shell -->
     <UiCommandPalette :open="paletteOpen" :items="paletteItems" @run="onPaletteRun" @close="paletteOpen = false" />

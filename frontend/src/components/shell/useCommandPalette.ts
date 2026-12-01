@@ -9,7 +9,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PaletteItem } from '@/components/ui/UiCommandPalette.vue'
 import { paletteCommands, type MenuAction } from '@/lib/commands'
-import { ensureTableIndex, type TableRef } from '@/features/command-palette/useTableIndex'
+import { ensureTableIndex, type TableRef } from '@/components/shell/useTableIndex'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 type PalettePayload = { kind: 'action'; action: MenuAction } | { kind: 'table'; table: TableRef }

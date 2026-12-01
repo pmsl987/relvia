@@ -10,7 +10,7 @@ import { MySQL, sql } from '@codemirror/lang-sql'
 import { syntaxHighlighting } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
 import { drawSelection, EditorView } from '@codemirror/view'
-import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
+import { sqlChromeTheme, sqlSyntaxPalette } from '@/components/sql/sqlTheme'
 
 const props = withDefaults(defineProps<{ text: string; sizeClass?: string }>(), {
   sizeClass: 'text-data',

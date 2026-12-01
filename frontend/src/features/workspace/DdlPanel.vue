@@ -13,7 +13,7 @@ import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { execSql } from '@/api/query'
 import { delayedTrue } from '@/lib/delayedTrue'
 import { useWorkspaceStore } from '@/stores/workspace'
-import SqlTextView from './SqlTextView.vue'
+import SqlTextView from '@/components/sql/SqlTextView.vue'
 
 const props = defineProps<{
   connectionId: string

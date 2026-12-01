@@ -16,10 +16,10 @@ import UiSelect from '@/components/ui/UiSelect.vue'
 import { listConnections, type ConnConfig } from '@/api/connection'
 import { fetchSchemas, fetchTables, type Schema } from '@/api/metadata'
 import { useWorkspaceStore, type QueryTab as QueryTabInfo } from '@/stores/workspace'
-import SqlEditor from './SqlEditor.vue'
+import SqlEditor from '@/components/sql/SqlEditor.vue'
 import QueryResultPanel from './QueryResultPanel.vue'
 import { useSqlExecution } from './useSqlExecution'
-import { splitStatements } from './statementSplitter'
+import { splitStatements } from '@/components/sql/statementSplitter'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 
 const props = defineProps<{ tab: QueryTabInfo }>()

@@ -34,9 +34,9 @@ import {
   keymap,
   lineNumbers,
 } from '@codemirror/view'
-import { statementAt } from './statementSplitter'
+import { statementAt } from '@/components/sql/statementSplitter'
 import { copyText } from '@/lib/clipboard'
-import { sqlChromeTheme, sqlSyntaxPalette } from './sqlTheme'
+import { sqlChromeTheme, sqlSyntaxPalette } from '@/components/sql/sqlTheme'
 
 const props = defineProps<{
   modelValue: string
