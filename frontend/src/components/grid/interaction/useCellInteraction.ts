@@ -484,11 +484,12 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The widget picks (the combo, the calendar, the time merge)
-   *  replace the draft out of band — the diverged flag recomputes
-   *  against the baseline. */
+   *  replace the draft out of band; the publication policy is the
+   *  typing path's — one funnel, the commit normalizes. */
   function replaceDraft(text: string): void {
     editDraft.value = text
     editDiverged.value = editDraft.value !== editBaseline.value
+    publishDraft()
   }
 
   /** Commit the session. False = the draft was rejected (an editor's

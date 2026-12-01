@@ -392,6 +392,14 @@ describe('edit session', () => {
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 2 }) // the move happened
   })
 
+  it('a widget pick publishes live like a keystroke — the session continues', () => {
+    const { grid, events } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.replaceDraft('INT')
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'INT' })
+    expect(grid.editing.value).toBe(true)
+  })
+
   it('the resolver text is what commits, not the raw draft', () => {
     const { grid, events } = focused(
       harness(defaultRows(), {
