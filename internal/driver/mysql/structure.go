@@ -685,7 +685,9 @@ func changedFields(live *columnDefinition, draft domain.StructureColumn) structu
 	_, autoOn, autoOff := stageState(draft.AutoIncrement)
 	liveInvisible := strings.Contains(live.Extra, "INVISIBLE")
 	_, invisibleOn, invisibleOff := stageState(draft.Invisible)
-	_, onUpdateNone, _ := stageState(draft.OnUpdate)
+	// OnUpdate's stage words differ from the on/off fields: "none"
+	// stages the clause off, anything else non-empty is the expression.
+	onUpdateNone := draft.OnUpdate == "none"
 	liveOnUpdate := ""
 	if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
 		liveOnUpdate = strings.TrimSpace(live.Extra[marker+len("on update"):])
@@ -850,7 +852,7 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 	// ON UPDATE: staged text renders the clause; staged "none" drops
 	// it (renders nothing); empty carries the live clause (absent on a
 	// column that never had one).
-	_, onUpdateNone, _ := stageState(draft.OnUpdate)
+	onUpdateNone := draft.OnUpdate == "none"
 	if onUpdateNone {
 		// the clause drops
 	} else if draft.OnUpdate != "" {

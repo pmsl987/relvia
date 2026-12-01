@@ -333,6 +333,24 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want: "datetime NULL DEFAULT CURRENT_TIMESTAMP on update CURRENT_TIMESTAMP",
 		},
 		{
+			name: "on-update staged none drops the clause",
+			live: columnDefinition{Name: "touched", Type: "datetime",
+				Extra: "DEFAULT_GENERATED on update CURRENT_TIMESTAMP", Default: textPointer("CURRENT_TIMESTAMP")},
+			draft: func() domain.StructureColumn {
+				column := draftColumn("touched", "touched", "datetime", true)
+				column.Default = textPointer("CURRENT_TIMESTAMP")
+				column.OnUpdate = "none"
+				return column
+			}(),
+			want: "datetime NULL DEFAULT CURRENT_TIMESTAMP",
+		},
+		{
+			name:  "on-update staged expression renders verbatim",
+			live:  columnDefinition{Name: "touched", Type: "datetime"},
+			draft: domain.StructureColumn{Origin: "touched", Name: "touched", Type: "datetime", Nullable: true, OnUpdate: "CURRENT_TIMESTAMP"},
+			want:  "datetime NULL ON UPDATE CURRENT_TIMESTAMP",
+		},
+		{
 			name: "unchanged literal default carries unquoted",
 			live: columnDefinition{Name: "role", Type: "varchar(20)", Default: textPointer("user")},
 			draft: func() domain.StructureColumn {
@@ -744,6 +762,21 @@ func TestChangedFieldsThreeStateDefaults(t *testing.T) {
 	// this).
 	if changedFields(&live, draftColumn("c", "c", "", true)).typ {
 		t.Fatal("an empty draft type must carry the live type, not change it")
+	}
+
+	// OnUpdate's own stage word: "none" against a live clause flags the
+	// drop (a misread leaves the clause stale or renders the word
+	// verbatim — the server's 1064).
+	liveOnUpdate := columnDefinition{Name: "touched", Type: "datetime",
+		Extra: "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"}
+	stagedNone := domain.StructureColumn{Origin: "touched", Name: "touched", Type: "datetime"}
+	stagedNone.OnUpdate = "none"
+	if !changedFields(&liveOnUpdate, stagedNone).onUpdate {
+		t.Fatal("a staged \"none\" against a live clause must plan the drop")
+	}
+	untouched := draftColumn("touched", "touched", "datetime", true)
+	if changedFields(&liveOnUpdate, untouched).onUpdate {
+		t.Fatal("an untouched draft must carry the live on-update clause")
 	}
 }
 
