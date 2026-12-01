@@ -106,20 +106,7 @@ func applyRowDelete(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, d
 // LastInsertId; natural-key inserts (the value came in the change set)
 // report nil — the caller refreshes by query when it cares.
 func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, insert domain.RowInsert) (any, error) {
-	if len(insert.Values) == 0 {
-		return nil, fmt.Errorf("row has no values")
-	}
-	columns := make([]string, len(insert.Values))
-	placeholders := make([]string, len(insert.Values))
-	args := make([]any, len(insert.Values))
-	for index, value := range insert.Values {
-		columns[index] = quoteIdent(value.Column)
-		placeholders[index] = "?"
-		args[index] = value.Value
-	}
-	table := qualifiedTable(changes)
-	query := "INSERT INTO " + table + " (" + strings.Join(columns, ", ") +
-		") VALUES (" + strings.Join(placeholders, ", ") + ")"
+	query, args := insertStatement(changes, insert)
 	result, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -129,6 +116,26 @@ func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, i
 		return nil, nil
 	}
 	return id, nil
+}
+
+// insertStatement renders one insert: zero values is the user's empty
+// insert row — one row of column defaults; otherwise the typed cells
+// ride placeholders.
+func insertStatement(changes domain.ChangeSet, insert domain.RowInsert) (string, []any) {
+	table := qualifiedTable(changes)
+	if len(insert.Values) == 0 {
+		return "INSERT INTO " + table + " () VALUES ()", nil
+	}
+	columns := make([]string, len(insert.Values))
+	placeholders := make([]string, len(insert.Values))
+	args := make([]any, len(insert.Values))
+	for index, value := range insert.Values {
+		columns[index] = quoteIdent(value.Column)
+		placeholders[index] = "?"
+		args[index] = value.Value
+	}
+	return "INSERT INTO " + table + " (" + strings.Join(columns, ", ") +
+		") VALUES (" + strings.Join(placeholders, ", ") + ")", args
 }
 
 func keyedTable(changes domain.ChangeSet, keyValues []any) (string, []any, error) {

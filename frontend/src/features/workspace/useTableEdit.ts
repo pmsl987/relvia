@@ -7,10 +7,10 @@
  * the log over the loaded page. Display value = buffer ?? original; a
  * cell reverted to its original leaves the view (no no-op UPDATEs); a
  * replacing load (dropEdits) drops the page-indexed actions; clearing
- * a cell means NULL. New rows stage the same way — typing into an
- * insert row's cell is the staging event, an all-empty row never
- * enters the change set — so one Apply covers updates, deletes, and
- * inserts alike.
+ * a cell means NULL. New rows stage the same way — every staged row
+ * is draft content the count reflects and Apply submits as-is (an
+ * all-empty row inserts one row of column defaults) — so one Apply
+ * covers updates, deletes, and inserts alike.
  */
 import { computed, ref } from 'vue'
 import { RpcError } from '@/api/rpc'
@@ -219,15 +219,11 @@ export function useTableEdit(context: () => {
     const deletes = [...deletedRows.value].map((row) => ({
       key_values: keys.map((key) => info.original(row, key)) as unknown[],
     }))
-    // Only rows with at least one typed cell are real inserts; an
-    // all-empty insert row is the form still untouched.
-    const wireInserts: RowInsert[] = []
-    for (const insert of inserts.value) {
-      if (insert.values.size === 0) continue
-      wireInserts.push({
-        values: [...insert.values].map(([column, value]) => ({ column, value })),
-      })
-    }
+    // An empty insert row carries no values — the wire inserts one
+    // row of column defaults (the user's empty row, applied as-is).
+    const wireInserts: RowInsert[] = inserts.value.map((insert) => ({
+      values: [...insert.values].map(([column, value]) => ({ column, value })),
+    }))
     if (!updates.length && !deletes.length && !wireInserts.length) return null
     return {
       updates: updates.length ? updates : undefined,
@@ -239,7 +235,7 @@ export function useTableEdit(context: () => {
   const pending = computed(() => {
     let cells = 0
     for (const rowCells of buffer.value.values()) cells += rowCells.size
-    const inserted = inserts.value.filter((insert) => insert.values.size > 0).length
+    const inserted = inserts.value.length
     return {
       rows: buffer.value.size + deletedRows.value.size + inserted,
       cells,
@@ -344,8 +340,9 @@ export function useTableEdit(context: () => {
 
   /** Unstage every cell of one column (hide-with-discard) in both
    *  channels — the page cells cancel through the log, the insert
-   *  cells return to untouched; rows left empty leave the view.
-   *  Deleted rows are row-level state, not touched. One action. */
+   *  cells return to untouched; rows left empty stay as defaults
+   *  inserts. Deleted rows are row-level state, not touched. One
+   *  action. */
   function unstageColumn(column: string): void {
     if (applying.value) return // the transaction owns the buffer while in flight
     const original = context().original
@@ -390,8 +387,9 @@ export function useTableEdit(context: () => {
 
   // --- insert rows: new rows stage like cell edits — typing is the
   // staging event, no submit step. An empty value string unstages the
-  // cell (nothing typed = nothing to send), null stages an explicit
-  // NULL via the cell menu, like everywhere else. ---
+  // cell (the cell stops riding the insert), null stages an explicit
+  // NULL via the cell menu, like everywhere else; a row left with no
+  // staged cells applies as one row of column defaults. ---
 
   /** Grow one insert row. Returns the row's id, or '' while an apply
    *  is in flight. */
@@ -471,12 +469,10 @@ export function useTableEdit(context: () => {
     const changes = changeSet.value
     if (!info.primaryKeys?.length || !changes || applying.value) return null
     if (!batchId.value) batchId.value = uuid()
-    // Wire inserts skip empty rows, the editor shows them — map the
-    // wire ordinal back so a failure names the row the user sees.
-    const insertOrdinals: number[] = []
-    inserts.value.forEach((row, index) => {
-      if (row.values.size > 0) insertOrdinals.push(index + 1)
-    })
+    // The wire carries every staged insert row in display order — the
+    // ordinals map an apply failure's statement index back to the row
+    // the user sees.
+    const insertOrdinals = inserts.value.map((_, index) => index + 1)
     const sent: {
       updates?: RowUpdate[]
       deletes?: RowDelete[]

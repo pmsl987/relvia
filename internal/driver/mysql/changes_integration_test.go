@@ -125,6 +125,31 @@ func TestApplyChangesIntegration(t *testing.T) {
 		t.Fatalf("inserted keys must mirror auto-increment ids: %+v", autoResult.InsertedKeys)
 	}
 
+	// A zero-value insert is the user's empty insert row: one row of
+	// column defaults, its server-assigned key reported like any
+	// insert's.
+	emptyResult, err := conn.ApplyChanges(ctx, domain.ChangeSet{
+		Schema: schema, Table: "auto", KeyColumns: []string{"id"},
+		Inserts: []domain.RowInsert{{}},
+	})
+	if err != nil {
+		t.Fatalf("empty insert apply: %v", err)
+	}
+	if emptyResult.InsertedRows != 1 || len(emptyResult.InsertedKeys) != 1 {
+		t.Fatalf("empty insert counts: %+v", emptyResult)
+	}
+	if emptyResult.InsertedKeys[0].(int64) != 3 {
+		t.Fatalf("empty insert key = %v, want 3", emptyResult.InsertedKeys[0])
+	}
+	var emptyName sql.NullString
+	if err := control.QueryRowContext(ctx,
+		"SELECT name FROM `"+schema+"`.auto WHERE id = 3").Scan(&emptyName); err != nil {
+		t.Fatalf("verify empty insert: %v", err)
+	}
+	if emptyName.Valid {
+		t.Fatalf("empty insert row must hold column defaults, got name=%q", emptyName.String)
+	}
+
 	// A vanished row is a no-op, not a failure: the second update
 	// targets a row nobody re-inserted — the first update still
 	// commits.

@@ -492,10 +492,10 @@ describe('useTableEdit apply lifecycle', () => {
 })
 
 describe('useTableEdit insert rows', () => {
-  it('an empty insert row never enters the change set; typing stages cell by cell', () => {
+  it('an empty insert row enters the change set as a defaults insert; typing stages cell by cell', () => {
     const edit = harness([[1, 'a']])
     const id = edit.addInsert()
-    expect(edit.changeSet.value).toBeNull()
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] })
     edit.stageInsertCell(id, 'name', 'new')
     expect(edit.changeSet.value).toEqual({
       inserts: [{ values: [{ column: 'name', value: 'new' }] }],
@@ -514,7 +514,7 @@ describe('useTableEdit insert rows', () => {
       inserts: [{ values: [{ column: 'name', value: '' }] }],
     })
     edit.unstageInsertCell(id, 'name')
-    expect(edit.changeSet.value).toBeNull()
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] })
     edit.stageInsertCell(id, 'name', null)
     expect(edit.changeSet.value).toEqual({
       inserts: [{ values: [{ column: 'name', value: null }] }],
@@ -530,7 +530,7 @@ describe('useTableEdit insert rows', () => {
     edit.unstageColumn('name')
     expect(edit.columnPending('name')).toBe(0)
     expect(edit.buffer.value.size).toBe(0)
-    expect(edit.changeSet.value).toBeNull()
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] })
   })
 
   it('removeInsert drops the row and its cells; unstageInsertCell reverts one cell', () => {
@@ -540,9 +540,9 @@ describe('useTableEdit insert rows', () => {
     edit.stageInsertCell(first, 'name', 'one')
     edit.stageInsertCell(second, 'name', 'two')
     edit.unstageInsertCell(second, 'name')
-    expect(edit.pending.value.inserted).toBe(1)
+    expect(edit.pending.value.inserted).toBe(2)
     edit.removeInsert(first)
-    expect(edit.changeSet.value).toBeNull()
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] })
   })
 
   it('the buffer grows without a row cap — a big paste stages whole, one atomic apply', () => {
@@ -551,18 +551,21 @@ describe('useTableEdit insert rows', () => {
     expect(edit.inserts.value).toHaveLength(100)
   })
 
-  it('pending counts only rows with typed cells, and apply carries the batch id', async () => {
+  it('pending counts every staged insert row, and apply carries the batch id', async () => {
     const edit = harness([[1, 'a']])
     const id = edit.addInsert()
     edit.stageInsertCell(id, 'name', 'typed')
-    edit.addInsert() // an empty row — invisible to pending
-    expect(edit.pending.value).toEqual({ rows: 1, cells: 0, deleted: 0, inserted: 1 })
+    edit.addInsert() // an empty row — a defaults insert, counted as-is
+    expect(edit.pending.value).toEqual({ rows: 2, cells: 0, deleted: 0, inserted: 2 })
     mockedApply.mockResolvedValue(appliedNothing)
     await edit.apply()
     expect(mockedApply).toHaveBeenCalledWith(
       expect.objectContaining({
         batch_id: expect.any(String),
-        inserts: [{ values: [{ column: 'name', value: 'typed' }] }],
+        inserts: [
+          { values: [{ column: 'name', value: 'typed' }] },
+          { values: [] },
+        ],
       }),
       expect.anything(),
     )
@@ -631,7 +634,7 @@ describe('useTableEdit undo and gestures', () => {
       edit.stageInsertCell(id, 'name', 'typed')
       edit.unstageInsertCell(id, 'name')
     })
-    expect(edit.changeSet.value).toBeNull() // staged and reverted inside the gesture
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] }) // staged and reverted inside the gesture
     expect(edit.inserts.value).toHaveLength(1) // the row itself stays
   })
 
@@ -689,7 +692,7 @@ describe('useTableEdit undo and gestures', () => {
     edit.stageInsertCell(id, 'name', 'one')
     edit.stageInsertCell(id, 'name', 'one') // same value: no second gesture
     edit.undo()
-    expect(edit.changeSet.value).toBeNull() // one undo clears the cell
+    expect(edit.changeSet.value).toEqual({ inserts: [{ values: [] }] }) // one undo clears the cell, the empty row remains
     expect(edit.inserts.value).toHaveLength(1) // the row stays
 
     edit.stageInsertCell(id, 'name', 'two')

@@ -70,3 +70,31 @@ func TestApplyErrorParams(t *testing.T) {
 		}
 	})
 }
+
+func TestInsertStatement(t *testing.T) {
+	t.Run("zero values is the empty insert row: one row of column defaults", func(t *testing.T) {
+		changes := domain.ChangeSet{Schema: "shop", Table: "orders"}
+		query, args := insertStatement(changes, domain.RowInsert{})
+		if query != "INSERT INTO `shop`.`orders` () VALUES ()" {
+			t.Errorf("empty insert renders %q", query)
+		}
+		if args != nil {
+			t.Errorf("empty insert carries args %v", args)
+		}
+	})
+
+	t.Run("typed cells ride placeholders", func(t *testing.T) {
+		changes := domain.ChangeSet{Schema: "shop", Table: "orders"}
+		insert := domain.RowInsert{Values: []domain.CellChange{
+			{Column: "name", Value: "new"},
+			{Column: "qty", Value: 3},
+		}}
+		query, args := insertStatement(changes, insert)
+		if query != "INSERT INTO `shop`.`orders` (`name`, `qty`) VALUES (?, ?)" {
+			t.Errorf("typed insert renders %q", query)
+		}
+		if len(args) != 2 || args[0] != "new" || args[1] != 3 {
+			t.Errorf("typed insert args = %v", args)
+		}
+	})
+}
