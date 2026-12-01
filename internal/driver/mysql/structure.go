@@ -213,7 +213,9 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		if !ok {
 			continue // the column drops with its key seat
 		}
-		if !row.Primary {
+		// The seat requirement reads the final definition: a staged-off
+		// attribute leaves with the seat it loses, nothing refuses.
+		if !row.Primary && row.AutoIncrement != "off" {
 			return pkPlan{}, planConflict("pk_auto_increment",
 				"the auto_increment column must stay a primary-key column: "+live[index].Name,
 				map[string]any{"column": live[index].Name})

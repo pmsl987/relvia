@@ -109,6 +109,24 @@ func TestPrimaryKeyChange(t *testing.T) {
 			errCode: "pk_auto_increment",
 		},
 		{
+			name:   "a staged-off attribute leaves with the seat",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", AutoIncrement: "off"},
+			}},
+			want: pkPlan{drop: true},
+		},
+		{
+			name:   "a staged-on attribute still refuses the seat loss",
+			live:   live,
+			livePK: []string{"id"},
+			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", AutoIncrement: "on"},
+			}},
+			errCode: "pk_auto_increment",
+		},
+		{
 			name:   "key column dropping removes the key with it",
 			live:   plainLive,
 			livePK: []string{"id"},
