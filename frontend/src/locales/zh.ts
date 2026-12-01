@@ -174,15 +174,13 @@ export default {
     applyFailedUnknown: '语句执行失败',
     comingSoon: '建设中。',
   },
-  exportMenu: {
-    title: '导出',
+  export: {
+    menuTitle: '导出',
     csv: 'csv',
     json: 'json',
     xlsx: 'xlsx',
     advanced: '高级导出…',
     done: '已导出 {count} 行 → {path}',
-  },
-  exportDialog: {
     title: '高级导出',
     scope: '范围',
     scopeAllFiltered: '全部行 — 当前筛选（{count}）',

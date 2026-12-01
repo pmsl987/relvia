@@ -7,7 +7,7 @@ import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
-import ConnectionsDialog from '@/features/connections/ConnectionsDialog.vue'
+import ConnectionsWindow from '@/features/connections/ConnectionsWindow.vue'
 import ConnectionWindow from '@/features/connections/ConnectionWindow.vue'
 import SettingsWindow from '@/features/settings/SettingsWindow.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
@@ -291,7 +291,7 @@ onMounted(() => void relationsStore.loadEdges())
       </div>
     </div>
 
-    <ConnectionsDialog
+    <ConnectionsWindow
       v-if="connectionsOpen"
       @create="openConnectionForm(null)"
       @edit="openConnectionForm"

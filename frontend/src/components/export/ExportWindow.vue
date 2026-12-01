@@ -62,11 +62,11 @@ const exporting = ref(false)
 const scopeOptions = computed<SelectOption[]>(() => {
   if (props.loaded) {
     return [
-      { value: 'all', label: t('exportDialog.scopeAllFiltered', { count: scopeTotal.value ?? '…' }) },
-      { value: 'loaded', label: t('exportDialog.scopeLoaded', { count: props.loaded.rows.length }) },
+      { value: 'all', label: t('export.scopeAllFiltered', { count: scopeTotal.value ?? '…' }) },
+      { value: 'loaded', label: t('export.scopeLoaded', { count: props.loaded.rows.length }) },
     ]
   }
-  return [{ value: 'all', label: t('exportDialog.scopeAllPlain') }]
+  return [{ value: 'all', label: t('export.scopeAllPlain') }]
 })
 
 // The filtered row total, counted once for the scope readout: the tab
@@ -99,20 +99,20 @@ onBeforeUnmount(() => {
 })
 
 const formatOptions = computed<SelectOption[]>(() => [
-  { value: 'csv', label: t('exportMenu.csv') },
-  { value: 'json', label: t('exportMenu.json') },
+  { value: 'csv', label: t('export.csv') },
+  { value: 'json', label: t('export.json') },
 ])
 
 const delimiterOptions = computed<SelectOption[]>(() => [
-  { value: ',', label: t('exportDialog.delimComma') },
-  { value: ';', label: t('exportDialog.delimSemicolon') },
-  { value: '\t', label: t('exportDialog.delimTab') },
+  { value: ',', label: t('export.delimComma') },
+  { value: ';', label: t('export.delimSemicolon') },
+  { value: '\t', label: t('export.delimTab') },
 ])
 
 const nullOptions = computed<SelectOption[]>(() => [
-  { value: '\\N', label: t('exportDialog.nullBackslash') },
-  { value: 'NULL', label: t('exportDialog.nullWord') },
-  { value: 'EMPTY', label: t('exportDialog.nullEmpty') },
+  { value: '\\N', label: t('export.nullBackslash') },
+  { value: 'NULL', label: t('export.nullWord') },
+  { value: 'EMPTY', label: t('export.nullEmpty') },
 ])
 
 const csvOptions = () => ({
@@ -154,7 +154,7 @@ async function run(): Promise<void> {
       format.value === 'csv' ? { csv: csvOptions() } : { json: { indent: indent.value } },
     )
     if (outcome.kind === 'saved') {
-      emit('notice', { message: t('exportMenu.done', { count: outcome.count, path: outcome.path }), tone: 'success' })
+      emit('notice', { message: t('export.done', { count: outcome.count, path: outcome.path }), tone: 'success' })
     }
     if (outcome.kind !== 'cancelled') emit('close')
   } catch (error) {
@@ -169,45 +169,45 @@ async function run(): Promise<void> {
 </script>
 
 <template>
-  <UiWindow :title="t('exportDialog.title')" class="w-[36rem]">
+  <UiWindow :title="t('export.title')" class="w-[36rem]">
     <div class="flex flex-col gap-3 p-4">
       <div class="grid grid-cols-2 gap-3">
         <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.scope') }}</span>
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.scope') }}</span>
           <UiSelect v-model="scope" :options="scopeOptions" size="md" />
         </label>
         <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.format') }}</span>
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.format') }}</span>
           <UiSelect v-model="format" :options="formatOptions" size="md" />
         </label>
       </div>
 
       <div v-if="format === 'csv'" class="grid grid-cols-2 gap-3">
         <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.delimiter') }}</span>
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.delimiter') }}</span>
           <UiSelect v-model="delimiter" :options="delimiterOptions" size="md" />
         </label>
         <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('exportDialog.nullLiteral') }}</span>
+          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.nullLiteral') }}</span>
           <UiSelect v-model="nullLiteral" :options="nullOptions" size="md" />
         </label>
         <div class="col-span-2 flex flex-col gap-1.5">
-          <UiCheckbox v-model="header">{{ t('exportDialog.header') }}</UiCheckbox>
-          <UiCheckbox v-model="bom">{{ t('exportDialog.bom') }}</UiCheckbox>
-          <UiCheckbox v-model="formulaGuard">{{ t('exportDialog.formulaGuard') }}</UiCheckbox>
+          <UiCheckbox v-model="header">{{ t('export.header') }}</UiCheckbox>
+          <UiCheckbox v-model="bom">{{ t('export.bom') }}</UiCheckbox>
+          <UiCheckbox v-model="formulaGuard">{{ t('export.formulaGuard') }}</UiCheckbox>
         </div>
       </div>
       <div v-else>
-        <UiCheckbox v-model="indent">{{ t('exportDialog.indent') }}</UiCheckbox>
+        <UiCheckbox v-model="indent">{{ t('export.indent') }}</UiCheckbox>
       </div>
 
       <div class="mt-1 flex items-center justify-end gap-2">
         <UiButton variant="ghost" size="sm" @click="emit('close')">
-          {{ t('exportDialog.cancel') }}
+          {{ t('export.cancel') }}
         </UiButton>
         <UiButton variant="default" size="sm" :disabled="exporting" @click="run">
           <Loader2 v-if="exporting" class="size-3 animate-spin" />
-          {{ t('exportDialog.run') }}
+          {{ t('export.run') }}
         </UiButton>
       </div>
     </div>

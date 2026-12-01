@@ -91,12 +91,9 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="max-h-[70vh] overflow-auto p-1">
-    <div class="mx-auto max-w-2xl">
+  <div class="flex min-h-0 flex-1 flex-col overflow-auto p-1">
+    <div class="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
       <div class="mb-2 flex items-center justify-between px-1">
-        <span class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          {{ t('connections.title') }}
-        </span>
         <UiButton variant="primary" size="sm" @click="openCreate">
           <Plus class="size-3" />
           {{ t('connections.new') }}
@@ -165,6 +162,9 @@ onMounted(load)
           </UiButton>
         </div>
       </div>
+
+      <!-- spacer keeps the content column top-aligned when the list is short -->
+      <div class="min-h-4 flex-1"></div>
     </div>
   </div>
 </template>

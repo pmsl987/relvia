@@ -676,7 +676,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
     )
     if (outcome.kind === 'saved') {
       exportNotice.value = {
-        message: t('exportMenu.done', { count: outcome.count, path: outcome.path }),
+        message: t('export.done', { count: outcome.count, path: outcome.path }),
         tone: 'success',
       }
     }
@@ -1023,10 +1023,10 @@ async function exportTable(format: ExportFormat): Promise<void> {
             :key="entry.key"
             @click="exportTable(entry.format as ExportFormat)"
           >
-            {{ t(`exportMenu.${entry.key}`) }}
+            {{ t(`export.${entry.key}`) }}
           </UiPopoverItem>
           <UiPopoverItem @click="showPlannedNotice()">
-            {{ t('exportMenu.xlsx') }}
+            {{ t('export.xlsx') }}
             <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
               {{ t('editorMenu.planned') }}
             </span>
@@ -1035,7 +1035,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
           <UiPopoverItem
             @click="tableExportWizard = tableMenu ? { connectionId: tableMenu.connectionId, schema: tableMenu.schema, table: tableMenu.table } : null; tableMenu = null"
           >
-            {{ t('exportMenu.advanced') }}
+            {{ t('export.advanced') }}
           </UiPopoverItem>
         </template>
       </UiSubmenuItem>

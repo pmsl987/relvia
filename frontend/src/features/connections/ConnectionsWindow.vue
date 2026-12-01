@@ -1,11 +1,11 @@
 <script setup lang="ts">
 /**
- * Connections management as a desktop-style modal (D13): the main area
- * always belongs to the workspace. Create/edit open the shell-level
- * form (single layer), so this panel stays a pure list manager.
+ * Connections management as a window (re-entrant manager, same shell
+ * class as settings): create/edit open the shell-level form (single
+ * layer), so this window stays a pure list manager.
  */
 import { useI18n } from 'vue-i18n'
-import UiDialog from '@/components/ui/UiDialog.vue'
+import UiWindow from '@/components/ui/UiWindow.vue'
 import ConnectionsList from './ConnectionsList.vue'
 import type { ConnConfig } from '@/api/connection'
 
@@ -15,7 +15,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <UiDialog :title="t('connections.title')" size="lg" @close="emit('close')">
+  <UiWindow :title="t('connections.title')" class="h-[34rem] w-[44rem]" @close="emit('close')">
     <ConnectionsList @create="emit('create')" @edit="emit('edit', $event)" />
-  </UiDialog>
+  </UiWindow>
 </template>

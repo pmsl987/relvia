@@ -81,7 +81,7 @@ export function useTableExport(
       )
       if (outcome.kind === 'saved') {
         exportNotice.value = {
-          message: t('exportMenu.done', { count: outcome.count, path: outcome.path }),
+          message: t('export.done', { count: outcome.count, path: outcome.path }),
           tone: 'success',
         }
       }

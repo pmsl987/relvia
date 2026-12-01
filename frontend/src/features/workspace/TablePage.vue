@@ -1486,7 +1486,7 @@ onMounted(async () => {
           @click="onExportClick"
         >
           <FileOutput class="size-3" />
-          {{ t('exportMenu.title') }}
+          {{ t('export.menuTitle') }}
         </UiButton>
         <UiPopoverMenu
           :open="!!exportMenu"
@@ -1503,17 +1503,17 @@ onMounted(async () => {
             :disabled="exportAllDisabled"
             @click="exportAll(entry.format as ExportFormat)"
           >
-            {{ t(`exportMenu.${entry.key}`) }}
+            {{ t(`export.${entry.key}`) }}
           </UiPopoverItem>
           <UiPopoverItem @click="showPlannedNotice()">
-            {{ t('exportMenu.xlsx') }}
+            {{ t('export.xlsx') }}
             <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
               {{ t('editorMenu.planned') }}
             </span>
           </UiPopoverItem>
           <div class="mx-2 my-1 h-px bg-border" />
           <UiPopoverItem @click="exportWizard = true; exportMenu = null">
-            {{ t('exportMenu.advanced') }}
+            {{ t('export.advanced') }}
           </UiPopoverItem>
         </UiPopoverMenu>
       </div>

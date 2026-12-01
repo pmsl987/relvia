@@ -175,15 +175,13 @@ export default {
     applyFailedUnknown: 'the statement failed',
     comingSoon: 'Under construction.',
   },
-  exportMenu: {
-    title: 'Export',
+  export: {
+    menuTitle: 'Export',
     csv: 'csv',
     json: 'json',
     xlsx: 'xlsx',
     advanced: 'Advanced Export…',
     done: 'Exported {count} rows → {path}',
-  },
-  exportDialog: {
     title: 'Advanced Export',
     scope: 'Scope',
     scopeAllFiltered: 'All Rows — Current Filter ({count})',
