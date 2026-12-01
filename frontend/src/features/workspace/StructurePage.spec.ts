@@ -23,6 +23,7 @@ vi.stubGlobal('localStorage', {
 
 const { i18n } = await import('@/lib/i18n')
 const { default: StructurePage } = await import('./StructurePage.vue')
+const { default: UiReadoutBar } = await import('@/components/ui/UiReadoutBar.vue')
 const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEditor')
 
 /**
@@ -475,6 +476,10 @@ describe('the fields facet write verbs', () => {
     await flushPromises()
     expect(captured.applies.length).toBeGreaterThan(0)
     expect(staged(wrapper)).toBe(true) // the buffer survives for the retry
+    // the resident footer line now reads the failure (the idle line is empty)
+    const readout = wrapper.findComponent(UiReadoutBar)
+    expect(readout.exists()).toBe(true)
+    expect(readout.text()).not.toBe('')
   })
 
   it('during an apply the editing verbs lock; the stop click cancels the query', async () => {

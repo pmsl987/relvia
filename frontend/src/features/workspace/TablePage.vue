@@ -65,7 +65,6 @@ import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/works
 import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
 import FKCellWindow from './FKCellWindow.vue'
-import TableFooter from './TableFooter.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
@@ -73,6 +72,8 @@ import type { ExportFormat } from '@/lib/exportData'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
+import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
@@ -425,13 +426,13 @@ function onAddRow(): void {
   void nextTick(() => dataTableEl.value?.revealRow(row))
 }
 
-// The insert-landing announcement: the rows may not be visible (the
-// active WHERE filters them out), so the count needs a channel that
-// does not depend on the grid.
-const insertNotice = ref('')
+// The apply-landing announcement: inserted rows may not be visible
+// (the active WHERE filters them out), so the count needs a channel
+// that does not depend on the grid.
+const appliedNotice = ref('')
 
-function showInsertNotice(message: string): void {
-  insertNotice.value = message
+function showAppliedNotice(message: string): void {
+  appliedNotice.value = message
 }
 
 /** The grid's manual column widths — the controlled map the header
@@ -583,10 +584,11 @@ async function doApply(): Promise<void> {
     edit.reset()
     applyingRefresh.value = false
   }
-  if (applied.inserted_rows > 0) {
-    showInsertNotice(t('edit.insertedToast', { rows: applied.inserted_rows }))
-    revealInserted(applied.inserted_keys)
+  const affected = applied.inserted_rows + applied.updated_rows + applied.deleted_rows
+  if (affected > 0) {
+    showAppliedNotice(t('edit.appliedToast', { rows: affected }))
   }
+  revealInserted(applied.inserted_keys)
 }
 
 // The toast announces an apply failure; the footer keeps the durable
@@ -1328,6 +1330,21 @@ const droppedRows = ref(0)
 // read-only — the footer keeps the reason visible.
 const metadataReadonly = ref(false)
 
+// Readout footer entries, priority order: the last apply failure, the
+// rows a replacing load dropped, the stopped apply, the read-only
+// word, the executed SQL — first non-empty wins, one line at a time.
+const readoutEntries = computed<ReadoutEntry[]>(() => [
+  { text: edit.applyError.value ?? '', tone: 'error' },
+  {
+    text: droppedRows.value
+      ? t('edit.droppedByReload', { rows: droppedRows.value.toLocaleString() })
+      : '',
+  },
+  { text: edit.applyCancelled.value ? t('edit.applyCancelled') : '' },
+  { text: metadataReadonly.value ? t('edit.metadataReadonly') : '' },
+  { text: result.value?.sql ?? '' },
+])
+
 // Pending rows, not buffer size: a staged delete must also clear the
 // dropped-rows notice.
 watch(
@@ -1723,14 +1740,7 @@ onMounted(async () => {
 
     <!-- readout footer: the executed-SQL text and the apply-failure
          lines; the stats and the pager live on the verb bar above -->
-    <TableFooter
-      v-if="result"
-      :result="result"
-      :apply-error="edit.applyError.value"
-      :dropped-rows="droppedRows"
-      :apply-cancelled="edit.applyCancelled.value"
-      :metadata-readonly="metadataReadonly"
-    />
+    <UiReadoutBar v-if="result" :entries="readoutEntries" />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in
@@ -1910,10 +1920,10 @@ onMounted(async () => {
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
     <UiToast
-      v-if="insertNotice"
-      :message="insertNotice"
+      v-if="appliedNotice"
+      :message="appliedNotice"
       tone="success"
-      @close="insertNotice = ''"
+      @close="appliedNotice = ''"
     />
     <!-- export completion / failure: the file's landing spot is its own
          durable record; this only announces the row count -->

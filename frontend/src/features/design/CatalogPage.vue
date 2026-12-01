@@ -22,6 +22,7 @@ import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { EditSessionContract } from '@/components/ui/verbBar'
 import { Copy, GitBranch, KeyRound, SquareCode, Table as TableIcon, TriangleAlert } from 'lucide-vue-next'
 
@@ -233,6 +234,16 @@ const verbBarContract: EditSessionContract = {
           <span class="ml-1.5 font-mono text-2xs font-medium text-foreground">3 changes</span>
         </template>
       </UiVerbBar>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Pattern · Readout Bar
+      </h2>
+      <UiReadoutBar :entries="[{ text: 'Error 1064 (42000): You have an error in your SQL syntax', tone: 'error' }]" />
+      <div class="mt-2">
+        <UiReadoutBar :entries="[{ text: 'INSERT INTO `users` (`id`, `name`) VALUES (1, \'ada\')' }]" />
+      </div>
     </section>
 
     <section class="mb-6">

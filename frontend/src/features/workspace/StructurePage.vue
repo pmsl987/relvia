@@ -45,14 +45,15 @@ import StructureAttributeForm from './StructureAttributeForm.vue'
 import { ROW_HEIGHT } from '@/components/grid/columnSizing'
 import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelection'
 import { seatMoves, seatTargetAt } from '@/components/grid/rowMotion'
-import SqlTextView from '@/components/sql/SqlTextView.vue'
-import UiButton from '@/components/ui/UiButton.vue'
-import UiIconButton from '@/components/ui/UiIconButton.vue'
-import UiOverlay from '@/components/ui/UiOverlay.vue'
-import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
+import UiButton from '@/components/ui/UiButton.vue'
+import UiOverlay from '@/components/ui/UiOverlay.vue'
+import StructurePlanPanel from './StructurePlanPanel.vue'
+import { structurePlanPanelOpen } from './structurePlanPanel'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
+import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
+import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
 import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
@@ -90,9 +91,6 @@ const loadingPaint = delayedTrue(edit.loading, 250)
 
 onMounted(() => {
   void edit.load()
-  initPreviewHeight()
-  window.addEventListener('mousemove', onPreviewResizeMove)
-  window.addEventListener('mouseup', onPreviewResizeEnd)
 })
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
@@ -113,10 +111,9 @@ watch(
 onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
   clearMirror()
+  structurePlanPanelOpen.value = false
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
-  window.removeEventListener('mousemove', onPreviewResizeMove)
-  window.removeEventListener('mouseup', onPreviewResizeEnd)
 })
 onDeactivated(() => endGripDrag?.())
 
@@ -519,62 +516,14 @@ watch(
   },
 )
 
-// --- the SQL preview's resizable band --------------------------------
+// --- the staged plan and its dock mirror -----------------------------
 
-/** The lower band: the plan as one highlighted reader (one document —
- *  selection crosses statements like a code editor's) with the risk
- *  counts riding under it. The drag runs on window listeners (the
- *  standard split pattern — pointer capture on the handle itself
- *  breaks when the height change reflows the element under the
- *  cursor). */
-const previewBand = ref<HTMLElement | null>(null)
-const previewHeight = ref(96)
-let previewDrag: { startY: number; startHeight: number } | null = null
-
-/** The opening height: a third of the card, clamped into the drag's
- *  own range — measured once at mount; a later window resize keeps
- *  the user's drag as the height's authority. */
-function initPreviewHeight(): void {
-  const card = previewBand.value?.parentElement
-  if (!card) return
-  const max = Math.max(96, card.clientHeight - 208)
-  previewHeight.value = Math.max(48, Math.min(max, Math.floor(card.clientHeight / 3)))
-}
-
-function onPreviewResizeStart(event: MouseEvent): void {
-  previewDrag = { startY: event.clientY, startHeight: previewHeight.value }
-}
-
-function onPreviewResizeMove(event: MouseEvent): void {
-  if (!previewDrag || !previewBand.value) return
-  // The ceiling is the card itself: leave the toolbar, the section
-  // strip, and a working minimum of the facet above; beyond that the
-  // band takes whatever the card has.
-  const card = previewBand.value.parentElement
-  const max = card ? Math.max(96, card.clientHeight - 208) : 320
-  previewHeight.value = Math.max(
-    48,
-    Math.min(max, previewDrag.startHeight + previewDrag.startY - event.clientY),
-  )
-}
-
-function onPreviewResizeEnd(): void {
-  previewDrag = null
-}
-
-/** The whole plan as one runnable script — the reader's document and
- *  the copy-all payload, same text. */
+/** The whole plan as one runnable script — the dock's plan-view
+ *  document and the copy-all payload, same text. */
 const previewSql = computed(() =>
   (edit.plan.value?.statements ?? []).map((statement) => statement.sql).join('\n'),
 )
 
-function copyPreview(): void {
-  void navigator.clipboard?.writeText(previewSql.value)
-}
-
-/** The preview's left anchor: the grid's first data cell border (the
- *  gutter's width), so the band's title and verbs line up with the
- *  table's own left edge. */
 // --- the row-verbs strip: a narrow column floating over the grid's
 // left edge (the insert editor's vocabulary — the eye lands there),
 // following the grid's vertical scroll. ---
@@ -862,10 +811,23 @@ const planErrorMessage = computed(() =>
 
 // --- apply: the standing preview is the review; submit runs it -----
 
-const applyNotice = ref('')
+/** The last apply run's outcome — the readout footer's resident line:
+ *  a clean run reads the applied count, failure and stop read their
+ *  own words; before the first run the line reads the not-yet word. */
+const applyOutcome = ref<{ text: string; failed: boolean }>({ text: '', failed: false })
 // The toast's own visibility: closing it hides the announcement, the
-// notice keeps its durable strip until the next attempt clears it.
+// footer line keeps the outcome until the next attempt replaces it.
 const applyToast = ref(false)
+
+// Readout footer: one resident line, the last run's outcome — empty
+// until the first run (the plan band above reviews ahead, this line
+// keeps the run's result).
+const readoutEntries = computed<ReadoutEntry[]>(() => [
+  {
+    text: applyOutcome.value.text,
+    tone: applyOutcome.value.failed ? 'error' : undefined,
+  },
+])
 
 /** The inspector panels on this table are stale the moment a run
  *  landed anything — signal them alongside the editor's own refetch. */
@@ -878,12 +840,13 @@ function bumpApplied(): void {
 }
 
 /** Submit: apply the live plan (the server reconciles its hash). A
- *  clean run reloads silently; a failed or stopped one announces
- *  through the toast — the reload then shows what actually landed. */
+ *  clean run reloads silently (the footer keeps the applied count); a
+ *  failed or stopped one announces through the toast — the reload
+ *  then shows what actually landed. */
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
-  applyNotice.value = '' // a stale failure never outlives the retry
+  applyOutcome.value = { text: '', failed: false } // a stale outcome never outlives the retry
   applyToast.value = false
   let result: StructureApplyResult | null = null
   let reason = ''
@@ -904,17 +867,26 @@ async function applyDraft(): Promise<void> {
     void edit.reload()
   }
   const failed = result?.statuses.find((status) => status.status !== 'applied')
-  if (reason === '' && !failed) return
+  if (reason === '' && !failed) {
+    applyOutcome.value = {
+      text: t('structure.applied', { count: result?.applied ?? 0 }),
+      failed: false,
+    }
+    return
+  }
   const detail = String(
     failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown'),
   )
-  applyNotice.value = cancelled
-    ? t('structure.applyCancelled')
-    : result !== null && result.applied > 0
-      ? t('structure.applyPartial', { applied: result.applied, reason: detail })
-      : reason !== ''
-        ? reason
-        : detail
+  applyOutcome.value = {
+    text: cancelled
+      ? t('structure.applyCancelled')
+      : result !== null && result.applied > 0
+        ? t('structure.applyPartial', { applied: result.applied, reason: detail })
+        : reason !== ''
+          ? reason
+          : detail,
+    failed: !cancelled,
+  }
   applyToast.value = true
 }
 
@@ -1451,16 +1423,11 @@ const indexMenuItems: MenuItem[] = [
 </script>
 
 <template>
-  <!-- The canvas/document split is the glance-level difference from
-       the data tab: there the grid fills the whole pane, here the
-       editor is one bordered document card floating on a background
-       canvas — designing a table reads as editing a document, not
-       browsing a data surface. -->
   <div
-    class="flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3"
+    class="flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     :class="edit.applying.value ? 'cursor-progress' : ''"
   >
-    <div class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border bg-card">
+    <div class="flex min-h-0 flex-1 flex-col">
       <!-- section strip: the inspector's sub-view vocabulary (quiet
            pills, accent on the active one); a running apply pins the
            panel below inert (pointer-events off, the cursor carries
@@ -1678,63 +1645,21 @@ const indexMenuItems: MenuItem[] = [
           </span>
         </template>
       </UiVerbBar>
-      <!-- lower band: the staged-SQL preview — the plan as one
-           highlighted document (selection crosses statements the way a
-           code editor's does), risk counts riding under it. The panel
-           box is always there; empty is empty, not a caption. Title
-           and verbs align to the grid's first data cell border -->
-      <div ref="previewBand" class="flex shrink-0 flex-col bg-muted/40">
-        <UiResizeHandle
-          direction="row"
-          class="shrink-0"
-          @mousedown.prevent="onPreviewResizeStart"
-        />
-        <div
-          class="flex min-h-0 flex-col overflow-hidden"
-          :style="{ height: previewHeight + 'px' }"
-        >
-          <div class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 px-2">
-            <span class="text-2xs font-medium text-muted-foreground">
-              {{ t('structure.shared.sqlPreview') }}
-              <span v-if="edit.planning.value"> · {{ t('structure.updating') }}</span>
-            </span>
-            <UiIconButton
-              :icon="Copy"
-              :title="t('cellMenu.copy')"
-              :disabled="previewSql === ''"
-              @click="copyPreview"
-            />
-          </div>
-          <!-- The last run's outcome, durable and selectable — the
-               toast announces, this strip keeps (the data grid's
-               footer readout, mirrored). -->
-          <div v-if="applyNotice" class="flex h-6 shrink-0 items-center px-2">
-            <span
-              class="min-w-0 flex-1 cursor-text truncate font-mono text-2xs text-error-text select-text"
-              :title="applyNotice"
-            >{{ applyNotice }}</span>
-          </div>
-          <p
-            v-if="planErrorMessage"
-            class="mx-3 mb-2 min-h-0 flex-1 overflow-auto break-all font-mono text-2xs leading-relaxed text-error-text"
-          >
-            {{ planErrorMessage }}
-          </p>
-          <!-- The reader stays mounted across replans (the title's
-               updating note is the busy word); swapping it for a
-               caption remounts CodeMirror on every debounced edit.
-               The host is the flex child that owns the height; the
-               reader itself must know its box (h-full) or its
-               scroller grows with the document and the band can
-               never scroll. -->
-          <div v-else class="mx-3 mb-2 min-h-0 flex-1 overflow-hidden rounded border border-border bg-card">
-            <SqlTextView
-              :text="previewSql"
-              size-class="h-full text-2xs text-foreground"
-            />
-          </div>
-        </div>
-      </div>
+
+      <!-- plan band: the staged DDL's review surface (commit region's
+           second piece), summoned by the rail's plan button — the read
+           footer below stays last -->
+      <StructurePlanPanel
+        v-show="structurePlanPanelOpen"
+        :sql="previewSql"
+        :planning="edit.planning.value"
+        :error="planErrorMessage"
+      />
+
+      <!-- readout footer: the last apply outcome, persistent until the
+           next attempt — the plan's review surface reads in the band,
+           the run's result reads here -->
+      <UiReadoutBar resident :entries="readoutEntries" />
     </div>
 
     <!-- the editor's own cell verbs: clipboard, the row-level undo,
@@ -1758,6 +1683,6 @@ const indexMenuItems: MenuItem[] = [
 
     <!-- apply failure: transient announcement; the reload keeps the
          grid on what actually landed -->
-    <UiToast v-if="applyToast" :message="applyNotice" @close="applyToast = false" />
+    <UiToast v-if="applyToast" :message="applyOutcome.text" @close="applyToast = false" />
   </div>
 </template>

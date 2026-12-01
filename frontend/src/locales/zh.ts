@@ -175,6 +175,7 @@ export default {
     applyCancelled: '已停止。已执行的语句保持生效，未执行的不运行。',
     applyPartial: '已执行 {applied} 条语句后停止，已执行部分已生效；失败：{reason}',
     applyFailedUnknown: '语句执行失败',
+    applied: '已提交 {count} 条语句',
     comingSoon: '建设中。',
   },
   export: {
@@ -235,7 +236,7 @@ export default {
     addRow: '添加行',
     removeRow: '移除此行',
     deleteSelected: '删除选中行',
-    insertedToast: '已插入 {rows} 行',
+    appliedToast: '已生效 {rows} 行',
     modified: '已修改 {rows} 行',
     deleted: '删除 {rows} 行',
     inserted: '新增 {rows} 行',
@@ -467,10 +468,7 @@ export default {
     query: {
       cancelled: '执行已停止',
       id_conflict: '请求编号与一个正在执行的任务重复，本次请求未发起',
-      apply_failed: '写入失败：{reason}',
-      apply_update_failed: '写入失败（修改 {pk}）：{reason}',
-      apply_delete_failed: '写入失败（删除 {pk}）：{reason}',
-      apply_insert_failed: '写入失败（第 {row} 条新行）：{reason}',
+      apply_failed: '{reason}',
     },
     structure: {
       plan_failed: '无法生成变更计划',

@@ -176,6 +176,7 @@ export default {
     applyCancelled: 'Stopped. Applied statements remain in effect; the rest did not run.',
     applyPartial: 'Stopped after {applied} statement(s); what executed is in effect. Failure: {reason}',
     applyFailedUnknown: 'the statement failed',
+    applied: 'applied {count} statement(s)',
     comingSoon: 'Under construction.',
   },
   export: {
@@ -236,7 +237,7 @@ export default {
     addRow: 'Add Row',
     removeRow: 'Remove Row',
     deleteSelected: 'Delete Selected Rows',
-    insertedToast: 'Inserted {rows} row(s)',
+    appliedToast: '{rows} row(s) in effect',
     modified: '{rows} modified',
     deleted: '{rows} deleted',
     inserted: '{rows} new',
@@ -470,10 +471,7 @@ export default {
     query: {
       cancelled: 'The run was stopped',
       id_conflict: 'The request id duplicates one already running; this request was not started',
-      apply_failed: 'Apply failed: {reason}',
-      apply_update_failed: 'Apply failed (update {pk}): {reason}',
-      apply_delete_failed: 'Apply failed (delete {pk}): {reason}',
-      apply_insert_failed: 'Apply failed (new row {row}): {reason}',
+      apply_failed: '{reason}',
     },
     structure: {
       plan_failed: 'Could not plan the change',

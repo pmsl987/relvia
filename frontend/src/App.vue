@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScanEye, TableProperties } from 'lucide-vue-next'
+import { ScanEye, FileCode2, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
 import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
@@ -31,6 +31,7 @@ import {
 } from '@/lib/theme'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
+import { structurePlanPanelOpen } from '@/features/workspace/structurePlanPanel'
 import type { ConnConfig } from '@/api/connection'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
@@ -276,6 +277,21 @@ onMounted(() => void relationsStore.loadEdges())
           <TableProperties class="size-3" />
         </button>
         <span class="flex-1" />
+        <!-- plan band summon: the structure page's staged-DDL review
+             surface (a horizontal band over the page's verb bar) -->
+        <button
+          class="flex size-6 cursor-pointer items-center justify-center rounded disabled:pointer-events-none disabled:opacity-35"
+          :class="
+            structurePlanPanelOpen
+              ? 'bg-accent text-foreground'
+              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
+          "
+          :disabled="workspace.activeTab?.kind !== 'structure'"
+          :title="t('structure.shared.sqlPreview')"
+          @click="structurePlanPanelOpen = !structurePlanPanelOpen"
+        >
+          <FileCode2 class="size-3" />
+        </button>
         <button
           class="flex size-6 cursor-pointer items-center justify-center rounded"
           :class="
