@@ -481,6 +481,14 @@ describe('useStructureEdit index staging', () => {
     vi.useRealTimers()
   })
 
+  it('folds the staged kind to the wire word; unjudgeable text rides as-is', async () => {
+    const edit = await indexHarness()
+    edit.stageIndexField(edit.indexDraft.value[0].id, 'kind', ' HASH ')
+    expect(edit.indexDraft.value[0].kind).toBe('hash')
+    edit.stageIndexField(edit.indexDraft.value[0].id, 'kind', 'Not-A-Kind')
+    expect(edit.indexDraft.value[0].kind).toBe('not-a-kind') // no client gate; the plan judges
+  })
+
   it('counts index edits dirty and clears them on reset', async () => {
     const edit = await indexHarness()
     expect(edit.dirtyCount.value).toBe(0)

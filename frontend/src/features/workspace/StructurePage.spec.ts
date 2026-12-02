@@ -43,14 +43,19 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * (both gates and the enabled path), apply (anchor, empty-draft
  * guard, plan-missing guard, plan-error guard, in-apply lock, the
  * stop click, the failure-keeps-buffer contract), discard, undo
- * (discriminated from discard), redo, the unmount stop path.
+ * (discriminated from discard), redo, the unmount stop path. The
+ * indexes facet's block adds: the unique toggle (the live flag's
+ * opposite), the kind's lowercase fold, the rename's wire form, the
+ * parts text's parse-through, add index, delete selected (the gate
+ * and the whole-face drop).
  *
  * Known remainder, named: the grid's own template wiring (the real
  * click/input DOM bindings — machine specs cover the handlers, a
  * browser-level layer would cover the render; out of scope by the
  * project's no-browser-tooling ruling), the cell-menu verbs' wiring,
- * fill/paste/clear wiring, the grip drag reorder, the attribute
- * form's staging wiring, the dock mirror, the table comment. Their
+ * the key-parts popover, fill/paste/clear wiring, the grip drag
+ * reorder, the attribute form's staging wiring, the dock mirror, the
+ * table comment. Their
  * semantics ride the headless specs; only their wiring is open.
  *
  * Not covered anywhere here: session semantics (the composable's
@@ -225,6 +230,22 @@ function columnIndex(wrapper: VueWrapper, name: string): number {
   return index
 }
 
+/** The indexes grid's machine, through the page's setup state. */
+function indexMachineOf(wrapper: VueWrapper): Machine {
+  return (wrapper.vm.$ as unknown as { setupState: { indexGrid: { handlers: Machine } } })
+    .setupState.indexGrid.handlers
+}
+
+/** The indexes grid's column slot by name — the verbs never hardcode
+ *  positions. */
+function indexOfColumn(wrapper: VueWrapper, name: string): number {
+  const columns = (wrapper.vm.$ as unknown as { setupState: { indexColumns: Array<{ name: string }> } })
+    .setupState.indexColumns
+  const index = columns.findIndex((column) => column.name === name)
+  if (index === -1) throw new Error(`column ${name} not found`)
+  return index
+}
+
 function mouse(): MouseEvent {
   return {
     button: 0,
@@ -262,6 +283,52 @@ async function settlePlan(): Promise<void> {
   // round trips honest, and the multiplier leaves CI headroom.
   await new Promise((resolve) => setTimeout(resolve, PLAN_DEBOUNCE_MS * 3))
   await flushPromises()
+}
+
+/** The index facet's fixture: one live secondary index (the face
+ *  shows secondary indexes only — PRIMARY never renders a row).
+ *  Installed per test; the base mock's table_info carries PRIMARY
+ *  alone. */
+function withSecondaryIndex(): void {
+  server.use(
+    http.post('*/rpc', async ({ request }) => {
+      const body = await rpcBody(request)
+      if (body.method === 'metadata.columns') return ok(liveColumns)
+      if (body.method === 'metadata.table_info') {
+        return ok({
+          properties: [],
+          indexes: [
+            { name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' },
+            { name: 'idx_label', columns: ['label'], unique: false, kind: 'BTREE' },
+          ],
+        })
+      }
+      if (body.method === 'structure.plan') {
+        captured.plans.push(body.params)
+        return ok(emptyPlan)
+      }
+      if (body.method === 'structure.apply') {
+        captured.applies.push(body.params)
+        return ok(emptyApply)
+      }
+      return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+    }),
+  )
+}
+
+/** The section strip's indexes pill — the facet's grid mounts on it. */
+async function openIndexesFacet(wrapper: VueWrapper): Promise<void> {
+  const pill = wrapper.findAll('button').find((button) => button.text() === '索引')
+  if (!pill) throw new Error('the indexes pill not found')
+  await pill.trigger('click')
+  await flushPromises()
+}
+
+/** The plan payload's last index row, settled through the real
+ *  debounce. */
+async function lastIndexRow(): Promise<Record<string, unknown> | undefined> {
+  await settlePlan()
+  return (captured.plans.at(-1)?.indexes as Array<Record<string, unknown>> | undefined)?.at(-1)
 }
 
 beforeEach(() => {
@@ -552,5 +619,95 @@ describe('the fields facet write verbs', () => {
     expect(captured.cancels.length).toBeGreaterThan(0)
     await commit.catch(() => {})
     await flushPromises()
+  })
+})
+
+describe('the indexes facet write verbs', () => {
+  it("the unique cell stages the live flag's opposite; the plan carries it", async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    const machine = indexMachineOf(wrapper)
+    const unique = indexOfColumn(wrapper, 'Unique')
+    machine.clickCell(mouse(), 0, unique)
+    const row = await lastIndexRow()
+    expect(row?.unique).toBe(true) // the live flag reads false; the first flip stages true
+    machine.clickCell(mouse(), 0, unique)
+    const flipped = await lastIndexRow()
+    expect(flipped?.unique).toBe(false) // the second flip reads the staged value, not the live one
+  })
+
+  it("the kind cell stages the wire's lowercase word", async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    const machine = indexMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Kind'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('HASH'))
+    const row = await lastIndexRow()
+    expect(row?.kind).toBe('hash')
+  })
+
+  it('the name cell stages a rename; origin and the new name ride together', async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    const machine = indexMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Name'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('idx_renamed'))
+    const row = await lastIndexRow()
+    expect(row?.origin).toBe('idx_label')
+    expect(row?.name).toBe('idx_renamed')
+  })
+
+  it('the parts cell stages as text; the plan carries the parsed parts', async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    const machine = indexMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Columns'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('label(10) DESC, id'))
+    const row = await lastIndexRow()
+    expect(row?.parts).toMatchObject([
+      { column: 'label', prefix: 10, desc: true },
+      { column: 'id' },
+    ])
+  })
+
+  it('the add index verb stages a fresh row; the plan carries the unclaimed origin', async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    await verbButton(wrapper, '添加索引')!.trigger('click')
+    const row = await lastIndexRow()
+    expect(staged(wrapper)).toBe(true)
+    expect(row?.origin).toBe('')
+    expect(row?.name).toBe('')
+  })
+
+  it('delete selected starts disabled — no selection to delete', async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    const remove = verbButton(wrapper, '删除索引')
+    expect(remove).toBeDefined()
+    expect(remove!.attributes('disabled')).toBeDefined()
+  })
+
+  it("delete selected with a selection stages the drop; the plan's target set loses the index", async () => {
+    withSecondaryIndex()
+    const wrapper = await mountPage()
+    await openIndexesFacet(wrapper)
+    stubSelection.value = { row: 0, column: 0 }
+    await flushPromises()
+    const remove = verbButton(wrapper, '删除索引')
+    expect(remove!.attributes('disabled')).toBeUndefined()
+    await remove!.trigger('click')
+    await settlePlan()
+    expect(staged(wrapper)).toBe(true)
+    expect(captured.plans.at(-1)?.indexes).toEqual([])
   })
 })
