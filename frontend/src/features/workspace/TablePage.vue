@@ -57,6 +57,8 @@ import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
 import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
 import { findGridMatches } from '@/lib/gridFind'
 import { copyText } from '@/lib/clipboard'
+import { RpcError } from '@/api/rpc'
+import { rpcErrorMessage } from '@/lib/errors'
 import { mysqlDateKind } from '@/lib/dateInput'
 import GridFindStrip from './GridFindStrip.vue'
 import { stageInsertText } from '@/lib/insertColumn'
@@ -426,9 +428,10 @@ function onAddRow(): void {
   void nextTick(() => dataTableEl.value?.revealRow(row))
 }
 
-// The apply-landing announcement: inserted rows may not be visible
+// The last apply's landing count: inserted rows may not be visible
 // (the active WHERE filters them out), so the count needs a channel
-// that does not depend on the grid.
+// that does not depend on the grid. The readout footer keeps it as a
+// resident line; the toast is gone — the footer is the record.
 const appliedNotice = ref('')
 
 function showAppliedNotice(message: string): void {
@@ -1329,6 +1332,7 @@ const droppedRows = ref(0)
 // Column metadata failed at mount: no primary key, the grid is
 // read-only — the footer keeps the reason visible.
 const metadataReadonly = ref(false)
+const metadataError = ref('')
 
 // Readout footer entries, priority order: the last apply failure, the
 // rows a replacing load dropped, the stopped apply, the read-only
@@ -1341,7 +1345,12 @@ const readoutEntries = computed<ReadoutEntry[]>(() => [
       : '',
   },
   { text: edit.applyCancelled.value ? t('edit.applyCancelled') : '' },
-  { text: metadataReadonly.value ? t('edit.metadataReadonly') : '' },
+  {
+    text: metadataReadonly.value
+      ? t('edit.metadataReadonly', { reason: metadataError.value })
+      : '',
+  },
+  { text: appliedNotice.value },
   { text: result.value?.sql ?? '' },
 ])
 
@@ -1408,11 +1417,13 @@ onMounted(async () => {
       props.tab.table,
     )
     primaryKey.value = columnsMeta.value.find((column) => column.is_primary)?.name
-  } catch {
+  } catch (error) {
     // No metadata means no primary key: the grid is read-only for this
     // tab's life (editable gates on primaryKey). The query result still
     // carries the authoritative column list; the footer names the loss.
     metadataReadonly.value = true
+    metadataError.value =
+      error instanceof RpcError ? rpcErrorMessage(error) : String(error)
   }
   await load()
 })
@@ -1738,9 +1749,10 @@ onMounted(async () => {
       </template>
     </UiVerbBar>
 
-    <!-- readout footer: the executed-SQL text and the apply-failure
-         lines; the stats and the pager live on the verb bar above -->
-    <UiReadoutBar v-if="result" :entries="readoutEntries" />
+    <!-- readout footer: resident — the executed-SQL text and the
+         apply-failure lines; the stats and the pager live on the verb
+         bar above -->
+    <UiReadoutBar resident :entries="readoutEntries" />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in
@@ -1919,12 +1931,6 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
-    <UiToast
-      v-if="appliedNotice"
-      :message="appliedNotice"
-      tone="success"
-      @close="appliedNotice = ''"
-    />
     <!-- export completion / failure: the file's landing spot is its own
          durable record; this only announces the row count -->
     <UiToast

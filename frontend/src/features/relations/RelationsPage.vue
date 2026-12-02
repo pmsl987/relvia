@@ -132,10 +132,18 @@ onMounted(reload)
 
       <p v-if="saveError" class="px-3 py-1 text-xs text-error-text">{{ saveError }}</p>
       <p v-else-if="relationsStore.loadError" class="px-3 py-1 text-xs text-error-text">
-        {{ t('relations.loadFailed') }}
+        {{ relationsStore.loadError }}
       </p>
-      <p v-else-if="relationsStore.failedKeys.length > 0" class="px-3 py-1 text-xs text-warning-text">
-        {{ t('relations.partialLoadFailed', { count: relationsStore.failedKeys.length }) }}
+      <p
+        v-else-if="relationsStore.failedKeys.length > 0"
+        class="px-3 py-1 text-xs text-warning-text"
+      >
+        {{
+          t('relations.partialLoadFailed', {
+            count: relationsStore.failedKeys.length,
+            reason: relationsStore.failedMessage,
+          })
+        }}
       </p>
 
       <div class="relative min-h-0 flex-1">

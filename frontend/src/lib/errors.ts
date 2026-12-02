@@ -3,8 +3,10 @@ import { i18n } from '@/lib/i18n'
 
 /**
  * Translate a coded RPC error into a user-facing message.
- * Error codes map to nested locale keys (errors.<code>); unknown codes
- * fall back to the developer detail, then the raw code.
+ * Error codes map to nested locale keys (errors.<code>); codes whose
+ * text is the server's own (driver.dial_failed, driver.query_failed)
+ * carry no key — their raw detail renders as-is. Unknown codes fall
+ * back to the detail, then the raw code.
  */
 export function rpcErrorMessage(error: RpcError): string {
   const { t, te } = i18n.global

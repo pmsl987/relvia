@@ -14,6 +14,8 @@ import { defineStore } from 'pinia'
 import { listConnections, type ConnConfig } from '@/api/connection'
 import { fetchColumns } from '@/api/metadata'
 import { listRelations, lookupEdges, type LookupEdge, type Relation } from '@/api/relation'
+import { RpcError } from '@/api/rpc'
+import { rpcErrorMessage } from '@/lib/errors'
 import {
   lookupEndpointRefs,
   relationEndpoints,
@@ -91,6 +93,8 @@ export const useRelationsStore = defineStore('relations', {
     /** Tables whose metadata fetch failed (transient or stale — the view
      *  distinguishes them from stale relations). */
     failedKeys: [] as string[],
+    /** The first metadata failure's message, for the view's notice. */
+    failedMessage: '',
     /** Explicit canvas selection; null = relation-derived. */
     explicitShown: persisted.refs,
     /** Working set: pinned columns per card key (survive relation
@@ -233,7 +237,8 @@ export const useRelationsStore = defineStore('relations', {
         ])
       } catch (error) {
         console.error('[relation] load failed:', error)
-        this.loadError = String(error)
+        this.loadError =
+          error instanceof RpcError ? rpcErrorMessage(error) : String(error)
       } finally {
         this.loading = false
       }
@@ -275,9 +280,14 @@ export const useRelationsStore = defineStore('relations', {
               const columns = await fetchColumns(ref.connectionId, ref.schema, ref.table)
               this.tables.push({ ...ref, name: ref.table, columns })
               this.failedKeys = this.failedKeys.filter((failed) => failed !== key)
+              if (this.failedKeys.length === 0) this.failedMessage = ''
             } catch (error) {
               console.error('[relation] table metadata failed:', ref.table, error)
               if (!this.failedKeys.includes(key)) this.failedKeys.push(key)
+              if (!this.failedMessage) {
+                this.failedMessage =
+                  error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+              }
             } finally {
               delete this.pendingTables[key]
             }

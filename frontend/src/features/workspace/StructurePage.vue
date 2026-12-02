@@ -869,22 +869,20 @@ async function applyDraft(): Promise<void> {
   const failed = result?.statuses.find((status) => status.status !== 'applied')
   if (reason === '' && !failed) {
     applyOutcome.value = {
-      text: t('structure.applied', { count: result?.applied ?? 0 }),
+      text: t('structure.applied'),
       failed: false,
     }
     return
   }
   const detail = String(
-    failed?.error?.params?.reason ?? failed?.error?.detail ?? t('structure.applyFailedUnknown'),
+    failed?.error?.params?.reason ?? failed?.error?.detail ?? failed?.error?.code ?? '',
   )
   applyOutcome.value = {
     text: cancelled
       ? t('structure.applyCancelled')
-      : result !== null && result.applied > 0
-        ? t('structure.applyPartial', { applied: result.applied, reason: detail })
-        : reason !== ''
-          ? reason
-          : detail,
+      : reason !== ''
+        ? reason
+        : detail,
     failed: !cancelled,
   }
   applyToast.value = true
