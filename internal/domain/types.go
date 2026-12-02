@@ -210,11 +210,26 @@ type Property struct {
 // TableInfo describes one table or view as ordered property pairs plus
 // grouped indexes. Views report sparse properties and no indexes.
 type TableInfo struct {
-	Schema     string      `json:"schema"`
-	Name       string      `json:"name"`
-	Kind       TableKind   `json:"kind"`
-	Properties []Property  `json:"properties"`
-	Indexes    []IndexMeta `json:"indexes"`
+	Schema      string           `json:"schema"`
+	Name        string           `json:"name"`
+	Kind        TableKind        `json:"kind"`
+	Properties  []Property       `json:"properties"`
+	Indexes     []IndexMeta      `json:"indexes"`
+	ForeignKeys []ForeignKeyMeta `json:"foreign_key_constraints,omitempty"`
+}
+
+// ForeignKeyMeta is one foreign key constraint of a table, the
+// constraint-level aggregate (the edge-level read is FK): the member
+// columns in key order, the referenced table and columns, and the two
+// actions in the server's own words (NO ACTION / RESTRICT / CASCADE /
+// SET NULL).
+type ForeignKeyMeta struct {
+	Name       string   `json:"name"`
+	Columns    []string `json:"columns"`
+	RefTable   string   `json:"ref_table"`
+	RefColumns []string `json:"ref_columns"`
+	OnUpdate   string   `json:"on_update"`
+	OnDelete   string   `json:"on_delete"`
 }
 
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.

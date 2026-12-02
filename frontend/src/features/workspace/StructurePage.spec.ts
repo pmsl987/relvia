@@ -711,3 +711,149 @@ describe('the indexes facet write verbs', () => {
     expect(captured.plans.at(-1)?.indexes).toEqual([])
   })
 })
+
+describe('the foreign keys facet write verbs', () => {
+  /** The fk facet's fixture: one live constraint; installed per test. */
+  function withForeignKey(): number {
+    const marker = captured.plans.length
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({
+            properties: [],
+            indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+            foreign_key_constraints: [
+              {
+                name: 'fk_label',
+                columns: ['label'],
+                ref_table: 'other',
+                ref_columns: ['id'],
+                on_update: 'NO ACTION',
+                on_delete: 'NO ACTION',
+              },
+            ],
+          })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    return marker
+  }
+
+  async function openForeignKeysFacet(wrapper: VueWrapper): Promise<void> {
+    const pill = wrapper.findAll('button').find((button) => button.text() === '外键')
+    if (!pill) throw new Error('the foreign keys pill not found')
+    await pill.trigger('click')
+    await flushPromises()
+  }
+
+  function fkMachineOf(wrapper: VueWrapper): Machine {
+    return (wrapper.vm.$ as unknown as { setupState: { fkGrid: { handlers: Machine } } })
+      .setupState.fkGrid.handlers
+  }
+
+  function fkColumnSlot(wrapper: VueWrapper, name: string): number {
+    const columns = (wrapper.vm.$ as unknown as { setupState: { fkColumns: Array<{ name: string }> } })
+      .setupState.fkColumns
+    const index = columns.findIndex((column) => column.name === name)
+    if (index === -1) throw new Error(`column ${name} not found`)
+    return index
+  }
+
+  /** The block's own last plan's final fk row — the marker keeps a
+   *  straggler plan from a previous test out of the read. */
+  async function lastFkRow(marker: number): Promise<Record<string, unknown> | undefined> {
+    await settlePlan()
+    const own = captured.plans.slice(marker)
+    return (own.at(-1)?.foreign_keys as Array<Record<string, unknown>> | undefined)?.at(-1)
+  }
+
+  it('the add verb stages a fresh row; the plan carries the unclaimed origin', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    await verbButton(wrapper, '添加外键')!.trigger('click')
+    const row = await lastFkRow(marker)
+    expect(staged(wrapper)).toBe(true)
+    expect(row?.origin).toBe('')
+    expect(row?.columns).toEqual([])
+  })
+
+  it('the reference cell stages its text; the plan carries the parsed reference', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    const machine = fkMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Reference'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('other(tenant_id)'))
+    const row = await lastFkRow(marker)
+    expect(row?.ref_table).toBe('other')
+    expect(row?.ref_columns).toEqual(['tenant_id'])
+  })
+
+  it('the action cell stages the wire word; the live value carries untouched', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    const machine = fkMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'On Delete'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('CASCADE'))
+    const row = await lastFkRow(marker)
+    expect(row?.on_delete).toBe('cascade')
+    expect(row?.on_update).toBe('') // the untouched side rides empty (the live value carries)
+  })
+
+  it('the name cell stages a rename; origin and the new name ride together', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    const machine = fkMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Name'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('fk_renamed'))
+    const row = await lastFkRow(marker)
+    expect(row?.origin).toBe('fk_label')
+    expect(row?.name).toBe('fk_renamed')
+  })
+
+  it('the columns cell stages a single pick through the combobox text', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    const machine = fkMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Columns'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('gen'))
+    const row = await lastFkRow(marker)
+    expect(row?.columns).toEqual(['gen']) // the live pick 'label' would be an echo — zero changes
+  })
+
+  it('delete selected starts disabled; a selection stages the whole-face drop', async () => {
+    const marker = withForeignKey()
+    const wrapper = await mountPage()
+    await openForeignKeysFacet(wrapper)
+    const remove = verbButton(wrapper, '删除外键')
+    expect(remove).toBeDefined()
+    expect(remove!.attributes('disabled')).toBeDefined()
+
+    stubSelection.value = { row: 0, column: 0 }
+    await flushPromises()
+    expect(remove!.attributes('disabled')).toBeUndefined()
+    await remove!.trigger('click')
+    await settlePlan()
+    expect(staged(wrapper)).toBe(true)
+    expect(captured.plans.slice(marker).at(-1)?.foreign_keys).toEqual([]) // the target set empties
+  })
+})

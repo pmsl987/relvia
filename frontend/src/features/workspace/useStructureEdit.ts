@@ -13,6 +13,7 @@ import {
   fetchTableInfo,
   invalidateColumns,
   type ColumnMeta,
+  type ForeignKeyMeta,
   type IndexMeta,
 } from '@/api/metadata'
 import {
@@ -26,6 +27,8 @@ import { RpcError } from '@/api/rpc'
 import { fold, undo as popTail, type DraftAction, type DraftOp } from '@/components/grid/draft/ledger'
 import type { IdentityRowRef } from '@/components/grid/draft/refs'
 import { uuid } from '@/lib/id'
+import { parseReferenceText } from '@/lib/parseReference'
+import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKeyDiff'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
   diffIndexes,
@@ -61,6 +64,9 @@ export function useStructureEdit(tab: {
   /** The live secondary indexes (PRIMARY excluded — the columns face's
    *  key marks carry it); the index face's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
+  /** The live foreign key constraints; the foreign keys section's
+   *  read baseline (editing lands with its own batch). */
+  const originalForeignKeys = ref<ForeignKeyMeta[]>([])
   /** The faces' ledgers: one gesture appends one action, and the draft
    *  views are the folds over the staged snapshots. A gesture in
    *  progress collects its ops beside the log; the fold reads the
@@ -89,8 +95,19 @@ export function useStructureEdit(tab: {
   const indexDraft = computed<StructureDraftIndex[]>(() =>
     fold(indexDraftBase.value, effectiveIndexActions.value),
   )
+  const fkDraftBase = ref<StructureDraftForeignKey[]>([])
+  const fkActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const fkRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
+  const fkGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
+  const effectiveFkActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
+    fkGesture.value !== null ? [...fkActions.value, { ops: fkGesture.value }] : fkActions.value,
+  )
+  const fkDraft = computed<StructureDraftForeignKey[]>(() =>
+    fold(fkDraftBase.value, effectiveFkActions.value),
+  )
   const nextRowId = ref(1)
   const nextIndexRowId = ref(1)
+  const nextFkRowId = ref(1)
   /** New index rows whose name still rides the derived suggestion —
    *  the first user edit of the name retires it; a parts edit
    *  re-derives while the row stays untouched. */
@@ -188,6 +205,39 @@ export function useStructureEdit(tab: {
     derivedIndexNames.clear()
   }
 
+  /** The foreign keys section's draft staged from the live constraint
+   *  aggregates. The reference cell stages as free text — the
+   *  reference's rendered spelling `table(col, col)`; the actions
+   *  stage as the staged words ('' carries the live value). */
+  function draftFromForeignKeys(constraints: ForeignKeyMeta[]): StructureDraftForeignKey[] {
+    return constraints.map((constraint) => ({
+      id: nextIdForForeignKey(constraint.name),
+      origin: constraint.name,
+      name: constraint.name,
+      columns: [...constraint.columns],
+      referenceText: `${constraint.ref_table}(${constraint.ref_columns.join(', ')})`,
+      onUpdate: '',
+      onDelete: '',
+    }))
+  }
+
+  const fkRowIdByName = new Map<string, number>()
+  function nextIdForForeignKey(name: string): number {
+    const known = fkRowIdByName.get(name)
+    if (known !== undefined) return known
+    const id = nextFkRowId.value++
+    fkRowIdByName.set(name, id)
+    return id
+  }
+
+  function rebuildFkDraft(): void {
+    fkDraftBase.value = draftFromForeignKeys(originalForeignKeys.value)
+    fkActions.value = []
+    fkRedo.value = []
+    fkRowIdByName.clear()
+    for (const row of fkDraftBase.value) fkRowIdByName.set(row.name, row.id)
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     error.value = ''
@@ -204,8 +254,10 @@ export function useStructureEdit(tab: {
       const pkIndex = info.indexes.find((index) => index.name === 'PRIMARY')
       livePrimaryKey.value = pkIndex ? pkIndex.columns : []
       originalIndexes.value = info.indexes
+      originalForeignKeys.value = info.foreign_key_constraints ?? []
       rebuildDraft()
       rebuildIndexDraft()
+      rebuildFkDraft()
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -277,14 +329,27 @@ export function useStructureEdit(tab: {
     commitIndex({ ops })
   }
 
+  function commitFk(action: DraftAction<IdentityRowRef<number>>): void {
+    fkRedo.value = []
+    fkActions.value = [...fkActions.value, action]
+  }
+
+  function appendFkAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
+    if (fkGesture.value !== null) {
+      fkGesture.value = [...fkGesture.value, ...ops]
+      return
+    }
+    commitFk({ ops })
+  }
+
   /** One gesture = one action on one face's log: a multi-verb body (a
    *  growing paste, a menu's per-cell loop) lands as a single undo
    *  step. Nested calls join the outer gesture. */
-  function runGesture<Face extends 'draft' | 'index', T>(
+  function runGesture<Face extends 'draft' | 'index' | 'fk', T>(
     face: Face,
     body: () => T,
   ): T {
-    const open = face === 'draft' ? draftGesture : indexGesture
+    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
     if (open.value !== null) return body()
     open.value = []
     try {
@@ -295,26 +360,28 @@ export function useStructureEdit(tab: {
       if (ops.length > 0) {
         const action = { ops }
         if (face === 'draft') commitDraft(action)
-        else commitIndex(action)
+        else if (face === 'index') commitIndex(action)
+        else commitFk(action)
       }
     }
   }
 
   /** The grip drag brackets its pointermoves: open at the press, close
    *  at the release — the whole drag is one action. Idempotent. */
-  function beginGesture(face: 'draft' | 'index'): void {
-    const open = face === 'draft' ? draftGesture : indexGesture
+  function beginGesture(face: 'draft' | 'index' | 'fk'): void {
+    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
     if (open.value === null) open.value = []
   }
 
-  function endGesture(face: 'draft' | 'index'): void {
-    const open = face === 'draft' ? draftGesture : indexGesture
+  function endGesture(face: 'draft' | 'index' | 'fk'): void {
+    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
     const ops = open.value
     open.value = null
     if (ops !== null && ops.length > 0) {
       const action = { ops }
       if (face === 'draft') commitDraft(action)
-      else commitIndex(action)
+      else if (face === 'index') commitIndex(action)
+      else commitFk(action)
     }
   }
 
@@ -333,6 +400,12 @@ export function useStructureEdit(tab: {
     indexActions.value = popTail(indexActions.value)
   }
 
+  function undoForeignKeys(): void {
+    if (fkGesture.value !== null || fkActions.value.length === 0) return
+    fkRedo.value = [fkActions.value[fkActions.value.length - 1]!, ...fkRedo.value]
+    fkActions.value = popTail(fkActions.value)
+  }
+
   /** Re-apply the face's last undone gesture. */
   function redoFields(): void {
     if (draftGesture.value !== null || draftRedo.value.length === 0) return
@@ -346,17 +419,29 @@ export function useStructureEdit(tab: {
     indexRedo.value = indexRedo.value.slice(1)
   }
 
+  function redoForeignKeys(): void {
+    if (fkGesture.value !== null || fkRedo.value.length === 0) return
+    commitFk(fkRedo.value[0]!)
+    fkRedo.value = fkRedo.value.slice(1)
+  }
+
   const canUndoFields = computed(
     () => !applying.value && draftGesture.value === null && draftActions.value.length > 0,
   )
   const canUndoIndexes = computed(
     () => !applying.value && indexGesture.value === null && indexActions.value.length > 0,
   )
+  const canUndoForeignKeys = computed(
+    () => !applying.value && fkGesture.value === null && fkActions.value.length > 0,
+  )
   const canRedoFields = computed(
     () => !applying.value && draftGesture.value === null && draftRedo.value.length > 0,
   )
   const canRedoIndexes = computed(
     () => !applying.value && indexGesture.value === null && indexRedo.value.length > 0,
+  )
+  const canRedoForeignKeys = computed(
+    () => !applying.value && fkGesture.value === null && fkRedo.value.length > 0,
   )
 
   /** One gesture's cell writes as one action; fields already carrying
@@ -611,6 +696,170 @@ export function useStructureEdit(tab: {
   function resetAll(): void {
     rebuildDraft()
     rebuildIndexDraft()
+    rebuildFkDraft()
+  }
+
+  // --- the foreign keys section's staging verbs -------------------------
+
+  const fkRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture costs no undo step) — the
+   *  columns list compares by value, the rest by identity. */
+  function stageFkWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
+    const row = fkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row) return
+    const record = row as unknown as Record<string, unknown>
+    const ops = writes
+      .filter((write) => {
+        const current = record[write.field]
+        if (Array.isArray(write.after) && Array.isArray(current)) {
+          return JSON.stringify(current) !== JSON.stringify(write.after)
+        }
+        return current !== write.after
+      })
+      .map((write) => ({
+        kind: 'cell' as const,
+        row: fkRef(rowId),
+        field: write.field,
+        after: write.after,
+      }))
+    if (ops.length > 0) appendFkAction(ops)
+  }
+
+  /** Stage one foreign key field. The field words are the draft row's
+   *  own property names (the fold writes them verbatim); reference
+   *  stages through referenceText, the actions stage the staged word
+   *  unless it reads as the live value's synonym — then '' (the
+   *  buffer records edits, not spellings). */
+  function stageForeignKeyField(rowId: number, field: string, value: string | string[]): void {
+    const row = fkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    if (field === 'name') {
+      stageFkWrites(rowId, [{ field, after: String(value).trim() }])
+    } else if (field === 'columns') {
+      stageFkWrites(rowId, [{ field, after: value }])
+    } else if (field === 'reference') {
+      stageFkWrites(rowId, [{ field: 'referenceText', after: String(value).trim() }])
+    } else if (field === 'on_update' || field === 'on_delete') {
+      const word = String(value).trim().toLowerCase()
+      const property = field === 'on_update' ? 'onUpdate' : 'onDelete'
+      if (!actionWords.has(word)) {
+        stageFkWrites(rowId, [{ field: property, after: '' }])
+        return
+      }
+      const live = originalForeignKeys.value.find((constraint) => constraint.name === row.origin)
+      const liveWord = field === 'on_update' ? live?.on_update : live?.on_delete
+      stageFkWrites(rowId, [
+        { field: property, after: sameActionWord(liveWord, word) ? '' : word },
+      ])
+    }
+  }
+
+  /** The synonym-folded action comparison: case-insensitive, NO ACTION
+   *  and RESTRICT one behavior. A missing live side (a new row)
+   *  matches nothing. */
+  function sameActionWord(live: string | undefined, staged: string): boolean {
+    if (live === undefined) return false
+    const liveWord = live.trim().toLowerCase()
+    if (liveWord === staged) return true
+    return (liveWord === 'no action' && staged === 'restrict') ||
+      (liveWord === 'restrict' && staged === 'no action')
+  }
+
+  /** The staged action words the wire accepts (folded on stage). */
+  const actionWords = new Set(['restrict', 'cascade', 'set null', 'no action'])
+
+  function newForeignKeyRow(): StructureDraftForeignKey {
+    return {
+      id: nextFkRowId.value++,
+      origin: null,
+      name: '',
+      columns: [],
+      referenceText: '',
+      onUpdate: '',
+      onDelete: '',
+    }
+  }
+
+  /** The tail add — the new row appends; the prefix's coordinates
+   *  survive (no epoch bump) and the selection rides to the row. */
+  function addForeignKey(): StructureDraftForeignKey {
+    const row = newForeignKeyRow()
+    appendFkAction([{ kind: 'rowAdd', row: fkRef(row.id), entity: row }])
+    return row
+  }
+
+  /** The insert-before add: the row lands at the anchor's seat (add
+   *  then move — the reducer's two ops); the reshape bumps the epoch
+   *  (stored coordinates stop matching). */
+  function insertForeignKeyBefore(rowId: number): void {
+    const seat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (seat < 0) return
+    const row = newForeignKeyRow()
+    appendFkAction([
+      { kind: 'rowAdd', row: fkRef(row.id), entity: row },
+      { kind: 'rowMove', row: fkRef(row.id), to: seat },
+    ])
+    structureEpoch.value++
+  }
+
+  /** A live row dims reversibly; a brand-new row leaves the view. */
+  function stageForeignKeyDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    let reshaped = false
+    let removedSelectedSeat: number | null = null
+    for (const rowId of rowIds) {
+      const row = fkDraft.value.find((candidate) => candidate.id === rowId)
+      if (!row || row.deleted) continue
+      if (row.origin === null) {
+        reshaped = true
+        if (selectedRowId.value === rowId) {
+          removedSelectedSeat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
+        }
+      }
+      ops.push({ kind: 'rowDelete', row: fkRef(rowId) })
+    }
+    if (ops.length === 0) return
+    appendFkAction(ops)
+    if (!reshaped) return
+    structureEpoch.value++
+    if (removedSelectedSeat === null) return
+    const remaining = fkDraft.value
+    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
+  }
+
+  function stageForeignKeyDelete(rowId: number): void {
+    stageForeignKeyDeletes([rowId])
+  }
+
+  function unstageForeignKeyDeletes(rowIds: number[]): void {
+    const ops: DraftOp<IdentityRowRef<number>>[] = []
+    for (const rowId of rowIds) {
+      const row = fkDraft.value.find((candidate) => candidate.id === rowId)
+      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: fkRef(rowId) })
+    }
+    if (ops.length > 0) appendFkAction(ops)
+  }
+
+  function unstageForeignKeyDelete(rowId: number): void {
+    unstageForeignKeyDeletes([rowId])
+  }
+
+  /** One field's unstage — the staged value returns to the live
+   *  constraint's. False when there is nothing to return to. */
+  function unstageForeignKeyField(rowId: number, field: string): boolean {
+    const row = fkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted || row.origin === null) return false
+    const live = originalForeignKeys.value.find((constraint) => constraint.name === row.origin)
+    if (!live) return false
+    if (field === 'name') stageFkWrites(rowId, [{ field, after: live.name }])
+    else if (field === 'columns') stageFkWrites(rowId, [{ field, after: [...live.columns] }])
+    else if (field === 'reference') stageFkWrites(rowId, [{ field: 'referenceText', after: `${live.ref_table}(${live.ref_columns.join(', ')})` }])
+    else if (field === 'on_update') stageFkWrites(rowId, [{ field: 'onUpdate', after: '' }])
+    else if (field === 'on_delete') stageFkWrites(rowId, [{ field: 'onDelete', after: '' }])
+    else return false
+    return true
   }
 
   // --- index-face staging verbs -----------------------------------------
@@ -795,9 +1044,17 @@ export function useStructureEdit(tab: {
   const indexChanges = computed(() =>
     diffIndexes(originalIndexes.value, liveIndexDraft.value),
   )
+  const liveFkDraft = computed(() => fkDraft.value.filter((row) => !row.deleted))
+  const fkChanges = computed(() =>
+    diffForeignKeys(originalForeignKeys.value, liveFkDraft.value),
+  )
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
   const dirtyCount = computed(
-    () => changes.value.length + indexChanges.value.length + (tableCommentChanged.value ? 1 : 0),
+    () =>
+      changes.value.length +
+      indexChanges.value.length +
+      fkChanges.value.length +
+      (tableCommentChanged.value ? 1 : 0),
   )
 
   /** The intended primary key's member order: the base's claimed rows
@@ -886,6 +1143,20 @@ export function useStructureEdit(tab: {
       invisible: row.invisible === '' ? undefined : row.invisible,
       comment: row.comment ?? undefined,
     })),
+    foreign_keys: liveFkDraft.value.map((row) => {
+      // The reference text parses at the boundary; an unparsable text
+      // rides its raw shape so the plan's reference_invalid names it.
+      const reference = parseReferenceText(row.referenceText)
+      return {
+        origin: row.origin ?? '',
+        name: row.name,
+        columns: row.columns,
+        ref_table: reference?.table ?? row.referenceText.trim(),
+        ref_columns: reference?.columns ?? [],
+        on_update: row.onUpdate,
+        on_delete: row.onDelete,
+      }
+    }),
   }))
 
   // --- the server plan (the real statements) --------------------------
@@ -958,7 +1229,7 @@ export function useStructureEdit(tab: {
     planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
   }
 
-  watch([draft, indexDraft, tableComment], () => {
+  watch([draft, indexDraft, fkDraft, tableComment], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
       planError.value = null
@@ -1023,11 +1294,14 @@ export function useStructureEdit(tab: {
     tableComment,
     indexDraft,
     originalIndexes,
+    originalForeignKeys,
+    fkDraft,
     selectedRowId,
     selectedRow,
     stageField,
     stageTypeParams,
     stageIndexField,
+    stageForeignKeyField,
     addColumn,
     insertColumnBefore,
     addIndex,
@@ -1037,6 +1311,13 @@ export function useStructureEdit(tab: {
     unstageIndexDelete,
     unstageIndexDeletes,
     unstageIndexField,
+    addForeignKey,
+    insertForeignKeyBefore,
+    stageForeignKeyDelete,
+    stageForeignKeyDeletes,
+    unstageForeignKeyDelete,
+    unstageForeignKeyDeletes,
+    unstageForeignKeyField,
     stageDelete,
     stageDeletes,
     unstageDelete,
@@ -1047,6 +1328,7 @@ export function useStructureEdit(tab: {
     resetAll,
     changes,
     indexChanges,
+    fkChanges,
     dirtyCount,
     primaryColumns,
     changedFieldsByRow,
@@ -1058,12 +1340,16 @@ export function useStructureEdit(tab: {
     endGesture,
     undoFields,
     undoIndexes,
+    undoForeignKeys,
     redoFields,
     redoIndexes,
+    redoForeignKeys,
     canUndoFields,
     canUndoIndexes,
+    canUndoForeignKeys,
     canRedoFields,
     canRedoIndexes,
+    canRedoForeignKeys,
     plan,
     planError,
     planning,

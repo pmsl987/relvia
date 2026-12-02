@@ -324,7 +324,62 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 			return rank(info.Indexes[i].Name) < rank(info.Indexes[j].Name)
 		})
 	}
+	foreignKeys, err := conn.tableForeignKeyConstraints(ctx, schema, table)
+	if err != nil {
+		return domain.TableInfo{}, err
+	}
+	info.ForeignKeys = foreignKeys
 	return info, nil
+}
+
+// tableForeignKeyConstraints reads the table's foreign keys as
+// constraint-level aggregates: one row per constraint, member columns
+// in key order, actions in the server's own words. A read failure
+// fails the whole TableInfo — an empty set must never read as "no
+// foreign keys" downstream.
+func (conn *Conn) tableForeignKeyConstraints(ctx context.Context, schema, table string) ([]domain.ForeignKeyMeta, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT kcu.constraint_name, kcu.column_name,
+		       rc.referenced_table_name, kcu.referenced_column_name,
+		       rc.update_rule, rc.delete_rule
+		FROM information_schema.key_column_usage kcu
+		JOIN information_schema.referential_constraints rc
+		  ON kcu.constraint_schema = rc.constraint_schema
+		 AND kcu.constraint_name = rc.constraint_name
+		WHERE kcu.table_schema = ? AND kcu.table_name = ?
+		  AND kcu.referenced_table_name IS NOT NULL
+		ORDER BY kcu.constraint_name, kcu.ordinal_position`, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	constraints := make([]domain.ForeignKeyMeta, 0, 2)
+	for rows.Next() {
+		var name, refTable, refColumn, onUpdate, onDelete string
+		var column string
+		if err := rows.Scan(&name, &column, &refTable, &refColumn, &onUpdate, &onDelete); err != nil {
+			return nil, fmt.Errorf("mysql: scan foreign key constraint: %w", err)
+		}
+		if len(constraints) == 0 || constraints[len(constraints)-1].Name != name {
+			constraints = append(constraints, domain.ForeignKeyMeta{
+				Name:       name,
+				Columns:    []string{column},
+				RefTable:   refTable,
+				RefColumns: []string{refColumn},
+				OnUpdate:   onUpdate,
+				OnDelete:   onDelete,
+			})
+			continue
+		}
+		constraint := &constraints[len(constraints)-1]
+		constraint.Columns = append(constraint.Columns, column)
+		constraint.RefColumns = append(constraint.RefColumns, refColumn)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	return constraints, nil
 }
 
 // AllForeignKeys lists every foreign key of the instance (user schemas

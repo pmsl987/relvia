@@ -110,6 +110,26 @@ type StructureIndex struct {
 	Comment *string `json:"comment,omitempty"`
 }
 
+// StructureForeignKey is one row of the draft's foreign keys section:
+// the constraint-level aggregate (columns + reference + actions).
+// Origin is the live constraint name this row edits ("" means a new
+// constraint; a rename is Name differing from a non-empty Origin).
+type StructureForeignKey struct {
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	// Columns is the referencing column list in key order.
+	Columns []string `json:"columns"`
+	// RefTable names the referenced table in the same schema; a
+	// cross-schema reference is refused at plan time.
+	RefTable   string   `json:"ref_table"`
+	RefColumns []string `json:"ref_columns"`
+	// OnUpdate/OnDelete stage the referential actions in the three-state
+	// form: "" = untouched (carry the live value), else one of restrict /
+	// cascade / set null / no action.
+	OnUpdate string `json:"on_update,omitempty"`
+	OnDelete string `json:"on_delete,omitempty"`
+}
+
 // StructureDraft carries a whole-table draft against one live table:
 // the column rows, the index rows, plus the table comment when the
 // draft edits it (nil = untouched). The client never sends SQL; the
@@ -126,6 +146,10 @@ type StructureDraft struct {
 	// slice is the target set — a live index it never claims is
 	// dropped (whole-face semantics, guarded by the bill review).
 	Indexes []StructureIndex `json:"indexes"`
+	// ForeignKeys is additive in the same shape: absent (nil) = no
+	// foreign key edits; a non-nil slice is the target set — a live
+	// constraint it never claims is dropped.
+	ForeignKeys []StructureForeignKey `json:"foreign_keys,omitempty"`
 }
 
 // StructureStatement is one ALTER of a plan: the rendered SQL, its

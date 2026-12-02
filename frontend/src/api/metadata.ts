@@ -94,6 +94,21 @@ export interface TableInfo {
   kind: 'table' | 'view'
   properties: PropertyInfo[]
   indexes: IndexMeta[]
+  /** The wire is the server's json tag verbatim (snake_case) — rpc
+   *  renames nothing. */
+  foreign_key_constraints?: ForeignKeyMeta[]
+}
+
+/** One foreign key constraint of a table, the constraint-level
+ *  aggregate: member columns in key order, the referenced table and
+ *  columns, and the two actions in the server's own words. */
+export interface ForeignKeyMeta {
+  name: string
+  columns: string[]
+  ref_table: string
+  ref_columns: string[]
+  on_update: string
+  on_delete: string
 }
 
 export function fetchSchemas(connectionId: string): Promise<Schema[]> {

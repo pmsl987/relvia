@@ -96,7 +96,7 @@
 |---|---|---|
 | system | ping | 存活与版本 |
 | connection | list / save / delete / test | 连接配置管理（save 为 upsert 语义：空 ID 创建、有 ID 更新）、连通测试 |
-| metadata | schemas / tables / columns / foreign_keys / table_info | 库表列与外键元数据；table_info 返回单表存储统计与索引清单 |
+| metadata | schemas / tables / columns / foreign_keys / table_info | 库表列与外键元数据；table_info 返回单表存储统计、索引清单与外键约束聚合（`foreign_key_constraints`：列清单 + 引用 + 两动作，数据库原词） |
 | query | exec / exec_sql / apply_changes / cancel / renew / export | 结构化查询、自由语句执行与取消、编辑缓冲单事务提交、读查询租约续期、全量结果流式导出到文件 |
 | relation | lookup / list / save / delete | 关联编排与手工关系 |
 | structure | plan / apply | 表结构变更：草稿到语句计划（分级）、确认哈希校验后的顺序执行（失败即停、逐条上报） |
@@ -115,6 +115,10 @@
 - 索引子句分类：仅改名 → `RENAME INDEX old TO new`；定义或装饰变更（kind / unique / parts / invisible / comment）→ `DROP INDEX` + `ADD [UNIQUE] INDEX name (parts) [USING HASH] [COMMENT] [INVISIBLE]` 一对；全档 instant。BTREE 为默认不拼写；HASH 仅 MEMORY/NDB 引擎接受新置（其余引擎静默存 BTREE，计划期拒绝 `index_kind_unsupported`）；FULLTEXT/SPATIAL 不可唯一（`index_kind_unique`）。键列拼写：`` `col` ``、`` `col`(N) ``、`` `col` DESC ``、`(expr)`；子句按名排序发射（confirm_hash 稳定）。
 - 索引与列编辑联动：列改名穿过键列（未编辑索引零子句——服务器自动重写）；删列收缩未被编辑索引的键列（投影后同形则零子句；收缩至空渲染显式 DROP）；显式编辑的键列引用不存在列拒绝（`index_column_missing`）。自增列守卫扩为「主键 ∪ 全部存活二级索引键列」席位并集。
 - 索引面冲突 reason_code：`index_name_empty` / `index_name_exists` / `index_rename_collision` / `index_origin_missing` / `index_primary_reserved` / `index_parts_empty` / `index_column_missing` / `index_kind_invalid` / `index_kind_unique` / `index_kind_unsupported`。FK 依赖索引的删除由服务器裁决（1553，apply 逐条上报承载）。
+- 外键面：`foreign_keys[]` 每行带 `origin`（所编辑的现有约束名；空 = 新约束；改名 = `name` 与 `origin` 不同）、`name`、`columns[]`（本表列，键序）、`ref_table`（同 schema 表名）、`ref_columns[]`、`on_update` / `on_delete`（三态：缺省 = 携带活值；restrict / cascade / set null / no action——SET DEFAULT 被拒，InnoDB 与 MariaDB 均不存储该值）。整面语义同索引面：未被认领的活约束渲染 DROP；live 读失败则整个 plan 失败（空集绝不读作「无外键」）。另一会话并发加到本表的约束不在草稿里，整面语义将其渲染 DROP——账单审查是守卫。
+- 外键子句分类：MySQL 无 ALTER FOREIGN KEY，任何变更渲染 `DROP FOREIGN KEY` + `ADD CONSTRAINT ... FOREIGN KEY (cols) REFERENCES tbl (cols) ON UPDATE ... ON DELETE ...` 一对（动作显式拼写，不靠服务器默认）。子句落位是语义：DROP FOREIGN KEY 先于列/索引 DROP 子句，ADD FOREIGN KEY 最后（同语句先删后建引用）。tier：ADD = rebuild（foreign_key_checks 默认开启 → COPY 整表复制）；DROP = instant。NO ACTION 与 RESTRICT 是同一行为的服务器双拼——比较折叠（同义零子句），显示与渲染忠实原文。
+- 外键与列编辑联动：列改名穿过约束两侧列清单（自引用两侧同投影，未编辑约束零子句）；删列撞存活约束拒绝（`constraint_column_claimed`——删约束是用户自己的动词，不顺带渲染）；显式编辑的列名引用不存在列拒绝。
+- 外键面冲突 reason_code：`constraint_name_empty` / `constraint_name_exists`（schema 作用域查重）/ `constraint_origin_missing`（编辑目标已被并发删除）/ `constraint_column_missing` / `constraint_column_claimed` / `reference_invalid`（写法或跨 schema）/ `reference_table_missing` / `reference_column_missing` / `engine_unsupported`（非 InnoDB/NDB 引擎静默不存约束、分区表双向禁——数据库沉默处 plan 陈述事实）/ `action_invalid`（词表外或 SET DEFAULT）。数据库可证报错的场景（类型不匹配、SET NULL 打 NOT NULL 列、删依赖索引 1553）不预拦，执行期原文透传。
 
 ## 8. 连接生命周期（实现约定）
 

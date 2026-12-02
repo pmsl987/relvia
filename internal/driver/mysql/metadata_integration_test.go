@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,6 +220,22 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("fk index wrong: %+v", fkIndex)
 		}
 
+		// The foreign key aggregates ride the same read: the constraint
+		// with its member column and both actions in the server's words.
+		if len(orders.ForeignKeys) != 1 {
+			t.Fatalf("want 1 foreign key on orders, got %d: %+v", len(orders.ForeignKeys), orders.ForeignKeys)
+		}
+		constraint := orders.ForeignKeys[0]
+		if constraint.Name != "fk_orders_user" ||
+			len(constraint.Columns) != 1 || constraint.Columns[0] != "user_id" ||
+			constraint.RefTable != "users" ||
+			len(constraint.RefColumns) != 1 || constraint.RefColumns[0] != "id" {
+			t.Fatalf("fk aggregate wrong: %+v", constraint)
+		}
+		if constraint.OnUpdate != "NO ACTION" || constraint.OnDelete != "NO ACTION" {
+			t.Fatalf("fk actions wrong: %+v", constraint)
+		}
+
 		view, err := conn.TableInfo(ctx, schema, "v_users")
 		if err != nil {
 			t.Fatal(err)
@@ -253,6 +270,55 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 		if len(none) != 0 {
 			t.Fatalf("users must have no fks, got %d", len(none))
+		}
+	})
+
+	// The plan-level contract: a rename rides the pair, the actions
+	// spell out, the drop seats before the column drop, and the adds
+	// emit in name order.
+	t.Run("foreign_key_plan", func(t *testing.T) {
+		draft := domain.StructureDraft{
+			// The columns face is whole-face too: every live column
+			// rides, the rename edits its row in place.
+			Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},
+				{Origin: "user_id", Name: "member_id", Type: "int", Nullable: false},
+				{Origin: "seq", Name: "seq", Type: "bigint", Nullable: false},
+			},
+			ForeignKeys: []domain.StructureForeignKey{
+				{Origin: "", Name: "zz_new_fk", Columns: []string{"user_id"}, RefTable: "users", RefColumns: []string{"id"}},
+				{Origin: "fk_orders_user", Name: "fk_orders_member", Columns: []string{"user_id"}, RefTable: "users", RefColumns: []string{"id"}, OnDelete: "cascade"},
+			},
+		}
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 {
+			t.Fatalf("want one ALTER, got %d: %+v", len(plan.Statements), plan.Statements)
+		}
+		sqlText := plan.Statements[0].Sql
+		for _, want := range []string{
+			"DROP FOREIGN KEY `fk_orders_user`",
+			"ADD CONSTRAINT `fk_orders_member`",
+			"REFERENCES `users` (`id`) ON UPDATE NO ACTION ON DELETE CASCADE",
+			"ADD CONSTRAINT `zz_new_fk`",
+			"CHANGE COLUMN `user_id` `member_id`",
+		} {
+			if !strings.Contains(sqlText, want) {
+				t.Fatalf("statement %q misses %q", sqlText, want)
+			}
+		}
+		dropFk := strings.Index(sqlText, "DROP FOREIGN KEY")
+		addFk := strings.Index(sqlText, "ADD CONSTRAINT `fk_orders_member`")
+		changeColumn := strings.Index(sqlText, "CHANGE COLUMN")
+		zz := strings.Index(sqlText, "`zz_new_fk`")
+		if !(dropFk < changeColumn && changeColumn < addFk && addFk < zz) {
+			t.Fatalf("clause seats wrong (dropFk %d, changeColumn %d, addFk %d, zz %d): %s",
+				dropFk, changeColumn, addFk, zz, sqlText)
+		}
+		if plan.Statements[0].Tier != domain.StructureTierRebuild {
+			t.Fatalf("an add foreign key is a rebuild: %+v", plan.Statements[0])
 		}
 	})
 }

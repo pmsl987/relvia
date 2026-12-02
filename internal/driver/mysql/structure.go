@@ -347,6 +347,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	foreignKeys, err := conn.foreignKeyDefinitions(ctx, pooled, schema, table)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 
 	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
 	if err != nil {
@@ -364,6 +368,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, engine.String, foreignKeys, live, draft.ForeignKeys, steps)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -376,8 +384,14 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	// One ALTER carries every clause — the server evaluates them as a
 	// whole, so the run either lands complete or not at all (the
 	// per-statement run's partial application is gone). Clause order
-	// inside the statement is presentation, not semantics.
+	// carries two semantic rules: the foreign key drops seat before the
+	// column and index drops (the column face's drop verb may follow),
+	// and the foreign key adds seat last (an added constraint may
+	// reference columns and indexes this same ALTER creates).
 	clauses := make([]string, 0, len(steps)+3)
+	if len(foreignKeyChangePlan.drop) > 0 {
+		clauses = append(clauses, foreignKeyChangePlan.drop...)
+	}
 	tier := domain.StructureTierInstant
 	kind := ""
 	for _, step := range steps {
@@ -431,17 +445,30 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		}
 	}
 	// Secondary-index clauses: all instant (online, reversible, no
-	// rebuild) — drops, then renames, then adds.
+	// rebuild) — drops, then renames, then adds. The foreign key
+	// drops already seated ahead (see the clause order rules above).
 	if indexClauses := indexChangePlan.clauses(); len(indexClauses) > 0 {
 		clauses = append(clauses, indexClauses...)
 		if kind == "" {
 			kind = domain.StructureKindModify
 		}
 	}
+	if len(foreignKeyChangePlan.drop) > 0 && kind == "" {
+		kind = domain.StructureKindDrop
+	}
 	if commentValue != nil {
 		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
 		if kind == "" {
 			kind = domain.StructureKindModify
+		}
+	}
+	if len(foreignKeyChangePlan.add) > 0 {
+		clauses = append(clauses, foreignKeyChangePlan.add...)
+		if kind == "" {
+			kind = domain.StructureKindAdd
+		}
+		if tierRank(tier) < tierRank(domain.StructureTierRebuild) {
+			tier = domain.StructureTierRebuild // ADD FOREIGN KEY copies the table (checks on)
 		}
 	}
 

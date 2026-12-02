@@ -569,3 +569,106 @@ describe('useStructureEdit index staging', () => {
     expect(edit.canUndoIndexes.value).toBe(false)
   })
 })
+
+describe('useStructureEdit foreign key staging', () => {
+  /** A harness with one live foreign key constraint on the wire. */
+  async function fkHarness() {
+    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [],
+      indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+      foreign_key_constraints: [
+        {
+          name: 'fk_label',
+          columns: ['label'],
+          ref_table: 'other',
+          ref_columns: ['id'],
+          on_update: 'NO ACTION',
+          on_delete: 'NO ACTION',
+        },
+      ],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    return edit
+  }
+
+  it('stages the fk draft from the live constraint aggregates', async () => {
+    const edit = await fkHarness()
+    expect(edit.fkDraft.value).toHaveLength(1)
+    expect(edit.fkDraft.value[0]).toMatchObject({
+      origin: 'fk_label',
+      name: 'fk_label',
+      columns: ['label'],
+      referenceText: 'other(id)',
+      onUpdate: '',
+      onDelete: '',
+    })
+    expect(edit.dirtyCount.value).toBe(0) // a clean draft, fk section included
+  })
+
+  it('plans a fk edit: the staged reference and actions ride the payload', async () => {
+    vi.useFakeTimers()
+    const edit = await fkHarness()
+    edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'reference', 'other(tenant_id)')
+    edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'on_delete', 'CASCADE')
+    await vi.advanceTimersByTimeAsync(500)
+
+    expect(mockedPlan.mock.calls.length).toBeGreaterThan(0)
+    expect(edit.fkChanges.value.length).toBeGreaterThan(0) // the diff saw the edit
+    const payload = draftPayloadOf()
+    expect(payload?.foreign_keys).toHaveLength(1)
+    expect(payload?.foreign_keys?.[0]).toMatchObject({
+      origin: 'fk_label',
+      name: 'fk_label',
+      columns: ['label'],
+      ref_table: 'other',
+      ref_columns: ['tenant_id'],
+      on_update: '',
+      on_delete: 'cascade',
+    })
+    vi.useRealTimers()
+  })
+
+  it('folds an unparsable reference through as raw text for the plan to judge', async () => {
+    vi.useFakeTimers()
+    const edit = await fkHarness()
+    edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'reference', 'not a reference')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(draftPayloadOf()?.foreign_keys?.[0]?.ref_table).toBe('not a reference')
+    expect(draftPayloadOf()?.foreign_keys?.[0]?.ref_columns).toEqual([])
+    vi.useRealTimers()
+  })
+
+  it('counts fk edits dirty; undo pops the gesture; a delete is reversible', async () => {
+    const edit = await fkHarness()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'name', 'fk_renamed')
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.undoForeignKeys()
+    expect(edit.fkDraft.value[0].name).toBe('fk_label')
+    expect(edit.canUndoForeignKeys.value).toBe(false)
+
+    edit.stageForeignKeyDelete(edit.fkDraft.value[0].id)
+    expect(edit.fkDraft.value[0].deleted).toBe(true)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.unstageForeignKeyDelete(edit.fkDraft.value[0].id)
+    expect(edit.dirtyCount.value).toBe(0)
+
+    const added = edit.addForeignKey()
+    expect(edit.fkDraft.value).toHaveLength(2)
+    edit.stageForeignKeyDelete(added.id)
+    expect(edit.fkDraft.value).toHaveLength(1) // a brand-new row leaves outright
+  })
+
+  it('the untouched actions stay empty on the draft and the payload (the live value carries)', async () => {
+    vi.useFakeTimers()
+    const edit = await fkHarness()
+    edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'name', 'fk_renamed')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(edit.fkDraft.value[0].onUpdate).toBe('')
+    expect(draftPayloadOf()?.foreign_keys?.[0]?.on_update).toBe('')
+    vi.useRealTimers()
+  })
+})

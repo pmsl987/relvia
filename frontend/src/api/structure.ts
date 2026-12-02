@@ -87,6 +87,23 @@ export interface StructureDraftInput {
    *  claims are dropped — whole-face semantics, guarded by the bill
    *  review. */
   indexes?: StructureIndexInput[]
+  /** Additive in the same shape: absent = no foreign key edits; a
+   *  constraint the draft never claims is dropped. */
+  foreign_keys?: StructureForeignKeyInput[]
+}
+
+/** One row of the draft's foreign keys section, the constraint-level
+ *  aggregate. MySQL has no ALTER FOREIGN KEY — the server renders any
+ *  change as a DROP+ADD pair; the actions carry '' (carry live) or the
+ *  staged word. */
+export interface StructureForeignKeyInput {
+  origin: string
+  name: string
+  columns: string[]
+  ref_table: string
+  ref_columns: string[]
+  on_update?: string
+  on_delete?: string
 }
 
 export interface StructureStatement {
