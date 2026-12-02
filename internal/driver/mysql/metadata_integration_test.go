@@ -278,7 +278,7 @@ func TestMetadataIntegration(t *testing.T) {
 	// emit in name order.
 	t.Run("foreign_key_plan", func(t *testing.T) {
 		draft := domain.StructureDraft{
-			// The columns face is whole-face too: every live column
+			// The columns grid is whole-grid too: every live column
 			// rides, the rename edits its row in place.
 			Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { defaultCellText, defaultFromCellText } from './mysqlDefaults'
 
 describe('defaultCellText', () => {
-  it('each state paints its SQL face', () => {
+  it('each state paints its SQL text', () => {
     expect(defaultCellText(null)).toBeNull()
     expect(defaultCellText('')).toBe("''")
     expect(defaultCellText('0')).toBe('0')
@@ -30,10 +30,10 @@ describe('defaultFromCellText', () => {
 })
 
 describe('the Default cell round trip', () => {
-  it('all three states return through their cell face', () => {
+  it('all three states return through their cell text', () => {
     for (const value of [null, '', '0', "x'y"] as (string | null)[]) {
-      const face = defaultCellText(value)
-      expect(defaultFromCellText(face ?? '')).toBe(value)
+      const text = defaultCellText(value)
+      expect(defaultFromCellText(text ?? '')).toBe(value)
     }
   })
 })

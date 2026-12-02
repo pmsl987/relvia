@@ -120,7 +120,7 @@ func TestIndexChangesClassification(t *testing.T) {
 	live[2].Comment = "lookup"
 	steps := []structureStep{}
 	// The untouched companions every case claims so the plan isolates
-	// the row under test (whole-face semantics drops the unclaimed).
+	// the row under test (whole-grid semantics drops the unclaimed).
 	companions := []domain.StructureIndex{
 		draftIndex("k_a", "k_a", wirePart("a")),
 		draftIndex("k_b", "k_b", wirePart("b"), wirePart("c")),
@@ -148,7 +148,7 @@ func TestIndexChangesClassification(t *testing.T) {
 			want:  nil,
 		},
 		{
-			name: "unclaimed live index drops (whole-face semantics)",
+			name: "unclaimed live index drops (whole-grid semantics)",
 			draft: []domain.StructureIndex{
 				draftIndex("k_a", "k_a", wirePart("a")),
 			},

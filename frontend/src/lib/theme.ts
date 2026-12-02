@@ -88,7 +88,7 @@ export function useUiScale() {
   }
 }
 
-/** Font preferences: the mono and sans faces (empty string = the
+/** Font preferences: the mono and sans typefaces (empty string = the
  *  default stack) and the data text step. Applied by writing the theme
  *  variables on :root — the utilities reference them, not the inline
  *  values (see the plain @theme block in style.css). */
@@ -141,7 +141,7 @@ function applyFontPrefs(): void {
   localStorage.setItem(FONT_KEY, JSON.stringify(fontPrefs.value))
 }
 
-/** A face is offered only when the machine really has it. */
+/** A typeface is offered only when the machine really has it. */
 export function fontAvailable(face: string): boolean {
   return document.fonts.check(`12px "${face}"`)
 }

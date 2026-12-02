@@ -385,7 +385,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	// whole, so the run either lands complete or not at all (the
 	// per-statement run's partial application is gone). Clause order
 	// carries two semantic rules: the foreign key drops seat before the
-	// column and index drops (the column face's drop verb may follow),
+	// column and index drops (the columns grid's drop verb may follow),
 	// and the foreign key adds seat last (an added constraint may
 	// reference columns and indexes this same ALTER creates).
 	clauses := make([]string, 0, len(steps)+3)

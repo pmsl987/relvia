@@ -228,7 +228,7 @@ var indexKindValues = map[string]string{
 var hashKindEngines = map[string]bool{"MEMORY": true, "NDB": true}
 
 // indexChanges resolves the draft's index rows against the live
-// secondary indexes. Whole-face semantics: a live index no draft row
+// secondary indexes. Whole-grid semantics: a live index no draft row
 // claims is dropped; a claimed row whose definition changed renders a
 // DROP+ADD pair; a name-only change renders RENAME INDEX. Column
 // renames pass through key parts (MySQL rewrites them on column
@@ -268,7 +268,7 @@ func indexChanges(
 	for _, column := range liveColumns {
 		liveColumnNames[column.Name] = true
 	}
-	// The columns face's final state: a renamed member's final name is
+	// The columns grid's final state: a renamed member's final name is
 	// also a valid key-part target, a dropped member is not.
 	for _, final := range renameMap {
 		liveColumnNames[final] = true
@@ -296,7 +296,7 @@ func indexChanges(
 		name := strings.TrimSpace(row.Name)
 		if row.Origin == "PRIMARY" {
 			return indexPlan{}, planConflict("index_primary_reserved",
-				"PRIMARY is the columns face's key marks, not an index row: "+name,
+				"PRIMARY is the columns grid's key marks, not an index row: "+name,
 				map[string]any{"index": name})
 		}
 		if name == "" {
@@ -441,7 +441,7 @@ func indexChanges(
 		}
 	}
 
-	// Whole-face semantics: a live secondary index no draft row claims
+	// Whole-grid semantics: a live secondary index no draft row claims
 	// is dropped (the bill review is the guard).
 	for _, definition := range live {
 		if definition.Primary || claimed[definition.Name] {
@@ -721,7 +721,7 @@ func autoIncrementSeatCheck(
 }
 
 // indexSurvives reports whether any draft row claims this index (whole-
-// face semantics: unclaimed = dropped). A nil draft edits no indexes —
+// grid semantics: unclaimed = dropped). A nil draft edits no indexes —
 // every live index survives.
 func indexSurvives(definition indexDefinition, draft []domain.StructureIndex) bool {
 	if draft == nil {

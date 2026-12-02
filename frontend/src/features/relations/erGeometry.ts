@@ -37,7 +37,7 @@ export function portsSignatureOf(
   return JSON.stringify([visible.map((column) => column.name), isExpanded, hasMore])
 }
 
-/** Which side of a card faces the other card (the edge exits the
+/** Which side of a card points toward the other card (the edge exits the
  *  nearest side — the "curve flows out of the nearest edge" feel). */
 export function portSideOf(thisX: number, otherX: number): 'L' | 'R' {
   return thisX <= otherX ? 'R' : 'L'

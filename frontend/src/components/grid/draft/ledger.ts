@@ -1,8 +1,8 @@
 /** The staged-state ledger: each user gesture appends one action, and
- *  the face's draft view is the fold of the actions over its live
+ *  the grid's draft view is the fold of the actions over its live
  *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Undo is
- *  the log minus its tail. Faces own eligibility and the folded values
- *  (a cell op's `after` is the face-folded value); the reducer knows
+ *  the log minus its tail. Grids own eligibility and the folded values
+ *  (a cell op's `after` is the grid-folded value); the reducer knows
  *  none of the vocabularies. */
 
 import type { RowRef } from './refs'
@@ -25,7 +25,7 @@ export type DraftOp<R extends RowRef = RowRef> =
   /** The row re-seats at `to` (clamped to the view's length). */
   | { kind: 'rowMove'; row: R; to: number }
   /** A surface-level field beside the rows (the table comment); not
-   *  row-domain — the face reads the log beside the fold. */
+   *  row-domain — the grid reads the log beside the fold. */
   | { kind: 'tableComment'; after: string }
 
 /** The draft row's shared spine: the stable id, the live origin (null
@@ -77,7 +77,7 @@ export function fold<E extends DraftRowSpine>(
         const [row] = rows.splice(index, 1)
         rows.splice(to, 0, row as E)
       }
-      // tableComment: not row-domain — the face reads the log beside
+      // tableComment: not row-domain — the grid reads the log beside
       // the fold
     }
   }

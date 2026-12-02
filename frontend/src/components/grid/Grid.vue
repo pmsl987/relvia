@@ -1196,7 +1196,7 @@ function textWidth(text: string, font: string): number {
   return measureCtx.measureText(text).width
 }
 
-/** A rendered cell's computed font — the exact face/size the column
+/** A rendered cell's computed font — the exact typeface/size the column
  *  shows in (user data font, user scale). Empty grids render no cells;
  *  a blank font simply skips the body half of the measurement. */
 function cellFont(): string {
@@ -2198,7 +2198,7 @@ defineExpose({
    *  to the focused row. */
   selectedRows: computed(() => selectedRows.value),
   /** The dev grid probe's mirror: the interaction state the public
-   *  face no longer carries. Product code does not read it. */
+   *  API no longer carries. Product code does not read it. */
   debugState: computed(() => ({
     editing: editing.value,
     composing: composing.value,
@@ -2599,7 +2599,7 @@ defineExpose({
                 :title="display(rows[virtualRow.index]?.[view.index] ?? null)"
               />
             </div>
-            <!-- The focused cell's whole edit face — input plus its
+            <!-- The focused cell's whole edit overlay — input plus its
                  editor decorations (calendar entry, chip, panel) —
                  hangs under ONE v-if: the decorations ride the focused
                  cell only (a shared global condition would paint them
@@ -2615,7 +2615,7 @@ defineExpose({
                 !cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)
               "
             >
-            <!-- Known defect, parked: on the selected face (the readonly
+            <!-- Known defect, parked: on the selected state (the readonly
                  state below) glyphs paint ~1px shorter than a plain cell
                  at every zoom step but 100%. Box heights are identical;
                  three CSS compensations (pt-px, a leading lock, an

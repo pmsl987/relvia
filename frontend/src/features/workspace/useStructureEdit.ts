@@ -61,13 +61,13 @@ export function useStructureEdit(tab: {
   /** The live primary key's member columns in key order, resolved
    *  from the table's indexes; empty when the table has none. */
   const livePrimaryKey = ref<string[]>([])
-  /** The live secondary indexes (PRIMARY excluded — the columns face's
-   *  key marks carry it); the index face's diff baseline. */
+  /** The live secondary indexes (PRIMARY excluded — the columns grid's
+   *  key marks carry it); the index grid's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
   /** The live foreign key constraints; the foreign keys section's
    *  read baseline (editing lands with its own batch). */
   const originalForeignKeys = ref<ForeignKeyMeta[]>([])
-  /** The faces' ledgers: one gesture appends one action, and the draft
+  /** The grids' ledgers: one gesture appends one action, and the draft
    *  views are the folds over the staged snapshots. A gesture in
    *  progress collects its ops beside the log; the fold reads the
    *  would-be state, so mid-gesture guards see it. */
@@ -150,7 +150,7 @@ export function useStructureEdit(tab: {
     structureEpoch.value++
   }
 
-  /** The index face's draft staged from the live secondary indexes
+  /** The index grid's draft staged from the live secondary indexes
    *  (PRIMARY excluded). The parts cell stages as free text — the
    *  parts' rendered spelling (column, prefix, desc, expression). */
   function draftFromIndexes(indexes: IndexMeta[]): StructureDraftIndex[] {
@@ -302,7 +302,7 @@ export function useStructureEdit(tab: {
 
   const columnRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
 
-  /** The faces' commit points — any new content clears the redo side. */
+  /** The grids' commit points — any new content clears the redo side. */
   function commitDraft(action: DraftAction<IdentityRowRef<number>>): void {
     draftRedo.value = []
     draftActions.value = [...draftActions.value, action]
@@ -342,14 +342,14 @@ export function useStructureEdit(tab: {
     commitFk({ ops })
   }
 
-  /** One gesture = one action on one face's log: a multi-verb body (a
+  /** One gesture = one action on one grid's log: a multi-verb body (a
    *  growing paste, a menu's per-cell loop) lands as a single undo
    *  step. Nested calls join the outer gesture. */
-  function runGesture<Face extends 'draft' | 'index' | 'fk', T>(
-    face: Face,
+  function runGesture<LogKey extends 'draft' | 'index' | 'fk', T>(
+    log: LogKey,
     body: () => T,
   ): T {
-    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
+    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
     if (open.value !== null) return body()
     open.value = []
     try {
@@ -359,8 +359,8 @@ export function useStructureEdit(tab: {
       open.value = null
       if (ops.length > 0) {
         const action = { ops }
-        if (face === 'draft') commitDraft(action)
-        else if (face === 'index') commitIndex(action)
+        if (log === 'draft') commitDraft(action)
+        else if (log === 'index') commitIndex(action)
         else commitFk(action)
       }
     }
@@ -368,24 +368,24 @@ export function useStructureEdit(tab: {
 
   /** The grip drag brackets its pointermoves: open at the press, close
    *  at the release — the whole drag is one action. Idempotent. */
-  function beginGesture(face: 'draft' | 'index' | 'fk'): void {
-    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
+  function beginGesture(log: 'draft' | 'index' | 'fk'): void {
+    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
     if (open.value === null) open.value = []
   }
 
-  function endGesture(face: 'draft' | 'index' | 'fk'): void {
-    const open = face === 'draft' ? draftGesture : face === 'index' ? indexGesture : fkGesture
+  function endGesture(log: 'draft' | 'index' | 'fk'): void {
+    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
     const ops = open.value
     open.value = null
     if (ops !== null && ops.length > 0) {
       const action = { ops }
-      if (face === 'draft') commitDraft(action)
-      else if (face === 'index') commitIndex(action)
+      if (log === 'draft') commitDraft(action)
+      else if (log === 'index') commitIndex(action)
       else commitFk(action)
     }
   }
 
-  /** Pop the face log's tail action onto the face's redo side — the
+  /** Pop the grid log's tail action onto the grid's redo side — the
    *  last gesture leaves. A drag gesture still open owns the log;
    *  undo stands down. */
   function undoFields(): void {
@@ -406,7 +406,7 @@ export function useStructureEdit(tab: {
     fkActions.value = popTail(fkActions.value)
   }
 
-  /** Re-apply the face's last undone gesture. */
+  /** Re-apply the grid's last undone gesture. */
   function redoFields(): void {
     if (draftGesture.value !== null || draftRedo.value.length === 0) return
     commitDraft(draftRedo.value[0]!)
@@ -676,7 +676,7 @@ export function useStructureEdit(tab: {
     structureEpoch.value++
   }
 
-  /** One field's unstage for the columns face — the draft field
+  /** One field's unstage for the columns grid — the draft field
    *  returns to the live column's value. False when there is nothing
    *  to return to: a deleted or brand-new row, or an unknown field. */
   function unstageField(rowId: number, field: string): boolean {
@@ -862,7 +862,7 @@ export function useStructureEdit(tab: {
     return true
   }
 
-  // --- index-face staging verbs -----------------------------------------
+  // --- index-grid staging verbs -----------------------------------------
 
   /** The name suggestion: the key list's column names joined under the
    *  idx_ prefix; a parts text with no plain column parts derives

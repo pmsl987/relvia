@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * A table's structure tab: the column-level structure editor's host.
- * The fields facet is the working grid (the draft staged from the live
+ * The fields tab is the working grid (the draft staged from the live
  * columns — edits land in the buffer, the changed cells carry the
  * unsaved mark), the right panel stages the selected row's rare
  * attributes (same buffer), and the preview band renders the server's
@@ -125,14 +125,14 @@ onBeforeUnmount(() => {
 })
 onDeactivated(() => endGripDrag?.())
 
-// --- sections: the sub-tab strip over the editor's facets -----------
+// --- tabs: the editor's sub-tab strip -----------
 
-const sections = ['fields', 'indexes', 'foreignKeys', 'checks', 'triggers', 'options'] as const
-type Section = (typeof sections)[number]
+const tabs = ['fields', 'indexes', 'foreignKeys', 'checks', 'triggers', 'options'] as const
+type TabKey = (typeof tabs)[number]
 
-const activeSection = ref<Section>('fields')
+const activeTab = ref<TabKey>('fields')
 
-// --- the fields facet: the draft as an editable grid ------------------
+// --- the fields tab: the draft as an editable grid ------------------
 
 /** Server-vocabulary attributes (the structure domain's words, not
  *  translated — same convention as the inspector's raw values). Type
@@ -248,9 +248,9 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
     // constraint on; a primary member renders NOT NULL whatever its
     // draft flag says (the plan's own fold).
     !(row.nullable && !row.primary),
-    // The Default cell paints the state's SQL face: the NULL marker
+    // The Default cell paints the state's SQL text: the NULL marker
     // for no default, the two-quote literal for the empty string,
-    // anything else as itself — no state shares another's face.
+    // anything else as itself — no state shares another's text.
     defaultCellText(row.default),
     row.primary,
     mark === 'PRI' ? '' : mark,
@@ -906,7 +906,7 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
  *  reload/rebuild. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
 
-// --- the edit verb bar's contract: the facet-routed undo stack; the
+// --- the edit verb bar's contract: the tab-routed undo stack; the
 //     page's locks fold into the gates ---
 const fieldsContract: EditSessionContract = {
   pending: edit.dirtyCount,
@@ -948,21 +948,21 @@ const foreignKeysContract: EditSessionContract = {
 }
 
 const editContract = computed(() =>
-  activeSection.value === 'fields'
+  activeTab.value === 'fields'
     ? fieldsContract
-    : activeSection.value === 'indexes'
+    : activeTab.value === 'indexes'
       ? indexesContract
       : foreignKeysContract,
 )
-const onStackedFacet = computed(
+const onGridTab = computed(
   () =>
-    activeSection.value === 'fields' ||
-    activeSection.value === 'indexes' ||
-    activeSection.value === 'foreignKeys',
+    activeTab.value === 'fields' ||
+    activeTab.value === 'indexes' ||
+    activeTab.value === 'foreignKeys',
 )
 
 useUndoKeys(
-  () => (onStackedFacet.value ? editContract.value : null),
+  () => (onGridTab.value ? editContract.value : null),
   () => props.tab.id === workspace.activeTabId,
 )
 
@@ -1033,7 +1033,7 @@ function onAttributeStage(
   edit.stageField(row.id, field, value)
 }
 
-// --- the indexes facet: the secondary indexes as an editable grid -----
+// --- the indexes tab: the secondary indexes as an editable grid -----
 // The grid's columns, slot maps, and the text verbs' mappings derive
 // from the spec in lib/indexGridColumns — one entry per column.
 
@@ -1056,7 +1056,7 @@ const indexWidthOverrides = ref<Record<string, number>>({
   Columns: 220,
 })
 
-/** The index staging verbs' shared gate — the fields facet's gate at
+/** The index staging verbs' shared gate — the fields grid's gate at
  *  index vocabulary. */
 const indexStageGate = computed(() => indexGrid.view.editable)
 
@@ -1078,7 +1078,7 @@ const fkHeaderLabels = computed<Record<string, string>>(() => ({
   'On Delete': t('structure.foreignKeys.onDelete'),
 }))
 
-/** Local map, not persisted — the section's remount keeps the user's
+/** Local map, not persisted — the tab's remount keeps the user's
  *  dragged widths (the index grid's same wiring). */
 const fkWidthOverrides = ref<Record<string, number>>({})
 
@@ -1170,7 +1170,7 @@ function onIndexRowDelete(payload: RowDeletePayload): void {
   runIndexRowDelete(payload)
 }
 
-/** The spanning-selection's text verbs mirror the fields facet's; the
+/** The spanning-selection's text verbs mirror the fields grid's; the
  *  column mappings and their clear semantics derive from the grid's
  *  column spec (lib/indexGridColumns). Addressed by row id — a paste
  *  that grew the draft stages the row it grew, not the walked index. */
@@ -1252,7 +1252,7 @@ function onIndexPaste(event: ClipboardEvent): void {
   edit.runGesture('index', () => indexActions.onPaste(event))
 }
 
-// --- the index facet's row verbs: the verb bar's add/remove at index
+// --- the index grid's row verbs: the verb bar's add/remove at index
 // vocabulary; staged deletes restore (the cell menu, the undo). ---
 
 const indexGridEl = ref<InstanceType<typeof Grid> | null>(null)
@@ -1288,7 +1288,7 @@ function onDeleteSelectedIndexRows(): void {
 }
 
 /** The index grid's own cell menu: copy, paste, revert, add, insert,
- *  remove, restore — the fields facet's verbs at index vocabulary. */
+ *  remove, restore — the fields grid's verbs at index vocabulary. */
 
 /** The row's staged-away index fields, from the index diff (a rename
  *  stages the name cell alone). */
@@ -1454,7 +1454,7 @@ const indexMenuItems: MenuItem[] = [
   },
 ]
 
-// --- the foreign keys section: the constraint aggregates as an
+// --- the foreign keys tab: the constraint aggregates as an
 // editable grid — the index grid's verbs at foreign key vocabulary ---
 // The grid's columns and mappings derive from the spec in
 // lib/foreignKeyGridColumns — one entry per column.
@@ -1863,7 +1863,7 @@ function onFkPopoverClose(): void {
     :class="edit.applying.value ? 'cursor-progress' : ''"
   >
     <div class="flex min-h-0 flex-1 flex-col">
-      <!-- section strip: the inspector's sub-view vocabulary (quiet
+      <!-- tab strip: the inspector's sub-view vocabulary (quiet
            pills, accent on the active one); a running apply pins the
            panel below inert (pointer-events off, the cursor carries
            the progress word). The row verbs and the commit verbs share
@@ -1874,28 +1874,28 @@ function onFkPopoverClose(): void {
         :class="edit.applying.value ? 'pointer-events-none' : ''"
       >
         <button
-          v-for="section in sections"
-          :key="section"
+          v-for="tab in tabs"
+          :key="tab"
           class="flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
           :class="
-            activeSection === section
+            activeTab === tab
               ? 'bg-accent text-foreground'
               : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           "
-          @click="activeSection = section"
+          @click="activeTab = tab"
         >
-          {{ t(`structure.tabs.${section}`) }}
+          {{ t(`structure.tabs.${tab}`) }}
         </button>
       </div>
 
-      <!-- upper band: the facet's main content (the working list) — the
+      <!-- upper band: the grid's main content (the working list) — the
            body of the tab, always open -->
       <div
         class="flex min-h-0 flex-1 flex-col"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
       >
         <UiStateBlock
-          v-if="activeSection === 'fields' && edit.error.value"
+          v-if="activeTab === 'fields' && edit.error.value"
           :message="edit.error.value"
           tone="error"
           mono
@@ -1909,7 +1909,7 @@ function onFkPopoverClose(): void {
              grid's own header line continued (same muted band, the
              selected field's name in its place); the row verbs live in
              the verb bar below, the seat grip in the grid's gutter. -->
-        <div v-else-if="activeSection === 'fields'" class="flex min-h-0 flex-1">
+        <div v-else-if="activeTab === 'fields'" class="flex min-h-0 flex-1">
           <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <Grid
               ref="gridEl"
@@ -1939,10 +1939,10 @@ function onFkPopoverClose(): void {
           <!-- the attributes panel: a resident shell — the empty state
                is a caption, not an absence (the grid's width never
                jumps on selection). The header line continues the grid
-               header's own face: the height comes from the grid
+               header's own presentation: the height comes from the grid
                instance's exposed headerHeight (one source, no drift);
                the muted band, the mono semibold label, and the bottom
-               rule are the header row's face in Grid.vue's template —
+               rule are the header row's presentation in Grid.vue's template —
                a change there is a change here. -->
           <aside class="flex w-72 shrink-0 flex-col border-l border-border">
             <div
@@ -1967,12 +1967,12 @@ function onFkPopoverClose(): void {
             </div>
           </aside>
         </div>
-        <!-- the options facet: table-level attributes as a vertical
+        <!-- the options form: table-level attributes as a vertical
              form — the table comment's home (a low-frequency edit
              that doesn't earn a permanent band); the remaining
              attributes arrive with their batch -->
         <div
-          v-else-if="activeSection === 'options'"
+          v-else-if="activeTab === 'options'"
           class="flex flex-1 flex-col gap-1.5 overflow-auto p-3"
         >
           <span class="text-2xs text-muted-foreground">
@@ -1986,11 +1986,11 @@ function onFkPopoverClose(): void {
           </div>
           <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
         </div>
-        <!-- the indexes facet: the secondary indexes as an editable
-             grid — the fields facet's verbs at index vocabulary (the
+        <!-- the indexes tab: the secondary indexes as an editable
+             grid — the fields grid's verbs at index vocabulary (the
              verb bar's add/remove, the cell menu); PRIMARY is not
-             a row here (the fields face's key marks carry it) -->
-        <div v-else-if="activeSection === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
+             a row here (the fields grid's key marks carry it) -->
+        <div v-else-if="activeTab === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
           <Grid
             ref="indexGridEl"
             :instance="indexGrid"
@@ -2011,11 +2011,11 @@ function onFkPopoverClose(): void {
             @paste="onIndexPaste"
           />
         </div>
-        <!-- the foreign keys section: the constraint aggregates as an
+        <!-- the foreign keys tab: the constraint aggregates as an
              editable grid — the index grid's verbs at foreign key
              vocabulary; the reference popover summons from the cell's
              action entry -->
-        <div v-else-if="activeSection === 'foreignKeys'" class="relative flex min-h-0 flex-1 flex-col">
+        <div v-else-if="activeTab === 'foreignKeys'" class="relative flex min-h-0 flex-1 flex-col">
           <Grid
             ref="fkGridEl"
             :instance="fkGrid"
@@ -2036,7 +2036,7 @@ function onFkPopoverClose(): void {
             @paste="onFkPaste"
           />
         </div>
-        <!-- the other facets are placeholders until their batches land -->
+        <!-- the other tabs are placeholders until their batches land -->
         <div v-else class="flex flex-1 items-center justify-center">
           <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
         </div>
@@ -2044,13 +2044,13 @@ function onFkPopoverClose(): void {
 
       <!-- the write verb bar: the row verbs and the commit group at
            the grid's foot (the data tab's verb bar — one grammar); the
-           row verbs speak the active facet's vocabulary, the undo
+           row verbs speak the active grid's vocabulary, the undo
            stack follows it, the staged count rides beside the commit
            group. -->
-      <UiVerbBar :contract="editContract" :undoable="onStackedFacet">
-        <template v-if="onStackedFacet" #row-verbs>
+      <UiVerbBar :contract="editContract" :undoable="onGridTab">
+        <template v-if="onGridTab" #row-verbs>
           <UiButton
-            v-if="activeSection === 'fields'"
+            v-if="activeTab === 'fields'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -2061,7 +2061,7 @@ function onFkPopoverClose(): void {
             {{ t('structure.addColumn') }}
           </UiButton>
           <UiButton
-            v-else-if="activeSection === 'indexes'"
+            v-else-if="activeTab === 'indexes'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -2083,7 +2083,7 @@ function onFkPopoverClose(): void {
             {{ t('structure.addForeignKey') }}
           </UiButton>
           <UiButton
-            v-if="activeSection === 'fields'"
+            v-if="activeTab === 'fields'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -2095,7 +2095,7 @@ function onFkPopoverClose(): void {
             {{ t('structure.menu.removeField') }}
           </UiButton>
           <UiButton
-            v-else-if="activeSection === 'indexes'"
+            v-else-if="activeTab === 'indexes'"
             variant="ghost"
             size="sm"
             class="h-6"

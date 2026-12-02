@@ -101,7 +101,7 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 }
 
 // foreignKeyChanges resolves the draft's constraint rows against the
-// live aggregates. Whole-face semantics: a live constraint no draft
+// live aggregates. Whole-grid semantics: a live constraint no draft
 // row claims is dropped; a claimed row whose effective definition
 // changed renders a DROP+ADD pair (MySQL has no ALTER FOREIGN KEY).
 // Column renames project through both column lists of a
@@ -122,7 +122,7 @@ func (conn *Conn) foreignKeyChanges(
 	// The nil path also skips the local gates on purpose: a draft that
 	// edits no constraints cannot collide, and a dropped column a live
 	// constraint still holds is the database's own error to raise
-	// (error 1826, verbatim) — the plan does not speak for a face the
+	// (error 1826, verbatim) — the plan does not speak for a grid the
 	// user never touched.
 	if draft == nil {
 		return foreignKeyPlan{}, nil
@@ -131,7 +131,7 @@ func (conn *Conn) foreignKeyChanges(
 		return foreignKeyPlan{}, nil
 	}
 
-	// The columns face's edits: renames pass through constraint
+	// The columns grid's edits: renames pass through constraint
 	// definitions the way the server would, drops are final names.
 	renameMap := make(map[string]string, len(steps))
 	dropped := make(map[string]bool, len(steps))
@@ -178,7 +178,7 @@ func (conn *Conn) foreignKeyChanges(
 	}
 
 	plan := foreignKeyPlan{}
-	// Whole-face drops: a live constraint no draft row claims. A
+	// Whole-grid drops: a live constraint no draft row claims. A
 	// claimed-and-changed constraint drops further down, with its
 	// redefinition — MySQL has no ALTER FOREIGN KEY, so every change
 	// is a DROP+ADD pair.
@@ -221,7 +221,7 @@ func (conn *Conn) foreignKeyChanges(
 		// a row the server rewrites for free renders no clauses — and
 		// no validation either, the live constraint is its own proof.
 		// A column a surviving unchanged constraint holds, dropped by
-		// the columns face in this same run, reports through the
+		// the columns grid in this same run, reports through the
 		// claimed-column gate below.
 		if liveRow != nil && name == row.Origin &&
 			sameStrings(effectiveColumns(row.Columns, renameMap), effectiveColumns(liveRow.Columns, renameMap)) &&
@@ -363,7 +363,7 @@ func (conn *Conn) foreignKeyChanges(
 
 	// A dropped column may not take a surviving constraint with it:
 	// the seat order drops foreign keys first, so a constraint the run
-	// also drops (a whole-face drop or a redefinition pair) releases
+	// also drops (a whole-grid drop or a redefinition pair) releases
 	// its columns — only the run's survivors gate.
 	for _, constraint := range live {
 		if !claimed[constraint.Name] || changedOrigins[constraint.Name] {

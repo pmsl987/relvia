@@ -37,7 +37,7 @@ function onResizeStart(event: MouseEvent): void {
 function onResizeMove(event: MouseEvent): void {
   if (!drag || !band.value) return
   // The ceiling is the card itself: leave the toolbar, the section
-  // strip, and a working minimum of the facet above; beyond that the
+  // strip, and a working minimum of the grid above; beyond that the
   // band takes whatever the card has.
   const card = band.value.parentElement
   const max = card ? Math.max(96, card.clientHeight - 208) : 320

@@ -28,7 +28,7 @@ export interface SelectionIO<R extends RowRef> {
   fieldAt: (column: string) => string | null
   resolveRow: (rowIndex: number) => R | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
-  /** The one write entry for faces whose per-cell write is a batch
+  /** The one write entry for grids whose per-cell write is a batch
    *  primitive: stage folds only, apply lands the whole walk in one
    *  call. Absent: stage writes each cell itself. */
   apply?: (changes: CellChange<R>[]) => void

@@ -118,7 +118,7 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 	// The rename path (origin != name) runs the schema-scope name gate,
 	// a catalog read — its assertion lives in the integration suite.
 
-	t.Run("an unclaimed live constraint is the whole-face drop", func(t *testing.T) {
+	t.Run("an unclaimed live constraint is the whole-grid drop", func(t *testing.T) {
 		plan, err := classifyFk(t, live, []domain.StructureForeignKey{
 			{Origin: "fk_other", Name: "fk_other", Columns: []string{"b"}, RefTable: "other", RefColumns: []string{"id"}},
 		}, nil)
@@ -188,7 +188,7 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 		}
 	})
 
-	t.Run("the nil draft edits nothing; the empty slice drops the face", func(t *testing.T) {
+	t.Run("the nil draft edits nothing; the empty slice drops the grid", func(t *testing.T) {
 		plan, err := classifyFk(t, live, nil, nil)
 		if err != nil || !plan.empty() {
 			t.Fatalf("nil is no edits, got %v %v", plan, err)
@@ -198,7 +198,7 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(plan.drop) != 2 {
-			t.Fatalf("the empty target set drops the face, got %v", plan.drop)
+			t.Fatalf("the empty target set drops the grid, got %v", plan.drop)
 		}
 	})
 

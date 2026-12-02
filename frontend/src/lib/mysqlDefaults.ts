@@ -2,14 +2,14 @@
  * The Default column's states and their channels: a typed text commits
  * as the literal itself, the two-quote spelling commits as the empty
  * string, an empty commit clears the default, and the cell paints each
- * state as its SQL face. Dialect knowledge lives in lib, not in the
+ * state as its SQL text. Dialect knowledge lives in lib, not in the
  * grid.
  */
 
 /** The Default cell's value for a draft default — the state's SQL
- *  face: null keeps the grid's NULL marker, the empty string paints
+ *  text: null keeps the grid's NULL marker, the empty string paints
  *  the two-quote literal, anything else as itself. No state shares
- *  another's face; blank is no state's face. */
+ *  another's text; blank is no state's text. */
 export function defaultCellText(value: string | null): string | null {
   if (value === '') return "''"
   return value

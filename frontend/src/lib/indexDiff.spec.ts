@@ -43,7 +43,7 @@ describe('diffIndexes', () => {
     expect(diffIndexes(live, [draftRow({ partsText: '`a`' })])).toEqual([])
   })
 
-  it('an unclaimed live index drops (whole-face semantics)', () => {
+  it('an unclaimed live index drops (whole-grid semantics)', () => {
     const live = [liveIndex({}), liveIndex({ name: 'k_b', columns: ['b'], parts: [{ column: 'b', prefix: 0, desc: false, expression: '' }] })]
     expect(diffIndexes(live, [draftRow({})])).toEqual([
       { kind: 'drop', origin: 'k_b' },

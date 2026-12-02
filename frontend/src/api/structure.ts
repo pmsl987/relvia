@@ -54,8 +54,8 @@ export interface StructureIndexPartInput {
   expression?: string
 }
 
-/** One row of the draft's index face, secondary indexes only: PRIMARY
- *  is the columns face's key marks, never a row here. */
+/** One row of the draft's index grid, secondary indexes only: PRIMARY
+ *  is the columns grid's key marks, never a row here. */
 export interface StructureIndexInput {
   /** The live index name this row edits; '' = a new index; a rename
    *  is name differing from a non-empty origin. */
@@ -84,7 +84,7 @@ export interface StructureDraftInput {
    *  order otherwise. */
   primary_columns?: string[]
   /** Additive; absent = no index edits. Indexes the draft never
-   *  claims are dropped — whole-face semantics, guarded by the bill
+   *  claims are dropped — whole-grid semantics, guarded by the bill
    *  review. */
   indexes?: StructureIndexInput[]
   /** Additive in the same shape: absent = no foreign key edits; a

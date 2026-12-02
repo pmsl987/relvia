@@ -1,4 +1,4 @@
-/** Index-draft diff: the index face's editing-state view of what
+/** Index-draft diff: the index grid's editing-state view of what
  *  changed — the sibling of structureDiff for the index grid.
  *
  *  The authoritative statements come from the server's plan; this diff

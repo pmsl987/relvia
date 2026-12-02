@@ -47,10 +47,10 @@ const fontPick = computed({
   set: (value: number) => setFontPrefs({ dataFontSize: value }),
 })
 
-// Offered faces are filtered by what the machine really has; a picked
-// face that later disappears degrades to the fallback in the stack.
+// Offered typefaces are filtered by what the machine really has; a picked
+// typeface that later disappears degrades to the fallback in the stack.
 // The first entry is the default (value '' — no override), named by
-// the face the stack actually resolves to on this machine.
+// the typeface the stack actually resolves to on this machine.
 const monoDefault = ['SF Mono', 'Fira Code', 'JetBrains Mono', 'Consolas'].find(fontAvailable) ?? ''
 const sansDefault = fontAvailable('Segoe UI') ? 'Segoe UI' : ''
 const monoFaces = ['Consolas', 'Cascadia Mono', 'JetBrains Mono', 'Courier New'].filter(fontAvailable)

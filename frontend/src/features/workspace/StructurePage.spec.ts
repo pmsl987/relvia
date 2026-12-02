@@ -44,10 +44,10 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * guard, plan-missing guard, plan-error guard, in-apply lock, the
  * stop click, the failure-keeps-buffer contract), discard, undo
  * (discriminated from discard), redo, the unmount stop path. The
- * indexes facet's block adds: the unique toggle (the live flag's
+ * indexes grid's block adds: the unique toggle (the live flag's
  * opposite), the kind's lowercase fold, the rename's wire form, the
  * parts text's parse-through, add index, delete selected (the gate
- * and the whole-face drop).
+ * and the whole-grid drop).
  *
  * Known remainder, named: the grid's own template wiring (the real
  * click/input DOM bindings — machine specs cover the handlers, a
@@ -285,7 +285,7 @@ async function settlePlan(): Promise<void> {
   await flushPromises()
 }
 
-/** The index facet's fixture: one live secondary index (the face
+/** The index grid's fixture: one live secondary index (the grid
  *  shows secondary indexes only — PRIMARY never renders a row).
  *  Installed per test; the base mock's table_info carries PRIMARY
  *  alone. */
@@ -316,8 +316,8 @@ function withSecondaryIndex(): void {
   )
 }
 
-/** The section strip's indexes pill — the facet's grid mounts on it. */
-async function openIndexesFacet(wrapper: VueWrapper): Promise<void> {
+/** The tab strip's indexes pill — the indexes grid mounts on it. */
+async function openIndexesTab(wrapper: VueWrapper): Promise<void> {
   const pill = wrapper.findAll('button').find((button) => button.text() === '索引')
   if (!pill) throw new Error('the indexes pill not found')
   await pill.trigger('click')
@@ -352,7 +352,7 @@ afterEach(async () => {
   server.close()
 })
 
-describe('the fields facet write verbs', () => {
+describe('the fields grid write verbs', () => {
   it('an empty draft keeps apply disabled — nothing staged, nothing to commit', async () => {
     const wrapper = await mountPage()
     expect(verbButton(wrapper, '提交')!.attributes('disabled')).toBeDefined()
@@ -622,11 +622,11 @@ describe('the fields facet write verbs', () => {
   })
 })
 
-describe('the indexes facet write verbs', () => {
+describe('the indexes grid write verbs', () => {
   it("the unique cell stages the live flag's opposite; the plan carries it", async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     const machine = indexMachineOf(wrapper)
     const unique = indexOfColumn(wrapper, 'Unique')
     machine.clickCell(mouse(), 0, unique)
@@ -640,7 +640,7 @@ describe('the indexes facet write verbs', () => {
   it("the kind cell stages the wire's lowercase word", async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     const machine = indexMachineOf(wrapper)
     machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Kind'))
     machine.cellKeydown(key('F2'))
@@ -652,7 +652,7 @@ describe('the indexes facet write verbs', () => {
   it('the name cell stages a rename; origin and the new name ride together', async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     const machine = indexMachineOf(wrapper)
     machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Name'))
     machine.cellKeydown(key('F2'))
@@ -665,7 +665,7 @@ describe('the indexes facet write verbs', () => {
   it('the parts cell stages as text; the plan carries the parsed parts', async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     const machine = indexMachineOf(wrapper)
     machine.clickCell(mouse(), 0, indexOfColumn(wrapper, 'Columns'))
     machine.cellKeydown(key('F2'))
@@ -680,7 +680,7 @@ describe('the indexes facet write verbs', () => {
   it('the add index verb stages a fresh row; the plan carries the unclaimed origin', async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     await verbButton(wrapper, '添加索引')!.trigger('click')
     const row = await lastIndexRow()
     expect(staged(wrapper)).toBe(true)
@@ -691,7 +691,7 @@ describe('the indexes facet write verbs', () => {
   it('delete selected starts disabled — no selection to delete', async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     const remove = verbButton(wrapper, '删除索引')
     expect(remove).toBeDefined()
     expect(remove!.attributes('disabled')).toBeDefined()
@@ -700,7 +700,7 @@ describe('the indexes facet write verbs', () => {
   it("delete selected with a selection stages the drop; the plan's target set loses the index", async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
-    await openIndexesFacet(wrapper)
+    await openIndexesTab(wrapper)
     stubSelection.value = { row: 0, column: 0 }
     await flushPromises()
     const remove = verbButton(wrapper, '删除索引')
@@ -712,8 +712,8 @@ describe('the indexes facet write verbs', () => {
   })
 })
 
-describe('the foreign keys facet write verbs', () => {
-  /** The fk facet's fixture: one live constraint; installed per test. */
+describe('the foreign keys grid write verbs', () => {
+  /** The fk grid's fixture: one live constraint; installed per test. */
   function withForeignKey(): number {
     const marker = captured.plans.length
     server.use(
@@ -750,7 +750,7 @@ describe('the foreign keys facet write verbs', () => {
     return marker
   }
 
-  async function openForeignKeysFacet(wrapper: VueWrapper): Promise<void> {
+  async function openForeignKeysTab(wrapper: VueWrapper): Promise<void> {
     const pill = wrapper.findAll('button').find((button) => button.text() === '外键')
     if (!pill) throw new Error('the foreign keys pill not found')
     await pill.trigger('click')
@@ -781,7 +781,7 @@ describe('the foreign keys facet write verbs', () => {
   it('the add verb stages a fresh row; the plan carries the unclaimed origin', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     await verbButton(wrapper, '添加外键')!.trigger('click')
     const row = await lastFkRow(marker)
     expect(staged(wrapper)).toBe(true)
@@ -792,7 +792,7 @@ describe('the foreign keys facet write verbs', () => {
   it('the reference cell stages its text; the plan carries the parsed reference', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     const machine = fkMachineOf(wrapper)
     machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Reference'))
     machine.cellKeydown(key('F2'))
@@ -805,7 +805,7 @@ describe('the foreign keys facet write verbs', () => {
   it('the action cell stages the wire word; the live value carries untouched', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     const machine = fkMachineOf(wrapper)
     machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'On Delete'))
     machine.cellKeydown(key('F2'))
@@ -818,7 +818,7 @@ describe('the foreign keys facet write verbs', () => {
   it('the name cell stages a rename; origin and the new name ride together', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     const machine = fkMachineOf(wrapper)
     machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Name'))
     machine.cellKeydown(key('F2'))
@@ -831,7 +831,7 @@ describe('the foreign keys facet write verbs', () => {
   it('the columns cell stages a single pick through the combobox text', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     const machine = fkMachineOf(wrapper)
     machine.clickCell(mouse(), 0, fkColumnSlot(wrapper, 'Columns'))
     machine.cellKeydown(key('F2'))
@@ -840,10 +840,10 @@ describe('the foreign keys facet write verbs', () => {
     expect(row?.columns).toEqual(['gen']) // the live pick 'label' would be an echo — zero changes
   })
 
-  it('delete selected starts disabled; a selection stages the whole-face drop', async () => {
+  it('delete selected starts disabled; a selection stages the whole-grid drop', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
-    await openForeignKeysFacet(wrapper)
+    await openForeignKeysTab(wrapper)
     const remove = verbButton(wrapper, '删除外键')
     expect(remove).toBeDefined()
     expect(remove!.attributes('disabled')).toBeDefined()

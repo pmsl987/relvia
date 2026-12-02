@@ -82,8 +82,8 @@ type StructureIndexPart struct {
 	Expression string `json:"expression,omitempty"`
 }
 
-// StructureIndex is one row of the draft's index face, secondary
-// indexes only: PRIMARY is the columns face's key marks, never a row
+// StructureIndex is one row of the draft's index grid, secondary
+// indexes only: PRIMARY is the columns grid's key marks, never a row
 // here. Origin is the live index name this row edits ("" means a new
 // index; a rename is Name differing from a non-empty Origin).
 type StructureIndex struct {
@@ -144,7 +144,7 @@ type StructureDraft struct {
 	PrimaryColumns []string `json:"primary_columns,omitempty"`
 	// Indexes is additive. Absent (nil) = no index edits; a non-nil
 	// slice is the target set — a live index it never claims is
-	// dropped (whole-face semantics, guarded by the bill review).
+	// dropped (whole-grid semantics, guarded by the bill review).
 	Indexes []StructureIndex `json:"indexes"`
 	// ForeignKeys is additive in the same shape: absent (nil) = no
 	// foreign key edits; a non-nil slice is the target set — a live

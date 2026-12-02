@@ -87,7 +87,7 @@ export interface MenuIO<Id = number> {
   rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
   /** The revert capability — the column's draft field plus the row's
    *  fields currently staged away from their live values. Absent: the
-   *  revert entries never appear (the face stages no diff to revert). */
+   *  revert entries never appear (the grid stages no diff to revert). */
   revert?: {
     fieldOf: (column: string) => string | null
     stagedFieldsOf: (rowId: Id) => Set<string>
@@ -107,7 +107,7 @@ export function useDraftMenu<Id = number>(
     // The selection's rows as listed; the delete/restore buckets and
     // the single-revert suppression ride spanning selections only
     // (more than one row) — a one-row selection keeps the single-row
-    // verbs (the insert face's remove rides the listed rows as-is).
+    // verbs (the insert grid's remove rides the listed rows as-is).
     const selectedRows =
       payload.selection && payload.selection.rows.length > 0 ? payload.selection.rows : null
     const spanningRows =

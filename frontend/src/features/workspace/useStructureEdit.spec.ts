@@ -462,7 +462,7 @@ describe('useStructureEdit index staging', () => {
     expect(edit.indexDraft.value).toHaveLength(1)
     expect(edit.indexDraft.value[0]).toMatchObject({ origin: 'k_label', name: 'k_label' })
     expect(edit.indexDraft.value[0].partsText).toBe('label')
-    expect(edit.dirtyCount.value).toBe(0) // a clean draft, index face included
+    expect(edit.dirtyCount.value).toBe(0) // a clean draft, index grid included
   })
 
   it('plans an index edit: the staged parts ride the payload, untouched rows echo', async () => {
