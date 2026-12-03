@@ -9,6 +9,7 @@
  */
 
 import type { ForeignKeyMeta } from '@/api/metadata'
+import { sameActionWords } from '@/lib/foreignKeyActions'
 
 export interface StructureDraftForeignKey {
   id: number
@@ -38,19 +39,12 @@ export type ForeignKeyChange =
   | { kind: 'drop'; origin: string }
   | { kind: 'redefine'; origin: string; fk: StructureDraftForeignKey; fields: ForeignKeyField[] }
 
-/** The actions compare through their synonym pair, case-insensitively;
- *  an untouched side ('' — the live value carries) never reads as a
- *  change. The staged words are the lowercase vocabulary, the live
- *  side the server's own spellings. */
+/** The actions compare through the shared synonym fold; an untouched
+ *  side ('' — the live value carries) never reads as a change. The
+ *  staged words are the lowercase vocabulary, the live side the
+ *  server's own spellings. */
 function sameAction(live: string, staged: string): boolean {
-  if (staged === '') return true
-  const stagedWord = staged.trim().toLowerCase()
-  const liveWord = live.trim().toLowerCase()
-  return (
-    stagedWord === liveWord ||
-    (stagedWord === 'no action' && liveWord === 'restrict') ||
-    (stagedWord === 'restrict' && liveWord === 'no action')
-  )
+  return staged === '' || sameActionWords(live, staged)
 }
 
 export function diffForeignKeys(

@@ -68,8 +68,7 @@ func TestApplyChangesIntegration(t *testing.T) {
 		Inserts: []domain.RowInsert{{
 			Values: []domain.CellChange{{Column: "id", Value: float64(3)}, {Column: "name", Value: "gamma"}},
 		}},
-		Deletes: []domain.RowDelete{{KeyValues: []any{float64(2)}},
-		},
+		Deletes: []domain.RowDelete{{KeyValues: []any{float64(2)}}},
 	})
 	if err != nil {
 		t.Fatalf("apply: %v", err)

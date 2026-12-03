@@ -295,16 +295,16 @@ func indexChanges(
 	for _, row := range draft {
 		name := strings.TrimSpace(row.Name)
 		if row.Origin == "PRIMARY" {
-			return indexPlan{}, planConflict("index_primary_reserved",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexPrimaryReserved,
 				"PRIMARY is the columns grid's key marks, not an index row: "+name,
 				map[string]any{"index": name})
 		}
 		if name == "" {
-			return indexPlan{}, planConflict("index_name_empty",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexNameEmpty,
 				"index name is empty", nil)
 		}
 		if seen[name] {
-			return indexPlan{}, planConflict("index_name_exists",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexNameExists,
 				"duplicate index name in the draft: "+name,
 				map[string]any{"index": name})
 		}
@@ -316,7 +316,7 @@ func indexChanges(
 		// Kind: staged text folds to the DDL word; "" means untouched.
 		stagedKind := indexKindValues[strings.ToLower(strings.TrimSpace(row.Kind))]
 		if row.Kind != "" && stagedKind == "" {
-			return indexPlan{}, planConflict("index_kind_invalid",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexKindInvalid,
 				"unknown index kind: "+row.Kind, map[string]any{"index": name})
 		}
 
@@ -325,13 +325,13 @@ func indexChanges(
 		// BTREE — a phantom diff on the next plan). A live HASH index
 		// proves its engine already stores one.
 		if uniqueStaged(row.Unique) && (stagedKind == "FULLTEXT" || stagedKind == "SPATIAL") {
-			return indexPlan{}, planConflict("index_kind_unique",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexKindUnique,
 				"a FULLTEXT/SPATIAL index cannot be unique: "+name,
 				map[string]any{"index": name})
 		}
 		if stagedKind == "HASH" && engine != "" && !hashKindEngines[engine] &&
 			(liveRow == nil || liveRow.Kind != "HASH") {
-			return indexPlan{}, planConflict("index_kind_unsupported",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexKindUnsupported,
 				"HASH indexes store only on MEMORY/NDB: "+name,
 				map[string]any{"index": name, "engine": engine})
 		}
@@ -345,7 +345,7 @@ func indexChanges(
 		// the live list; a present-but-empty list is an explicit clear
 		// and the plan refuses it (an index needs at least one part).
 		if row.Parts != nil && len(row.Parts) == 0 {
-			return indexPlan{}, planConflict("index_parts_empty",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexPartsEmpty,
 				"an index needs at least one key part: "+name,
 				map[string]any{"index": name})
 		}
@@ -367,7 +367,7 @@ func indexChanges(
 					column = resolved
 				}
 				if !liveColumnNames[column] {
-					return indexPlan{}, planConflict("index_column_missing",
+					return indexPlan{}, planConflict(domain.StructureReasonIndexColumnMissing,
 						"index part names a missing column: "+wire.Column,
 						map[string]any{"index": name, "column": wire.Column})
 				}
@@ -386,7 +386,7 @@ func indexChanges(
 			// A new index: the staged parts (or the BTREE default) are
 			// the whole definition.
 			if len(parts) == 0 {
-				return indexPlan{}, planConflict("index_parts_empty",
+				return indexPlan{}, planConflict(domain.StructureReasonIndexPartsEmpty,
 					"an index needs at least one key part: "+name,
 					map[string]any{"index": name})
 			}
@@ -396,7 +396,7 @@ func indexChanges(
 			continue
 		}
 		if liveRow == nil {
-			return indexPlan{}, planConflict("index_origin_missing",
+			return indexPlan{}, planConflict(domain.StructureReasonIndexOriginMissing,
 				"index no longer exists: "+row.Origin,
 				map[string]any{"index": row.Origin})
 		}
@@ -713,7 +713,7 @@ func autoIncrementSeatCheck(
 		if pkSeats[name] || indexSeats[name] {
 			continue
 		}
-		return planConflict("pk_auto_increment",
+		return planConflict(domain.StructureReasonPkAutoIncrement,
 			"the auto_increment column must stay a key column: "+name,
 			map[string]any{"column": name})
 	}
@@ -757,13 +757,13 @@ func simulateIndexNameEvolution(live []indexDefinition, draft []domain.Structure
 		switch {
 		case row.Origin == "":
 			if names[name] {
-				return planConflict("index_name_exists",
+				return planConflict(domain.StructureReasonIndexNameExists,
 					"index already exists: "+name, map[string]any{"index": name})
 			}
 			names[name] = true
 		case name != row.Origin:
 			if names[name] && !claimedDrops[name] {
-				return planConflict("index_rename_collision",
+				return planConflict(domain.StructureReasonIndexRenameCollision,
 					"renamed index collides with an existing one: "+name,
 					map[string]any{"index": name})
 			}

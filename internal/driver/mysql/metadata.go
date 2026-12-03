@@ -108,17 +108,17 @@ func (conn *Conn) Columns(ctx context.Context, schema, table string) ([]domain.C
 			def = &defaultValue.String
 		}
 		columns = append(columns, domain.ColumnMeta{
-			Name:      name,
-			Type:      columnType,
-			Nullable:  nullable == "YES",
-			IsPrimary: key == "PRI",
-			Comment:   comment.String,
-			Default:   def,
+			Name:           name,
+			Type:           columnType,
+			Nullable:       nullable == "YES",
+			IsPrimary:      key == "PRI",
+			Comment:        comment.String,
+			Default:        def,
 			InsertRequired: columnInsertRequired(nullable == "YES", def, extra),
-			ColumnKey: key,
-			Extra:     extra,
-			Charset:   charset.String,
-			Collation: collation.String,
+			ColumnKey:      key,
+			Extra:          extra,
+			Charset:        charset.String,
+			Collation:      collation.String,
 		})
 	}
 	return columns, rows.Err()

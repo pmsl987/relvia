@@ -10,17 +10,35 @@ import {
 } from './indexGridColumns'
 
 describe('indexGridColumns', () => {
-  it('derives the slot and verb maps from the spec order', () => {
-    INDEX_COLUMN_SPEC.forEach((column, slot) => {
-      expect(INDEX_FIELD_COLUMNS[column.field]).toBe(slot)
-      expect(INDEX_TEXT_COLUMNS[column.name]).toBe(column.toggle ? undefined : column.field)
-    })
+  // External baselines: the maps' expected shapes written out, so a
+  // broken spec array (wrong order, lost entry, dropped toggle) fails
+  // against a fixed expectation instead of a self-derived one.
+  it("the column order is the grid display order", () => {
+    expect(INDEX_COLUMN_SPEC.map((column) => column.name)).toEqual([
+      'Name',
+      'Columns',
+      'Unique',
+      'Kind',
+      'Comment',
+    ])
+    expect(INDEX_COLUMN_SPEC.map((column) => column.field)).toEqual([
+      'name',
+      'parts',
+      'unique',
+      'kind',
+      'comment',
+    ])
   })
 
-  it('derives the clear whitelist from the clear-carrying entries', () => {
-    for (const { name, clear } of INDEX_COLUMN_SPEC) {
-      expect(INDEX_SELECTION_CLEAR_TEXT[name]).toBe(clear)
-    }
+  it("the derived maps carry the spec expected shape", () => {
+    expect(INDEX_FIELD_COLUMNS).toEqual({ name: 0, parts: 1, unique: 2, kind: 3, comment: 4 })
+    expect(INDEX_TEXT_COLUMNS).toEqual({
+      Name: 'name',
+      Columns: 'parts',
+      Kind: 'kind',
+      Comment: 'comment',
+    }) // Unique is a toggle: no text verb
+    expect(INDEX_SELECTION_CLEAR_TEXT).toEqual({ Columns: '', Kind: '', Comment: '' })
   })
 
   it('aligns the row values to the spec slots', () => {

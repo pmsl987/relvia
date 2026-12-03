@@ -356,6 +356,7 @@ func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Ti
 	result.Sql = statement
 	return result, nil
 }
+
 // encodeCell applies the wire cell-encoding rules by database type.
 func encodeCell(raw sql.RawBytes, databaseType string) any {
 	if raw == nil {

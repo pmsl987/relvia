@@ -8,8 +8,8 @@ import (
 	"context"
 
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/service/connection"
 	"github.com/ykan821/kingfisher/internal/secret"
+	"github.com/ykan821/kingfisher/internal/service/connection"
 	"github.com/ykan821/kingfisher/internal/store"
 )
 

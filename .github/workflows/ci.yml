@@ -78,6 +78,7 @@ jobs:
       # gtk4 system libraries to compile on Linux; the windows job owns
       # that check. These steps cover every other package.
       - run: go vet $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
+      - run: test -z "$(gofmt -l internal cmd)"
         # Supply-chain gate: reachable Go vulnerabilities fail the build.
       - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
       # -race needs a C toolchain on Windows (CONTRIBUTING), so Linux CI

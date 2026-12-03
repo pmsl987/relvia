@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
 	"github.com/ykan821/kingfisher/internal/secret"
+	"github.com/ykan821/kingfisher/internal/service/cancel"
 	"github.com/ykan821/kingfisher/internal/service/connector"
 	"github.com/ykan821/kingfisher/internal/store"
 )

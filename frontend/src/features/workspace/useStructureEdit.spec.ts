@@ -53,6 +53,8 @@ const liveColumns = [
 let scope: ReturnType<typeof effectScope> | null = null
 
 afterEach(() => {
+  // A failing body leaks its fake timers into the following cases.
+  vi.useRealTimers()
   scope?.stop()
   scope = null
 })
@@ -549,6 +551,29 @@ describe('useStructureEdit index staging', () => {
     edit.redoFields()
     expect(edit.dirtyCount.value).toBe(1)
     edit.resetAll()
+    expect(edit.canRedoFields.value).toBe(false)
+  })
+
+  it('redo replays each undone gesture in order — the first redo never trims the rest', async () => {
+    const edit = await harness()
+    edit.stageField(edit.draft.value[1].id, 'comment', 'one')
+    edit.stageField(edit.draft.value[2].id, 'comment', 'two')
+    edit.undoFields()
+    edit.undoFields()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.redoFields()
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.redoFields()
+    expect(edit.dirtyCount.value).toBe(2)
+    expect(edit.canRedoFields.value).toBe(false)
+  })
+
+  it('a comment merge over the tail spends the redo side like any commit', async () => {
+    const edit = await harness()
+    edit.tableComment.value = 'first'
+    edit.stageField(edit.draft.value[1].id, 'comment', 'cell') // actions: [comment, cell]
+    edit.undoFields() // redo: [cell]; the comment tail stays
+    edit.tableComment.value = 'second' // the merge rewrites committed content
     expect(edit.canRedoFields.value).toBe(false)
   })
 

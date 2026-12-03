@@ -53,7 +53,8 @@ CONSTRAINT ` + "`" + `fk_t` + "`" + ` FOREIGN KEY (` + "`" + `grp` + "`" + `) RE
 	}
 }
 
-func TestModernStatisticsBanner(t *testing.T) {	cases := []struct {
+func TestModernStatisticsBanner(t *testing.T) {
+	cases := []struct {
 		banner string
 		modern bool
 	}{

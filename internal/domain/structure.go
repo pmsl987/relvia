@@ -75,7 +75,7 @@ type StructureColumn struct {
 // direction) or a functional expression (Expression verbatim, the
 // server's own spelling).
 type StructureIndexPart struct {
-	Column     string `json:"column,omitempty"`
+	Column string `json:"column,omitempty"`
 	// Prefix is the key-part length: 0 = the whole column.
 	Prefix     int    `json:"prefix,omitempty"`
 	Desc       bool   `json:"desc,omitempty"`
@@ -135,7 +135,7 @@ type StructureForeignKey struct {
 // draft edits it (nil = untouched). The client never sends SQL; the
 // server re-reads the live table and renders the statements itself.
 type StructureDraft struct {
-	TableComment *string            `json:"table_comment,omitempty"`
+	TableComment *string           `json:"table_comment,omitempty"`
 	Columns      []StructureColumn `json:"columns"`
 	// PrimaryColumns is the intended primary key's member order (final
 	// names). The server renders the key in this order when it carries

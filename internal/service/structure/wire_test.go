@@ -1,0 +1,221 @@
+package structure
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/ykan821/kingfisher/internal/domain"
+)
+
+// The wire contract's lock: the frontend's hand-written payload and
+// this layer's request shapes must agree field-by-field with the
+// domain types the driver actually decodes. A golden JSON document
+// round-trips through both request types; a missing or renamed field
+// unmarshals to a zero value and the assertions go red.
+
+const draftGolden = `{
+	"connection_id": "c1",
+	"schema": "shop",
+	"table": "orders",
+	"table_comment": "the orders table",
+	"primary_columns": ["id"],
+	"columns": [
+		{
+			"origin": "id",
+			"name": "id",
+			"type": "int unsigned",
+			"nullable": false,
+			"default": null,
+			"comment": "key",
+			"primary": true,
+			"auto_increment": "on",
+			"on_update": "CURRENT_TIMESTAMP",
+			"charset": "",
+			"collation": "",
+			"invisible": "on"
+		},		{
+			"origin": "",
+			"name": "note",
+			"type": "varchar(200)",
+			"nullable": true,
+			"default": "",
+			"comment": "",
+			"charset": "utf8mb4",
+			"collation": "utf8mb4_0900_ai_ci"
+		}
+	],
+	"indexes": [
+		{
+			"origin": "idx_label",
+			"name": "idx_label_v2",
+			"kind": "hash",
+			"unique": true,
+			"parts": [
+				{"column": "label", "prefix": 10, "desc": true},
+				{"expression": "(id + 1)"}
+			],
+			"invisible": "on",
+			"comment": "rebuilt"
+		}
+	],
+	"foreign_keys": [
+		{
+			"origin": "fk_customer",
+			"name": "fk_customer",
+			"columns": ["customer_id"],
+			"ref_table": "customers",
+			"ref_columns": ["id"],
+			"on_update": "cascade",
+			"on_delete": "set null"
+		}
+	]
+}`
+
+func TestPlanRequestWireShape(t *testing.T) {
+	var request PlanRequest
+	if err := json.Unmarshal([]byte(draftGolden), &request); err != nil {
+		t.Fatalf("plan request does not decode the frontend's payload: %v", err)
+	}
+	if request.ConnID != "c1" || request.Schema != "shop" || request.Table != "orders" {
+		t.Errorf("routing fields drifted: %+v", request.StructureDraft)
+	}
+	draft := request.StructureDraft
+	if draft.TableComment == nil || *draft.TableComment != "the orders table" {
+		t.Errorf("table_comment lost: %+v", draft.TableComment)
+	}
+	if len(draft.PrimaryColumns) != 1 || draft.PrimaryColumns[0] != "id" {
+		t.Errorf("primary_columns lost: %+v", draft.PrimaryColumns)
+	}
+	if len(draft.Columns) != 2 {
+		t.Fatalf("columns lost: %d", len(draft.Columns))
+	}
+	id := draft.Columns[0]
+	// nullable rides the draft's raw flag; the primary member's NOT
+	// NULL is the server's own fold, not a wire transformation.
+	if id.Origin != "id" || id.Name != "id" || id.Type != "int unsigned" || id.Nullable || !id.Primary {
+		t.Errorf("column wire fields drifted: %+v", id)
+	}
+	if id.Comment != "key" || id.AutoIncrement != "on" ||
+		id.OnUpdate != "CURRENT_TIMESTAMP" || id.Invisible != "on" {
+		t.Errorf("the staged column attributes lost: %+v", id)
+	}
+	note := draft.Columns[1]
+	if note.Default == nil || *note.Default != "" {
+		t.Errorf("the empty-string default (DEFAULT '') collapsed: %+v", note.Default)
+	}
+	if note.Charset != "utf8mb4" || note.Collation != "utf8mb4_0900_ai_ci" {
+		t.Errorf("charset pair lost: %+v", note)
+	}
+	if len(draft.Indexes) != 1 {
+		t.Fatalf("indexes lost: %d", len(draft.Indexes))
+	}
+	index := draft.Indexes[0]
+	if index.Origin != "idx_label" || index.Name != "idx_label_v2" || index.Kind != "hash" {
+		t.Errorf("index wire fields drifted: %+v", index)
+	}
+	if index.Unique == nil || !*index.Unique {
+		t.Errorf("the unique pointer lost: %+v", index.Unique)
+	}
+	if len(index.Parts) != 2 {
+		t.Fatalf("index parts lost: %d", len(index.Parts))
+	}
+	if index.Parts[0].Column != "label" || index.Parts[0].Prefix != 10 || !index.Parts[0].Desc {
+		t.Errorf("the column part drifted: %+v", index.Parts[0])
+	}
+	if index.Parts[1].Expression != "(id + 1)" || index.Parts[1].Column != "" {
+		t.Errorf("the expression part drifted: %+v", index.Parts[1])
+	}
+	if index.Invisible != "on" || index.Comment == nil || *index.Comment != "rebuilt" {
+		t.Errorf("index decorations drifted: %+v", index)
+	}
+	if len(draft.ForeignKeys) != 1 {
+		t.Fatalf("foreign keys lost: %d", len(draft.ForeignKeys))
+	}
+	fk := draft.ForeignKeys[0]
+	if fk.Origin != "fk_customer" || fk.Name != "fk_customer" || len(fk.Columns) != 1 || fk.Columns[0] != "customer_id" {
+		t.Errorf("fk columns drifted: %+v", fk)
+	}
+	if fk.RefTable != "customers" || len(fk.RefColumns) != 1 || fk.RefColumns[0] != "id" {
+		t.Errorf("fk reference drifted: %+v", fk)
+	}
+	if fk.OnUpdate != "cascade" || fk.OnDelete != "set null" {
+		t.Errorf("fk actions drifted: %+v", fk)
+	}
+}
+
+func TestApplyRequestWireShape(t *testing.T) {
+	const golden = `{
+		"connection_id": "c1",
+		"schema": "shop",
+		"table": "orders",
+		"query_id": "q-9",
+		"confirm_hash": "ab12",
+		"columns": [{"origin": "id", "name": "id", "type": "int", "nullable": false, "comment": ""}]
+	}`
+	var request ApplyRequest
+	if err := json.Unmarshal([]byte(golden), &request); err != nil {
+		t.Fatalf("apply request does not decode the frontend's payload: %v", err)
+	}
+	if request.QueryID != "q-9" || request.ConfirmHash != "ab12" {
+		t.Errorf("apply routing fields drifted: %+v", request)
+	}
+	if len(request.StructureDraft.Columns) != 1 {
+		t.Fatalf("apply draft columns lost: %d", len(request.StructureDraft.Columns))
+	}
+}
+
+// The apply result is the failed-apply chain's source: the frontend
+// reads statuses[i].error.params.reason / detail / code verbatim. A
+// field renamed here would silently decode to zero on the client.
+func TestApplyResultWireShape(t *testing.T) {
+	result := domain.StructureApplyResult{
+		Statuses: []domain.StructureStatementStatus{
+			{Index: 0, Status: domain.StructureStatusApplied},
+			{
+				Index:  1,
+				Status: domain.StructureStatusFailed,
+				Error: domain.NewError(domain.ErrCodeQueryApplyFailed,
+					map[string]interface{}{"reason": "Error 1075: ...", "err_code": float64(1075), "where": "2"},
+					""),
+			},
+			{Index: 2, Status: domain.StructureStatusSkipped},
+		},
+		Applied: 1,
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var wire struct {
+		Statuses []struct {
+			Index  int    `json:"index"`
+			Status string `json:"status"`
+			Error  *struct {
+				Code   string         `json:"code"`
+				Params map[string]any `json:"params"`
+				Detail string         `json:"detail"`
+			} `json:"error"`
+		} `json:"statuses"`
+		Applied int `json:"applied"`
+	}
+	if err := json.Unmarshal(encoded, &wire); err != nil {
+		t.Fatalf("the apply result does not round-trip: %v", err)
+	}
+	if len(wire.Statuses) != 3 || wire.Applied != 1 {
+		t.Fatalf("statuses drifted: %+v", wire)
+	}
+	failed := wire.Statuses[1]
+	if failed.Status != "failed" || failed.Error == nil {
+		t.Fatalf("the failed status lost its error: %+v", failed)
+	}
+	if failed.Error.Code != domain.ErrCodeQueryApplyFailed {
+		t.Errorf("error code drifted: %s", failed.Error.Code)
+	}
+	if failed.Error.Params["reason"] != "Error 1075: ..." {
+		t.Errorf("params.reason drifted: %+v", failed.Error.Params)
+	}
+	if !strings.Contains(failed.Error.Params["reason"].(string), "1075") {
+		t.Errorf("the raw reason lost: %+v", failed.Error.Params)
+	}
+}

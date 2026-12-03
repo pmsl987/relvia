@@ -51,6 +51,14 @@ export function isMagnitudeType(type: string): boolean {
   )
 }
 
+/** Whether the type's values are strings — the empty string is a
+ *  representable value (the clear verb's ''-vs-NULL fold reads this;
+ *  JSON and the blob families keep NULL, '' is not valid there). */
+export function isStringType(type: string): boolean {
+  const upper = type.toUpperCase()
+  return upper.includes('CHAR') || upper.includes('TEXT')
+}
+
 /** A type text in two parts: the family with its modifiers (the Type
  *  cell) and the parameters inside the parentheses (the Value cell) —
  *  null when the type carries none. */

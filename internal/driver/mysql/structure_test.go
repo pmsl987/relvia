@@ -446,7 +446,8 @@ func TestTypeModifiersInvalid(t *testing.T) {
 	}
 }
 
-func TestValidTypeText(t *testing.T) {	valid := []string{
+func TestValidTypeText(t *testing.T) {
+	valid := []string{
 		"int", "int unsigned", "varchar(50)", "decimal(10,2)", "decimal(10)",
 		"enum('a','b')", "enum('a''b')", "set('x','y')", "timestamp(6)",
 		"VARchar ( 255 )",

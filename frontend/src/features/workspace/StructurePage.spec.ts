@@ -52,8 +52,9 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * Known remainder, named: the grid's own template wiring (the real
  * click/input DOM bindings — machine specs cover the handlers, a
  * browser-level layer would cover the render; out of scope by the
- * project's no-browser-tooling ruling), the cell-menu verbs' wiring,
- * the key-parts popover, fill/paste/clear wiring, the grip drag
+ * project's no-browser-tooling ruling), the cell-menu verbs' run
+ * wiring (their visible gate is anchored below), the
+ * key-parts popover, fill/paste/clear wiring, the grip drag
  * reorder, the attribute form's staging wiring, the dock mirror, the
  * table comment. Their
  * semantics ride the headless specs; only their wiring is open.
@@ -211,6 +212,13 @@ interface Machine {
   clickCell(event: MouseEvent, row: number, column: number): void
   cellKeydown(event: KeyboardEvent): void
   editInput(event: Event): void
+  contextMenuCell(
+    event: MouseEvent,
+    column: string,
+    columnIndex: number,
+    value: unknown,
+    rowIndex: number,
+  ): void
 }
 
 /** The fields grid's machine, through the page's setup state: the
@@ -549,6 +557,70 @@ describe('the fields grid write verbs', () => {
     expect(readout.text()).not.toBe('')
   })
 
+  it('a failed status in the result reads its raw reason verbatim — the params.detail.code chain', async () => {
+    const rawReason = 'Error 1075: Incorrect table definition; there can be only one auto column'
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          // The failed statement's coded shape the edit channel uses:
+          // reason first, then detail, then code — the readout shows
+          // the first present one.
+          return ok({
+            statuses: [
+              { index: 0, status: 'applied' },
+              { index: 1, status: 'failed', error: { code: 'query.apply_failed', params: { reason: rawReason, where: '2' } } },
+            ],
+            applied: 1,
+          })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    const readout = wrapper.findComponent(UiReadoutBar)
+    expect(readout.text()).toContain('1075') // the raw reason, unwrapped
+    // A payload without params falls back to the error detail verbatim.
+    // The first run applied one step, so its reload cleaned the draft —
+    // stage again, settle the re-plan, then submit the second run.
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'structure.apply') {
+          return ok({
+            statuses: [{ index: 0, status: 'failed', error: { code: 'query.apply_failed', detail: 'the plain phrasing' } }],
+            applied: 0,
+          })
+        }
+        if (body.method === 'structure.plan') return ok(emptyPlan)
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    const readout2 = wrapper.findComponent(UiReadoutBar)
+    expect(readout2.text()).toContain('the plain phrasing')
+  })
+
   it('during an apply the editing verbs lock; the stop click cancels the query', async () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
@@ -619,6 +691,42 @@ describe('the fields grid write verbs', () => {
     expect(captured.cancels.length).toBeGreaterThan(0)
     await commit.catch(() => {})
     await flushPromises()
+  })
+})
+
+describe("the cell menu's visible wiring", () => {
+  it("a clean draft's cell menu lists the gated row verbs beside copy", async () => {
+    const wrapper = await mountPage()
+    const machine = machineOf(wrapper)
+    machine.contextMenuCell(mouse(), 'Comment', columnIndex(wrapper, 'Comment'), 'x', 1)
+    await flushPromises()
+    const items = wrapper
+      .findAllComponents({ name: 'UiPopoverItem' })
+      .map((item) => item.text())
+    // The availability gate's polarity: the staging entries show while
+    // the surface is editable, not the reverse.
+    expect(items).toContain('粘贴')
+    expect(items).toContain('添加字段')
+    expect(items).toContain('插入字段')
+    expect(items).toContain('删除字段')
+    expect(items).not.toContain('恢复字段') // a clean draft stages nothing to revert
+  })
+
+  it('a locked surface opens no menu at all', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') {
+          return HttpResponse.json({ ok: false, error: { code: 'metadata.columns_failed' } })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    const machine = machineOf(wrapper)
+    machine.contextMenuCell(mouse(), 'Comment', columnIndex(wrapper, 'Comment'), 'x', 1)
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'UiPopoverItem' })).toHaveLength(0)
   })
 })
 

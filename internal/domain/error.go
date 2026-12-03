@@ -26,12 +26,12 @@ func NewError(code string, params map[string]interface{}, detail string) *Error 
 
 // Stable error codes (see the segment table in docs/spec-api.md).
 const (
-	ErrCodeConnNotFound      = "conn.not_found"
-	ErrCodeConnInvalid       = "conn.invalid"
-	ErrCodeConnCredential    = "conn.credential_unavailable"
+	ErrCodeConnNotFound   = "conn.not_found"
+	ErrCodeConnInvalid    = "conn.invalid"
+	ErrCodeConnCredential = "conn.credential_unavailable"
 	// conn.read_only: a write the connection's own switch cannot cover
 	// (the transaction-only read-only mode does not bind DDL).
-	ErrCodeConnReadOnly = "conn.read_only"
+	ErrCodeConnReadOnly      = "conn.read_only"
 	ErrCodeDriverUnknown     = "driver.unknown"
 	ErrCodeDriverDial        = "driver.dial_failed"
 	ErrCodeDriverPing        = "driver.ping_failed"

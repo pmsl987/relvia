@@ -160,7 +160,7 @@ func (conn *Conn) foreignKeyChanges(
 	// hold every live constraint).
 	if !foreignKeyEngines[strings.ToUpper(engine)] {
 		for _, row := range draft {
-			return foreignKeyPlan{}, planConflict("engine_unsupported",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonEngineUnsupported,
 				"the "+engine+" engine does not store foreign keys: "+strings.TrimSpace(row.Name),
 				map[string]any{"engine": engine, "name": strings.TrimSpace(row.Name)})
 		}
@@ -196,11 +196,11 @@ func (conn *Conn) foreignKeyChanges(
 	for _, row := range draft {
 		name := strings.TrimSpace(row.Name)
 		if name == "" {
-			return foreignKeyPlan{}, planConflict("constraint_name_empty",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintNameEmpty,
 				"constraint name is empty", nil)
 		}
 		if seen[name] {
-			return foreignKeyPlan{}, planConflict("constraint_name_exists",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintNameExists,
 				"duplicate constraint name in the draft: "+name,
 				map[string]any{"name": name})
 		}
@@ -210,7 +210,7 @@ func (conn *Conn) foreignKeyChanges(
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
 		if row.Origin != "" && liveByName[row.Origin] == nil {
-			return foreignKeyPlan{}, planConflict("constraint_origin_missing",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintOriginMissing,
 				"the constraint "+row.Origin+" no longer exists: the table may have been altered by another session; refresh and retry",
 				map[string]any{"name": row.Origin})
 		}
@@ -242,21 +242,21 @@ func (conn *Conn) foreignKeyChanges(
 		for _, column := range row.Columns {
 			column = strings.TrimSpace(column)
 			if column == "" {
-				return foreignKeyPlan{}, planConflict("constraint_column_missing",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnMissing,
 					"the constraint "+name+" names an empty column",
 					map[string]any{"name": name})
 			}
 			if renamed, ok := renameMap[column]; ok {
 				column = renamed
 			} else if !liveColumnNames[column] {
-				return foreignKeyPlan{}, planConflict("constraint_column_missing",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnMissing,
 					"the constraint "+name+" names column "+column+", which does not exist",
 					map[string]any{"name": name, "column": column})
 			}
 			columns = append(columns, column)
 		}
 		if len(columns) == 0 {
-			return foreignKeyPlan{}, planConflict("constraint_column_missing",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnMissing,
 				"the constraint "+name+" has no columns",
 				map[string]any{"name": name})
 		}
@@ -266,12 +266,12 @@ func (conn *Conn) foreignKeyChanges(
 		// editor speaks one schema.
 		refTable := strings.TrimSpace(row.RefTable)
 		if refTable == "" {
-			return foreignKeyPlan{}, planConflict("reference_invalid",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceInvalid,
 				"the constraint "+name+" has no referenced table",
 				map[string]any{"name": name})
 		}
 		if strings.Contains(refTable, ".") {
-			return foreignKeyPlan{}, planConflict("reference_invalid",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceInvalid,
 				"the constraint "+name+" references "+refTable+" across schemas; only same-schema references are accepted",
 				map[string]any{"name": name, "table": refTable})
 		}
@@ -279,7 +279,7 @@ func (conn *Conn) foreignKeyChanges(
 		for _, column := range row.RefColumns {
 			column = strings.TrimSpace(column)
 			if column == "" {
-				return foreignKeyPlan{}, planConflict("reference_invalid",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceInvalid,
 					"the constraint "+name+" names an empty referenced column",
 					map[string]any{"name": name})
 			}
@@ -295,7 +295,7 @@ func (conn *Conn) foreignKeyChanges(
 			refColumns = append(refColumns, column)
 		}
 		if len(refColumns) != len(columns) {
-			return foreignKeyPlan{}, planConflict("reference_invalid",
+			return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceInvalid,
 				"the constraint "+name+" references a different column count than it spans",
 				map[string]any{"name": name})
 		}
@@ -331,7 +331,7 @@ func (conn *Conn) foreignKeyChanges(
 				return foreignKeyPlan{}, err
 			}
 			if !exists {
-				return foreignKeyPlan{}, planConflict("reference_table_missing",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceTableMissing,
 					"the constraint "+name+" references "+refTable+", which does not exist",
 					map[string]any{"name": name, "table": refTable})
 			}
@@ -345,7 +345,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 		for _, column := range refColumns {
 			if !refColumnNames[column] {
-				return foreignKeyPlan{}, planConflict("reference_column_missing",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonReferenceColumnMissing,
 					"the constraint "+name+" references column "+column+", which does not exist in "+refTable,
 					map[string]any{"name": name, "column": column, "table": refTable})
 			}
@@ -371,7 +371,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 		for _, column := range constraint.Columns {
 			if dropped[column] {
-				return foreignKeyPlan{}, planConflict("constraint_column_claimed",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnClaimed,
 					"the column "+column+" is referenced by the foreign key "+constraint.Name+": drop the constraint first",
 					map[string]any{"column": column, "name": constraint.Name})
 			}
@@ -405,7 +405,7 @@ func (conn *Conn) foreignKeyChanges(
 				continue
 			}
 			if owner, ok := owners[name]; ok {
-				return foreignKeyPlan{}, planConflict("constraint_name_exists",
+				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintNameExists,
 					"the constraint name "+name+" is already used by "+owner,
 					map[string]any{"name": name, "table": owner})
 			}
@@ -436,7 +436,7 @@ func stagedAction(staged, live, name string) (string, error) {
 	}
 	word, ok := actionValues[strings.ToLower(strings.TrimSpace(staged))]
 	if !ok {
-		return "", planConflict("action_invalid",
+		return "", planConflict(domain.StructureReasonActionInvalid,
 			"the constraint "+name+" stages an unsupported action: "+staged,
 			map[string]any{"name": name, "action": staged})
 	}

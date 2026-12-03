@@ -4,6 +4,8 @@
  *  generated-default escapes are dialect knowledge); this module
  *  only turns the facts into editor affordances. */
 
+import { isStringType } from '@/lib/mysqlTypes'
+
 /** The staging verbs stageInsertText needs — the useTableEdit composable
  *  satisfies this structurally, keeping the rule testable without it. */
 export interface InsertCellStaging {
@@ -27,7 +29,6 @@ export function stageInsertText(
     return
   }
   const type = columns.find((candidate) => candidate.name === column)?.type ?? ''
-  const upper = type.toUpperCase()
-  if (upper.includes('CHAR') || upper.includes('TEXT')) staging.stageInsertCell(id, column, '')
+  if (isStringType(type)) staging.stageInsertCell(id, column, '')
   else staging.unstageInsertCell(id, column)
 }

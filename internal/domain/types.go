@@ -49,9 +49,9 @@ type RowInsert struct {
 // keyed by the same columns (v1: the single-column primary key —
 // composite-key tables are not editable yet).
 type ChangeSet struct {
-	Schema     string      `json:"schema"`
-	Table      string      `json:"table"`
-	KeyColumns []string    `json:"key_columns"`
+	Schema     string   `json:"schema"`
+	Table      string   `json:"table"`
+	KeyColumns []string `json:"key_columns"`
 	// BatchID is the client-generated idempotency key: a committed
 	// batch replays its stored result instead of executing again (the
 	// commit-then-timeout window would otherwise double-apply INSERTs,
@@ -64,9 +64,9 @@ type ChangeSet struct {
 
 // ApplyResult reports a committed change set.
 type ApplyResult struct {
-	UpdatedRows  int   `json:"updated_rows"`
-	DeletedRows  int   `json:"deleted_rows"`
-	InsertedRows int   `json:"inserted_rows"`
+	UpdatedRows  int `json:"updated_rows"`
+	DeletedRows  int `json:"deleted_rows"`
+	InsertedRows int `json:"inserted_rows"`
 	// InsertedKeys carries one entry per insert — the server-assigned
 	// key where the driver can read it (MySQL auto-increment;
 	// JSON-number typed). Zero means the driver could not read a key
@@ -175,7 +175,7 @@ type ColumnMeta struct {
 // a column reference (Column non-empty, optional prefix length and
 // direction) or a functional expression (Expression verbatim).
 type IndexPartMeta struct {
-	Column     string `json:"column,omitempty"`
+	Column string `json:"column,omitempty"`
 	// Prefix is the key-part length: 0 = the whole column.
 	Prefix     int    `json:"prefix,omitempty"`
 	Desc       bool   `json:"desc,omitempty"`

@@ -112,13 +112,13 @@ describe('foreignKeyGridColumns', () => {
     ])
   })
 
-  it('the untouched actions carry the live words; a touched row rides its own', () => {
+  it('the untouched actions carry the live words; a touched row rides its own DDL spelling', () => {
     expect(
       foreignKeyRowValues(
         { name: 'fk', columnsText: 'a', referenceText: 'other(id)', onUpdate: '', onDelete: 'cascade' },
         { on_update: 'NO ACTION', on_delete: 'RESTRICT' },
       ),
-    ).toEqual(['fk', 'a', 'other(id)', 'NO ACTION', 'cascade'])
+    ).toEqual(['fk', 'a', 'other(id)', 'NO ACTION', 'CASCADE'])
     // No live row (a brand-new constraint): the server default shows.
     expect(
       foreignKeyRowValues(

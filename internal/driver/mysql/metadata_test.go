@@ -23,7 +23,7 @@ func TestColumnInsertRequired(t *testing.T) {
 			nullable: false, want: true,
 		},
 		{
-			name: "nullable columns fall back to NULL",
+			name:     "nullable columns fall back to NULL",
 			nullable: true, want: false,
 		},
 		{

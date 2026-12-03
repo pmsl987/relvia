@@ -60,6 +60,7 @@ import { copyText } from '@/lib/clipboard'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { mysqlDateKind } from '@/lib/dateInput'
+import { isStringType } from '@/lib/mysqlTypes'
 import GridFindStrip from './GridFindStrip.vue'
 import { stageInsertText } from '@/lib/insertColumn'
 import { fetchColumns, type ColumnMeta } from '@/api/metadata'
@@ -514,7 +515,7 @@ function revealInserted(keys: unknown[] | undefined): void {
 function emptyValue(text: string, column: string): string | null {
   if (text !== '') return text
   const type = result.value?.columns.find((c) => c.name === column)?.type ?? ''
-  return type.toUpperCase().includes('CHAR') || type.toUpperCase().includes('TEXT') ? '' : null
+  return isStringType(type) ? '' : null
 }
 
 /** Past this scale an apply stops being glance-verifiable — the staged

@@ -50,6 +50,17 @@ export function captureRowTops<T extends { id: number }>(rows: T[], rowEls: Map<
   }
 }
 
+/** The grip's drop index: the pointer's travel in row steps from the
+ *  grab index, clamped to the live range. */
+export function reorderTargetSlot(
+  startY: number,
+  currentY: number,
+  startIndex: number,
+  rowCount: number,
+): number {
+  return Math.max(0, Math.min(rowCount - 1, Math.round((currentY - startY) / PART_ROW_HEIGHT) + startIndex))
+}
+
 /** The grip's pointer handler: the drop index rides the pointer's
  *  travel from the grab position — re-reading the row's current index
  *  would chase its own swaps. The `rows` param is the live array. */
@@ -69,10 +80,7 @@ export function rowReorderPointerDown(
     travelled = true
     dragId.value = id
     const index = rows.findIndex((row) => row.id === id)
-    const target = Math.max(
-      0,
-      Math.min(rows.length - 1, Math.round((moveEvent.clientY - startY) / PART_ROW_HEIGHT) + startIndex),
-    )
+    const target = reorderTargetSlot(startY, moveEvent.clientY, startIndex, rows.length)
     if (target !== index) {
       captureRowTops(rows, rowEls)
       const [moved] = rows.splice(index, 1)

@@ -31,7 +31,7 @@ func (conn *countingConn) Ping(ctx context.Context) error { return nil }
 func (conn *countingConn) ExecSql(ctx context.Context, statement, schema string, rowCap int) (domain.Result, error) {
 	return domain.Result{}, nil
 }
-func (conn *countingConn) Close() error                   { conn.driver.closed++; return nil }
+func (conn *countingConn) Close() error { conn.driver.closed++; return nil }
 func (conn *countingConn) Schemas(ctx context.Context) ([]domain.Schema, error) {
 	return nil, nil
 }

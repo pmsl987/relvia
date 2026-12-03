@@ -211,7 +211,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		// The seat requirement reads the final definition: a staged-off
 		// attribute leaves with the seat it loses, nothing refuses.
 		if !row.Primary && row.AutoIncrement != "off" {
-			return pkPlan{}, planConflict("pk_auto_increment",
+			return pkPlan{}, planConflict(domain.StructureReasonPkAutoIncrement,
 				"the auto_increment column must stay a primary-key column: "+live[index].Name,
 				map[string]any{"column": live[index].Name})
 		}
@@ -324,14 +324,14 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		WHERE table_schema = ? AND table_name = ?`, schema, table).
 		Scan(&tableType, &tableComment, &engine)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.StructurePlan{}, planFailed("table_missing",
+		return domain.StructurePlan{}, planFailed(domain.StructureReasonTableMissing,
 			"table not found: "+table, map[string]any{"table": table})
 	}
 	if err != nil {
 		return domain.StructurePlan{}, conn.wrapQueryError(err)
 	}
 	if tableType != "BASE TABLE" {
-		return domain.StructurePlan{}, planFailed("not_base_table",
+		return domain.StructurePlan{}, planFailed(domain.StructureReasonNotBaseTable,
 			"not a base table: "+table, map[string]any{"table": table})
 	}
 
@@ -545,20 +545,20 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 	for _, column := range draft.Columns {
 		name := strings.TrimSpace(column.Name)
 		if name == "" {
-			return nil, nil, planConflict("name_empty", "every column needs a name", nil)
+			return nil, nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
 		}
 		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText) {
-			return nil, nil, planConflict("type_invalid",
+			return nil, nil, planConflict(domain.StructureReasonTypeInvalid,
 				"type text is not a plain type word: "+typeText, map[string]any{"type": typeText})
 		}
 		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText) {
-			return nil, nil, planConflict("modifier_invalid",
+			return nil, nil, planConflict(domain.StructureReasonModifierInvalid,
 				"the UNSIGNED/ZEROFILL modifiers apply to numeric types only: "+typeText,
 				map[string]any{"type": typeText})
 		}
 		if column.Origin == "" {
 			if strings.TrimSpace(column.Type) == "" {
-				return nil, nil, planConflict("type_missing",
+				return nil, nil, planConflict(domain.StructureReasonTypeMissing,
 					"new column "+name+" needs a type", map[string]any{"column": name})
 			}
 			addSteps = append(addSteps, structureStep{
@@ -570,11 +570,11 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		}
 		definition := liveByName[column.Origin]
 		if definition == nil {
-			return nil, nil, planConflict("origin_missing",
+			return nil, nil, planConflict(domain.StructureReasonOriginMissing,
 				"column no longer exists: "+column.Origin, map[string]any{"column": column.Origin})
 		}
 		if claimed[column.Origin] {
-			return nil, nil, planConflict("origin_duplicate",
+			return nil, nil, planConflict(domain.StructureReasonOriginDuplicate,
 				"duplicate draft row: "+column.Origin, map[string]any{"column": column.Origin})
 		}
 		seatMoved := !stay[stayPos]
@@ -769,11 +769,11 @@ func simulateNameEvolution(steps []structureStep, live []columnDefinition) error
 		switch step.kind {
 		case domain.StructureKindRename:
 			if !names[step.draft.Origin] {
-				return planConflict("origin_missing",
+				return planConflict(domain.StructureReasonOriginMissing,
 					"column no longer exists: "+step.draft.Origin, map[string]any{"column": step.draft.Origin})
 			}
 			if step.draft.Name != step.draft.Origin && names[step.draft.Name] {
-				return planConflict("rename_collision",
+				return planConflict(domain.StructureReasonRenameCollision,
 					"renamed column collides with an existing one: "+step.draft.Name,
 					map[string]any{"column": step.draft.Name})
 			}
@@ -781,7 +781,7 @@ func simulateNameEvolution(steps []structureStep, live []columnDefinition) error
 			names[step.draft.Name] = true
 		case domain.StructureKindAdd:
 			if names[step.draft.Name] {
-				return planConflict("name_exists",
+				return planConflict(domain.StructureReasonNameExists,
 					"column already exists: "+step.draft.Name, map[string]any{"column": step.draft.Name})
 			}
 			names[step.draft.Name] = true

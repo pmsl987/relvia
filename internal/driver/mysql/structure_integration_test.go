@@ -111,7 +111,7 @@ func TestStructureIntegration(t *testing.T) {
 			draft.Columns = append(draft.Columns, domain.StructureColumn{
 				Origin: column.Name, Name: column.Name, Type: column.Type,
 				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
-				Primary:        keyMember[column.Name],
+				Primary:       keyMember[column.Name],
 				AutoIncrement: autoIncrement, OnUpdate: onUpdate,
 				Charset: column.Charset, Collation: column.Collation,
 				Invisible: invisible,
@@ -704,7 +704,7 @@ func TestStructureAllTypes(t *testing.T) {
 			draft.Columns = append(draft.Columns, domain.StructureColumn{
 				Origin: column.Name, Name: column.Name, Type: column.Type,
 				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
-				Primary: keyMember[column.Name],
+				Primary:       keyMember[column.Name],
 				AutoIncrement: autoIncrement, OnUpdate: onUpdate,
 				Charset: column.Charset, Collation: column.Collation,
 				Invisible: invisible,

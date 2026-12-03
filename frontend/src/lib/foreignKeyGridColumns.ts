@@ -6,6 +6,8 @@
  *  has no empty edit state: Name the plan refuses, the actions are a
  *  choice list; Columns and Reference clear to empty text). */
 
+import { ddlActionWord } from '@/lib/foreignKeyActions'
+
 export interface ForeignKeyGridColumnSpec {
   name: string
   field: 'name' | 'columns' | 'reference' | 'on_update' | 'on_delete'
@@ -39,7 +41,8 @@ export const FOREIGN_KEY_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> =
 )
 
 /** The draft row's cell values, slot-aligned to FOREIGN_KEY_COLUMN_SPEC's
- *  order; the untouched actions carry the live values. */
+ *  order; the staged actions render in their DDL spellings, the
+ *  untouched ones carry the live values. */
 export function foreignKeyRowValues(
   row: { name: string; columnsText: string; referenceText: string; onUpdate: string; onDelete: string },
   live: { on_update?: string; on_delete?: string } | undefined,
@@ -48,8 +51,8 @@ export function foreignKeyRowValues(
     name: row.name,
     columns: row.columnsText,
     reference: row.referenceText,
-    on_update: row.onUpdate !== '' ? row.onUpdate : live?.on_update ?? 'NO ACTION',
-    on_delete: row.onDelete !== '' ? row.onDelete : live?.on_delete ?? 'NO ACTION',
+    on_update: row.onUpdate !== '' ? ddlActionWord(row.onUpdate) : live?.on_update ?? 'NO ACTION',
+    on_delete: row.onDelete !== '' ? ddlActionWord(row.onDelete) : live?.on_delete ?? 'NO ACTION',
   }
   return FOREIGN_KEY_COLUMN_SPEC.map((column) => valueOf[column.field])
 }

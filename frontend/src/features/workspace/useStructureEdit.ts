@@ -4,6 +4,11 @@
  * debounced plan that renders the real statements server-side, and
  * the apply flow's lifecycle. The host component owns the surface;
  * this owns the buffer, mirroring useTableEdit's lifecycle shape.
+ *
+ * The three ledgers (fields / indexes / foreign keys) each hold one
+ * useDraftLedger session — the log mechanics, the epoch, and the
+ * tab's own row selection live in the session, one set per grid
+ * instance.
  */
 
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -24,11 +29,10 @@ import {
   type StructurePlan,
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
-import { fold, undo as popTail, type DraftAction, type DraftOp } from '@/components/grid/draft/ledger'
-import type { IdentityRowRef } from '@/components/grid/draft/refs'
 import { uuid } from '@/lib/id'
 import { parseReferenceText } from '@/lib/parseReference'
 import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKeyDiff'
+import { FK_ACTION_STAGED_WORDS, sameActionWords } from '@/lib/foreignKeyActions'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
   diffIndexes,
@@ -45,6 +49,7 @@ import {
   withTypeHeadStashed,
   withTypeParams,
 } from '@/lib/mysqlTypes'
+import { useDraftLedger } from './useDraftLedger'
 
 /** Milliseconds a quiet draft waits before asking for a plan. */
 export const PLAN_DEBOUNCE_MS = 150
@@ -67,51 +72,24 @@ export function useStructureEdit(tab: {
   /** The live foreign key constraints; the foreign keys section's
    *  read baseline (editing lands with its own batch). */
   const originalForeignKeys = ref<ForeignKeyMeta[]>([])
-  /** The grids' ledgers: one gesture appends one action, and the draft
-   *  views are the folds over the staged snapshots. A gesture in
-   *  progress collects its ops beside the log; the fold reads the
-   *  would-be state, so mid-gesture guards see it. */
-  const draftBase = ref<StructureDraftColumn[]>([])
-  const draftActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const draftRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const draftGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
-  const effectiveDraftActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
-    draftGesture.value !== null
-      ? [...draftActions.value, { ops: draftGesture.value }]
-      : draftActions.value,
-  )
-  const draft = computed<StructureDraftColumn[]>(() =>
-    fold(draftBase.value, effectiveDraftActions.value),
-  )
-  const indexDraftBase = ref<StructureDraftIndex[]>([])
-  const indexActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const indexRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const indexGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
-  const effectiveIndexActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
-    indexGesture.value !== null
-      ? [...indexActions.value, { ops: indexGesture.value }]
-      : indexActions.value,
-  )
-  const indexDraft = computed<StructureDraftIndex[]>(() =>
-    fold(indexDraftBase.value, effectiveIndexActions.value),
-  )
-  const fkDraftBase = ref<StructureDraftForeignKey[]>([])
-  const fkActions = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const fkRedo = ref<DraftAction<IdentityRowRef<number>>[]>([])
-  const fkGesture = ref<DraftOp<IdentityRowRef<number>>[] | null>(null)
-  const effectiveFkActions = computed<DraftAction<IdentityRowRef<number>>[]>(() =>
-    fkGesture.value !== null ? [...fkActions.value, { ops: fkGesture.value }] : fkActions.value,
-  )
-  const fkDraft = computed<StructureDraftForeignKey[]>(() =>
-    fold(fkDraftBase.value, effectiveFkActions.value),
-  )
+
+  // --- the three ledger sessions ---------------------------------------
+  // New index rows whose name still rides the derived suggestion —
+  // the first user edit of the name retires it; a parts edit
+  // re-derives while the row stays untouched.
+
+  const fieldsLedger = useDraftLedger<StructureDraftColumn>()
+  const indexLedger = useDraftLedger<StructureDraftIndex>()
+  const fkLedger = useDraftLedger<StructureDraftForeignKey>()
+  const derivedIndexNames = new Set<number>()
+
+  const draft = fieldsLedger.rows
+  const indexDraft = indexLedger.rows
+  const fkDraft = fkLedger.rows
+
   const nextRowId = ref(1)
   const nextIndexRowId = ref(1)
   const nextFkRowId = ref(1)
-  /** New index rows whose name still rides the derived suggestion —
-   *  the first user edit of the name retires it; a parts edit
-   *  re-derives while the row stays untouched. */
-  const derivedIndexNames = new Set<number>()
 
   const loading = ref(true)
   const error = ref('')
@@ -141,13 +119,9 @@ export function useStructureEdit(tab: {
   }
 
   function rebuildDraft(): void {
-    draftBase.value = draftFromColumns(original.value)
-    draftActions.value = []
-    draftRedo.value = []
-    nextRowId.value = original.value.length + 1
-    selectedRowId.value = draftBase.value[0]?.id ?? null
     paramStashByRow.clear()
-    structureEpoch.value++
+    nextRowId.value = original.value.length + 1
+    fieldsLedger.reset(draftFromColumns(original.value))
   }
 
   /** The index grid's draft staged from the live secondary indexes
@@ -197,12 +171,13 @@ export function useStructureEdit(tab: {
   }
 
   function rebuildIndexDraft(): void {
-    indexDraftBase.value = draftFromIndexes(originalIndexes.value)
-    indexActions.value = []
-    indexRedo.value = []
+    // The name-keyed ids consult the existing map during the build —
+    // stable ids across reloads — then the map repopulates from it.
+    const base = draftFromIndexes(originalIndexes.value)
     indexRowIdByName.clear()
-    for (const row of indexDraftBase.value) indexRowIdByName.set(row.name, row.id)
+    for (const row of base) indexRowIdByName.set(row.name, row.id)
     derivedIndexNames.clear()
+    indexLedger.reset(base)
   }
 
   /** The foreign keys section's draft staged from the live constraint
@@ -231,11 +206,10 @@ export function useStructureEdit(tab: {
   }
 
   function rebuildFkDraft(): void {
-    fkDraftBase.value = draftFromForeignKeys(originalForeignKeys.value)
-    fkActions.value = []
-    fkRedo.value = []
+    const base = draftFromForeignKeys(originalForeignKeys.value)
     fkRowIdByName.clear()
-    for (const row of fkDraftBase.value) fkRowIdByName.set(row.name, row.id)
+    for (const row of base) fkRowIdByName.set(row.name, row.id)
+    fkLedger.reset(base)
   }
 
   async function load(): Promise<void> {
@@ -274,17 +248,6 @@ export function useStructureEdit(tab: {
 
   // --- staging verbs ---------------------------------------------------
 
-  const selectedRowId = ref<number | null>(null)
-  const selectedRow = computed(() =>
-    draft.value.find((row) => row.id === selectedRowId.value) ?? null,
-  )
-
-  /** Bumped by the verbs that reshuffle or remove rows — the grid's
-   *  dataEpoch: stored selection coordinates stop pointing at what the
-   *  user clicked, so the grid clears them. A tail add appends and
-   *  keeps the prefix, so it does not bump. */
-  const structureEpoch = ref(0)
-
   /** Each row's stashed type parameters, by family word — a null
    *  entry says the family stood bare; no entry says the row never
    *  carried the family (the mainstream fill's condition). Plain
@@ -300,150 +263,6 @@ export function useStructureEdit(tab: {
     return stash
   }
 
-  const columnRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
-
-  /** The grids' commit points — any new content clears the redo side. */
-  function commitDraft(action: DraftAction<IdentityRowRef<number>>): void {
-    draftRedo.value = []
-    draftActions.value = [...draftActions.value, action]
-  }
-
-  function commitIndex(action: DraftAction<IdentityRowRef<number>>): void {
-    indexRedo.value = []
-    indexActions.value = [...indexActions.value, action]
-  }
-
-  function appendDraftAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
-    if (draftGesture.value !== null) {
-      draftGesture.value = [...draftGesture.value, ...ops]
-      return
-    }
-    commitDraft({ ops })
-  }
-
-  function appendIndexAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
-    if (indexGesture.value !== null) {
-      indexGesture.value = [...indexGesture.value, ...ops]
-      return
-    }
-    commitIndex({ ops })
-  }
-
-  function commitFk(action: DraftAction<IdentityRowRef<number>>): void {
-    fkRedo.value = []
-    fkActions.value = [...fkActions.value, action]
-  }
-
-  function appendFkAction(ops: DraftOp<IdentityRowRef<number>>[]): void {
-    if (fkGesture.value !== null) {
-      fkGesture.value = [...fkGesture.value, ...ops]
-      return
-    }
-    commitFk({ ops })
-  }
-
-  /** One gesture = one action on one grid's log: a multi-verb body (a
-   *  growing paste, a menu's per-cell loop) lands as a single undo
-   *  step. Nested calls join the outer gesture. */
-  function runGesture<LogKey extends 'draft' | 'index' | 'fk', T>(
-    log: LogKey,
-    body: () => T,
-  ): T {
-    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
-    if (open.value !== null) return body()
-    open.value = []
-    try {
-      return body()
-    } finally {
-      const ops = open.value
-      open.value = null
-      if (ops.length > 0) {
-        const action = { ops }
-        if (log === 'draft') commitDraft(action)
-        else if (log === 'index') commitIndex(action)
-        else commitFk(action)
-      }
-    }
-  }
-
-  /** The grip drag brackets its pointermoves: open at the press, close
-   *  at the release — the whole drag is one action. Idempotent. */
-  function beginGesture(log: 'draft' | 'index' | 'fk'): void {
-    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
-    if (open.value === null) open.value = []
-  }
-
-  function endGesture(log: 'draft' | 'index' | 'fk'): void {
-    const open = log === 'draft' ? draftGesture : log === 'index' ? indexGesture : fkGesture
-    const ops = open.value
-    open.value = null
-    if (ops !== null && ops.length > 0) {
-      const action = { ops }
-      if (log === 'draft') commitDraft(action)
-      else if (log === 'index') commitIndex(action)
-      else commitFk(action)
-    }
-  }
-
-  /** Pop the grid log's tail action onto the grid's redo side — the
-   *  last gesture leaves. A drag gesture still open owns the log;
-   *  undo stands down. */
-  function undoFields(): void {
-    if (draftGesture.value !== null || draftActions.value.length === 0) return
-    draftRedo.value = [draftActions.value[draftActions.value.length - 1]!, ...draftRedo.value]
-    draftActions.value = popTail(draftActions.value)
-  }
-
-  function undoIndexes(): void {
-    if (indexGesture.value !== null || indexActions.value.length === 0) return
-    indexRedo.value = [indexActions.value[indexActions.value.length - 1]!, ...indexRedo.value]
-    indexActions.value = popTail(indexActions.value)
-  }
-
-  function undoForeignKeys(): void {
-    if (fkGesture.value !== null || fkActions.value.length === 0) return
-    fkRedo.value = [fkActions.value[fkActions.value.length - 1]!, ...fkRedo.value]
-    fkActions.value = popTail(fkActions.value)
-  }
-
-  /** Re-apply the grid's last undone gesture. */
-  function redoFields(): void {
-    if (draftGesture.value !== null || draftRedo.value.length === 0) return
-    commitDraft(draftRedo.value[0]!)
-    draftRedo.value = draftRedo.value.slice(1)
-  }
-
-  function redoIndexes(): void {
-    if (indexGesture.value !== null || indexRedo.value.length === 0) return
-    commitIndex(indexRedo.value[0]!)
-    indexRedo.value = indexRedo.value.slice(1)
-  }
-
-  function redoForeignKeys(): void {
-    if (fkGesture.value !== null || fkRedo.value.length === 0) return
-    commitFk(fkRedo.value[0]!)
-    fkRedo.value = fkRedo.value.slice(1)
-  }
-
-  const canUndoFields = computed(
-    () => !applying.value && draftGesture.value === null && draftActions.value.length > 0,
-  )
-  const canUndoIndexes = computed(
-    () => !applying.value && indexGesture.value === null && indexActions.value.length > 0,
-  )
-  const canUndoForeignKeys = computed(
-    () => !applying.value && fkGesture.value === null && fkActions.value.length > 0,
-  )
-  const canRedoFields = computed(
-    () => !applying.value && draftGesture.value === null && draftRedo.value.length > 0,
-  )
-  const canRedoIndexes = computed(
-    () => !applying.value && indexGesture.value === null && indexRedo.value.length > 0,
-  )
-  const canRedoForeignKeys = computed(
-    () => !applying.value && fkGesture.value === null && fkRedo.value.length > 0,
-  )
-
   /** One gesture's cell writes as one action; fields already carrying
    *  their value drop out (a no-op gesture costs no undo step). */
   function stageWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
@@ -454,29 +273,31 @@ export function useStructureEdit(tab: {
       .filter((write) => record[write.field] !== write.after)
       .map((write) => ({
         kind: 'cell' as const,
-        row: columnRef(rowId),
+        row: { kind: 'identity' as const, rowId },
         field: write.field,
         after: write.after,
       }))
-    if (ops.length > 0) appendDraftAction(ops)
+    if (ops.length > 0) fieldsLedger.append(ops)
   }
 
   /** The comment's ledger entry: consecutive writes merge into the
-   *  tail action — one typing run is one gesture. */
+   *  tail action — one typing run is one gesture. The merged tail is
+   *  a rewrite of committed content and clears the redo side like any
+   *  other commit. */
   function stageTableComment(text: string): void {
-    const log = draftActions.value
+    const log = fieldsLedger.actions.value
     const tail = log[log.length - 1]
     if (tail && tail.ops.length === 1 && tail.ops[0].kind === 'tableComment') {
-      draftActions.value = [...log.slice(0, -1), { ops: [{ kind: 'tableComment', after: text }] }]
+      fieldsLedger.replaceTail({ ops: [{ kind: 'tableComment', after: text }] })
       return
     }
-    appendDraftAction([{ kind: 'tableComment', after: text }])
+    fieldsLedger.append([{ kind: 'tableComment', after: text }])
   }
 
   const tableComment = computed({
     get: () => {
       let comment = originalTableComment.value
-      for (const action of draftActions.value) {
+      for (const action of fieldsLedger.actions.value) {
         for (const op of action.ops) if (op.kind === 'tableComment') comment = op.after
       }
       return comment
@@ -588,10 +409,7 @@ export function useStructureEdit(tab: {
   /** The tail add — the new row appends; the prefix's coordinates
    *  survive (no epoch bump) and the selection rides to the row. */
   function addColumn(): StructureDraftColumn {
-    const row = newColumnRow()
-    appendDraftAction([{ kind: 'rowAdd', row: columnRef(row.id), entity: row }])
-    selectedRowId.value = row.id
-    return row
+    return fieldsLedger.appendRow(newColumnRow())
   }
 
   /** The insert-before add: the row lands at the anchor's seat (add
@@ -599,81 +417,7 @@ export function useStructureEdit(tab: {
   function insertColumnBefore(rowId: number): void {
     const seat = draft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
-    const row = newColumnRow()
-    appendDraftAction([
-      { kind: 'rowAdd', row: columnRef(row.id), entity: row },
-      { kind: 'rowMove', row: columnRef(row.id), to: seat },
-    ])
-    selectedRowId.value = row.id
-    structureEpoch.value++
-  }
-
-  /** A live row dims reversibly; a brand-new row leaves the view. A
-   *  removal reshapes the view — the epoch bumps, and the selection
-   *  re-seats at a removed row's place. The gesture's rows share one
-   *  action (one undo step). */
-  function stageDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    let reshaped = false
-    let removedSelectedSeat: number | null = null
-    for (const rowId of rowIds) {
-      const row = draft.value.find((candidate) => candidate.id === rowId)
-      if (!row || row.deleted) continue
-      if (row.origin === null) {
-        reshaped = true
-        if (selectedRowId.value === rowId) {
-          removedSelectedSeat = draft.value.findIndex((candidate) => candidate.id === rowId)
-        }
-      }
-      ops.push({ kind: 'rowDelete', row: columnRef(rowId) })
-    }
-    if (ops.length === 0) return
-    appendDraftAction(ops)
-    if (!reshaped) return
-    structureEpoch.value++
-    if (removedSelectedSeat === null) return
-    const remaining = draft.value
-    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
-  }
-
-  function stageDelete(rowId: number): void {
-    stageDeletes([rowId])
-  }
-
-  function unstageDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    for (const rowId of rowIds) {
-      const row = draft.value.find((candidate) => candidate.id === rowId)
-      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: columnRef(rowId) })
-    }
-    if (ops.length > 0) appendDraftAction(ops)
-  }
-
-  function unstageDelete(rowId: number): void {
-    unstageDeletes([rowId])
-  }
-
-  /** Move one row one seat up or down. The plan reads the draft's
-   *  order as the intended column order (AFTER/FIRST clauses). */
-  function moveRow(rowId: number, direction: -1 | 1): void {
-    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
-    const target = index + direction
-    if (index < 0 || target < 0 || target >= draft.value.length) return
-    appendDraftAction([{ kind: 'rowMove', row: columnRef(rowId), to: target }])
-    selectedRowId.value = rowId
-    structureEpoch.value++
-  }
-
-  /** Seat one row at an arbitrary index — the drag grip's landing.
-   *  Clamped; a no-op when the row already sits there. */
-  function moveRowTo(rowId: number, targetIndex: number): void {
-    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (index < 0) return
-    const target = Math.max(0, Math.min(targetIndex, draft.value.length - 1))
-    if (target === index) return
-    appendDraftAction([{ kind: 'rowMove', row: columnRef(rowId), to: target }])
-    selectedRowId.value = rowId
-    structureEpoch.value++
+    fieldsLedger.insertRowAt(newColumnRow(), seat)
   }
 
   /** One field's unstage for the columns grid — the draft field
@@ -701,8 +445,6 @@ export function useStructureEdit(tab: {
 
   // --- the foreign keys section's staging verbs -------------------------
 
-  const fkRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
-
   /** One gesture's cell writes as one action; fields already carrying
    *  their value drop out (a no-op gesture costs no undo step) — the
    *  columns list compares by value, the rest by identity. */
@@ -720,11 +462,11 @@ export function useStructureEdit(tab: {
       })
       .map((write) => ({
         kind: 'cell' as const,
-        row: fkRef(rowId),
+        row: { kind: 'identity' as const, rowId },
         field: write.field,
         after: write.after,
       }))
-    if (ops.length > 0) appendFkAction(ops)
+    if (ops.length > 0) fkLedger.append(ops)
   }
 
   /** Stage one foreign key field. The field words are the draft row's
@@ -744,31 +486,17 @@ export function useStructureEdit(tab: {
     } else if (field === 'on_update' || field === 'on_delete') {
       const word = String(value).trim().toLowerCase()
       const property = field === 'on_update' ? 'onUpdate' : 'onDelete'
-      if (!actionWords.has(word)) {
+      if (!FK_ACTION_STAGED_WORDS.has(word)) {
         stageFkWrites(rowId, [{ field: property, after: '' }])
         return
       }
       const live = originalForeignKeys.value.find((constraint) => constraint.name === row.origin)
       const liveWord = field === 'on_update' ? live?.on_update : live?.on_delete
       stageFkWrites(rowId, [
-        { field: property, after: sameActionWord(liveWord, word) ? '' : word },
+        { field: property, after: liveWord !== undefined && sameActionWords(liveWord, word) ? '' : word },
       ])
     }
   }
-
-  /** The synonym-folded action comparison: case-insensitive, NO ACTION
-   *  and RESTRICT one behavior. A missing live side (a new row)
-   *  matches nothing. */
-  function sameActionWord(live: string | undefined, staged: string): boolean {
-    if (live === undefined) return false
-    const liveWord = live.trim().toLowerCase()
-    if (liveWord === staged) return true
-    return (liveWord === 'no action' && staged === 'restrict') ||
-      (liveWord === 'restrict' && staged === 'no action')
-  }
-
-  /** The staged action words the wire accepts (folded on stage). */
-  const actionWords = new Set(['restrict', 'cascade', 'set null', 'no action'])
 
   function newForeignKeyRow(): StructureDraftForeignKey {
     return {
@@ -782,68 +510,18 @@ export function useStructureEdit(tab: {
     }
   }
 
-  /** The tail add — the new row appends; the prefix's coordinates
-   *  survive (no epoch bump) and the selection rides to the row. */
+  /** The tail add — the new row appends (no selection ride: the
+   *  foreign keys grid names its rows through the paste path). */
   function addForeignKey(): StructureDraftForeignKey {
-    const row = newForeignKeyRow()
-    appendFkAction([{ kind: 'rowAdd', row: fkRef(row.id), entity: row }])
-    return row
+    return fkLedger.appendRow(newForeignKeyRow(), false)
   }
 
-  /** The insert-before add: the row lands at the anchor's seat (add
-   *  then move — the reducer's two ops); the reshape bumps the epoch
-   *  (stored coordinates stop matching). */
+  /** The insert-before add: the row lands at the anchor's seat; the
+   *  reshape bumps the epoch. */
   function insertForeignKeyBefore(rowId: number): void {
     const seat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
-    const row = newForeignKeyRow()
-    appendFkAction([
-      { kind: 'rowAdd', row: fkRef(row.id), entity: row },
-      { kind: 'rowMove', row: fkRef(row.id), to: seat },
-    ])
-    structureEpoch.value++
-  }
-
-  /** A live row dims reversibly; a brand-new row leaves the view. */
-  function stageForeignKeyDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    let reshaped = false
-    let removedSelectedSeat: number | null = null
-    for (const rowId of rowIds) {
-      const row = fkDraft.value.find((candidate) => candidate.id === rowId)
-      if (!row || row.deleted) continue
-      if (row.origin === null) {
-        reshaped = true
-        if (selectedRowId.value === rowId) {
-          removedSelectedSeat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
-        }
-      }
-      ops.push({ kind: 'rowDelete', row: fkRef(rowId) })
-    }
-    if (ops.length === 0) return
-    appendFkAction(ops)
-    if (!reshaped) return
-    structureEpoch.value++
-    if (removedSelectedSeat === null) return
-    const remaining = fkDraft.value
-    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
-  }
-
-  function stageForeignKeyDelete(rowId: number): void {
-    stageForeignKeyDeletes([rowId])
-  }
-
-  function unstageForeignKeyDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    for (const rowId of rowIds) {
-      const row = fkDraft.value.find((candidate) => candidate.id === rowId)
-      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: fkRef(rowId) })
-    }
-    if (ops.length > 0) appendFkAction(ops)
-  }
-
-  function unstageForeignKeyDelete(rowId: number): void {
-    unstageForeignKeyDeletes([rowId])
+    fkLedger.insertRowAt(newForeignKeyRow(), seat, false)
   }
 
   /** One field's unstage — the staged value returns to the live
@@ -874,8 +552,6 @@ export function useStructureEdit(tab: {
     return columns.length > 0 ? `idx_${columns.join('_')}` : ''
   }
 
-  const indexRef = (rowId: number): IdentityRowRef<number> => ({ kind: 'identity', rowId })
-
   /** One gesture's cell writes as one action; fields already carrying
    *  their value drop out (a no-op gesture costs no undo step). */
   function stageIndexWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
@@ -886,11 +562,11 @@ export function useStructureEdit(tab: {
       .filter((write) => record[write.field] !== write.after)
       .map((write) => ({
         kind: 'cell' as const,
-        row: indexRef(rowId),
+        row: { kind: 'identity' as const, rowId },
         field: write.field,
         after: write.after,
       }))
-    if (ops.length > 0) appendIndexAction(ops)
+    if (ops.length > 0) indexLedger.append(ops)
   }
 
   /** Stage one index field. The fields mirror the wire: name/kind are
@@ -944,72 +620,18 @@ export function useStructureEdit(tab: {
   /** The tail add — the new row appends; the prefix's coordinates
    *  survive (no epoch bump) and the selection rides to the row. */
   function addIndex(): StructureDraftIndex {
-    const row = newIndexRow()
-    appendIndexAction([{ kind: 'rowAdd', row: indexRef(row.id), entity: row }])
+    const row = indexLedger.appendRow(newIndexRow())
     derivedIndexNames.add(row.id)
-    selectedRowId.value = row.id
     return row
   }
 
-  /** The insert-before add: the row lands at the anchor's seat (add
-   *  then move — the reducer's two ops); the reshape bumps the epoch
-   *  (stored coordinates stop matching). */
+  /** The insert-before add: the row lands at the anchor's seat; the
+   *  reshape bumps the epoch. */
   function insertIndexBefore(rowId: number): void {
     const seat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
-    const row = newIndexRow()
-    appendIndexAction([
-      { kind: 'rowAdd', row: indexRef(row.id), entity: row },
-      { kind: 'rowMove', row: indexRef(row.id), to: seat },
-    ])
+    const row = indexLedger.insertRowAt(newIndexRow(), seat)
     derivedIndexNames.add(row.id)
-    selectedRowId.value = row.id
-    structureEpoch.value++
-  }
-
-  /** A live row dims reversibly; a brand-new row leaves the view. A
-   *  removal reshapes the view — the epoch bumps, and the selection
-   *  re-seats at a removed row's place. The gesture's rows share one
-   *  action (one undo step). */
-  function stageIndexDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    let reshaped = false
-    let removedSelectedSeat: number | null = null
-    for (const rowId of rowIds) {
-      const row = indexDraft.value.find((candidate) => candidate.id === rowId)
-      if (!row || row.deleted) continue
-      if (row.origin === null) {
-        reshaped = true
-        if (selectedRowId.value === rowId) {
-          removedSelectedSeat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
-        }
-      }
-      ops.push({ kind: 'rowDelete', row: indexRef(rowId) })
-    }
-    if (ops.length === 0) return
-    appendIndexAction(ops)
-    if (!reshaped) return
-    structureEpoch.value++
-    if (removedSelectedSeat === null) return
-    const remaining = indexDraft.value
-    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
-  }
-
-  function stageIndexDelete(rowId: number): void {
-    stageIndexDeletes([rowId])
-  }
-
-  function unstageIndexDeletes(rowIds: number[]): void {
-    const ops: DraftOp<IdentityRowRef<number>>[] = []
-    for (const rowId of rowIds) {
-      const row = indexDraft.value.find((candidate) => candidate.id === rowId)
-      if (row?.deleted === true) ops.push({ kind: 'rowRestore', row: indexRef(rowId) })
-    }
-    if (ops.length > 0) appendIndexAction(ops)
-  }
-
-  function unstageIndexDelete(rowId: number): void {
-    unstageIndexDeletes([rowId])
   }
 
   /** One field's unstage — the draft field returns to the live value
@@ -1030,6 +652,52 @@ export function useStructureEdit(tab: {
     return true
   }
 
+  // --- the grid verbs' log-key dispatch ---------------------------------
+  // The assembly and the verb bar address a ledger by its tab; the
+  // log keys are the tabs' own names.
+
+  type LedgerLogKey = 'draft' | 'index' | 'fk'
+
+  function ledgerOf(log: LedgerLogKey): typeof fieldsLedger | typeof indexLedger | typeof fkLedger {
+    return log === 'draft' ? fieldsLedger : log === 'index' ? indexLedger : fkLedger
+  }
+
+  function runGesture<T>(log: LedgerLogKey, body: () => T): T {
+    return ledgerOf(log).runGesture(body)
+  }
+
+  function beginGesture(log: LedgerLogKey): void {
+    ledgerOf(log).beginGesture()
+  }
+
+  function endGesture(log: LedgerLogKey): void {
+    ledgerOf(log).endGesture()
+  }
+
+  function undoFields(): void {
+    fieldsLedger.undo()
+  }
+
+  function redoFields(): void {
+    fieldsLedger.redoOne()
+  }
+
+  function undoIndexes(): void {
+    indexLedger.undo()
+  }
+
+  function redoIndexes(): void {
+    indexLedger.redoOne()
+  }
+
+  function undoForeignKeys(): void {
+    fkLedger.undo()
+  }
+
+  function redoForeignKeys(): void {
+    fkLedger.redoOne()
+  }
+
   // --- the local diff (editing marks) ----------------------------------
 
   /** The payload and the diff both address the target shape — rows
@@ -1040,7 +708,7 @@ export function useStructureEdit(tab: {
 
   const changes = computed(() =>
   diffStructure(original.value, liveDraft.value, livePrimaryKey.value),
-)
+  )
   const indexChanges = computed(() =>
     diffIndexes(originalIndexes.value, liveIndexDraft.value),
   )
@@ -1064,10 +732,10 @@ export function useStructureEdit(tab: {
    *  removes it. The checkbox marks alone cannot carry order; this
    *  rides the wire's primary_columns. */
   const primaryColumns = computed<string[]>(() => {
-    const order: number[] = draftBase.value
+    const order: number[] = fieldsLedger.base.value
       .filter((row) => row.primary && row.origin)
       .map((row) => row.id)
-    for (const action of effectiveDraftActions.value) {
+    for (const action of fieldsLedger.effectiveActions.value) {
       for (const op of action.ops) {
         if (op.kind !== 'cell' || op.field !== 'primary') continue
         const at = order.indexOf(op.row.rowId)
@@ -1289,6 +957,9 @@ export function useStructureEdit(tab: {
     error,
     load,
     reload,
+    fieldsLedger,
+    indexLedger,
+    fkLedger,
     draft,
     original,
     tableComment,
@@ -1296,8 +967,8 @@ export function useStructureEdit(tab: {
     originalIndexes,
     originalForeignKeys,
     fkDraft,
-    selectedRowId,
-    selectedRow,
+    selectedRowId: fieldsLedger.selectedRowId,
+    selectedRow: fieldsLedger.selectedRow,
     stageField,
     stageTypeParams,
     stageIndexField,
@@ -1306,24 +977,24 @@ export function useStructureEdit(tab: {
     insertColumnBefore,
     addIndex,
     insertIndexBefore,
-    stageIndexDelete,
-    stageIndexDeletes,
-    unstageIndexDelete,
-    unstageIndexDeletes,
+    stageIndexDelete: (rowId: number) => indexLedger.deleteRows([rowId]),
+    stageIndexDeletes: (ids: number[]) => indexLedger.deleteRows(ids),
+    unstageIndexDelete: (rowId: number) => indexLedger.restoreRows([rowId]),
+    unstageIndexDeletes: (ids: number[]) => indexLedger.restoreRows(ids),
     unstageIndexField,
     addForeignKey,
     insertForeignKeyBefore,
-    stageForeignKeyDelete,
-    stageForeignKeyDeletes,
-    unstageForeignKeyDelete,
-    unstageForeignKeyDeletes,
+    stageForeignKeyDelete: (rowId: number) => fkLedger.deleteRows([rowId]),
+    stageForeignKeyDeletes: (ids: number[]) => fkLedger.deleteRows(ids),
+    unstageForeignKeyDelete: (rowId: number) => fkLedger.restoreRows([rowId]),
+    unstageForeignKeyDeletes: (ids: number[]) => fkLedger.restoreRows(ids),
     unstageForeignKeyField,
-    stageDelete,
-    stageDeletes,
-    unstageDelete,
-    unstageDeletes,
-    moveRow,
-    moveRowTo,
+    stageDelete: (rowId: number) => fieldsLedger.deleteRows([rowId]),
+    stageDeletes: (ids: number[]) => fieldsLedger.deleteRows(ids),
+    unstageDelete: (rowId: number) => fieldsLedger.restoreRows([rowId]),
+    unstageDeletes: (ids: number[]) => fieldsLedger.restoreRows(ids),
+    moveRow: (rowId: number, direction: -1 | 1) => fieldsLedger.moveRow(rowId, direction),
+    moveRowTo: (rowId: number, target: number) => fieldsLedger.moveRowTo(rowId, target),
     unstageField,
     resetAll,
     changes,
@@ -1334,7 +1005,9 @@ export function useStructureEdit(tab: {
     changedFieldsByRow,
     keyMarkByRow,
     livePrimaryKey,
-    structureEpoch,
+    fieldsEpoch: fieldsLedger.epoch,
+    indexEpoch: indexLedger.epoch,
+    fkEpoch: fkLedger.epoch,
     runGesture,
     beginGesture,
     endGesture,
@@ -1344,12 +1017,12 @@ export function useStructureEdit(tab: {
     redoFields,
     redoIndexes,
     redoForeignKeys,
-    canUndoFields,
-    canUndoIndexes,
-    canUndoForeignKeys,
-    canRedoFields,
-    canRedoIndexes,
-    canRedoForeignKeys,
+    canUndoFields: fieldsLedger.canUndo,
+    canUndoIndexes: indexLedger.canUndo,
+    canUndoForeignKeys: fkLedger.canUndo,
+    canRedoFields: fieldsLedger.canRedo,
+    canRedoIndexes: indexLedger.canRedo,
+    canRedoForeignKeys: fkLedger.canRedo,
     plan,
     planError,
     planning,
