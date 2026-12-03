@@ -4,10 +4,10 @@
  * free text `table(col, col)` (the one source). Opened from the
  * cell's action entry; every edit recomposes the text and reports it
  * — the host stages it into the draft and the plan follows. The rows
- * are this popover's own content: a table word (the vocabulary reads
- * this schema's tables) and per-row column words (the vocabulary
- * reads the referenced table's columns, fetched when it differs from
- * the host's own); the shell and the word list ride the shared
+ * are this popover's own content: a table word (the list reads this
+ * schema's tables) and per-row column words (the list reads the
+ * referenced table's columns, fetched when it differs from
+ * the host's own); the shell and the word list use the shared
  * overlay pieces.
  */
 import { computed, ref, watch } from 'vue'
@@ -28,7 +28,7 @@ const props = defineProps<{
   /** The host's connection and schema — both word lists' source. */
   connectionId: string
   schema: string
-  /** The host table's name — a self-reference rides its columns. */
+  /** The host table's name — a self-reference uses its columns. */
   table: string
   /** The host table's own columns (a self-reference needs no fetch). */
   ownColumns: readonly string[]
@@ -54,8 +54,9 @@ function blankRow(): ReferenceRow {
   return { id: nextId++, column: '' }
 }
 
-// --- the vocabularies: tables of the schema, columns of the
-// referenced table (the host's own columns ride for a self-reference) --
+// --- the word lists: tables of the schema, columns of the
+// referenced table (the host's own columns serve for a
+// self-reference) ----------------------------------------------
 
 const tableWords = ref<readonly string[]>([])
 const columnWords = ref<readonly string[]>([])
@@ -75,7 +76,7 @@ void fetchTables(props.connectionId, props.schema)
   })
   .catch(() => {})
 
-// The column vocabulary follows the table word; a self-reference
+// The column word list follows the table word; a self-reference
 // reads the host's own columns, any other table fetches once per
 // spelling (the api cache absorbs the repeats).
 watch(tableWord, (table) => {
@@ -102,7 +103,7 @@ watch([rows, tableWord], () => {
   emit('compose', composeReferenceText({ table: tableWord.value.trim(), columns: rows.value.map((row) => row.column.trim()).filter((column) => column !== '') }))
 }, { deep: true })
 
-// --- the word lists (locate-not-filter, one session, two vocabularies)
+// --- the word lists (locate-not-filter, one session, two lists)
 
 type ListId = number | 'table'
 
@@ -126,7 +127,7 @@ const {
   onInputKeydown: onWordInputKeydown,
 } = wordList
 
-// --- the live reorder (the shared row-geometry vocabulary) -------------
+// --- the live reorder (the shared row-geometry helpers) ---------------
 
 const dragId = ref<number | null>(null)
 

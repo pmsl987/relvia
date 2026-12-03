@@ -380,7 +380,7 @@ function renderEdges(): void {
   graph.batchUpdate(() => {
     const tablesByNodeKey = new Map(props.tables.map((table) => [keyOf(table), table]))
     // Per-node visible column sets — edge terminals whose column is
-    // folded away anchor to the collapse row instead.
+    // collapsed anchor to the collapse row instead.
     const visibleColumnsByNode = new Map<string, Set<string>>()
     // Node sizes always; ports only when the visible column set changed.
     for (const node of graph!.getNodes()) {
@@ -415,7 +415,7 @@ function renderEdges(): void {
 
 
     // Column-precise anchor when the column is visible; the collapse-row
-    // anchor when it is folded away (edges converge on "+N more").
+    // anchor when it is collapsed (edges converge on "+N more").
     const anchorColumnOf = (nodeKey: string, column: string): string => {
       const visible = visibleColumnsByNode.get(nodeKey)
       return visible?.has(column) ? column : COLLAPSE_ANCHOR
@@ -551,7 +551,7 @@ function renderNodes(): void {
       }
     }
     const unplaced = addOrUpdateNodes()
-    // Nodes that landed on the topological/grid fallback may sit outside
+    // Nodes placed by the topological/grid fallback may sit outside
     // the viewport — frame them once instead of making the user hunt.
     if (unplaced > 0) requestAnimationFrame(() => zoomToFit())
   })

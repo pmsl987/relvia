@@ -20,7 +20,7 @@ export interface MenuScope<Id = number> {
   y: number
   rowIndex: number
   column: string
-  /** The clicked cell's raw value — the projection (text) folds it;
+  /** The clicked cell's raw value — the projection (text) renders it;
    *  value-first verbs (a relation jump's filter) read the original. */
   value: unknown
   text: string
@@ -31,7 +31,7 @@ export interface MenuScope<Id = number> {
   /** The spanning selection's cells, named (the scope carries names). */
   selectedCells: SelectionScope['cells']
   /** Draft row ids under a spanning selection, split by state — the
-   *  batch verbs ride each bucket; null keeps the single-row verbs. */
+   *  batch verbs act on each bucket; null keeps the single-row verbs. */
   removeBatchIds: Id[] | null
   restoreBatchIds: Id[] | null
   /** The focused cell's field staged away from live; null keeps the
@@ -43,7 +43,7 @@ export interface MenuScope<Id = number> {
 
 /** A leaf entry: one verb with its body. */
 export interface MenuItem<Id = number> {
-  /** The verb's vocabulary key — doubles as the render key and the
+  /** The verb's term-list key — doubles as the render key and the
    *  label's i18n base. */
   verb: string
   icon: Component
@@ -105,9 +105,9 @@ export function useDraftMenu<Id = number>(
     const row = io.rowAt(payload.row)
     if (!row) return
     // The selection's rows as listed; the delete/restore buckets and
-    // the single-revert suppression ride spanning selections only
+    // the single-revert suppression apply to spanning selections only
     // (more than one row) — a one-row selection keeps the single-row
-    // verbs (the insert grid's remove rides the listed rows as-is).
+    // verbs (the insert grid's remove takes the listed rows as-is).
     const selectedRows =
       payload.selection && payload.selection.rows.length > 0 ? payload.selection.rows : null
     const spanningRows =

@@ -17,8 +17,8 @@
  * press inside the focused input is native caret territory). The
  * browser resolves a press's focus from the hit-tested element while
  * our input is not yet mounted — a blank-spot press resolves to the
- * body, lands after our own focus() and steals the caret. Prevented,
- * the grid is the only focus authority.
+ * body, takes focus after our own focus() call, and steals the caret.
+ * Prevented, the grid is the only focus authority.
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
@@ -85,7 +85,7 @@ export interface CellInteractionHost {
   /** Select the editing input's whole value (the replace entry). */
   selectEditValue: (row: number, column: number) => void
   /** Pre-render sync of the cell's editor input: the typing entry's
-   *  first keystroke lands before Vue re-renders. */
+   *  first keystroke arrives before Vue re-renders. */
   stageEditValue: (row: number, column: number, text: string, readOnly: boolean) => void
   /** Scroll a cell into view, clearing the sticky pane. */
   scrollCellIntoView: (row: number, column: number) => void
@@ -118,11 +118,11 @@ export interface CellInteractionHost {
    *  reject the draft. Absent — or a plain-text column returning the
    *  input unchanged — commits verbatim. */
   resolveEdit?: (column: number, text: string) => string | null
-  /** True when a blur out of the edit input lands inside the session's
-   *  own surfaces (the grid viewport or one of its teleported overlays
-   *  — a panel's time row, an option list): the caret is still
-   *  reachable, so the session survives. Absent — every blur settles
-   *  the session (the edit spec's default). */
+  /** True when a blur out of the edit input moves focus into the
+   *  session's own surfaces (the grid viewport or one of its
+   *  teleported overlays — a panel's time row, an option list): the
+   *  caret is still reachable, so the session survives. Absent — every
+   *  blur settles the session (the edit spec's default). */
   editBlurExcused?: (event: FocusEvent) => boolean
   /** True when the column never opens the edit session — its cells
    *  act directly (the checkbox editor toggles on click and Space).
@@ -196,7 +196,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  the visual spend (the tint would fight the editor ring): a
    *  commit fills every cell of it, an abort drops it. The capture is
    *  numeric (the machine's address space); the named payload derives
-   *  from it at commit, the paint keys ride along as the set. */
+   *  from it at commit, the paint keys are carried along as the set. */
   const editFill = ref<SelectionScope | null>(null)
   const editFillCells = ref<CellSet>(cellSet())
 
@@ -205,7 +205,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   const dragStarted = ref(false)
   // Last known pointer position while dragging (client coordinates).
   // A document-level mousemove keeps it current — cell hovers are too
-  // discrete a source: a fast fling's last hover lands far from the
+  // discrete a source: a fast fling's last hover fires far from the
   // edge, or the pointer leaves the grid entirely, and the edge band
   // then never arms.
   const dragPointer = { x: 0, y: 0 }
@@ -330,7 +330,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  rows, a picked column spans every loaded row, nothing picked
    *  yields none — hosts fall back to the focused row. Row verbs read
    *  this projection, the same source the keyboard path walks. Rows
-   *  alone; the cell listing stays with the scope fold
+   *  alone; the cell listing stays with the scope derivation
    *  (selectionScope). */
   const selectedRows = computed(() => {
     const cells = selectedCells.value
@@ -353,9 +353,9 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Ctrl+click: toggle one cell in or out of the accumulated base —
-   *  the split selection's entry. A finished rectangle folds into the
-   *  base first: the toggle's starting point is the selection as the
-   *  eye sees it (base plus the rectangle still drawn on top), or the
+   *  the split selection's entry. A finished rectangle is merged into
+   *  the base first: the toggle's starting point is the selection as
+   *  the eye sees it (base plus the rectangle still drawn on top), or
    *  first toggle after a drag would discard the rectangle. The cell
    *  becomes the anchor too, so a later shift+extend draws its
    *  rectangle from here. */
@@ -390,7 +390,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Keyboard extension: the anchor is ensured from the pre-move
-   *  focus, the extent lands on the post-move focus. */
+   *  focus, the extent moves to the post-move focus. */
   function ensureSelectionAnchor(): void {
     if (!selectionAnchor.value && focusedCell.value) {
       selectionAnchor.value = { ...focusedCell.value }
@@ -472,12 +472,12 @@ export function useCellInteraction(host: CellInteractionHost) {
     editDiverged.value = false
     publishedDraft = null
     // Sync the input before returning: the typing entry's first
-    // keystroke lands before Vue re-renders, so both the stale value
+    // keystroke arrives before Vue re-renders, so both the stale value
     // and the selected-state readonly must go now, or that keystroke
     // is lost.
     if (cell) host.stageEditValue(cell.row, cell.column, initial, false)
     // The caret keeps the position its entry left: navigation and a
-    // click on a fresh cell land at the tail (the input mounts after
+    // click on a fresh cell leave it at the tail (the input mounts after
     // the click, so the native caret placement never happens); a click
     // on the already-selected cell parks it at the insertion spot; a
     // dblclick selects the whole value.
@@ -495,7 +495,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   /** Commit the session. False = the draft was rejected (an editor's
    *  red state) and the session SURVIVES — Enter keeps the user in the
    *  cell to fix the value; the focus-leaving callers cancel instead,
-   *  a rejected draft never rides a blur out of the grid. */
+   *  a rejected draft never leaves the grid through a blur. */
   function commitEdit(): boolean {
     const cell = focusedCell.value
     if (!editing.value || !cell) return true
@@ -529,7 +529,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     publishedDraft = null
   }
 
-  /** The publication policy in one address: every draft change lands in
+  /** The publication policy in one address: every draft change reaches
    *  the staging hosts live, so the toolbar surfaces and the cell washes
    *  follow while typing. The raw draft goes out (an editor's
    *  normalization belongs to the commit); a fill session holds its
@@ -545,11 +545,11 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Kill the session and withdraw its keystroke trail: staging the
-   *  baseline back rides the staging engine's equality drop, so the
-   *  hosts land back where the session found them. Every user-facing
-   *  exit that a rejected draft can take routes here; the epoch abort
-   *  takes cancelEdit directly — the buffer is already gone and the
-   *  coordinates are stale. */
+   *  baseline back relies on the staging engine dropping equal values,
+   *  so the hosts end up back where the session found them. Every
+   *  user-facing exit that a rejected draft can take routes here; the
+   *  epoch abort takes cancelEdit directly — the buffer is already
+   *  gone and the coordinates are stale. */
   function abandonEdit(): void {
     const cell = focusedCell.value
     const column = cell ? props.columns[cell.column] : undefined
@@ -567,7 +567,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  runs (commit and cancel both clear the capture). The paint's
    *  "these cells will receive the value" signal during typing — the
    *  selection itself was spent at entry, and without this the batch
-   *  intent is invisible until the commit lands it. */
+   *  intent is invisible until the commit applies it. */
   const fillPendingKeys = computed(() => editFillCells.value)
 
   /** The draft mirrored into every captured cell while the session runs,
@@ -703,7 +703,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  the rim (Excel reads outside-the-grid as its edge), so the
    *  scroll and the selection never part company. The clamp aims a
    *  scrollbar-width inside the rim: hit-testing the scrollbar band
-   *  lands on the container (or nothing), never a cell. Hit-tested,
+   *  hits the container (or nothing), never a cell. Hit-tested,
    *  not computed: the scrolled geometry (sticky pane, per-column
    *  widths) is the layout engine's truth. */
   /** Document-level pointer tracking while the drag runs (see
@@ -762,7 +762,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     setFocus(row, column)
     // Single click goes straight to edit (Navicat/DataGrip model): a
     // cell you point at is a cell you can type into. Drag-select never
-    // lands here (no click on a moved press), Shift+click extends the
+    // reaches here (no click on a moved press), Shift+click extends the
     // selection instead, Ctrl+click toggles a cell — neither enters
     // edit — and keyboard navigation keeps the bare selected state;
     // typing there still enters edit.
@@ -820,7 +820,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   ): void {
     // Windows rule: a right-click inside the spanning selection keeps
     // it — the menu then acts on the selection, whose bounds and TSV
-    // ride the payload. The containment test is a set lookup (the
+    // travel in the payload. The containment test is a set lookup (the
     // set's own basis); a picked column counts too — every cell of it
     // is inside the pick. An inspection click must not tax finished
     // work; outside the selection the click re-anchors as before.
@@ -852,15 +852,15 @@ export function useCellInteraction(host: CellInteractionHost) {
     })
   }
 
-  /** Clicking a header picks the whole column — the editing vocabulary
+  /** Clicking a header picks the whole column — the editing convention
    *  (select, then act) that batch column edits build on. A plain
    *  click replaces the pick; Ctrl/Cmd+click toggles the column into
-   *  it (multi-column selection — same vocabulary as Ctrl+click in the
-   *  cell grid). Clearing the cell focus on pick is what routes typing
-   *  to the column channel instead of the cell editor. The pick also
-   *  strands DOM focus on the body (the focused cell's input unmounts)
-   *  — parking it on the viewport keeps clipboard and key events
-   *  bubbling from inside the grid. */
+   *  it (multi-column selection — the same convention as Ctrl+click in
+   *  the cell grid). Clearing the cell focus on pick is what routes
+   *  typing to the column channel instead of the cell editor. The pick
+   *  also strands DOM focus on the body (the focused cell's input
+   *  unmounts) — parking it on the viewport keeps clipboard and key
+   *  events bubbling from inside the grid. */
   function pickColumn(columnIndex: number, toggle: boolean): void {
     const next = new Set<number>(toggle ? selectedColumns.value : [])
     if (next.has(columnIndex)) next.delete(columnIndex)
@@ -890,7 +890,7 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   /** A press on the row gutter: the whole visible row becomes the
    *  selection — a rectangle spanning the display order, so the row
-   *  rides the cell selection's own machinery (copy, clear, fill, the
+   *  runs on the cell selection's own machinery (copy, clear, fill, the
    *  menu scope) with no third state to govern. Ctrl toggles the row
    *  into the accumulated base; Shift spans rows from the anchor (the
    *  anchor projects to its row — the gutter speaks rows, not cells).
@@ -905,7 +905,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     const first = order[0]
     const last = order[order.length - 1]
     if (event.ctrlKey || event.metaKey) {
-      // Row-level toggle: fold the live rectangle into the base first,
+      // Row-level toggle: merge the live rectangle into the base first,
       // then the row's keys go in or out as one unit.
       const anchor = selectionAnchor.value
       const extent = selectionExtent.value
@@ -1030,7 +1030,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Any release ends the gutter drag — mounted on the document by the
-   *  host, like endDrag: the release may land outside the gutter. The
+   *  host, like endDrag: the release may happen outside the gutter. The
    *  standing selection stays (the press already made it). */
   function endRowDrag(): void {
     rowDragArmed.value = false
@@ -1252,10 +1252,10 @@ export function useCellInteraction(host: CellInteractionHost) {
       if (event.shiftKey && moved) extendSelection(moved)
       return
     }
-    // Home/End land on the row's edges, Ctrl/Cmd spans to the table's
-    // corners; Shift extends to the landing like the arrows. In edit
-    // the caret owns the pair (line-home/-end), so they act only
-    // outside a session; Alt combos stay native.
+    // Home/End move to the row's edges, Ctrl/Cmd spans to the table's
+    // corners; Shift extends to wherever the focus ended up, like the
+    // arrows. In edit the caret owns the pair (line-home/-end), so
+    // they act only outside a session; Alt combos stay native.
     if (
       !editing.value &&
       !composing.value &&
@@ -1310,11 +1310,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
     // Printable keys, Backspace, and the Windows IME's Process keydown
     // (IMEs report every composed stroke as key='Process' — without
-    // this arm the session never opens and the composition text lands
-    // in a readonly input) start an edit at the caret, which navigation
-    // left at the tail (append/trim; a spanning selection replaces —
-    // see beginEdit). Clearing a whole value is Ctrl+A + Delete
-    // territory, not one stroke.
+    // this arm the session never opens and the composition text ends
+    // up in a readonly input) start an edit at the caret, which
+    // navigation left at the tail (append/trim; a spanning selection
+    // replaces — see beginEdit). Clearing a whole value is Ctrl+A +
+    // Delete territory, not one stroke.
     if (
       !editing.value &&
       ((event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) ||
@@ -1429,7 +1429,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // The session needs a rendered host cell for its input — a
     // virtualized offscreen row cannot mount one. The topmost rendered
     // cell of the anchor column hosts it; the scope is captured before
-    // setFocus spends the pick (focus outranks it) and rides into
+    // setFocus spends the pick (focus outranks it) and is carried into
     // beginEdit as the explicit fill.
     const anchorColumn = picks[0]
     const anchor = topRenderedRow(anchorColumn)
@@ -1438,11 +1438,12 @@ export function useCellInteraction(host: CellInteractionHost) {
     const capture = { rows, cells: rows.flatMap((row) => picks.map((column) => ({ row, column }))) }
     setFocus(anchor, anchorColumn)
     beginEdit(true, capture)
-    // The opening stroke cannot land through the default path — its
-    // target is the viewport, not the input this session just mounted
-    // — so a printable key is carried into the draft by hand. The
-    // IME's Process is left to its own devices: a composition is
-    // bound to the element it started in and cannot be moved.
+    // The opening stroke cannot reach its target through the default
+    // path — the target is the viewport, not the input this session
+    // just mounted — so a printable key is carried into the draft by
+    // hand. The IME's Process is left to its own devices: a
+    // composition is bound to the element it started in and cannot be
+    // moved.
     if (event.key.length === 1) {
       editDraft.value = event.key
       editDiverged.value = true
@@ -1505,7 +1506,7 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   // Hiding a column prunes it from the pick (the highlight would point
   // at nothing) and from the set — a selected cell that no longer
-  // renders must not ride along in copies and batch actions unseen.
+  // renders must not be carried along silently in copies and batch actions.
   watch(
     () => props.hiddenColumns,
     (hidden) => {

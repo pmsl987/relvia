@@ -42,7 +42,7 @@ const filtered = computed(() => {
   return props.items.filter((item) => item.title.toLowerCase().includes(needle))
 })
 
-// Any filter change re-lands the cursor on the first entry.
+// Any filter change puts the cursor back on the first entry.
 watch(filtered, () => (highlighted.value = 0))
 
 watch(

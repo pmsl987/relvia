@@ -2,7 +2,7 @@ package mysql
 
 // The foreign keys section's plan: the draft's constraint rows resolve
 // against the live aggregates, and MySQL's missing ALTER FOREIGN KEY
-// means every change renders a DROP+ADD pair. Clauses seat by
+// means every change renders a DROP+ADD pair. Clause order follows
 // semantics: the DROP FOREIGN KEY clauses run before column and index
 // drops, the ADD FOREIGN KEY clauses last — an added constraint may
 // reference columns and indexes the same ALTER creates.
@@ -17,8 +17,8 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// foreignKeyPlan carries the section's clauses in seat order: drops
-// before the column/index drops, adds after everything else.
+// foreignKeyPlan carries the section's clauses in the mandated order:
+// drops before the column/index drops, adds after everything else.
 type foreignKeyPlan struct {
 	drop []string
 	add  []string
@@ -29,8 +29,8 @@ func (plan foreignKeyPlan) empty() bool {
 }
 
 // actionValues are the staged referential actions the wire accepts,
-// folded to the DDL words. SET DEFAULT is absent: InnoDB and MariaDB
-// refuse it, so the value can never ride a live table.
+// mapped to the DDL words. SET DEFAULT is absent: InnoDB and MariaDB
+// refuse it, so the value can never appear on a live table.
 var actionValues = map[string]string{
 	"restrict":  "RESTRICT",
 	"cascade":   "CASCADE",
@@ -38,9 +38,9 @@ var actionValues = map[string]string{
 	"no action": "NO ACTION",
 }
 
-// sameAction folds the server's synonym pair: NO ACTION and RESTRICT
-// are one InnoDB behavior spelled two ways. Comparison only — the
-// rendered clause and the display keep the server's own word.
+// sameAction treats the server's synonym pair as one: NO ACTION and
+// RESTRICT are one InnoDB behavior spelled two ways. Comparison only
+// — the rendered clause and the display keep the server's own word.
 func sameAction(live, staged string) bool {
 	if live == staged {
 		return true
@@ -156,7 +156,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 	}
 
-	// The engine gate (only ADDs can land here — the storing engines
+	// The engine gate (only ADDs can reach here — the storing engines
 	// hold every live constraint).
 	if !foreignKeyEngines[strings.ToUpper(engine)] {
 		for _, row := range draft {
@@ -216,7 +216,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 		liveRow := liveByName[row.Origin]
 
-		// The unchanged check rides first, on the raw spellings
+		// The unchanged check runs first, on the raw spellings
 		// projected (the server matches pre-rename names and rewrites):
 		// a row the server rewrites for free renders no clauses — and
 		// no validation either, the live constraint is its own proof.
@@ -234,8 +234,8 @@ func (conn *Conn) foreignKeyChanges(
 
 		// The referencing columns: each names a column of this table in
 		// either the pre-rename or the final spelling (the server
-		// matches the pre-rename name and rewrites); both fold to the
-		// final name here. Chained renames resolve the same way the
+		// matches the pre-rename name and rewrites); both resolve to
+		// the final name here. Chained renames resolve the same way the
 		// server resolves them: one rewrite step from the matched
 		// original.
 		columns := make([]string, 0, len(row.Columns))
@@ -285,7 +285,7 @@ func (conn *Conn) foreignKeyChanges(
 			}
 			// A self-reference's referenced columns are this table's own
 			// columns: the same rename projection applies (the rendered
-			// clause must spell final names — the rename lands inside
+			// clause must spell final names — the rename happens inside
 			// this same ALTER).
 			if refTable == table {
 				if renamed, ok := renameMap[column]; ok {
@@ -302,7 +302,7 @@ func (conn *Conn) foreignKeyChanges(
 
 		// The actions: "" carries the live word (a new constraint
 		// spells NO ACTION — the catalog's word for an undeclared
-		// action, the same word the grid shows), a staged word folds to
+		// action, the same word the grid shows), a staged word maps to
 		// its DDL form; anything else refuses.
 		liveUpdate, liveDelete := "NO ACTION", "NO ACTION"
 		if liveRow != nil {
@@ -352,7 +352,8 @@ func (conn *Conn) foreignKeyChanges(
 		}
 
 		// A redefinition drops the constraint it edits — the same name
-		// (drop seats ahead of the add) or the rename's origin name.
+		// (the drop clause precedes the add) or the rename's origin
+		// name.
 		if liveRow != nil {
 			changedOrigins[row.Origin] = true
 			plan.drop = append(plan.drop, "DROP FOREIGN KEY "+quoteIdent(row.Origin))
@@ -362,9 +363,9 @@ func (conn *Conn) foreignKeyChanges(
 	}
 
 	// A dropped column may not take a surviving constraint with it:
-	// the seat order drops foreign keys first, so a constraint the run
-	// also drops (a whole-grid drop or a redefinition pair) releases
-	// its columns — only the run's survivors gate.
+	// the clause order drops foreign keys first, so a constraint the
+	// run also drops (a whole-grid drop or a redefinition pair)
+	// releases its columns — only the run's survivors gate.
 	for _, constraint := range live {
 		if !claimed[constraint.Name] || changedOrigins[constraint.Name] {
 			continue
@@ -415,8 +416,8 @@ func (conn *Conn) foreignKeyChanges(
 }
 
 // sameActionStrings compares a staged action word against the live
-// one through the synonym fold (an empty stage rides the live
-// value). The unchanged pre-check's raw-spelling comparison.
+// one through the synonym equivalence (an empty stage carries the
+// live value). The unchanged pre-check's raw-spelling comparison.
 func sameActionStrings(staged, live string) bool {
 	if staged == "" {
 		return true
@@ -429,7 +430,7 @@ func sameActionStrings(staged, live string) bool {
 }
 
 // stagedAction resolves one action side: "" carries the live value, a
-// staged word folds through actionValues, anything else refuses.
+// staged word maps through actionValues, anything else refuses.
 func stagedAction(staged, live, name string) (string, error) {
 	if staged == "" {
 		return live, nil
@@ -462,7 +463,7 @@ func effectiveColumns(columns []string, renameMap map[string]string) []string {
 }
 
 // foreignKeyAddClause renders the ADD clause with both actions spelled
-// out — the bill shows what lands, never a server default.
+// out — the plan shows what will run, never a server default.
 func foreignKeyAddClause(name string, columns []string, refTable string, refColumns []string, onUpdate, onDelete string) string {
 	var clause strings.Builder
 	clause.WriteString("ADD CONSTRAINT ")

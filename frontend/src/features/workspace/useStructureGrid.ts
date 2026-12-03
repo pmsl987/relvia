@@ -1,6 +1,6 @@
 /**
  * One structure tab's grid assembly and session: the ledger session
- * (the edit composable's per-tab instance) rides as the buffer; this
+ * (the edit composable's per-tab instance) serves as the buffer; this
  * assembles the grid instance over it — the row projection, the
  * staged-delete marks, the changed-cell marks, the selection and the
  * epoch wiring, the action bundle (fill / clear / paste), the
@@ -61,9 +61,9 @@ export interface StructureGridIO<Row extends StructureRowSpine> {
   /** The Delete verb's staged value per column. */
   clearText?: Partial<Record<string, string>>
   /** The load/error availability (the machine's editable prop; the
-   *  busy window folds in at the controller). */
+   *  busy window merges in at the controller). */
   editable: () => boolean
-  /** The running-apply window (folded into the staging gate). */
+  /** The running-apply window (merged into the staging gate). */
   busy: () => boolean
   /** The staging verbs' gate (a locked surface or a running apply). */
   editLocked: () => boolean
@@ -109,8 +109,9 @@ export function useStructureGrid<Row extends StructureRowSpine>(io: StructureGri
 
   const widthOverrides = ref<Record<string, number>>(io.widthOverrides ?? {})
 
-  /** The staging verbs' shared gate — the instance's folded editable
-   *  projection (a locked surface or a running apply drops them). */
+  /** The staging verbs' shared gate — the instance's combined
+   *  editable projection (a locked surface or a running apply drops
+   *  them). */
   const stageGate = computed(() => gridInstance.view.editable)
 
   // --- the cell verbs ---------------------------------------------------
@@ -197,7 +198,8 @@ export function useStructureGrid<Row extends StructureRowSpine>(io: StructureGri
   // --- the row verbs' strip: add with reveal, delete selected --------
 
   /** The add verb's shared gate; the new tail row reveals into view
-   *  (the bar sits fixed, the row may land below the fold). */
+   *  (the bar sits fixed, the row may sit outside the visible
+   *  viewport). */
   function addWithReveal(add: () => Row): void {
     if (io.editLocked()) return
     const row = add()

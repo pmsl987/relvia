@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
  * Table-info view of the right dock: ordered property pairs from
- * metadata.table_info (server vocabulary, raw values, empties already
- * dropped at the source). A dumb renderer by design — adding a stat
- * means adding a query column, not UI code. Indexes live in the DDL
- * view, not here.
+ * metadata.table_info (the server's own terms, raw values, empties
+ * already dropped at the source). A dumb renderer by design — adding
+ * a stat means adding a query column, not UI code. Indexes live in
+ * the DDL view, not here.
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -50,8 +50,9 @@ async function load(): Promise<void> {
 
 watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
 
-// The structure editor's apply lands statements on this table: the
-// shown stats re-fetch (same generation guard as a context switch).
+// The structure editor's apply runs statements against this table:
+// the shown stats re-fetch (same generation guard as a context
+// switch).
 const workspace = useWorkspaceStore()
 watch(
   () => workspace.structureApplied?.seq,

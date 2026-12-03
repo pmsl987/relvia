@@ -6,7 +6,7 @@
  * cell's own). The press never takes focus — the edit session owns
  * it; picking writes the draft through the host. Wheel-scrolling
  * works; dragging the scrollbar may not (a prevented mousedown cannot
- * arm it) — the vocabulary is short enough to keep on one screen.
+ * arm it) — the option list is short enough to keep on one screen.
  */
 import { ref, watch, type ComponentPublicInstance } from 'vue'
 

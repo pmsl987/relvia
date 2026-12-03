@@ -101,7 +101,7 @@ export interface DockContext {
   table: string
 }
 
-/** The structure editor's latest landed apply — the inspector panels'
+/** The structure editor's latest completed apply — the inspector panels'
  *  refresh signal (a seq, not a flag: two applies of the same table
  *  must both re-fetch). Never persisted. */
 export interface StructureApplied extends DockContext {
@@ -324,7 +324,7 @@ export const useWorkspaceStore = defineStore('workspace', {
   actions: {
     persist(): void {
       // A full quota or blocked storage must not break the action that
-      // lands here — the session keeps its in-memory state; only the
+      // called this — the session keeps its in-memory state; only the
       // cross-session restore degrades.
       try {
         localStorage.setItem(
@@ -585,8 +585,8 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
 
     /** Summon the dock for a context. Every entry point (menu, tool
-     *  strip, tree) lands here: an explicit context wins, else the
-     *  active tab's table context, else the previously inspected
+     *  strip, tree) comes through here: an explicit context wins, else
+     *  the active tab's table context, else the previously inspected
      *  object stays. */
     openDock(context?: DockContext): void {
       this.dockContext = context ?? tableContextOf(this.activeTab) ?? this.dockContext
@@ -602,8 +602,8 @@ export const useWorkspaceStore = defineStore('workspace', {
       if (context) this.dockContext = context
     },
 
-    /** The structure editor landed statements on a table: the inspector
-     *  panels showing that table re-fetch their DDL and info. */
+    /** The structure editor applied statements to a table: the
+     *  inspector panels showing that table re-fetch their DDL and info. */
     bumpStructureApplied(context: DockContext): void {
       this.structureApplied = { ...context, seq: (this.structureApplied?.seq ?? 0) + 1 }
     },

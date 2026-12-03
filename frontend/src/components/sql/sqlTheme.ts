@@ -27,7 +27,7 @@ export const sqlChromeTheme = EditorView.theme({
   // The viewer is not contenteditable (no caret), so the app's global
   // user-select:none would stick — theme styles are unlayered and win.
   // The content fills the panel's height: a click on the empty space
-  // below the text still lands inside it, so a selection can start
+  // below the text still counts as inside it, so a selection can start
   // anywhere in the panel — the editor's own mental model.
   '.cm-content': { padding: '8px 0', userSelect: 'text', minHeight: '100%' },
   '.cm-focused': { outline: 'none' },

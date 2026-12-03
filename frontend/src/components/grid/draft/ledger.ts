@@ -1,9 +1,9 @@
 /** The staged-state ledger: each user gesture appends one action, and
- *  the grid's draft view is the fold of the actions over its live
+ *  the grid's draft view is the actions applied over its live
  *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Undo is
- *  the log minus its tail. Grids own eligibility and the folded values
- *  (a cell op's `after` is the grid-folded value); the reducer knows
- *  none of the vocabularies. */
+ *  the log minus its tail. Grids own eligibility and the merged values
+ *  (a cell op's `after` is the grid-merged value); the reducer knows
+ *  none of the term lists. */
 
 import type { RowRef } from './refs'
 
@@ -19,10 +19,10 @@ export type DraftOp<R extends RowRef = RowRef> =
    *  empty origin) leaves the view outright. */
   | { kind: 'rowDelete'; row: R }
   | { kind: 'rowRestore'; row: R }
-  /** A brand-new row joins at the tail; its seat comes from a
+  /** A brand-new row joins at the tail; its position comes from a
    *  following rowMove when the gesture names one. */
   | { kind: 'rowAdd'; row: R; entity: unknown }
-  /** The row re-seats at `to` (clamped to the view's length). */
+  /** The row moves to `to` (clamped to the view's length). */
   | { kind: 'rowMove'; row: R; to: number }
   /** A surface-level field beside the rows (the table comment); not
    *  row-domain — the grid reads the log beside the fold. */

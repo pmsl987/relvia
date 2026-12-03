@@ -93,7 +93,7 @@ export function reconcileOrder(
   return kept
 }
 
-/** The insertion slot a header drop lands on within one region (the
+/** The insertion slot a header drop targets within one region (the
  *  pane or the scrolled band — a drag never crosses regions): the
  *  first slot whose midpoint the pointer crossed, the region's end
  *  when it crossed none. `offsets` are the shared prefix-sum edges. */

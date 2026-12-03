@@ -1,13 +1,13 @@
-/** Seat-swap slide geometry for the virtual grid's row reorders. Rows
+/** Slot-swap slide geometry for the virtual grid's row reorders. Rows
  *  render by slot (the elements never move; content swaps in), so a
  *  reorder cannot FLIP elements — it animates each affected slot from
  *  the offset its new content occupied a moment ago. Fixed row heights
  *  make every offset arithmetic; nothing here measures the layout. */
 
-/** The seat a drag's pointer rides: the viewport-relative pointer Y
- *  plus the scroll offset, one row per band, clamped to the row set.
- *  The grip drag's landing slot; the reorder verb's own clamp backs
- *  this one up. */
+/** The row slot a drag's pointer is over: the viewport-relative
+ *  pointer Y plus the scroll offset, one row per band, clamped to the
+ *  row set. This is the grip drag's drop slot; the reorder verb's own
+ *  clamp backs this one up. */
 export function seatTargetAt(
   pointerY: number,
   viewportTop: number,
@@ -21,7 +21,7 @@ export function seatTargetAt(
 }
 
 /** The per-slot displacement of one reorder: new index → old index, for
- *  rows whose seat changed only (rows that kept their seat animate
+ *  rows whose slot changed only (rows that kept their slot animate
  *  nothing). */
 export function seatMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
   const moves = new Map<number, number>()
@@ -35,9 +35,9 @@ export function seatMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
 }
 
 /** The extended viewport band (one row of grace at each edge): a row
- *  slides only when both its seats sit inside — a seat outside means
- *  the row is entering or leaving the window, and sliding from a place
- *  the user never saw would be theater. */
+ *  slides only when both its old and new slots sit inside — a slot
+ *  outside means the row is entering or leaving the window, and there
+ *  is no point sliding from a position the user never saw. */
 export function seatInView(
   index: number,
   scrollTop: number,

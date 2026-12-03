@@ -76,7 +76,7 @@ function pick(day: number): void {
 }
 
 // The calendar presses never steal focus; the time row's press must
-// land, or its input could never be reached.
+// go through, or its input could never be reached.
 function guardMousedown(event: MouseEvent): void {
   if ((event.target as HTMLElement).closest('[data-time-row]')) return
   event.preventDefault()

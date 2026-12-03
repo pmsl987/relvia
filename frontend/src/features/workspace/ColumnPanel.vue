@@ -3,8 +3,8 @@
  * The header's vertical twin: every column of the result set as a
  * manageable row. The header stays the reading surface hugging the
  * data; this panel is the management surface — same verbs, same
- * single state, different projection. Idle rows fold their icons —
- * actions surface on hover, only set states (hidden, pinned,
+ * single state, different projection. Idle rows keep their icons
+ * hidden — actions surface on hover, only set states (hidden, pinned,
  * sorted) stay on. Click a row to jump to its column (a hidden one
  * reappears on the way); the eye toggles
  * visibility in place; the inline button cycles the sort; rows
@@ -12,8 +12,8 @@
  * lift-and-reflow: the grabbed row follows the pointer, siblings
  * make way around the slot; the reset button, shown only while an
  * arrangement exists, returns the table's own); beside the search,
- * the set-level hide/show-everything button. Rides the table's left
- * edge at its full height, so changes are seen live; search narrows
+ * the set-level hide/show-everything button. Runs along the table's
+ * left edge at its full height, so changes are seen live; search narrows
  * wide tables.
  */
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
@@ -56,14 +56,14 @@ const props = defineProps<{
 const emit = defineEmits<{
   locate: [name: string]
   sort: [name: string]
-  /** Toggle one column's visibility in place (hiding rides the tab's
-   *  staged-edit guard on the host side). */
+  /** Toggle one column's visibility in place (hiding goes through the
+   *  tab's staged-edit guard on the host side). */
   toggle: [name: string]
   /** Pin one column into the frozen pane, or pull it back out — the
    *  grid's most discoverable freeze entry, one click. */
   pin: [name: string]
-  /** A dragged row landed: move `name` to just before `before` (the
-   *  end of the list when null) in the user's column order. */
+  /** A dragged row was dropped: move `name` to just before `before`
+   *  (the end of the list when null) in the user's column order. */
   reorder: [name: string, before: string | null]
   /** Drop the user's arrangement — the table's own order returns. */
   resetOrder: []
@@ -121,9 +121,9 @@ const { draggingName, insertBeforeIndex, placeholderHeight, onRowPointerDown } =
     if (before !== name) emit('reorder', name, before)
   })
 
-// A reorder landing from outside the panel (the grid's header drag)
-// slides the rows into their new slots — the same FLIP vocabulary the
-// panel's own drag speaks for its siblings, one 150ms step on both
+// A reorder arriving from outside the panel (the grid's header drag)
+// slides the rows into their new slots — the same FLIP animation the
+// panel's own drag runs for its siblings, one 150ms step on both
 // surfaces. Skipped while the panel's own drag runs: its settle owns
 // that transition, and the fixed ghost must not ease.
 watch(

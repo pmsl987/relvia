@@ -14,7 +14,7 @@ import { PLAN_DEBOUNCE_MS } from './useStructureEdit'
 
 // happy-dom's localStorage clashes with the runner's file-backed one;
 // the stub pins the locale and answers null for every other key (the
-// workspace store's corrupted-state path must not ride along).
+// workspace store's corrupted-state path must not trigger).
 vi.stubGlobal('localStorage', {
   getItem: (key: string) => (key === 'kingfisher.locale' ? 'zh' : null),
   setItem: () => {},
@@ -45,7 +45,7 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * stop click, the failure-keeps-buffer contract), discard, undo
  * (discriminated from discard), redo, the unmount stop path. The
  * indexes grid's block adds: the unique toggle (the live flag's
- * opposite), the kind's lowercase fold, the rename's wire form, the
+ * opposite), the kind's lowercase staging, the rename's wire form, the
  * parts text's parse-through, add index, delete selected (the gate
  * and the whole-grid drop).
  *
@@ -57,7 +57,7 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * key-parts popover, fill/paste/clear wiring, the grip drag
  * reorder, the attribute form's staging wiring, the dock mirror, the
  * table comment. Their
- * semantics ride the headless specs; only their wiring is open.
+ * semantics live in the headless specs; only their wiring is open.
  *
  * Not covered anywhere here: session semantics (the composable's
  * headless spec), server plan/apply semantics (the Go tests),
@@ -920,7 +920,7 @@ describe('the foreign keys grid write verbs', () => {
     machine.editInput(textInput('CASCADE'))
     const row = await lastFkRow(marker)
     expect(row?.on_delete).toBe('cascade')
-    expect(row?.on_update).toBe('') // the untouched side rides empty (the live value carries)
+    expect(row?.on_update).toBe('') // the untouched side stays empty (the live value carries)
   })
 
   it('the name cell stages a rename; origin and the new name ride together', async () => {

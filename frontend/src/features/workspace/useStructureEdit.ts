@@ -70,11 +70,11 @@ export function useStructureEdit(tab: {
    *  key marks carry it); the index grid's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
   /** The live foreign key constraints; the foreign keys section's
-   *  read baseline (editing lands with its own batch). */
+   *  read baseline (its edits stage as their own batch). */
   const originalForeignKeys = ref<ForeignKeyMeta[]>([])
 
   // --- the three ledger sessions ---------------------------------------
-  // New index rows whose name still rides the derived suggestion —
+  // New index rows whose name still shows the derived suggestion —
   // the first user edit of the name retires it; a parts edit
   // re-derives while the row stays untouched.
 
@@ -216,7 +216,7 @@ export function useStructureEdit(tab: {
     loading.value = true
     error.value = ''
     try {
-      // The comment rides the table info (fetchColumns carries no
+      // The comment comes from the table info (fetchColumns carries no
       // table-level attributes).
       const [columns, info] = await Promise.all([
         fetchColumns(tab.connectionId, tab.schema, tab.table),
@@ -240,7 +240,7 @@ export function useStructureEdit(tab: {
   }
 
   /** Refetch after an apply changed the live shape; the draft rebuilds
-   *  on what actually landed. */
+   *  on what the apply actually changed. */
   async function reload(): Promise<void> {
     invalidateColumns(tab.connectionId, tab.schema, tab.table)
     await load()
@@ -311,7 +311,7 @@ export function useStructureEdit(tab: {
     if (field === 'nullable') {
       // Booleans arrive from the column's checkbox (the nullable
       // value itself); text arrives only as structured paste, and the
-      // two vocabularies fold differently — the server's YES/NO speaks
+      // two word sets map differently — the server's YES/NO speaks
       // nullability, the cell's own true/false speaks its NOT NULL
       // paint. Unrecognized spellings leave the row alone.
       let nullable: boolean | null = null
@@ -334,8 +334,8 @@ export function useStructureEdit(tab: {
       return
     }
     // The default field carries null and the empty string as distinct
-    // states — the cell's vocabulary layer (mysqlDefaults) folds text
-    // before staging; the value lands here as given.
+    // states — the cell's word-to-state layer (mysqlDefaults) converts
+    // text before staging; the value arrives here as given.
     if (field === 'default') {
       stageWrites(rowId, [{ field: 'default', after: typeof value === 'string' ? value : null }])
       return
@@ -407,13 +407,14 @@ export function useStructureEdit(tab: {
   }
 
   /** The tail add — the new row appends; the prefix's coordinates
-   *  survive (no epoch bump) and the selection rides to the row. */
+   *  survive (no epoch bump) and the selection moves to the row. */
   function addColumn(): StructureDraftColumn {
     return fieldsLedger.appendRow(newColumnRow())
   }
 
-  /** The insert-before add: the row lands at the anchor's seat (add
-   *  then move — the reducer's two ops); the reshape bumps the epoch. */
+  /** The insert-before add: the row is placed at the anchor's
+   *  position (add then move — the reducer's two ops); the reshape
+   *  bumps the epoch. */
   function insertColumnBefore(rowId: number): void {
     const seat = draft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
@@ -470,7 +471,7 @@ export function useStructureEdit(tab: {
   }
 
   /** Stage one foreign key field. The field words are the draft row's
-   *  own property names (the fold writes them verbatim); reference
+   *  own property names (the merge writes them verbatim); reference
    *  stages through referenceText, the actions stage the staged word
    *  unless it reads as the live value's synonym — then '' (the
    *  buffer records edits, not spellings). */
@@ -510,14 +511,15 @@ export function useStructureEdit(tab: {
     }
   }
 
-  /** The tail add — the new row appends (no selection ride: the
-   *  foreign keys grid names its rows through the paste path). */
+  /** The tail add — the new row appends (the selection does not
+   *  follow: the foreign keys grid names its rows through the paste
+   *  path). */
   function addForeignKey(): StructureDraftForeignKey {
     return fkLedger.appendRow(newForeignKeyRow(), false)
   }
 
-  /** The insert-before add: the row lands at the anchor's seat; the
-   *  reshape bumps the epoch. */
+  /** The insert-before add: the row is placed at the anchor's
+   *  position; the reshape bumps the epoch. */
   function insertForeignKeyBefore(rowId: number): void {
     const seat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
@@ -570,7 +572,7 @@ export function useStructureEdit(tab: {
   }
 
   /** Stage one index field. The fields mirror the wire: name/kind are
-   *  text (kind folds to lowercase on stage — the wire's vocabulary),
+   *  text (kind is lowercased on stage — the wire's word form),
    *  unique toggles through null (first flip stages the live flag's
    *  opposite), parts stage as the cell's free text, invisible walks
    *  the three-state words, comment stages a string over null. */
@@ -618,15 +620,15 @@ export function useStructureEdit(tab: {
   }
 
   /** The tail add — the new row appends; the prefix's coordinates
-   *  survive (no epoch bump) and the selection rides to the row. */
+   *  survive (no epoch bump) and the selection moves to the row. */
   function addIndex(): StructureDraftIndex {
     const row = indexLedger.appendRow(newIndexRow())
     derivedIndexNames.add(row.id)
     return row
   }
 
-  /** The insert-before add: the row lands at the anchor's seat; the
-   *  reshape bumps the epoch. */
+  /** The insert-before add: the row is placed at the anchor's
+   *  position; the reshape bumps the epoch. */
   function insertIndexBefore(rowId: number): void {
     const seat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (seat < 0) return
@@ -635,9 +637,9 @@ export function useStructureEdit(tab: {
   }
 
   /** One field's unstage — the draft field returns to the live value
-   *  (the three-state words fold to untouched; parts recomposes the
-   *  live list). False when there is nothing to return to: a deleted
-   *  or brand-new row, or an unknown field. */
+   *  (the three-state words map back to untouched; parts recomposes
+   *  the live list). False when there is nothing to return to: a
+   *  deleted or brand-new row, or an unknown field. */
   function unstageIndexField(rowId: number, field: string): boolean {
     const row = indexDraft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted || row.origin === null) return false
@@ -729,8 +731,8 @@ export function useStructureEdit(tab: {
    *  first (their order mirrors the live key's — the rows mirror the
    *  table's column order), then the ledger's primary writes in
    *  staging order — a claim moves the member to the tail, a release
-   *  removes it. The checkbox marks alone cannot carry order; this
-   *  rides the wire's primary_columns. */
+   *  removes it. The checkbox marks alone cannot carry order; the
+   *  order travels in the wire's primary_columns. */
   const primaryColumns = computed<string[]>(() => {
     const order: number[] = fieldsLedger.base.value
       .filter((row) => row.primary && row.origin)
@@ -804,16 +806,16 @@ export function useStructureEdit(tab: {
       name: row.name,
       kind: row.kind,
       unique: row.unique ?? undefined,
-      // Unparsable text rides as a bare column name: the server's
+      // Unparsable text goes out as a bare column name: the server's
       // index_column_missing shows it back in the plan — the cell's
-      // text and the bill never disagree silently.
+      // text and the review never disagree silently.
       parts: parseIndexParts(row.partsText) ?? [{ column: row.partsText.trim() }],
       invisible: row.invisible === '' ? undefined : row.invisible,
       comment: row.comment ?? undefined,
     })),
     foreign_keys: liveFkDraft.value.map((row) => {
       // The reference text parses at the boundary; an unparsable text
-      // rides its raw shape so the plan's reference_invalid names it.
+      // keeps its raw shape so the plan's reference_invalid names it.
       const reference = parseReferenceText(row.referenceText)
       return {
         origin: row.origin ?? '',
@@ -924,7 +926,7 @@ export function useStructureEdit(tab: {
   const applyQueryId = ref('')
 
   /** Run the reviewed plan — the snapshot the review showed, so a
-   *  replan landing mid-review cannot swap what runs. Errors (drift,
+   *  replan arriving mid-review cannot swap what runs. Errors (drift,
    *  cancellation, transport) propagate to the caller. */
   async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult> {
     applying.value = true

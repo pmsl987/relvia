@@ -23,7 +23,7 @@ func New() *Registry {
 
 // Register makes id cancellable until the matching Unregister. It
 // reports false when id is already in flight — the caller refuses the
-// call instead of silently stealing the seat.
+// call instead of silently taking over the slot.
 func (registry *Registry) Register(id string, cancel context.CancelFunc) bool {
 	registry.mutex.Lock()
 	defer registry.mutex.Unlock()

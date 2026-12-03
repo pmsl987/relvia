@@ -68,7 +68,7 @@ describe('ledger fold', () => {
     expect(fold(live, [{ ops: [{ kind: 'rowAdd', row: id(3), entity: fresh }] }]).map((row) => row.id)).toEqual([
       1, 2, 3,
     ])
-    // A move clamps to the view and drops a same-seat move.
+    // A move clamps to the view and drops a move to the same slot.
     const clamp: DraftAction = { ops: [{ kind: 'rowMove', row: id(1), to: 99 }] }
     expect(fold(live, [clamp]).map((row) => row.id)).toEqual([2, 1])
     const sameSeat: DraftAction = { ops: [{ kind: 'rowMove', row: id(1), to: 0 }] }

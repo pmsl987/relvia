@@ -1,4 +1,4 @@
-/** The insert block's display-row addressing. The block rides after
+/** The insert block's display-row addressing. The block sits after
  *  the live page rows; its rows resolve by insert id, never by page
  *  coordinate. These are the seam's only rules — every display-row
  *  consumer routes through them, no second comparison against the

@@ -59,7 +59,7 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
 
   /** Replace the staged snapshot and empty the log (a reload, a
    *  discard): the draft rebuilds on the given base, the selection
-   *  re-seats at its first row, the epoch clears the grid's
+   *  moves to its first row, the epoch clears the grid's
    *  interaction state. */
   function reset(nextBase: Row[]): void {
     base.value = nextBase
@@ -76,7 +76,8 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
     actions.value = [...actions.value, action]
   }
 
-  /** Ops join the open gesture; with none open, one action lands. */
+  /** Ops join the open gesture; with none open, they go onto the log
+   *  as one action. */
   function append(ops: LedgerOp[]): void {
     if (gesture.value !== null) {
       gesture.value = [...gesture.value, ...ops]
@@ -94,7 +95,7 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
   }
 
   /** One gesture = one action on the log: a multi-verb body (a
-   *  growing paste, a menu's per-cell loop) lands as a single undo
+   *  growing paste, a menu's per-cell loop) records as a single undo
    *  step. Nested calls join the outer gesture. */
   function runGesture<T>(body: () => T): T {
     if (gesture.value !== null) return body()
@@ -145,9 +146,9 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
     () => gesture.value === null && redo.value.length > 0,
   )
 
-  // --- the shared row verbs: the staged delete and the seat verbs
-  // (the selection re-seat and the epoch bump included — one shape,
-  // every ledger) ------------------------------------------------------
+  // --- the shared row verbs: the staged delete and the row-move
+  // verbs (the selection re-positioning and the epoch bump included —
+  // one shape, every ledger) -------------------------------------------
 
   function rowRef(rowId: number): IdentityRowRef<number> {
     return { kind: 'identity', rowId }
@@ -155,7 +156,7 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
 
   /** Live rows dim reversibly; brand-new rows leave the view. A
    *  removal reshapes the view — the epoch bumps, and the selection
-   *  re-seats at a removed row's place. The gesture's rows share one
+   *  moves to where a removed row sat. The gesture's rows share one
    *  action (one undo step). */
   function deleteRows(ids: number[]): void {
     const draft = rows.value
@@ -191,7 +192,7 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
     if (ops.length > 0) append(ops)
   }
 
-  /** Move one row one seat up or down (the plan reads the draft's
+  /** Move one row one position up or down (the plan reads the draft's
    *  order as the intended order). */
   function moveRow(rowId: number, direction: -1 | 1): void {
     const draft = rows.value
@@ -203,8 +204,8 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
     epoch.value++
   }
 
-  /** Seat one row at an arbitrary index — the drag grip's landing.
-   *  Clamped; a no-op when the row already sits there. */
+  /** Place one row at an arbitrary index — the drag grip's landing
+   *  spot. Clamped; a no-op when the row already sits there. */
   function moveRowTo(rowId: number, targetIndex: number): void {
     const draft = rows.value
     const index = draft.findIndex((candidate) => candidate.id === rowId)
@@ -224,8 +225,9 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
     return row
   }
 
-  /** The insert-before add: the row lands at the anchor's seat (add
-   *  then move — the reducer's two ops); the reshape bumps the epoch. */
+  /** The insert-before add: the row is placed at the anchor's
+   *  position (add then move — the reducer's two ops); the reshape
+   *  bumps the epoch. */
   function insertRowAt(row: Row, seat: number, select = true): Row {
     append([
       { kind: 'rowAdd', row: rowRef(row.id), entity: row },

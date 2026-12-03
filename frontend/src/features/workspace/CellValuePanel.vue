@@ -3,8 +3,8 @@
  * Value view of the bottom dock: mirrors the focused cell's full
  * content — long TEXT/JSON values that truncate in the grid stay
  * readable here. Two-way with the grid per the edit spec: the
- * displayed value follows the cell live (grid typing lands here
- * keystroke by keystroke), and for editable cells this textarea
+ * displayed value tracks the cell live (grid typing reaches this
+ * panel keystroke by keystroke), and for editable cells this textarea
  * stages into the same buffer live — one buffer, two editors, both
  * directions per keystroke. The dock owns height, dismissal, and
  * persistence; this is pure content.
@@ -69,7 +69,7 @@ watch(
 )
 
 // Live staging, symmetric with the grid→dock direction: every
-// keystroke (outside IME composition) lands in the owning tab's
+// keystroke (outside IME composition) goes into the owning tab's
 // buffer, so the grid cell follows character by character. Staging
 // the current value is a no-op; typing back to the original unwinds
 // the buffer (the equality check drops it there).

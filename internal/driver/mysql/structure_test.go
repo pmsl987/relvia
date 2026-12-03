@@ -585,7 +585,7 @@ func TestSeatMoves(t *testing.T) {
 		t.Fatalf("unchanged echo: %v %+v", err, steps)
 	}
 	// Swapping the first two needs one statement: the longest sorted
-	// subsequence (a, c) stays, b takes the FIRST seat.
+	// subsequence (a, c) stays, b moves to FIRST.
 	steps, _, err = structureSteps(live, echo("b", "a", "c"), "")
 	if err != nil {
 		t.Fatal(err)
@@ -626,8 +626,9 @@ func TestSeatMoves(t *testing.T) {
 		steps[0].positionAfter != "a" || steps[0].positionFirst {
 		t.Fatalf("the add anchors after its draft predecessor: %+v", steps)
 	}
-	// A rename keeps its seat (a stays in the sorted subsequence);
-	// the reseat statement rides the row that actually moved.
+	// A rename keeps its position (a stays in the sorted subsequence);
+	// the repositioning statement attaches to the row that actually
+	// moved.
 	renameDraft := domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("b", "b", "int", false),
 		draftColumn("a", "x", "int", false),
@@ -666,7 +667,7 @@ func TestPlanConflicts(t *testing.T) {
 		t.Fatalf("vanished origin must conflict, got %v", err)
 	}
 	// Generated columns edit like any other: the renderer carries the
-	// expression, the bill reviews it.
+	// expression, the plan review covers it.
 	edited, _, err := structureSteps(live, domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		draftColumn("b", "b", "int", false),
@@ -752,7 +753,8 @@ func TestChangedFieldsThreeStateDefaults(t *testing.T) {
 		t.Fatal("unchanged draft row must report no fields")
 	}
 
-	// Type spelling folds: case and inner whitespace do not count.
+	// Type spelling is normalized: case and inner whitespace do not
+	// count.
 	reSpelled := draftColumn("c", "c", "VARCHAR ( 20 )", true)
 	if changedFields(&live, reSpelled).typ {
 		t.Fatal("type spelling differences must not count as changes")
@@ -786,7 +788,7 @@ func TestChangedFieldsThreeStateDefaults(t *testing.T) {
 func TestRenderDropsNullDefaultOnNotNull(t *testing.T) {
 	live := &columnDefinition{Name: "c", Type: "int", Nullable: true, Default: textPointer("NULL")}
 	draft := draftColumn("c", "c", "int", true)
-	draft.Primary = true // the fold: the render is NOT NULL, the draft flag stays untouched
+	draft.Primary = true // the server's rule: the render is NOT NULL, the draft flag stays untouched
 
 	definition := renderColumnDefinition(draft, live, true)
 	if !strings.Contains(definition, "NOT NULL") || strings.Contains(definition, "DEFAULT") {
@@ -895,8 +897,8 @@ func TestStepTiers(t *testing.T) {
 		t.Fatalf("compound data loss: tier=%q", tier)
 	}
 
-	// A pure seat move: same definition, new seat — the server
-	// reorders by rebuilding.
+	// A pure placement move: same definition, new position — the
+	// server reorders by rebuilding.
 	tier := stepTier(structureStep{
 		kind: domain.StructureKindModify, live: &columnDefinition{Name: "c", Type: "int"},
 		draft: draftColumn("c", "c", "int", false), positionAfter: "b",

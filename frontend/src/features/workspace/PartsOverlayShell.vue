@@ -4,7 +4,7 @@
  * anchor math (below, flipped above near the window's bottom edge,
  * the anchor cell's width as the floor), the outside-press close, and
  * the two-level Escape (the open word list retires first). The rows
- * are the slot content; the word list rides as a prop.
+ * are the slot content; the word list comes in as a prop.
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, type Ref } from 'vue'
 import { overlayPosition } from '@/components/grid/overlayAnchor'
@@ -19,8 +19,8 @@ export interface OverlayWordListHandle {
 
 const props = defineProps<{
   /** The anchoring cell's box: the popover aligns to it (left edge,
-   *  width) and lands below, flipped above near the window's bottom
-   *  edge — the combobox list's anchoring mind. */
+   *  width) and opens below, flipped above near the window's bottom
+   *  edge — the combobox list's anchoring approach. */
   anchor: { left: number; top: number; right: number; bottom: number }
   /** The rows' word-list session — the Escape's first level and the
    *  inside-press retirement; null when the rows carry no list. */

@@ -57,8 +57,8 @@ const { source: authoringSource, cancel } = useErAuthoring()
 
 const erCanvas = ref<InstanceType<typeof ErCanvas> | null>(null)
 
-/** Tables arriving via drag-drop or relation-driven expansion — after
- *  the (async) metadata load lands, frame the grown graph. */
+/** Tables arriving via drag-drop or relation-driven expansion — once
+ *  the (async) metadata load finishes, frame the grown graph. */
 async function addTables(refs: TableRef[]): Promise<void> {
   await relationsStore.addTables(refs)
   requestAnimationFrame(() => erCanvas.value?.zoomToFit())
@@ -72,7 +72,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 /** The relations view is a cached snapshot — reload is the explicit
  *  refresh entry (everything + layout in one go). Frame the graph once
- *  both land: nodes may sit at persisted coordinates far from the
+ *  both finish: nodes may sit at persisted coordinates far from the
  *  origin, and X6 keeps the viewport at (0,0) otherwise. */
 async function reload(): Promise<void> {
   await Promise.all([relationsStore.loadAll(), loadSavedLayout()])

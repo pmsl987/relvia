@@ -1,12 +1,12 @@
 import type { CellSet } from './cellSelection'
 
-/** The engine ⇄ middle-layer decoration vocabulary
+/** The engine ⇄ middle-layer decoration mark set
  *  (ARCHITECTURE-FRONTEND.md §1.2). Marks are semantic names; the
- *  engine owns each mark's paint. The vocabulary grows by contract
+ *  engine owns each mark's paint. The set grows by contract
  *  revision, not by call sites. */
 
-/** The grid's local column shape: the name is the cell-address
- *  vocabulary, the type drives the width and alignment heuristics.
+/** The grid's local column shape: the name is what cells are
+ *  addressed by, the type drives the width and alignment heuristics.
  *  Hosts feed their own column shapes; these two fields are the
  *  engine's entire read. */
 export interface GridColumn {
@@ -39,8 +39,8 @@ export type BodyMark =
   | 'primary-key'
   | 'foreign-key'
 
-/** A finished selection handed to the host: every touched row (the
- *  delete/batch-row vocabulary) and the selected cells as
+/** A finished selection handed to the host: every touched row (what
+ *  the delete and batch-row verbs act on) and the selected cells as
  *  row + column-name pairs, rows ascending, columns in display order
  *  — a split selection is not an interval, the list is the truth. */
 export interface SelectionScope {
@@ -61,8 +61,9 @@ export interface CellMenuPayload {
   selection: SelectionScope | null
 }
 
-/** The row band's ladder fold: deleted > moved > focused > hovered.
- *  The single semantic point the decoration producer delegates to. */
+/** The row band's ladder, resolved to one tone: deleted > moved >
+ *  focused > hovered. The single semantic point the decoration
+ *  producer delegates to. */
 export function resolveRowTone(
   row: number,
   facts: {
@@ -80,7 +81,7 @@ export function resolveRowTone(
 }
 
 /** The row band's resolved tone — one per the ladder (deleted > moved
- *  > focused > hovered); the producer folds the sources, the engine
+ *  > focused > hovered); the producer merges the sources, the engine
  *  paints. */
 export type RowTone = 'row-deleted' | 'row-moved' | 'row-focused' | 'row-hovered'
 
@@ -122,9 +123,9 @@ export interface GridDecorations {
  *  the handlers; it owns no machine of its own. */
 export interface GridInstance {
   view: {
-    /** The folded staging gate: the host's capability AND not busy.
-     *  The machine, the engine's paint, and the menu gates read the
-     *  one projection. */
+    /** The staging gate as one combined flag: the host's capability
+     *  AND not busy. The machine, the engine's paint, and the menu
+     *  gates read the one projection. */
     editable: boolean
     focusedCell: { row: number; column: number } | null
     editing: boolean

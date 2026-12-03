@@ -120,7 +120,7 @@ func applyRowInsert(ctx context.Context, tx *sql.Tx, changes domain.ChangeSet, i
 
 // insertStatement renders one insert: zero values is the user's empty
 // insert row — one row of column defaults; otherwise the typed cells
-// ride placeholders.
+// go through placeholders.
 func insertStatement(changes domain.ChangeSet, insert domain.RowInsert) (string, []any) {
 	table := qualifiedTable(changes)
 	if len(insert.Values) == 0 {

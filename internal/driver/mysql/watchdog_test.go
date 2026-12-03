@@ -10,7 +10,7 @@ import (
 )
 
 // TestMapKilled pins the interrupted-statement mapping: errno 1317 (the
-// KILL landing before the driver surfaced the cancel) reads as
+// KILL taking effect before the driver surfaced the cancel) reads as
 // context.Canceled; every other error passes through untouched.
 func TestMapKilled(t *testing.T) {
 	if got := mapKilled(nil); got != nil {

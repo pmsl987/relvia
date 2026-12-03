@@ -148,7 +148,7 @@ func TestStructureIntegration(t *testing.T) {
 		sqlText := plan.Statements[0].Sql
 		// The carry-over under test: an unrelated comment edit must not
 		// lose AUTO_INCREMENT; a narrowing must keep the collation. Both
-		// clauses ride the one merged ALTER.
+		// clauses share the one merged ALTER.
 		if !strings.Contains(sqlText, "AUTO_INCREMENT") ||
 			!strings.Contains(sqlText, "COMMENT 'the counter'") {
 			t.Fatalf("seq's carry incomplete:\n%s", sqlText)
@@ -188,11 +188,11 @@ func TestStructureIntegration(t *testing.T) {
 
 	t.Run("apply_stops_at_first_failure", func(t *testing.T) {
 		draft := draftOf()
-		// The merged ALTER either lands whole or refuses whole: the
-		// comment edit and the narrowing ride one statement, and the
+		// The merged ALTER either applies whole or refuses whole: the
+		// comment edit and the narrowing share one statement, and the
 		// strict-mode server rejects the narrowing — so the run reports
 		// one failed statement carrying the server's code, and nothing
-		// lands (the single-statement atomicity the one-ALTER channel
+		// applies (the single-statement atomicity the one-ALTER channel
 		// bought on purpose).
 		columnByName(draft, "seq").Comment = "counter one"
 		columnByName(draft, "label").Type = "varchar(10)"
@@ -456,7 +456,7 @@ func TestStructureSridCarry(t *testing.T) {
 }
 
 // TestStructureCarryEdgeCases pins the quieter carry-over and grading
-// paths against a real server: invisibility rides an unrelated MODIFY,
+// paths against a real server: an unrelated MODIFY carries invisibility,
 // backslash literals survive the quoting round trip, and a decimal
 // scale narrowing grades as data loss — strict mode rounds the extra
 // digits away without an error, so the tier is the only warning.
@@ -662,7 +662,7 @@ func TestStructureAllTypes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The key seats: the PK member names through the same
+		// The key's members: the PK member names through the same
 		// information_schema view the plan channel reads.
 		var pkColumns struct{ names []string }
 		keyRows, err := conn.db.QueryContext(ctx, `

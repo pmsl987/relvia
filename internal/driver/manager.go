@@ -89,7 +89,7 @@ func (manager *Manager) Get(ctx context.Context, config domain.ConnConfig) (Conn
 // Remove drops the pooled connection for id and closes it in the
 // background — sql.DB.Close waits for in-flight queries, and the caller
 // (connection deletion) must not block on a long-running one. A missing
-// id is a no-op; the reaper backstops if the close never lands.
+// id is a no-op; the reaper backstops if the close never completes.
 func (manager *Manager) Remove(id string) {
 	manager.mutex.Lock()
 	entry, ok := manager.entries[id]

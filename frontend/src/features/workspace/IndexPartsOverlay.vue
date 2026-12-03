@@ -6,7 +6,7 @@
  * the draft and the plan follows. A functional part shows as a
  * read-only expression row (the text path keeps its editing). The
  * shell (anchoring, outside-press close, the two-level Escape) and
- * the word list ride the shared overlay pieces; the rows are this
+ * the word list use the shared overlay pieces; the rows are this
  * popover's own content.
  */
 import { ref, watch } from 'vue'
@@ -30,7 +30,7 @@ const DIRECTION_OPTIONS = [
 const props = defineProps<{
   /** The parts text the popover opens over (parsed into rows). */
   text: string
-  /** The column-name vocabulary for the per-row word list. */
+  /** The column names offered in the per-row word list. */
   columns: readonly string[]
   /** The anchoring cell's box (the shell aligns to it). */
   anchor: { left: number; top: number; right: number; bottom: number }
@@ -48,8 +48,9 @@ interface PartRow {
   expression: string
 }
 
-/** The field column's floor in ch: the longest vocabulary word (the
- *  word list fits the shell without truncation) plus input padding. */
+/** The field column's floor in ch: the longest word in the list
+ *  (the word list fits the shell without truncation) plus input
+ *  padding. */
 const fieldMinCh = Math.max(12, ...props.columns.map((column) => column.length)) + 2
 
 const rows = ref<PartRow[]>([])
@@ -148,8 +149,8 @@ function removeRow(id: number): void {
         :class="dragId === row.id ? 'bg-accent' : ''"
         :style="{ height: PART_ROW_HEIGHT + 'px' }"
       >
-        <!-- the gutter seat: the index strip's delete verb (Trash2,
-             full-cell, the same icon vocabulary) -->
+        <!-- the gutter slot: the index strip's delete verb (Trash2,
+             full-cell, the same icon set) -->
         <div class="flex h-full w-6 shrink-0 items-center justify-center">
           <button
             class="flex h-full w-full items-center justify-center text-muted-foreground/60 hover:bg-foreground/5 hover:text-foreground"
@@ -209,7 +210,7 @@ function removeRow(id: number): void {
           <GripVertical class="size-3" />
         </span>
       </div>
-      <!-- the tail seat: the strip's tail Plus at the gutter column -->
+      <!-- the tail slot: the strip's tail Plus at the gutter column -->
       <div class="flex items-center px-0.5" :style="{ height: PART_ROW_HEIGHT + 'px' }">
         <div class="flex w-6 shrink-0 items-center justify-center">
           <button

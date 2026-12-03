@@ -2,8 +2,8 @@
 /**
  * The structure page's plan band: the staged DDL as one selectable
  * document (horizontal, resizable from its top edge), the plan error
- * in the reader's place, copy-all on the title row. Content rides the
- * props; the owning page feeds its session state.
+ * in the reader's place, copy-all on the title row. Content comes
+ * from the props; the owning page feeds its session state.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'

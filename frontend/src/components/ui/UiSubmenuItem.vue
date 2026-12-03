@@ -21,7 +21,7 @@ const pos = ref<{ left: string; top: string } | null>(null)
 // raw spot. nextTick alone occasionally races the v-if mount in
 // headless runs — one rAF settles it. The panel is absolute against
 // the card: the card's backdrop-filter makes it the containing block
-// for fixed descendants, so viewport coordinates would land offset.
+// for fixed descendants, so viewport coordinates would come out offset.
 async function place(): Promise<void> {
   await nextTick()
   if (!panel.value) await new Promise((resolve) => requestAnimationFrame(resolve))

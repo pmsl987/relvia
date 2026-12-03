@@ -16,7 +16,7 @@ const FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
  *  writer — the export encoding contract. */
 const NUMERIC_LITERAL = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/
 
-/** NULL literal vocabulary of the export contract (EMPTY = empty field,
+/** The NULL literals of the export contract (EMPTY = empty field,
  *  indistinguishable from an empty string — the writer's choice). */
 export type NullLiteral = '\\N' | 'NULL' | 'EMPTY'
 

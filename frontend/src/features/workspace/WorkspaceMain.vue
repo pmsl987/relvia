@@ -75,7 +75,7 @@ function onTabPress(event: PointerEvent, tab: WorkspaceTab): void {
 }
 
 /** Keep the active tab visible in the strip (reload resets scrollLeft,
- *  a newly opened tab lands beyond the right edge). */
+ *  a newly opened tab may end up beyond the right edge). */
 watch(
   () => workspace.activeTabId,
   (id) => {

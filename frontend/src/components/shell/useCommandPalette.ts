@@ -2,8 +2,9 @@
  * Command palette assembly: commands come from the shared registry,
  * table entries from the session-cached index (loaded on first open),
  * and double-Shift summons it (the Search Everywhere convention).
- * Action payloads ride the shell's menu dispatch, so both entrances
- * share one execution path. Extracted so the shell stays assembly.
+ * Action payloads go through the shell's menu dispatch, so both
+ * entrances share one execution path. Extracted so the shell stays
+ * assembly.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'

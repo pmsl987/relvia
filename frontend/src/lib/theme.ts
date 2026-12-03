@@ -181,7 +181,8 @@ const HIERARCHY_DEFAULT: Record<'light' | 'dark', HierarchyPrefs> = {
   dark: { tone: 0, shadow: 65 },
 }
 // Tone endpoints as rgb triples (not hex literals — the audit greps
-// those): where ±100 lands relative to the shipped chrome tone.
+// those): the values ±100 resolves to, relative to the shipped
+// chrome tone.
 const HIERARCHY_EDGE = {
   light: { shallower: [0xe9, 0xed, 0xf5], deeper: [0xcc, 0xd4, 0xde] },
   dark: { shallower: [0x1a, 0x24, 0x33], deeper: [0x06, 0x09, 0x0f] },

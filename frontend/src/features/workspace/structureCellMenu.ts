@@ -1,5 +1,5 @@
 /**
- * The structure grids' cell-menu factory: the shared verb vocabulary
+ * The structure grids' cell-menu factory: the shared menu actions
  * (clipboard copy and paste, the staged-cell reverts, the row verbs)
  * built once per tab against the tab's own words and verbs. The
  * mechanism (the scope snapshot and the dispatch) stays with
@@ -56,7 +56,7 @@ export interface StructureCellMenuIO {
     undelete: string
   }
   /** The tab's own entries around the shared run (the fields grid's
-   *  default states and seat verbs). */
+   *  default states and move verbs). */
   prepend?: MenuItem[]
   append?: MenuItem[]
 }

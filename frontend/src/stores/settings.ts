@@ -64,7 +64,7 @@ export const useSettingsStore = defineStore('settings', {
   actions: {
     persist(): void {
       // Same guard as the workspace store: a failed write must not
-      // break the action that lands here.
+      // break the action calling this.
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...this.$state }))
       } catch {

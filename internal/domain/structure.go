@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Statement kinds of a structure plan (display vocabulary).
+// Statement kinds of a structure plan (the display wording).
 const (
 	StructureKindAdd    = "add"
 	StructureKindDrop   = "drop"
@@ -31,7 +31,7 @@ type StructureColumn struct {
 	Name   string `json:"name"`
 	Type   string `json:"type"`
 	// Nullable on the wire means the draft's raw flag; a primary-key
-	// member renders NOT NULL regardless (the server's own fold).
+	// member renders NOT NULL regardless (the server's own rule).
 	Nullable bool `json:"nullable"`
 	// Default follows the wire's three-state convention: nil = no
 	// clause, "NULL" = DEFAULT NULL (identical to nil on a nullable
@@ -40,15 +40,15 @@ type StructureColumn struct {
 	Default *string `json:"default,omitempty"`
 	Comment string  `json:"comment"`
 	// Primary marks the row as a member of the draft's primary key:
-	// the key's member order rides the draft's PrimaryColumns, falling
-	// back to the marked rows' draft order. Live key membership
+	// the key's member order follows the draft's PrimaryColumns,
+	// falling back to the marked rows' draft order. Live key membership
 	// resolves through the claiming rows (a rename carries the key
 	// with the column); equal keys plan no key clauses.
 	Primary bool `json:"primary,omitempty"`
 	// AutoIncrement stages the AUTO_INCREMENT attribute in the wire's
 	// three-state form: "" = untouched (carry the live attribute),
 	// "on" = stage it on, "off" = stage it off. Only the integer
-	// families accept it, and the column must hold a key seat while it
+	// families accept it, and the column must belong to a key while it
 	// carries the attribute (the 1075 refusal).
 	AutoIncrement string `json:"auto_increment,omitempty"`
 	// OnUpdate stages the ON UPDATE clause in the wire's three-state
@@ -62,7 +62,7 @@ type StructureColumn struct {
 	// untouched (carry the live pair, or none on a non-character
 	// type). A charset without its collation stages the charset alone
 	// (the server picks its default collation); a collation always
-	// rides its charset.
+	// goes with its charset.
 	Charset   string `json:"charset,omitempty"`
 	Collation string `json:"collation,omitempty"`
 	// Invisible stages the INVISIBLE attribute in the same three-state
@@ -144,7 +144,7 @@ type StructureDraft struct {
 	PrimaryColumns []string `json:"primary_columns,omitempty"`
 	// Indexes is additive. Absent (nil) = no index edits; a non-nil
 	// slice is the target set — a live index it never claims is
-	// dropped (whole-grid semantics, guarded by the bill review).
+	// dropped (whole-grid semantics, guarded by the plan review).
 	Indexes []StructureIndex `json:"indexes"`
 	// ForeignKeys is additive in the same shape: absent (nil) = no
 	// foreign key edits; a non-nil slice is the target set — a live

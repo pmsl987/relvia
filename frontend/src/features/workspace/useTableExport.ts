@@ -2,8 +2,8 @@
  * Export: quick items stream the full match set (current WHERE +
  * order) through the keyset pager; the advanced entry opens the
  * wizard window. Quick items wait for the count sidecar — the total
- * is the promised scope of the export, it lands shortly after the
- * first page. Desktop saves land in a chosen folder — the toast
+ * is the promised scope of the export, it arrives shortly after the
+ * first page. Desktop saves go to a chosen folder — the toast
  * carries the count and path; browser downloads show their own
  * completion UI.
  */

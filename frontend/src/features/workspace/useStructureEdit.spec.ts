@@ -119,7 +119,8 @@ describe('useStructureEdit staging', () => {
 
   it('stages edits on every row kind and trims names', async () => {
     const edit = await harness()
-    // Generated and PK rows edit like any other — the bill guards.
+    // Generated and PK rows edit like any other — the review step
+    // guards them.
     edit.stageField(edit.draft.value[2].id, 'comment', 'gen edits')
     expect(edit.draft.value[2].comment).toBe('gen edits')
     edit.stageField(edit.draft.value[0].id, 'comment', 'pk edits')
@@ -148,7 +149,7 @@ describe('useStructureEdit staging', () => {
     const edit = await harness()
     edit.moveRow(edit.draft.value[1].id, 1) // label below the generated row
     expect(edit.draft.value.map((row) => row.name)).toEqual(['id', 'gen', 'label'])
-    // The plan's fewest-moves rule seats this with one row's change.
+    // The plan's fewest-moves rule treats this as one row's change.
     expect(edit.dirtyCount.value).toBe(1)
   })
 
@@ -158,9 +159,9 @@ describe('useStructureEdit staging', () => {
     expect(edit.draft.value.map((row) => row.name)).toEqual(['label', 'gen', 'id'])
     edit.moveRowTo(edit.draft.value[2].id, 99) // out of range clamps to the tail
     expect(edit.draft.value.map((row) => row.name)).toEqual(['label', 'gen', 'id'])
-    edit.moveRowTo(edit.draft.value[1].id, 1) // same seat is a no-op
+    edit.moveRowTo(edit.draft.value[1].id, 1) // the same position is a no-op
     expect(edit.draft.value.map((row) => row.name)).toEqual(['label', 'gen', 'id'])
-    expect(edit.dirtyCount.value).toBe(1) // LIS: one row's seat change
+    expect(edit.dirtyCount.value).toBe(1) // LIS: one row's position change
   })
 
   it('stages the primary membership as a set: claim, revoke, move', async () => {
@@ -173,7 +174,7 @@ describe('useStructureEdit staging', () => {
     edit.stageField(labelId, 'primary', true) // a second member: composite
     expect(edit.draft.value[1].primary).toBe(true)
     expect(edit.draft.value[1].nullable).toBe(true) // staging never touches other fields
-    expect(edit.dirtyCount.value).toBe(1) // one modify: primary plus its rendered nullable fold
+    expect(edit.dirtyCount.value).toBe(1) // one modify: primary plus its rendered nullability
 
     edit.stageField(labelId, 'primary', false) // revoke the added member
     expect(edit.dirtyCount.value).toBe(0)
@@ -225,12 +226,13 @@ describe('useStructureEdit staging', () => {
 
     const labelId = edit.draft.value[1].id // a live nullable column
     edit.stageField(labelId, 'primary', true)
-    expect(edit.dirtyCount.value).toBe(1) // primary claim + the rendered NOT NULL fold
+    expect(edit.dirtyCount.value).toBe(1) // primary claim + the rendered NOT NULL state
 
     // Opening null on the keyed id column stages the flag while the
-    // rendered fold keeps holding; releasing the key lets it stand.
+    // rendered NOT NULL still applies; releasing the key lets it
+    // stand.
     edit.stageField(id, 'nullable', true)
-    expect(edit.dirtyCount.value).toBe(1) // the fold hides the open while the key stays
+    expect(edit.dirtyCount.value).toBe(1) // the rendered state hides the open while the key stays
     edit.stageField(id, 'primary', false)
     expect(edit.dirtyCount.value).toBe(2) // label claim + the id nullable open, each its own modify
   })
@@ -367,7 +369,7 @@ describe('useStructureEdit apply', () => {
     edit.addColumn()
     edit.stageField(edit.draft.value[3].id, 'name', 'fresh')
     edit.stageField(edit.draft.value[3].id, 'type', 'int')
-    await vi.advanceTimersByTimeAsync(500) // the plan lands before the bill opens
+    await vi.advanceTimersByTimeAsync(500) // the plan arrives before the review opens
     await edit.applyPlan(edit.plan.value!)
 
     expect(mockedApply.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -588,7 +590,7 @@ describe('useStructureEdit index staging', () => {
     edit.addIndex()
     edit.stageIndexField(edit.indexDraft.value[1].id, 'comment', 'x')
     edit.endGesture('index')
-    expect(edit.dirtyCount.value).toBe(1) // the new row alone rides one action
+    expect(edit.dirtyCount.value).toBe(1) // the new row alone makes up one action
     edit.undoIndexes()
     expect(edit.indexDraft.value).toHaveLength(1)
     expect(edit.canUndoIndexes.value).toBe(false)

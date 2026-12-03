@@ -14,7 +14,7 @@ func TestRegisterRefusesDuplicate(t *testing.T) {
 	if registry.Register("id", context.CancelFunc(func() {})) {
 		t.Fatal("an in-flight id must refuse a second registration")
 	}
-	registry.Cancel("id") // the first call's cancel — the seat was not stolen
+	registry.Cancel("id") // the first call's cancel — its registration was not replaced
 	if !firstReached {
 		t.Fatal("cancel must reach the first registered call")
 	}

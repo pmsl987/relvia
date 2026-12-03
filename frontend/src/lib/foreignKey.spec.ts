@@ -82,7 +82,8 @@ describe('diffForeignKeys', () => {
   })
 
   it('the comparison is case-insensitive across the server spellings', () => {
-    // the staged word rides lowercase; the live side the server's own
+    // the staged word is lowercase; the live side keeps the server's
+    // own spelling
     expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
     expect(diffForeignKeys([liveRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
   })

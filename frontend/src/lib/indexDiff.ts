@@ -3,9 +3,10 @@
  *
  *  The authoritative statements come from the server's plan; this diff
  *  drives the changed-cell marks and the staged count while editing.
- *  Its comparison rules mirror the server's indexChanges (kind folding,
- *  the parts fold, prefix 0 ≡ whole, decorations outside the
- *  definition) so the marks and the bill agree.
+ *  Its comparison rules mirror the server's indexChanges (kind
+ *  normalization, the parts-list comparison, prefix 0 ≡ whole,
+ *  decorations outside the definition) so the marks and the review
+ *  document agree.
  *
  *  Purview: display state. Structure review (tiers, SQL) belongs to
  *  the plan channel, never here. */
@@ -42,17 +43,18 @@ export type IndexChange =
   | { kind: 'rename'; origin: string; index: StructureDraftIndex }
   | { kind: 'redefine'; origin: string; index: StructureDraftIndex; fields: IndexField[] }
 
-/** Fold an index kind's staged word onto the live one: '' carries the
- *  live kind (or 'BTREE' — the server default). The kinds speak the
- *  wire's lowercase words; the live kind arrives already folded by the
- *  server's read path (RTREE never reaches the client). */
+/** Resolve an index kind's staged word against the live one: ''
+ *  carries the live kind (or 'BTREE' — the server default). The
+ *  staged words are the wire's lowercase words; the live kind arrives
+ *  already normalized by the server's read path (RTREE never reaches
+ *  the client). */
 function effectiveKind(staged: string, live: string): string {
   if (staged !== '') return staged.toUpperCase()
   if (live !== '') return live
   return 'BTREE'
 }
 
-/** Fold one parts text into comparable part rows; null when the text
+/** Turn one parts text into comparable part rows; null when the text
  *  does not parse (the plan channel judges — a null compares as
  *  changed, which is honest: the cell is mid-edit). */
 function parseForCompare(draft: StructureDraftIndex): IndexPartMeta[] | null {
@@ -66,10 +68,11 @@ function parseForCompare(draft: StructureDraftIndex): IndexPartMeta[] | null {
   }))
 }
 
-/** Compare two part lists under the plan's folds: prefix 0 ≡ whole,
- *  the wire's omitted zero fields (desc/prefix/expression) fold to
- *  their defaults, expression text through the quote-aware fold (the
- *  same fold the server reuses from its type comparison). */
+/** Compare two part lists under the plan's comparison rules: prefix
+ *  0 ≡ whole, the wire's omitted zero fields (desc/prefix/expression)
+ *  count as their defaults, expression text through the quote-aware
+ *  normalization (the same normalization the server reuses from its
+ *  type comparison). */
 function sameParts(live: readonly IndexPartMeta[], draft: readonly IndexPartMeta[]): boolean {
   if (live.length !== draft.length) return false
   return live.every((part, index) => {
@@ -83,9 +86,10 @@ function sameParts(live: readonly IndexPartMeta[], draft: readonly IndexPartMeta
   })
 }
 
-/** The quote-aware lowercase fold — structureDiff's foldType reused
- *  (the server folds expression text with its type normalizer; the
- *  mirrors must not drift apart, so they share one implementation). */
+/** The quote-aware lowercase normalization — structureDiff's foldType
+ *  reused (the server normalizes expression text with its type
+ *  normalizer; the mirrors must not drift apart, so they share one
+ *  implementation). */
 function foldText(text: string): string {
   const lowered = text.toLowerCase()
   let folded = ''
@@ -116,8 +120,8 @@ function foldText(text: string): string {
 }
 
 /** Fields of one draft row that differ from its live index. The
- *  name-only case never lands here (the caller classifies the rename
- *  separately). */
+ *  name-only case never reaches here (the caller classifies the
+ *  rename separately). */
 export function changedIndexFields(live: IndexMeta, draft: StructureDraftIndex): IndexField[] {
   const fields: IndexField[] = []
   if (effectiveKind(draft.kind, live.kind) !== live.kind) fields.push('kind')

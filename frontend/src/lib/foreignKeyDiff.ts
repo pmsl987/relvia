@@ -3,9 +3,10 @@
  *  shape (lib/parseReference carries the text; the rows here hold the
  *  parsed form). MySQL has no ALTER FOREIGN KEY — every change is a
  *  drop+add pair, so the local diff carries three words: add, drop,
- *  redefine (the bill mirror folds redefine into the pair too; the
- *  distinction is the changed-cell marks only). The NO ACTION /
- *  RESTRICT synonym folds in the comparison only.
+ *  redefine (the review document's mirror also merges redefine into
+ *  the pair; the distinction is the changed-cell marks only). The
+ *  NO ACTION / RESTRICT synonym counts as equal in the comparison
+ *  only.
  */
 
 import type { ForeignKeyMeta } from '@/api/metadata'
@@ -39,10 +40,10 @@ export type ForeignKeyChange =
   | { kind: 'drop'; origin: string }
   | { kind: 'redefine'; origin: string; fk: StructureDraftForeignKey; fields: ForeignKeyField[] }
 
-/** The actions compare through the shared synonym fold; an untouched
+/** The actions compare through the shared synonym rule; an untouched
  *  side ('' — the live value carries) never reads as a change. The
- *  staged words are the lowercase vocabulary, the live side the
- *  server's own spellings. */
+ *  staged words are the lowercase set, the live side the server's own
+ *  spellings. */
 function sameAction(live: string, staged: string): boolean {
   return staged === '' || sameActionWords(live, staged)
 }

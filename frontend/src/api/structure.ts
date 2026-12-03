@@ -3,8 +3,8 @@
  *  The client never assembles DDL: it sends a structured draft and the
  *  server renders the statements against the table's live state. Plan
  *  is the review channel (the preview mirrors it while editing, the
- *  bill reviews it at apply time); apply replans, verifies the
- *  confirmation hash, and runs the statements in order. */
+ *  review document reviews it at apply time); apply replans, verifies
+ *  the confirmation hash, and runs the statements in order. */
 
 import { rpc } from '@/api/rpc'
 
@@ -30,13 +30,14 @@ export interface StructureColumnInput {
   primary?: boolean
   /** Three-state: absent = untouched (carry the live attribute); 'on'
    *  stages it, 'off' stages it off (integer families only — the
-   *  server refuses the rest, and the key-seat rule rides with it). */
+   *  server refuses the rest, and the key-membership rule comes with
+   *  it). */
   auto_increment?: 'on' | 'off'
   /** '' = untouched; otherwise the ON UPDATE expression verbatim
    *  (timestamp/datetime families only). */
   on_update?: string
   /** Both empty = untouched (carry the live pair, or none on a
-   *  non-character type); a collation always rides its charset. */
+   *  non-character type); a collation always follows its charset. */
   charset?: string
   collation?: string
   /** Three-state, same words as auto_increment. */
@@ -84,8 +85,8 @@ export interface StructureDraftInput {
    *  order otherwise. */
   primary_columns?: string[]
   /** Additive; absent = no index edits. Indexes the draft never
-   *  claims are dropped — whole-grid semantics, guarded by the bill
-   *  review. */
+   *  claims are dropped — whole-grid semantics, guarded by the review
+   *  document. */
   indexes?: StructureIndexInput[]
   /** Additive in the same shape: absent = no foreign key edits; a
    *  constraint the draft never claims is dropped. */

@@ -3,7 +3,7 @@ import type { ComputedRef, Ref } from 'vue'
 
 /** The edit session's verb-surface contract: what an edit verb bar
  *  reads and drives. Hosts assemble it from their session's state and
- *  page-level gates; the vocabulary grows by contract revision, not
+ *  page-level gates; the verb set grows by contract revision, not
  *  by call sites. */
 export interface EditSessionContract {
   /** The staged change count the commit verbs gate on. */

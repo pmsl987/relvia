@@ -193,7 +193,7 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   /** Jump to another page (a position window under the current
    *  order); no-op while busy, below one, or already there. Without a
-   *  total there is no upper bound — a jump past the end lands on an
+   *  total there is no upper bound — a jump past the end arrives at an
    *  empty page and walks back. The row order and the column window
    *  survive the flip, so the scroll does too (no requery). */
   function gotoPage(target: number): void {
@@ -204,7 +204,7 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   /** Jump to the last page: the total is bought with one COUNT, only
    *  when the last page is asked for. The count occupies the query id
-   *  — Stop reaches it, and any navigation landing meanwhile (a newer
+   *  — Stop reaches it, and any navigation in the meantime (a newer
    *  queryId) discards the jump. */
   async function gotoLastPage(): Promise<void> {
     if (loading.value || queryId.value) return
@@ -240,7 +240,7 @@ export function useTableQuery(params: () => TableQueryParams) {
 
   /** Re-run the current page in place: same window, fresh values,
    *  scroll kept (cached tabs have no implicit refresh — this is the
-   *  explicit one). The promise resolves when the page has landed or
+   *  explicit one). The promise resolves when the page has loaded or
    *  failed — an apply's trailing refetch awaits it. */
   function refresh(): Promise<void> {
     return fetchPage(page.value, false)

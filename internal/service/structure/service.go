@@ -1,5 +1,5 @@
 // Package structure plans and applies table-structure edits: the
-// draft-to-bill review channel and the stop-on-failure apply channel,
+// draft-to-plan review channel and the stop-on-failure apply channel,
 // both through pooled driver connections.
 package structure
 

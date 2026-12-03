@@ -160,7 +160,7 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 	}
 }
 
-// A deadline is the server's own cancellation — it rides the same
+// A deadline is the server's own cancellation — it follows the same
 // coded contract, not the internal fallback.
 func TestDeadlineExceededSurfacesCancelled(t *testing.T) {
 	err := cancellationError(context.DeadlineExceeded)
@@ -170,7 +170,7 @@ func TestDeadlineExceededSurfacesCancelled(t *testing.T) {
 	}
 }
 
-// The registry seat is exclusive: a second call reusing an in-flight
+// The registry slot is exclusive: a second call reusing an in-flight
 // query_id refuses outright, and the first call stays cancellable.
 func TestDuplicateQueryIdRefused(t *testing.T) {
 	entered := make(chan struct{})

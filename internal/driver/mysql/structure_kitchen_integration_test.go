@@ -19,7 +19,7 @@ import (
 // family (FULLTEXT/SPATIAL/HASH/prefix/expression/invisible/commented)
 // plans zero statements, and explicit edits survive apply with their
 // definitions whole. Judgment pinned to MySQL 8.x: functional key
-// parts need 8.0.13+; the 5.7/MariaDB false negatives ride the
+// parts need 8.0.13+; the 5.7/MariaDB false negatives fall under the
 // ROADMAP's registered acceptance debt.
 func TestStructureIndexKitchenSinkIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
@@ -157,7 +157,7 @@ func TestStructureIndexKitchenSinkIntegration(t *testing.T) {
 			case "k_label":
 				rows[index].Invisible = "off" // the wire's three-state off word stages the attribute away
 			case "k_expr":
-				rows[index].Name = "k_expr_v2" // a rename rides RENAME INDEX
+				rows[index].Name = "k_expr_v2" // a rename plans as RENAME INDEX
 			}
 		}
 		plan, err := conn.PlanStructureChange(ctx, schema, "sink",
@@ -298,7 +298,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			t.Fatalf("the constraint landed wrong: %+v", live)
 		}
 
-		// The untouched echo of the landed constraint must plan zero.
+		// The untouched echo of the applied constraint must plan zero.
 		echo := domain.StructureForeignKey{
 			Origin: live.Name, Name: live.Name,
 			Columns: live.Columns, RefTable: live.RefTable, RefColumns: live.RefColumns,
@@ -313,11 +313,11 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			t.Fatalf("an untouched fk echo must plan zero statements: %+v", echoPlan.Statements)
 		}
 
-		// A staged action edit with a rename lands too (DROP old ADD
+		// A staged action edit with a rename applies too (DROP old ADD
 		// new, one legal ALTER). A same-name action edit is a known
 		// server refusal (1826 — one ALTER cannot DROP and re-ADD a
 		// constraint of the same name); the registry carries the
-		// finding, the channel fix rides its own ruling.
+		// finding, and the channel fix follows its own ruling.
 		edited := echo
 		edited.OnUpdate = "restrict"
 		edited.Name = "fk_customer_v2"
@@ -412,8 +412,8 @@ func isReason(err error, code, reason string) bool {
 
 func ptrString(value string) *string { return &value }
 
-// wireActionWord folds the server's action word onto the wire's
-// lowercase vocabulary (CASCADE → cascade); NO ACTION and RESTRICT are
+// wireActionWord maps the server's action word to the wire's
+// lowercase spelling (CASCADE → cascade); NO ACTION and RESTRICT are
 // the same behavior, and the wire's no-action word carries either.
 func wireActionWord(serverWord string) string {
 	switch serverWord {

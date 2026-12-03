@@ -295,7 +295,7 @@ export function validateWhere(text: string): ParseFailure | null {
   return new Validator(tokens, text).validate()
 }
 
-/** SQL vocabulary of the grammar — the words that highlight as keywords. */
+/** The grammar's SQL words — the words that highlight as keywords. */
 const KEYWORDS = new Set(['AND', 'OR', 'NOT', 'LIKE', 'IN', 'BETWEEN', 'IS', 'NULL'])
 
 export type HighlightKind = 'keyword' | 'string' | 'number' | 'ident' | 'op' | 'plain'

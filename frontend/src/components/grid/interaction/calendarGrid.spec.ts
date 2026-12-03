@@ -15,7 +15,7 @@ describe('monthMatrix', () => {
 
   it('covers a 31-day month spilling into a sixth row', () => {
     // January 2026: Thursday start (3 leading cells), 31 days — the
-    // 31st lands on row five, row six is all February padding.
+    // 31st falls on row five, row six is all February padding.
     const grid = monthMatrix(2026, 1)
     const inMonth = grid.flat().filter((cell) => cell.inMonth)
     expect(inMonth).toHaveLength(31)

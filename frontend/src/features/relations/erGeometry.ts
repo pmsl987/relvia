@@ -13,7 +13,7 @@ export const CARD_BORDER_WIDTH = 1
 const ROW_CENTER = ROW_HEIGHT / 2
 
 /** Collapse-row anchor id suffix: edges to hidden columns converge
- *  here while the card is folded (overview mode). */
+ *  here while the card is collapsed (overview mode). */
 export const COLLAPSE_ANCHOR = '@collapse'
 
 /** Exact node height for the visible column count. */
@@ -67,7 +67,7 @@ export function buildPorts(nodeKey: string, visible: { name: string }[]) {
       }),
       // Anchor pair, target-only (magnet off — no manual edge starts
       // here). Emitted even without a footer: stale endpoints (columns
-      // gone from metadata) still need a landing spot below the last row.
+      // gone from metadata) still need a target below the last row.
       {
         id: `${nodeKey}.${COLLAPSE_ANCHOR}@L`,
         group: 'left',

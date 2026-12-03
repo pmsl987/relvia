@@ -1,5 +1,6 @@
-/** The parts popover's shared row-geometry vocabulary: the row height
- *  and the live-reorder pointer handler both overlays seat rows with.
+/** The parts popover's shared row geometry: the row height and the
+ *  live-reorder pointer handler that both overlays lay their rows out
+ *  with.
  *  The rows are a flat ref array of anything with an `id`; the handler
  *  mutates order in place and the host's FLIP playback (glide) runs
  *  between splices through `onMove`.
@@ -61,7 +62,7 @@ export function reorderTargetSlot(
   return Math.max(0, Math.min(rowCount - 1, Math.round((currentY - startY) / PART_ROW_HEIGHT) + startIndex))
 }
 
-/** The grip's pointer handler: the drop index rides the pointer's
+/** The grip's pointer handler: the drop index follows the pointer's
  *  travel from the grab position — re-reading the row's current index
  *  would chase its own swaps. The `rows` param is the live array. */
 export function rowReorderPointerDown(

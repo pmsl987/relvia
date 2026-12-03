@@ -1,5 +1,5 @@
 /**
- * MySQL type vocabulary and the Type/Value cell pair's grammar: the
+ * The MySQL type list and the Type/Value cell pair's grammar: the
  * families ordered by commonness (unsigned lives in its own column,
  * not in the spellings). The list suggests — free text stays, the
  * server's plan is the only validator. Dialect knowledge lives in
@@ -52,8 +52,9 @@ export function isMagnitudeType(type: string): boolean {
 }
 
 /** Whether the type's values are strings — the empty string is a
- *  representable value (the clear verb's ''-vs-NULL fold reads this;
- *  JSON and the blob families keep NULL, '' is not valid there). */
+ *  representable value (the clear verb's ''-vs-NULL distinction reads
+ *  this; JSON and the blob families keep NULL, '' is not valid
+ *  there). */
 export function isStringType(type: string): boolean {
   const upper = type.toUpperCase()
   return upper.includes('CHAR') || upper.includes('TEXT')
@@ -68,7 +69,7 @@ export interface TypeParts {
 }
 
 /** Quotes hide parentheses inside enum and set members. An unbalanced
- *  text keeps its parameters visible rather than folding them into
+ *  text keeps its parameters visible rather than merging them into
  *  the head — the malformed part stays editable in the Value cell. */
 export function splitTypeText(text: string): TypeParts {
   const open = firstParen(text)
@@ -197,7 +198,8 @@ function splitTopLevel(text: string): string[] {
 }
 
 /** A token's member: a quote-wrapped token loses its wrapper and its
- *  doubled quotes unfold; a bare token is not one here (null). */
+ *  doubled quotes collapse back to one; a bare token is not one here
+ *  (null). */
 function unquoteToken(token: string): string | null {
   const trimmed = token.trim()
   const first = trimmed[0]

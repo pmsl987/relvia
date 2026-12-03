@@ -1,8 +1,8 @@
-/** The foreign-key action words' single vocabulary: the DDL spellings
+/** The foreign-key action words' single source: the DDL spellings
  *  (the combobox's option list and the grids' display words), the
- *  staged words the wire accepts (folded on stage), and the synonym
- *  fold the comparisons share. The synonym fold is comparison-only —
- *  the display keeps each side's own word. */
+ *  staged words the wire accepts (lowercased on stage), and the
+ *  synonym rule the comparisons share. The synonym rule is
+ *  comparison-only — the display keeps each side's own word. */
 
 /** The action words in their DDL spellings. */
 export const FK_ACTION_DDL_WORDS: readonly string[] = [
@@ -26,8 +26,8 @@ export function ddlActionWord(staged: string): string {
   return STAGED_TO_DDL[staged] ?? staged
 }
 
-/** Case-insensitive equality with the NO ACTION / RESTRICT synonym
- *  pair folded to one behavior. */
+/** Case-insensitive equality, with the NO ACTION / RESTRICT synonym
+ *  pair treated as one behavior. */
 export function sameActionWords(a: string, b: string): boolean {
   const left = a.trim().toLowerCase()
   const right = b.trim().toLowerCase()

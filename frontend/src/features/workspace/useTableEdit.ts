@@ -163,7 +163,7 @@ export function useTableEdit(context: () => {
   }
 
   /** One gesture = one action: a multi-verb body (a growing paste, a
-   *  menu's per-cell loop) lands as a single undo step. Nested calls
+   *  menu's per-cell loop) goes in as a single undo step. Nested calls
    *  join the outer gesture. */
   function runGesture<T>(body: () => T): T {
     if (gestureOps.value !== null) return body()
@@ -253,7 +253,7 @@ export function useTableEdit(context: () => {
   )
 
   /** The one staging engine: per cell, staged-deleted rows are
-   *  untouchable, and the whole batch lands as one action. Reverting a
+   *  untouchable, and the whole batch goes in as one action. Reverting a
    *  cell to its original appends the cancel op — the fold drops the
    *  override on replay; with nothing staged the gesture is a no-op.
    *  Every staging entry — single cell, selection batch, column fill —
@@ -387,7 +387,7 @@ export function useTableEdit(context: () => {
 
   // --- insert rows: new rows stage like cell edits — typing is the
   // staging event, no submit step. An empty value string unstages the
-  // cell (the cell stops riding the insert), null stages an explicit
+  // cell (the cell drops out of the insert row), null stages an explicit
   // NULL via the cell menu, like everywhere else; a row left with no
   // staged cells applies as one row of column defaults. ---
 
@@ -461,7 +461,7 @@ export function useTableEdit(context: () => {
    *  batch), cancellable via query.cancel (Stop rolls back). The
    *  buffer survives the round trip either way: on a failure for the
    *  user to fix and retry, on a success until the caller's refetch
-   *  has landed (clearing earlier would flash the grid back to the
+   *  has finished (clearing earlier would flash the grid back to the
    *  original values). Returns the committed result, or null when
    *  nothing ran or the batch failed. */
   async function apply(): Promise<ApplyResult | null> {
@@ -496,8 +496,8 @@ export function useTableEdit(context: () => {
       // Ensure the server side rolled back even when the give-up was
       // not user-initiated (timeout, dead link); cancelling a finished
       // apply is a no-op. The batch id survives: the same content
-      // retrying must replay, in case the commit landed and only the
-      // response went missing.
+      // retrying must replay, in case the commit went through and only
+      // the response went missing.
       await cancelQuery(batchId.value).catch(() => {})
       if (cancelRequested.value) {
         applyCancelled.value = true

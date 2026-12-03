@@ -1,6 +1,6 @@
 /** The shared paste entry: parse the TSV block, plan the cell changes,
  *  hand them to the host's write calls. The host injects addressing,
- *  text columns, and value folding; row growth lives in resolveRow —
+ *  text columns, and value merging; row growth lives in resolveRow —
  *  it may return a fresh row's ref (the grid grows one row per
  *  overflow line) or null (the walk stops: the grid cannot grow). */
 
@@ -92,8 +92,8 @@ export interface PasteIO<R extends RowRef> {
   textFieldAt: (slot: number) => string | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
   /** The one write entry for grids whose per-cell write is a batch
-   *  primitive: stage folds only, apply lands the whole walk in one
-   *  call. Absent: stage writes each cell itself. */
+   *  primitive: stage only collects, apply commits the whole walk in
+   *  one call. Absent: stage writes each cell itself. */
   apply?: (changes: CellChange<R>[]) => void
 }
 

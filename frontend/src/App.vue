@@ -343,7 +343,7 @@ onMounted(() => void relationsStore.loadEdges())
     />
 
     <!-- status bar: version/memory readouts only — no contextual text
-         and no action buttons by design; revisit when a real need lands -->
+         and no action buttons by design; revisit when a real need comes up -->
     <footer
       class="flex h-7 shrink-0 items-center justify-end border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
     >

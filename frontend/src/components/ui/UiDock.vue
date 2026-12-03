@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
       "
       :style="edge === 'right' ? { width: size + 'px' } : { height: size + 'px' }"
     >
-      <!-- bottom dock: overlay form, handle rides the panel's own top -->
+      <!-- bottom dock: overlay form, handle sits on the panel's own top -->
       <UiResizeHandle
         v-if="edge === 'bottom'"
         direction="row"

@@ -50,7 +50,7 @@ export interface GridEngineSurface {
   resolveEdit: (column: number, text: string) => string | null
   editBlurExcused: (event: FocusEvent) => boolean
   editBlocked: (column: number, row: number | null) => boolean
-  /** The engine's own transients the decoration producers fold in:
+  /** The engine's own transients the decoration producers merge in:
    *  the reveal verb's arrival flash, the header drag's ghost column,
    *  and the pointer's hover band. */
   revealedColumn: () => string | null
@@ -67,7 +67,7 @@ export interface GridInstanceProps {
   primaryKeys?: string[]
   /** The relation endpoints (the FK-style cells). */
   fkColumns?: string[]
-  /** Rows whose seat moved from the source order (the grip verb's
+  /** Rows whose position moved from the source order (the grip verb's
    *  standing mark on the row tint). */
   movedRows?: Set<number>
   deletedRows?: Set<number>
@@ -85,8 +85,8 @@ export interface GridInstanceProps {
 export function useGridInstance(options: {
   engine: () => GridEngineSurface | null
   props: () => GridInstanceProps
-  /** The host's busy flag (a running apply) folded into the editable
-   *  gate — the controller owns the fold, the consumers read one
+  /** The host's busy flag (a running apply) merged into the editable
+   *  gate — the controller owns the merge, the consumers read one
    *  projection. */
   busy?: () => boolean
   events: Partial<CellInteractionEvents>
@@ -152,7 +152,7 @@ export function useGridInstance(options: {
   })
 
   // ---- the decoration producers: the contract's pull surface. The
-  // machine state and the host facts fold here; the engine's own
+  // machine state and the host facts merge here; the engine's own
   // transients arrive through the surface queries. The engine paints
   // each mark; it reads no fact directly.
 
@@ -175,8 +175,8 @@ export function useGridInstance(options: {
 
   /** Body marks: the cell selection, the picked columns, the captured
    *  fill, the drag's ghost column, and the column identity (primary
-   *  key, foreign key). The row band's ladder resolves in the single
-   *  fold point: deleted > moved > focused > hovered. Pull per
+   *  key, foreign key). The row band's ladder resolves at the single
+   *  merge point: deleted > moved > focused > hovered. Pull per
    *  rendered cell. */
   const bodyDecorations = computed<BodyDecorations>(() => {
     const cells = machine.selectedCells.value

@@ -454,8 +454,8 @@ describe('useTableEdit apply lifecycle', () => {
     mockedApply.mockReturnValue(slow.promise)
     const running = edit.apply()
 
-    // The transaction owns the buffer: mid-apply stages must not land
-    // (the success-path reset would drop them silently).
+    // The transaction owns the buffer: mid-apply stages must not go
+    // through (the success-path reset would drop them silently).
     edit.stageCell(0, 'name', 'mid-apply')
     edit.stageCells([{ row: 1, column: 'name', value: 'fill' }])
     expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
@@ -463,7 +463,7 @@ describe('useTableEdit apply lifecycle', () => {
     slow.resolve()
     expect(await running).not.toBeNull()
     // The buffer survives the round trip; the caller clears it once
-    // its refetch has landed.
+    // its refetch has finished.
     expect(edit.pending.value).toEqual({ rows: 1, cells: 1, deleted: 0, inserted: 0 })
     edit.reset()
     expect(edit.pending.value.rows).toBe(0)
@@ -570,7 +570,7 @@ describe('useTableEdit insert rows', () => {
       expect.anything(),
     )
     // The buffer survives the round trip — the caller clears it after
-    // its refetch lands, so the grid never flashes back mid-reload.
+    // its refetch finishes, so the grid never flashes back mid-reload.
     expect(edit.inserts.value).toHaveLength(2)
     edit.reset()
     expect(edit.inserts.value).toHaveLength(0)
@@ -681,7 +681,7 @@ describe('useTableEdit undo and gestures', () => {
     const page = [[1, 'a']]
     const edit = harness(page)
     edit.stageCell(0, 'name', 'x')
-    page[0]?.splice(1, 1, 'x') // the replacing load lands before the epoch drop
+    page[0]?.splice(1, 1, 'x') // the replacing load happens before the epoch drop
     expect(edit.dropEdits()).toBe(1)
     expect(edit.changeSet.value).toBeNull()
   })

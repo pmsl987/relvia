@@ -8,9 +8,10 @@
  * Leniency rules: `-`, `/` and `.` are interchangeable date separators
  * (one kind per input); a two-part date is month-day in the current
  * year; a time may drop its seconds; `now`/`today` are keywords; a
- * datetime input may be time-only (rides today) or date-only (midnight).
- * Fractional seconds pass through untouched. Everything else — wrong
- * ranges, day counts that break leap years, mixed separators — rejects.
+ * datetime input may be time-only (today's date fills in) or
+ * date-only (the time is midnight). Fractional seconds pass through
+ * untouched. Everything else — wrong ranges, day counts that break
+ * leap years, mixed separators — rejects.
  */
 
 export type DateInputKind = 'date' | 'datetime' | 'time'
@@ -159,7 +160,7 @@ export function dateInputPrefixTolerable(
   const zoneFragment = /^(.+)([+-]\d{0,2}:?\d{0,2})$/.exec(input)
   if (zoneFragment !== null && parseDateInput(zoneFragment[1], kind, now) !== null) return true
   // Bare digits: the first slot mid-typing — the year (up to its
-  // four-digit width) or the hour (a second digit may still land
+  // four-digit width) or the hour (a second digit may still fall
   // inside 0-23).
   if (/^\d+$/.test(input)) {
     return kind === 'time' ? input.length === 1 || Number(input) <= 23 : input.length <= 4

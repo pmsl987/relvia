@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The edit verb bar, the commit grammar: the row verbs' slot, the
- * divider, the commit group (apply, the stop/discard seat swap, undo)
+ * divider, the commit group (apply, the stop/discard slot swap, undo)
  * and the counts slot — one rhythm every editing surface shares. The
  * verbs and gates read the session contract; scenario differences
  * enter through the slots, never through modes.

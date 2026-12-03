@@ -11,9 +11,9 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// indexKindWord folds statistics' index_type into DDL vocabulary:
+// indexKindWord maps statistics' index_type to the DDL spelling:
 // statistics reports RTREE for SPATIAL indexes while DDL (and SHOW
-// CREATE) spell SPATIAL. Folded once at the read path so the plan
+// CREATE) spell SPATIAL. Mapped once at the read path so the plan
 // compare, the display echo, and the render all speak one word.
 func indexKindWord(kind string) string {
 	if kind == "RTREE" {
@@ -108,7 +108,7 @@ func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema
 	if err != nil {
 		return nil, err
 	}
-	// The 8.0-only columns (is_visible, expression) seat their defaults
+	// The 8.0-only columns (is_visible, expression) get fixed defaults
 	// on the legacy read (5.7 / MariaDB: always visible, no functional
 	// parts) so one scan shape serves both versions.
 	statsQuery := `SELECT index_name, non_unique, index_type, column_name, sub_part,
@@ -182,8 +182,8 @@ func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema
 	return definitions, rows.Err()
 }
 
-// prefixLength folds sub_part into a pointer: NULL and 0 both mean the
-// whole column.
+// prefixLength converts sub_part into a pointer: NULL and 0 both mean
+// the whole column.
 func prefixLength(subPart sql.NullInt64) *int {
 	if !subPart.Valid || subPart.Int64 == 0 {
 		return nil
@@ -216,8 +216,8 @@ func (plan indexPlan) empty() bool {
 	return len(plan.drop) == 0 && len(plan.rename) == 0 && len(plan.add) == 0
 }
 
-// indexKindValues are the staged kinds the wire accepts, folded to the
-// DDL words. BTREE is the default and never spells out.
+// indexKindValues are the staged kinds the wire accepts, mapped to
+// the DDL words. BTREE is the default and never spells out.
 var indexKindValues = map[string]string{
 	"btree": "BTREE", "hash": "HASH", "fulltext": "FULLTEXT", "spatial": "SPATIAL",
 }
@@ -313,7 +313,7 @@ func indexChanges(
 
 		// --- validation gates ---------------------------------------
 
-		// Kind: staged text folds to the DDL word; "" means untouched.
+		// Kind: staged text maps to the DDL word; "" means untouched.
 		stagedKind := indexKindValues[strings.ToLower(strings.TrimSpace(row.Kind))]
 		if row.Kind != "" && stagedKind == "" {
 			return indexPlan{}, planConflict(domain.StructureReasonIndexKindInvalid,
@@ -412,7 +412,7 @@ func indexChanges(
 			if len(parts) == 0 {
 				// Every part left with its column: the server would
 				// drop the index implicitly — spell the drop in the
-				// bill instead of leaving it invisible.
+				// plan instead of leaving it invisible.
 				plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
 				continue
 			}
@@ -426,7 +426,8 @@ func indexChanges(
 		case definitionSame && !decorationsChanged && !nameChanged:
 			// untouched
 		case definitionSame && !decorationsChanged:
-			// A rename rides the definition; MySQL rewrites the DDL.
+			// A rename carries no definition change; MySQL rewrites
+			// the DDL.
 			plan.rename = append(plan.rename,
 				"RENAME INDEX "+quoteIdent(row.Origin)+" TO "+quoteIdent(name))
 		default:
@@ -442,7 +443,7 @@ func indexChanges(
 	}
 
 	// Whole-grid semantics: a live secondary index no draft row claims
-	// is dropped (the bill review is the guard).
+	// is dropped (the plan review is the guard).
 	for _, definition := range live {
 		if definition.Primary || claimed[definition.Name] {
 			continue
@@ -456,10 +457,10 @@ func indexChanges(
 	return plan, nil
 }
 
-// effectiveKind folds the staged kind onto the live one: "" carries the
-// live kind (or BTREE on an add — the server default). The staged text
-// folds through indexKindValues; the unknown-word case was already
-// refused in the validation gates.
+// effectiveKind merges the staged kind onto the live one: "" carries
+// the live kind (or BTREE on an add — the server default). The staged
+// text maps through indexKindValues; the unknown-word case was
+// already refused in the validation gates.
 func effectiveKind(staged, live string) string {
 	if staged != "" {
 		if folded := indexKindValues[strings.ToLower(strings.TrimSpace(staged))]; folded != "" {
@@ -472,7 +473,7 @@ func effectiveKind(staged, live string) string {
 	return "BTREE"
 }
 
-// effectiveUnique folds the staged unique onto the live one.
+// effectiveUnique merges the staged unique onto the live one.
 func effectiveUnique(staged *bool, live bool) bool {
 	if staged != nil {
 		return *staged
@@ -506,8 +507,9 @@ func shrinkParts(parts []indexPart, dropped map[string]bool, renameMap map[strin
 	return shrunk
 }
 
-// sameParts compares two part lists under the plan's folds: prefix
-// nil≡0, and expression text through the quote-aware type fold.
+// sameParts compares two part lists under the plan's normalization
+// rules: prefix nil≡0, and expression text through the quote-aware
+// type normalization.
 func sameParts(live []indexPart, draft []indexPart) bool {
 	if len(live) != len(draft) {
 		return false
@@ -636,10 +638,11 @@ func renderIndexPart(part indexPart) string {
 }
 
 // autoIncrementSeatCheck refuses a draft that would leave an
-// auto_increment column without a key seat: the column needs a seat in
-// the primary key or any surviving secondary index, in the run's final
-// state (the 1075 refusal, locally provable). This is the union guard —
-// primaryKeyChange's own check only sees PK seats.
+// auto_increment column with no key membership: the column must be a
+// member of the primary key or of any surviving secondary index, in
+// the run's final state (the 1075 refusal, locally provable). This is
+// the union guard — primaryKeyChange's own check only sees PK
+// membership.
 func autoIncrementSeatCheck(
 	live []columnDefinition,
 	pk pkPlan,
@@ -649,14 +652,14 @@ func autoIncrementSeatCheck(
 ) error {
 	// The primary key's final membership — the draft's intended key,
 	// whether or not the key itself changes (an unchanged key still
-	// seats its members).
+	// counts its members in).
 	pkSeats := make(map[string]bool, len(pk.seats))
 	for _, name := range pk.seats {
 		pkSeats[name] = true
 	}
 
-	// Index seats: each surviving index's effective parts, through the
-	// column-side resolution (renames pass through, drops shrink).
+	// Index membership: each surviving index's effective parts, through
+	// the column-side resolution (renames pass through, drops shrink).
 	renameMap := make(map[string]string, len(steps))
 	dropped := make(map[string]bool, len(steps))
 	for _, step := range steps {
@@ -708,7 +711,7 @@ func autoIncrementSeatCheck(
 			name = resolved
 		}
 		if dropped[name] || dropped[live[index].Name] {
-			continue // the column drops with its seat
+			continue // the column drops with its membership
 		}
 		if pkSeats[name] || indexSeats[name] {
 			continue

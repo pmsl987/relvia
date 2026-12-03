@@ -97,7 +97,7 @@ function back(): void {
       <p class="mb-2 px-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
         Design Studio
       </p>
-      <!-- clearing the hash lands back in the shell -->
+      <!-- clearing the hash returns to the shell -->
       <button
         class="mb-2 flex cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         @click="back"

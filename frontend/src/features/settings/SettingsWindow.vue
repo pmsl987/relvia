@@ -34,9 +34,9 @@ const activeSection = computed(
   () => sections.find((section) => section.key === active.value)?.component,
 )
 
-// Every setting's title, for cross-category search; jumping lands on the
-// owning category. Section titles stay here (one pane-level view over
-// all of them), while the forms stay in their sections.
+// Every setting's title, for cross-category search; a jump switches to
+// the owning category. Section titles stay here (one pane-level view
+// over all of them), while the forms stay in their sections.
 const registry: { category: CategoryKey; titleKey: string }[] = [
   { category: 'appearance', titleKey: 'settings.theme' },
   { category: 'appearance', titleKey: 'settings.language' },
@@ -61,8 +61,8 @@ function jumpTo(category: CategoryKey): void {
   search.value = ''
 }
 
-// Entry focus lands on the search box; Escape clears the search first
-// and closes on the second press.
+// On entry the focus goes to the search box; Escape clears the search
+// first and closes on the second press.
 const searchInput = useTemplateRef<{ inputEl: HTMLInputElement }>('searchInput')
 onMounted(() => searchInput.value?.inputEl?.focus())
 

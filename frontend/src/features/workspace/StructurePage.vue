@@ -2,7 +2,7 @@
 /**
  * A table's structure tab: the column-level structure editor's host.
  * The fields tab is the working grid (the draft staged from the live
- * columns — edits land in the buffer, the changed cells carry the
+ * columns — edits go into the buffer, the changed cells carry the
  * unsaved mark), the right panel stages the selected row's rare
  * attributes (same buffer), and the preview band renders the server's
  * plan for the draft. Commit applies the reviewed statements; while it
@@ -98,7 +98,7 @@ onMounted(() => {
 })
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
-// apply flag rides the busy marker — the data tab's contract.
+// apply flag is carried on the busy marker — the data tab's contract.
 watch(
   [() => edit.applying.value, () => edit.dirtyCount.value],
   () => {
@@ -137,19 +137,19 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
 
 /** Every staging verb's gate: a locked surface or a running apply —
  *  edits staged during either are silently discarded by the trailing
- *  reload/rebuild. The grids' own stageGate projections fold the same
- *  two locks (editable minus busy), so the menus and the verbs share
- *  this one gate. */
+ *  reload/rebuild. The grids' own stageGate projections combine the
+ *  same two locks (editable minus busy), so the menus and the verbs
+ *  share this one gate. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
 
 // --- the fields tab: the draft as an editable grid ------------------
 
-/** Server-vocabulary attributes (the structure domain's words, not
- * translated — same convention as the inspector's raw values). Type
- * reads as two columns — the family and its parameters (Value); the
- * unsigned modifier lives in the right panel's form. Key rides after
- * Default, Indexes after Key — the key toggle and the index marks
- * are different concepts and keep different columns. */
+/** Attributes keeping the server's own words (the structure domain's
+ * terms, not translated — same convention as the inspector's raw
+ * values). Type reads as two columns — the family and its parameters
+ * (Value); the unsigned modifier lives in the right panel's form.
+ * Key sits after Default, Indexes after Key — the key toggle and the
+ * index marks are different concepts and keep different columns. */
 const structureColumns: GridColumn[] = [
   { name: 'Field', type: 'text' },
   { name: 'Type', type: 'text' },
@@ -164,7 +164,7 @@ const structureColumns: GridColumn[] = [
 /** The columns each editable field paints — the type field owns two
  *  (the Key column paints the primary field's toggle; the Indexes
  *  column paints the UNI/MUL marks read-only). Position has no cell —
- *  its seat mark lives on the drag grip, the verb's own home. */
+ *  its moved mark lives on the drag grip, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
   type: [1, 2],
@@ -183,7 +183,7 @@ const columnToField: Record<string, StructureField> = {
 }
 
 /** Header labels by column name — the same keys the strip's form
- *  labels use, so the two entries read as one vocabulary. */
+ *  labels use, so the two places read as one set of terms. */
 const structureHeaderLabels = computed<Record<string, string>>(() => ({
   Field: t('structure.fields.name'),
   Type: t('structure.fields.type'),
@@ -203,7 +203,7 @@ const structureHeaderLabels = computed<Record<string, string>>(() => ({
 const structureCellEditor: CellEditorFn = (column, row) => {
   if (column.name === 'Type') return { kind: 'combobox', options: MYSQL_TYPE_OPTIONS }
   if (column.name === 'Null') {
-    // A primary member's Null cell paints the plan's own fold (NOT
+    // A primary member's Null cell paints the derived state (NOT
     // NULL whatever the draft flag says) — a display, not a verb; the
     // Key cell's value carries the membership boolean.
     return { kind: 'checkbox', disabled: row?.[5] === true }
@@ -256,7 +256,7 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
     typeValueText(row.type),
     // The Null column paints the rendered nullability — checked = the
     // constraint on; a primary member renders NOT NULL whatever its
-    // draft flag says (the plan's own fold).
+    // draft flag says (the primary-derived state).
     !(row.nullable && !row.primary),
     // The Default cell paints the state's SQL text: the NULL marker
     // for no default, the two-quote literal for the empty string,
@@ -268,7 +268,7 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
   ]
 }
 
-/** The type field's marks land on the cells that actually changed
+/** The type field's marks go on the cells that actually changed
  *  display: the family word (Type), the parameters (Value) — the
  *  unsigned modifier has no cell of its own (the right panel's
  *  checkbox), so it marks the family word. */
@@ -291,7 +291,7 @@ function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.val
 /** The fields grid's unsaved mark (the type marks included); a new
  *  row marks all five fields. Mid-drag the set is empty: the live
  *  reordering's intermediate states are not intent, marks appear
- *  where the row lands. */
+ *  where the row settles. */
 function fieldsChangedCellsOf(): CellSet {
   if (dragRowId.value !== null) return cellSet()
   const changed = cellSet()
@@ -314,7 +314,7 @@ function fieldsChangedCellsOf(): CellSet {
 
 /** The Type and Value columns edit the one type field — a Type-cell
  *  text goes through the stash compose (families swap, parameters
- *  park and restore), a Value-cell text lands on the current head. */
+ *  park and restore), a Value-cell text applies to the current head. */
 function stageFieldCell(rowId: number, column: string, text: string): void {
   const row = edit.draft.value.find((candidate) => candidate.id === rowId)
   if (!row) return
@@ -323,7 +323,7 @@ function stageFieldCell(rowId: number, column: string, text: string): void {
   } else if (column === 'Value') {
     edit.stageTypeParams(row.id, text)
   } else if (column === 'Default') {
-    // The cell's reserved words fold to their states; literals pass.
+    // The cell's reserved words map to their states; literals pass.
     edit.stageField(row.id, 'default', defaultFromCellText(text))
   } else {
     const field = columnToField[column]
@@ -341,8 +341,9 @@ function onGridToggle(payload: { row: number; column: string }): void {
   edit.selectedRowId.value = row.id
   if (payload.column === 'Null') {
     // A primary member's Null cell is the disabled display (the plan
-    // folds NOT NULL); the activation still lands here, so the verb
-    // filters it the way the Key column's read-only marks do.
+    // derives NOT NULL from membership); the activation still arrives
+    // here, so the verb filters it the way the Key column's
+    // read-only marks do.
     if (!row.primary) edit.stageField(row.id, 'nullable', !row.nullable)
   } else if (payload.column === 'Key') {
     edit.stageField(row.id, 'primary', !row.primary)
@@ -406,7 +407,7 @@ watch(edit.loading, (busy) => {
 })
 
 // Dock-side edits route back through the store channel into the same
-// staging every grid edit takes (the Default fold included); the
+// staging every grid edit takes (the Default mapping included); the
 // mirror's draft row, not the payload's grid row, addresses it.
 watch(
   () => workspace.previewEdit,
@@ -420,7 +421,7 @@ watch(
   },
 )
 
-// --- the fields grid's seat drag: the grid's trailing grip column
+// --- the fields grid's row drag: the grid's trailing grip column
 // reports the press; the draft is the live preview — the grid reflows
 // on every move, so the row itself is the drag ghost. A press without
 // travel only selects the row. ---
@@ -429,13 +430,13 @@ const dragRowId = ref<number | null>(null)
 let endGripDrag: (() => void) | null = null
 
 // --- the row-verbs strip: a narrow column floating over the grid's
-// left edge (the insert editor's vocabulary — the eye lands there),
+// left edge (the insert editor's convention — the eye goes there),
 // following the grid's vertical scroll. ---
 
 /** Run one order-changing verb with the settle slide: the pre-move ids
  *  are captured, the verb mutates, and the grid slides every displaced
- *  row from the seat it just left (rowMotion.seatMoves handed to the
- *  grid in the same tick as the mutation — that tick is where the
+ *  row from the position it just left (rowMotion.seatMoves handed to
+ *  the grid in the same tick as the mutation — that tick is where the
  *  mid-flight residuals are sampled). */
 function withSeatSlide(verb: () => void): void {
   const before = edit.draft.value.map((row) => row.id)
@@ -443,8 +444,8 @@ function withSeatSlide(verb: () => void): void {
   fieldsGridEl.value?.slideRows(seatMoves(before, edit.draft.value.map((row) => row.id)))
 }
 
-/** Rows whose seat moved from the server's ordinal, by grid index —
- *  the grip verb's standing mark on the row tint. */
+/** Rows whose position moved from the server's ordinal, by grid
+ *  index — the grip verb's standing mark on the row tint. */
 const movedRows = computed(() => {
   const moved = new Set<number>()
   edit.draft.value.forEach((row, index) => {
@@ -463,7 +464,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   edit.selectedRowId.value = rowId
   dragRowId.value = rowId
   edit.holdPlan() // the SQL regenerates once on release, not per swap
-  edit.beginGesture('draft') // the whole drag lands as one action
+  edit.beginGesture('draft') // the whole drag is recorded as one action
   const startY = event.clientY
   let travelled = false
   const move = (e: PointerEvent): void => {
@@ -488,11 +489,12 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     window.removeEventListener('pointercancel', up)
     dragRowId.value = null
     endGripDrag = null
-    edit.endGesture('draft') // the drag's one action lands here
+    edit.endGesture('draft') // the drag's one action is committed here
     edit.releasePlan() // the gesture's one replan
-    // The settle cue on top of the slide: the landed row breathes once
-    // (the reveal language, viewport untouched) while its siblings
-    // finished their seat-swap glide via withSeatSlide above.
+    // The settle cue on top of the slide: the row in its new position
+    // breathes once (the reveal language, viewport untouched) while
+    // its siblings finished their position-swap glide via
+    // withSeatSlide above.
     if (travelled) {
       const index = edit.draft.value.findIndex((row) => row.id === rowId)
       if (index >= 0) fieldsGridEl.value?.breatheRow(index)
@@ -514,7 +516,8 @@ function onGripPress(row: number, event: PointerEvent): void {
 }
 
 // --- the cell menu verbs the fields tab owns: the default states and
-// the seat verbs ride the shared factory's prepend/append slots ----
+// the move verbs go through the shared factory's prepend/append
+// slots ----
 
 /** A null default needs a column the plan renders nullable — a
  *  primary member renders NOT NULL whatever its flag says. */
@@ -629,7 +632,7 @@ const readoutEntries = computed<ReadoutEntry[]>(() => [
 ])
 
 /** The inspector panels on this table are stale the moment a run
- *  landed anything — signal them alongside the editor's own refetch. */
+ *  changed anything — signal them alongside the editor's own refetch. */
 function bumpApplied(): void {
   workspace.bumpStructureApplied({
     connectionId: props.tab.connectionId,
@@ -641,7 +644,7 @@ function bumpApplied(): void {
 /** Submit: apply the live plan (the server reconciles its hash). A
  *  clean run reloads silently (the footer keeps the applied count); a
  *  failed or stopped one announces through the toast — the reload
- *  then shows what actually landed. */
+ *  then shows what actually took effect. */
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
@@ -658,8 +661,8 @@ async function applyDraft(): Promise<void> {
     reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
   }
   // Reload only when the live shape moved: an applied step changed it,
-  // and a stopped run's steps may have landed despite the kill. A
-  // failed run with nothing applied left the table as it was — the
+  // and a stopped run's steps may have taken effect despite the kill.
+  // A failed run with nothing applied left the table as it was — the
   // draft survives for the fix-and-retry.
   if (cancelled || (result !== null && result.applied > 0)) {
     bumpApplied()
@@ -688,7 +691,7 @@ async function applyDraft(): Promise<void> {
 }
 
 // --- the edit verb bar's contract: the tab-routed undo stack; the
-//     page's locks fold into the gates ---
+//     page's locks merge into the gates ---
 const fieldsContract: EditSessionContract = {
   pending: edit.dirtyCount,
   applying: edit.applying,
@@ -793,7 +796,8 @@ const {
 
 /** The verb bar's row add — the same gate as every staging entry; the
  *  new tail row reveals into view (the data tab's add verb's same
- *  reveal — the bar sits fixed, the row may land below the fold). */
+ *  reveal — the bar sits fixed, the row may sit outside the visible
+ *  viewport). */
 function onAddColumn(): void {
   addFieldWithReveal(() => edit.addColumn())
 }
@@ -841,7 +845,8 @@ const indexColumns: GridColumn[] = INDEX_COLUMN_SPEC.map(
 
 const INDEX_KIND_OPTIONS: readonly string[] = ['BTREE', 'HASH', 'FULLTEXT', 'SPATIAL']
 
-/** Header labels — the structure.fields vocabulary's index siblings. */
+/** Header labels — the index grid's siblings of the structure.fields
+ *  terms. */
 const indexHeaderLabels = computed<Record<string, string>>(() => ({
   Name: t('structure.indexes.name'),
   Kind: t('structure.indexes.kind'),
@@ -859,7 +864,7 @@ const indexCellEditor: CellEditorFn = (column) => {
   if (column.name === 'Kind') return { kind: 'combobox', options: INDEX_KIND_OPTIONS }
   if (column.name === 'Unique') return { kind: 'checkbox' }
   // The parts cell: a plain text editor with the key-parts popover's
-  // action entry (the calendar button's decoration vocabulary).
+  // action entry (the calendar button's decoration pattern).
   if (column.name === 'Columns') {
     return { kind: 'text', action: { icon: ListTree, title: t('structure.indexes.editParts') } }
   }
@@ -949,7 +954,7 @@ const {
   close: onPartsClose,
 } = partsSummon
 
-/** The indexes grid's assembly (the engine ref rides the tab's
+/** The indexes grid's assembly (the engine ref comes from the tab's
  *  template binding). */
 const indexGridEl = ref<InstanceType<typeof Grid> | null>(null)
 const {
@@ -1008,7 +1013,7 @@ function onAddIndex(): void {
 }
 
 // --- the foreign keys tab: the constraint aggregates as an
-// editable grid — the index grid's verbs at foreign key vocabulary ---
+// editable grid — the index grid's verbs with foreign key words ---
 // The grid's columns and mappings derive from the spec in
 // lib/foreignKeyGridColumns — one entry per column.
 
@@ -1018,7 +1023,7 @@ const fkColumns: GridColumn[] = FOREIGN_KEY_COLUMN_SPEC.map(
 
 const FK_ACTION_OPTIONS: readonly string[] = FK_ACTION_DDL_WORDS
 
-/** Header labels — the foreign keys grid's own vocabulary. */
+/** Header labels — the foreign keys grid's own terms. */
 const fkHeaderLabels = computed<Record<string, string>>(() => ({
   Name: t('structure.foreignKeys.name'),
   Columns: t('structure.foreignKeys.columns'),
@@ -1059,7 +1064,7 @@ const fkCellEditor: CellEditorFn = (column) => {
     return { kind: 'combobox', options: fkColumnOptions.value }
   }
   // The reference cell: a plain text editor with the popover's action
-  // entry (the parts cell's decoration vocabulary).
+  // entry (the parts cell's decoration pattern).
   if (column.name === 'Reference') {
     return { kind: 'text', action: { icon: ListTree, title: t('structure.foreignKeys.reference') } }
   }
@@ -1153,8 +1158,8 @@ const {
   close: onFkPopoverClose,
 } = fkSummon
 
-/** The foreign keys grid's assembly (the engine ref rides the tab's
- *  template binding). */
+/** The foreign keys grid's assembly (the engine ref comes from the
+ *  tab's template binding). */
 const fkGridEl = ref<InstanceType<typeof Grid> | null>(null)
 const {
   grid: fkGrid,
@@ -1223,12 +1228,12 @@ const planErrorMessage = computed(() =>
     :class="edit.applying.value ? 'cursor-progress' : ''"
   >
     <div class="flex min-h-0 flex-1 flex-col">
-      <!-- tab strip: the inspector's sub-view vocabulary (quiet
+      <!-- tab strip: the inspector's sub-view pattern (quiet
            pills, accent on the active one); a running apply pins the
            panel below inert (pointer-events off, the cursor carries
            the progress word). The row verbs and the commit verbs share
-           the verb bar at the grid's foot (the data tab's), the seat
-           grip lives in the grid's gutter -->
+           the verb bar at the grid's foot (the data tab's), the row
+           drag grip lives in the grid's gutter -->
       <div
         class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
@@ -1263,12 +1268,13 @@ const planErrorMessage = computed(() =>
           @action="void edit.load()"
         />
         <!-- The grid stays mounted across a reload (its stale draft
-             keeps the seat warm — no unmount/remount flash); the slow
-             load paints over it, the fast one swaps data in place. The
-             selected field's rare attributes ride the right panel, the
-             grid's own header line continued (same muted band, the
-             selected field's name in its place); the row verbs live in
-             the verb bar below, the seat grip in the grid's gutter. -->
+             holds the layout in place — no unmount/remount flash); the
+             slow load paints over it, the fast one swaps data in
+             place. The selected field's rare attributes live in the
+             right panel, the grid's own header line continued (same
+             muted band, the selected field's name in its place); the
+             row verbs live in the verb bar below, the row drag grip
+             in the grid's gutter. -->
         <div v-else-if="activeTab === 'fields'" class="flex min-h-0 flex-1">
           <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <Grid
@@ -1347,7 +1353,7 @@ const planErrorMessage = computed(() =>
           <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
         </div>
         <!-- the indexes tab: the secondary indexes as an editable
-             grid — the fields grid's verbs at index vocabulary (the
+             grid — the fields grid's verbs with index words (the
              verb bar's add/remove, the cell menu); PRIMARY is not
              a row here (the fields grid's key marks carry it) -->
         <div v-else-if="activeTab === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
@@ -1372,8 +1378,8 @@ const planErrorMessage = computed(() =>
           />
         </div>
         <!-- the foreign keys tab: the constraint aggregates as an
-             editable grid — the index grid's verbs at foreign key
-             vocabulary; the reference popover summons from the cell's
+             editable grid — the index grid's verbs with foreign key
+             words; the reference popover summons from the cell's
              action entry -->
         <div v-else-if="activeTab === 'foreignKeys'" class="relative flex min-h-0 flex-1 flex-col">
           <Grid
@@ -1396,7 +1402,7 @@ const planErrorMessage = computed(() =>
             @paste="onFkGridPaste"
           />
         </div>
-        <!-- the other tabs are placeholders until their batches land -->
+        <!-- the other tabs are placeholders until their batches arrive -->
         <div v-else class="flex flex-1 items-center justify-center">
           <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
         </div>
@@ -1404,8 +1410,8 @@ const planErrorMessage = computed(() =>
 
       <!-- the write verb bar: the row verbs and the commit group at
            the grid's foot (the data tab's verb bar — one grammar); the
-           row verbs speak the active grid's vocabulary, the undo
-           stack follows it, the staged count rides beside the commit
+           row verbs use the active grid's words, the undo
+           stack follows it, the staged count sits beside the commit
            group. -->
       <UiVerbBar :contract="editContract" :undoable="onGridTab">
         <template v-if="onGridTab" #row-verbs>
@@ -1506,14 +1512,14 @@ const planErrorMessage = computed(() =>
     </div>
 
     <!-- the editor's own cell verbs: clipboard, the row-level undo,
-         and the row's seat verbs (add above, remove, move) -->
+         and the row's move verbs (add above, remove, move) -->
     <DraftCellMenu :entries="fieldsMenuItems" :scope="fieldsMenuScope" @close="fieldsMenuScope = null" />
 
-    <!-- the index grid's cell verbs: the shared vocabulary at index
+    <!-- the index grid's cell verbs: the shared actions with index
          words -->
     <DraftCellMenu :entries="indexMenuItems" :scope="indexMenuScope" @close="indexMenuScope = null" />
 
-    <!-- the foreign keys grid's cell verbs: the shared vocabulary at
+    <!-- the foreign keys grid's cell verbs: the shared actions with
          foreign key words -->
     <DraftCellMenu :entries="fkMenuItems" :scope="fkMenuScope" @close="fkMenuScope = null" />
 
@@ -1544,7 +1550,7 @@ const planErrorMessage = computed(() =>
     />
 
     <!-- apply failure: transient announcement; the reload keeps the
-         grid on what actually landed -->
+         grid on what actually took effect -->
     <UiToast v-if="applyToast" :message="applyOutcome.text" @close="applyToast = false" />
   </div>
 </template>

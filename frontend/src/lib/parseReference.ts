@@ -28,8 +28,9 @@ export function parseReferenceText(text: string): ReferenceInput | null {
   // `customers(id,,b)` fail soft like any other unparsable shape.
   for (const token of splitTopLevel(inner)) {
     const column = token.trim()
-    // A quoted identifier rides unquoted (the server re-quotes); any
-    // other non-identifier shape is not a column reference.
+    // A quoted identifier goes over the wire unquoted (the server
+    // re-quotes); any other non-identifier shape is not a column
+    // reference.
     if (column.startsWith('`') && column.endsWith('`') && column.length >= 2) {
       columns.push(column.slice(1, -1))
     } else if (/^[A-Za-z0-9_$]+$/.test(column)) {

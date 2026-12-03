@@ -2,7 +2,7 @@
  * The in-cell editor descriptor: what a host maps its columns onto.
  * The date/time kinds stay bare strings — they are the common case and
  * narrow with a typeof check; the structured kinds carry their own
- * configuration. The grid stays dialect-free: option vocabularies and
+ * configuration. The grid stays dialect-free: option lists and
  * type tables live with the hosts.
  */
 
@@ -19,9 +19,9 @@ export type CellEditor =
    *  edit session owns it — and reports `cell-action` to the host. */
   | { kind: 'text'; action?: { icon: Component; title: string } }
 
-/** The host's per-cell mapping (its dialect's vocabulary); null keeps
- *  the plain text input. The focused row's values ride along for
- *  editors whose vocabulary depends on the row (the Default column's
+/** The host's per-cell mapping (its dialect's term list); null keeps
+ *  the plain text input. The focused row's values are passed along for
+ *  editors whose option set depends on the row (the Default column's
  *  options follow the row's type family); implementations may ignore
  *  them. */
 export type CellEditorFn = (
@@ -61,7 +61,7 @@ export function textActionOf(
 
 /** Whether the row's checkbox cell is a display, not a verb — the
  *  host's declaration (a primary member's Null cell, painted by the
- *  plan's own fold). */
+ *  plan's own merge). */
 export function checkboxDisabledOf(editor: CellEditor | null | undefined): boolean {
   return editor !== null && editor !== undefined && typeof editor !== 'string' &&
     editor.kind === 'checkbox' && editor.disabled === true

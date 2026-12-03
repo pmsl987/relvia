@@ -324,7 +324,7 @@ function cancelPrefetch(): void {
 onBeforeUnmount(cancelPrefetch)
 
 /** Loaders behind the row toggles; each fetches only what is missing.
- *  Connection-level failures land in the connection's status tone;
+ *  Connection-level failures show up in the connection's status tone;
  *  node-level ones announce through the toast. The banner (loadError)
  *  stays reserved for the connection list itself failing — the one
  *  case with no tree to show. Connections activate strictly on user
@@ -516,7 +516,7 @@ function editConnectionFromMenu(): void {
   if (connection) emit('edit-connection', connection)
 }
 
-// Inline test outcome on the connection row (same pill vocabulary as
+// Inline test outcome on the connection row (the same pill style as
 // the manager panel).
 const connectionTests = ref<Record<string, { ok: boolean; text: string }>>({})
 

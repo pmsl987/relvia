@@ -1,4 +1,4 @@
-// Package domain holds the core vocabulary types shared across layers.
+// Package domain holds the core shared types used across layers.
 // It must stay dependency-free: no imports from sibling packages.
 package domain
 
@@ -166,7 +166,7 @@ type ColumnMeta struct {
 	Extra string `json:"extra,omitempty"`
 	// Charset/Collation are the column's character set in the wire's
 	// empty-when-absent shape (binary kinds, non-strings); a collation
-	// always rides its charset.
+	// always goes with its charset.
 	Charset   string `json:"charset,omitempty"`
 	Collation string `json:"collation,omitempty"`
 }
@@ -200,8 +200,9 @@ type IndexMeta struct {
 }
 
 // Property is one named table statistic as the server reports it:
-// display name (server vocabulary, untranslated) and raw value. Empty
-// values are dropped at the source, not hidden per-field downstream.
+// display name (the server's own wording, untranslated) and raw
+// value. Empty values are dropped at the source, not hidden
+// per-field downstream.
 type Property struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`

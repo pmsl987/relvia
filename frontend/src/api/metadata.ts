@@ -3,7 +3,7 @@
  *  Column/FK results are memoized per session (desktop-tool convention:
  *  schema changes come from outside anyway — the connection reload
  *  clears the cache on demand). In-flight requests are shared, so hover
- *  prefetch and the actual open land on one RPC.
+ *  prefetch and the actual open share one RPC.
  */
 
 import { rpc } from '@/api/rpc'
@@ -42,7 +42,7 @@ export interface ColumnMeta {
    *  editor locks generated columns read-only off this marker. */
   extra?: string
   /** The column's character set in the wire's empty-when-absent shape
-   *  (binary kinds, non-strings); a collation always rides its
+   *  (binary kinds, non-strings); a collation always follows its
    *  charset. */
   charset?: string
   collation?: string

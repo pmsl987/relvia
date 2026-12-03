@@ -108,7 +108,8 @@ func TestSaveListDeleteRoundtrip(t *testing.T) {
 		t.Fatalf("list: %v, %+v", err, list)
 	}
 
-	// Credential landed in the secret store keyed by the assigned ID.
+	// The credential was stored in the secret store keyed by the
+	// assigned ID.
 	secrets := service.secrets
 	if password, err := secrets.Get(saved.ID); err != nil || password != "s3cret" {
 		t.Fatalf("credential not stored: %q, %v", password, err)

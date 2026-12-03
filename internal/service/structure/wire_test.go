@@ -91,8 +91,8 @@ func TestPlanRequestWireShape(t *testing.T) {
 		t.Fatalf("columns lost: %d", len(draft.Columns))
 	}
 	id := draft.Columns[0]
-	// nullable rides the draft's raw flag; the primary member's NOT
-	// NULL is the server's own fold, not a wire transformation.
+	// nullable carries the draft's raw flag; the primary member's NOT
+	// NULL is the server's own rule, not a wire transformation.
 	if id.Origin != "id" || id.Name != "id" || id.Type != "int unsigned" || id.Nullable || !id.Primary {
 		t.Errorf("column wire fields drifted: %+v", id)
 	}

@@ -108,7 +108,7 @@ func killThread(cfg *mysql.Config, threadID uint64) {
 
 // mapKilled normalizes the outcome of a watched statement: a context
 // cancel travels as itself; the server interrupt error (1317 — the
-// KILL landed before the driver surfaced the cancel) becomes
+// KILL took effect before the driver surfaced the cancel) becomes
 // context.Canceled so the service layer codes it query.cancelled.
 func mapKilled(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) {

@@ -220,8 +220,9 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("fk index wrong: %+v", fkIndex)
 		}
 
-		// The foreign key aggregates ride the same read: the constraint
-		// with its member column and both actions in the server's words.
+		// The foreign key aggregates come with the same read: the
+		// constraint with its member column and both actions in the
+		// server's words.
 		if len(orders.ForeignKeys) != 1 {
 			t.Fatalf("want 1 foreign key on orders, got %d: %+v", len(orders.ForeignKeys), orders.ForeignKeys)
 		}
@@ -273,13 +274,13 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 	})
 
-	// The plan-level contract: a rename rides the pair, the actions
-	// spell out, the drop seats before the column drop, and the adds
-	// emit in name order.
+	// The plan-level contract: a rename shares the pair's ALTER, the
+	// actions spell out, the drop comes before the column drop, and
+	// the adds emit in name order.
 	t.Run("foreign_key_plan", func(t *testing.T) {
 		draft := domain.StructureDraft{
-			// The columns grid is whole-grid too: every live column
-			// rides, the rename edits its row in place.
+			// The columns grid is whole-grid too: every live column is
+			// present, and the rename edits its row in place.
 			Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},
 				{Origin: "user_id", Name: "member_id", Type: "int", Nullable: false},

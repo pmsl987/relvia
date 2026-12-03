@@ -50,7 +50,7 @@ func TestExportIntegration(t *testing.T) {
 	values := make([]string, 0, 2500)
 	for id := 1; id <= 2500; id++ {
 		if id == 4 {
-			// The NULL fixture rides the bare keyword — the quoting
+			// The NULL fixture uses the bare keyword — the quoting
 			// path below would make it the string 'NULL'.
 			values = append(values, "(4, NULL)")
 			continue

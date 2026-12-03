@@ -14,7 +14,7 @@ const props = withDefaults(
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 
 // The filled share of the track, as a CSS percentage — the gradient
-// hard stop lands there, so the fill follows the thumb exactly.
+// hard stop sits there, so the fill follows the thumb exactly.
 const fill = computed(() =>
   props.max === props.min ? '0%' : `${((props.modelValue - props.min) / (props.max - props.min)) * 100}%`,
 )

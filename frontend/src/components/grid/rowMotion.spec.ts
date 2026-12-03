@@ -31,7 +31,7 @@ describe('seatTargetAt', () => {
 
 describe('seatMoves', () => {
   it('maps each moved row to its pre-move index and skips seated rows', () => {
-    // A B C D E → D A B C E (D jumps to the front, the rest yield one seat)
+    // A B C D E → D A B C E (D jumps to the front, the rest each shift one slot)
     const moves = seatMoves(['a', 'b', 'c', 'd', 'e'], ['d', 'a', 'b', 'c', 'e'])
     expect(moves).toEqual(
       new Map([
@@ -56,8 +56,8 @@ describe('seatInView', () => {
   const ROW = 28
 
   it('accepts seats inside the viewport and one row of grace at each edge', () => {
-    // viewport shows rows 0..9 (scrollTop 0, height 280): row 10 rides the
-    // grace band, row 11 does not; negative seats do not exist
+    // viewport shows rows 0..9 (scrollTop 0, height 280): row 10 is inside
+    // the grace band, row 11 is not; row slots are never negative
     expect(seatInView(10, 0, 280, ROW)).toBe(true)
     expect(seatInView(11, 0, 280, ROW)).toBe(false)
     expect(seatInView(0, 0, 280, ROW)).toBe(true)
@@ -78,7 +78,7 @@ describe('slideFromOffset', () => {
   })
 
   it('carries a mid-flight residual so swap chains stay continuous', () => {
-    // the row covered 10px of a 28px step when the next swap lands
+    // the row had covered 10px of a 28px step when the next swap begins
     expect(slideFromOffset(4, 3, 10, 28)).toBe(38)
   })
 })

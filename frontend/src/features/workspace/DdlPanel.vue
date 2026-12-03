@@ -31,7 +31,7 @@ function esc(identifier: string): string {
 const error = ref('')
 const loading = ref(false)
 // The reader stays mounted across a context switch or refresh; the
-// spinner rides beside the title once a load outlives the grace
+// spinner appears next to the title once a load outlives the grace
 // window — a fast one swaps the text with no flash at all.
 const loadingPaint = delayedTrue(loading, 250)
 
@@ -65,8 +65,9 @@ async function load(): Promise<void> {
 
 watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
 
-// The structure editor's apply lands statements on this table: the
-// shown DDL re-fetches (same generation guard as a context switch).
+// The structure editor's apply runs statements against this table:
+// the shown DDL re-fetches (same generation guard as a context
+// switch).
 const workspace = useWorkspaceStore()
 watch(
   () => workspace.structureApplied?.seq,

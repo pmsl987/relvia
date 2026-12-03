@@ -76,11 +76,11 @@ function splitTopLevel(text: string): string[] {
   return tokens.map((token) => token.trim()).filter((token) => token !== '')
 }
 
-/** Parse one token: `(expr)` wraps the inside verbatim (desc may
- *  ride); a bare identifier (letters/digits/underscore/dollar only —
- *  anything else must come quoted or parenthesized) takes an optional
- *  `(N)` prefix and DESC. A quoted identifier lands as a column name
- *  with its quotes stripped. */
+/** Parse one token: `(expr)` wraps the inside verbatim (DESC may be
+ *  appended); a bare identifier (letters/digits/underscore/dollar only
+ *  — anything else must come quoted or parenthesized) takes an
+ *  optional `(N)` prefix and DESC. A quoted identifier is taken as a
+ *  column name with its quotes stripped. */
 function parsePartToken(token: string): StructureIndexPartInput | null {
   let desc = false
   let body = token.trim()
@@ -106,7 +106,7 @@ function parsePartToken(token: string): StructureIndexPartInput | null {
   }
 
   // A backquoted identifier: strip the quotes (a name with special
-  // characters rides the wire unquoted — the server re-quotes).
+  // characters goes over the wire unquoted — the server re-quotes).
   if (column.startsWith('`') && column.endsWith('`') && column.length >= 2) {
     column = column.slice(1, -1)
   } else if (!/^[A-Za-z0-9_$]+$/.test(column)) {

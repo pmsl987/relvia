@@ -2,7 +2,7 @@
 /**
  * The draft grid's cell menu renderer: the declared entries in order,
  * visibility filtered against the open scope; dividers break the run,
- * groups fold into a submenu. A verb runs against the scope snapshot
+ * groups become a submenu. A verb runs against the scope snapshot
  * after the menu closes; the renderer's staleness test (an open-time
  * snapshot whose world has moved on) voids the pick — the menu closes
  * and nothing runs.

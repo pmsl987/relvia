@@ -1,9 +1,9 @@
 /**
  * The parts overlays' word-list session: the locate-not-filter picker
- * over a per-field vocabulary (the list stays full; the typed text
+ * over a per-field word list (the list stays full; the typed text
  * locates the first prefix match). One instance per overlay; the ids
- * are the row ids (the reference popover's table word rides a fixed
- * one). The shell consumes the last two members: the inside-press
+ * are the row ids (the reference popover's table entry uses a fixed
+ * id). The shell consumes the last two members: the inside-press
  * containment and the retirement (the Escape's first level).
  */
 
@@ -14,7 +14,7 @@ export interface OverlayWordList<Id extends number | string = number | string> {
   open: Ref<Id | null>
   /** The typed location text (never filters — it locates). */
   query: Ref<string>
-  /** The open vocabulary's first prefix match. */
+  /** The first prefix match in the open field's word list. */
   locatedIndex: ComputedRef<number>
   /** The open word list's field wrapper (the input and the list
    *  itself): the only inside-press surface that keeps it open. */
@@ -34,9 +34,9 @@ export interface OverlayWordList<Id extends number | string = number | string> {
 }
 
 export function useOverlayWordList<Id extends number | string = number | string>(io: {
-  /** The open field's vocabulary, by id. */
+  /** The word list of the field with the given id. */
   words: (id: Id) => readonly string[]
-  /** A picked word lands on the overlay's own state. */
+  /** A picked word is written to the overlay's own state. */
   apply: (id: Id, word: string) => void
 }): OverlayWordList<Id> {
   const open = ref(null) as Ref<Id | null>
@@ -49,7 +49,7 @@ export function useOverlayWordList<Id extends number | string = number | string>
     else wrapEls.set(id, el as HTMLElement)
   }
 
-  /** The first vocabulary word the typed text prefixes. */
+  /** The first word in the list that the typed text prefixes. */
   const locatedIndex = computed(() => {
     const id = open.value
     if (id === null) return -1

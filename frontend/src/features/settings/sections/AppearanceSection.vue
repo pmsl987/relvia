@@ -172,7 +172,7 @@ const presetCards = computed<PresetCard[]>(() => [
       <p class="text-xs text-muted-foreground">{{ t('settings.theme') }}</p>
       <UiSelect v-model="themePick" :options="themeOptions" compact class="w-44" />
     </div>
-    <!-- language rides the border the typography heading owns — the
+    <!-- language shares the border the typography heading owns — the
          row reads as style's last, the line still splits the groups -->
     <div class="flex items-center justify-between gap-4">
       <p class="text-xs text-muted-foreground">{{ t('settings.language') }}</p>

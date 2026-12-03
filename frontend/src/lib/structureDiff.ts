@@ -4,8 +4,8 @@
  *  against the live table); this diff drives what the editor shows
  *  while editing — the changed-cell marks, the staged count, the
  *  commit verbs' enabled state. Its comparison rules mirror the
- *  server's (the nullable-column default rule, type-spelling folding)
- *  so the marks and the bill agree.
+ *  server's (the nullable-column default rule, type-spelling
+ *  normalization) so the marks and the review document agree.
  *
  *  Purview: display state. Structure review (tiers, SQL)
  *  belongs to the plan channel, never here. */
@@ -16,8 +16,8 @@ import type { ColumnMeta } from '@/api/metadata'
  *  are addressed by it, not by name — names are editable); `origin`
  *  names the live column the row edits (null = a new column). Every
  *  row edits, moves, and drops freely — generated columns included
- *  (the renderer carries their expression; the bill's tier and ritual
- *  are the guard, not the editor). */
+ *  (the renderer carries their expression; the review document's tier
+ *  and confirmation step are the guard, not the editor). */
 export interface StructureDraftColumn {
   id: number
   origin: string | null
@@ -65,11 +65,11 @@ export type StructureChange =
   | { kind: 'drop'; origin: string }
   | { kind: 'modify'; origin: string; column: StructureDraftColumn; fields: StructureField[] }
 
-/** Fold a type's spelling for comparison: lowercase with whitespace
- *  dropped outside quoted values ('VARCHAR ( 20 )' equals
+/** Normalize a type's spelling for comparison: lowercase with
+ *  whitespace dropped outside quoted values ('VARCHAR ( 20 )' equals
  *  'varchar(20)'; enum('a b') and enum('ab') stay different — dropping
- *  an inner space would swallow the edit) — the same fold the server's
- *  plan applies. */
+ *  an inner space would swallow the edit) — the same normalization the
+ *  server's plan applies. */
 function foldType(text: string): string {
   const lowered = text.toLowerCase()
   let folded = ''
@@ -109,7 +109,7 @@ function normalizeDefault(value: string | null, nullable: boolean): string | nul
 
 /** The draft row's nullability as rendered: a primary-key column is
  *  NOT NULL by the server's own rule, whatever the draft's nullable
- *  flag says — the same fold the plan applies. */
+ *  flag says — the same rule the plan applies. */
 function renderedNullable(draft: StructureDraftColumn): boolean {
   return draft.nullable && !draft.primary
 }
@@ -166,8 +166,9 @@ export function changedFields(
 
 /** The rows already sitting in a mutual order the plan keeps: the
  * longest strictly increasing subsequence of live indices in draft
- * order — the same rule the server-side plan's seat clauses follow
- * (fewest statements; a vanishing row never shifts its neighbors). */
+ * order — the same rule the server-side plan's position clauses
+ * follow (fewest statements; a vanishing row never shifts its
+ * neighbors). */
 function seatStays(orderIndices: number[]): Set<number> {
   const stays = new Set<number>()
   if (orderIndices.length === 0) return stays
@@ -193,7 +194,7 @@ function seatStays(orderIndices: number[]): Set<number> {
 
 /** The draft's change list: adds (new rows), drops (live columns no
  *  row claims), and modifies with their changed fields (a rename is a
- *  modify whose fields include 'name'; a seat move adds 'position' —
+ *  modify whose fields include 'name'; a move adds 'position' —
  *  the draft's order is the intended column order, the same rule the
  *  plan's AFTER/FIRST clauses follow). `primaryKeys` lists the live
  *  key's member columns. */
@@ -206,8 +207,9 @@ export function diffStructure(
   const changes: StructureChange[] = []
   const claimed = new Set<string>()
 
-  // Seat marks: the claimed rows' live indices in draft order, the
-  // longest already-sorted subsequence stays put, the rest moved.
+  // Moves: of the claimed rows' live indices in draft order, the
+  // longest already-sorted subsequence stays put and the rest count
+  // as moved.
   const claimedOrder: Array<{ id: number; origin: string; liveIndex: number }> = []
   for (const row of draft) {
     if (row.origin === null) continue

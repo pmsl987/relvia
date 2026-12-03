@@ -68,7 +68,7 @@ describe('diffIndexes', () => {
       { kind: 'redefine', origin: 'k_a', index: expect.anything(), fields: ['parts'] },
     ])
     // Column names compare verbatim (case-sensitive storage); prefix
-    // 0 and absent fold together.
+    // 0 and an absent prefix count as the same.
     const same = diffIndexes([liveIndex({})], [draftRow({ partsText: 'a' })])
     expect(same).toEqual([])
   })

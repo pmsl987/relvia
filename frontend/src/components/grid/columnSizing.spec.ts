@@ -120,7 +120,7 @@ describe('reconcileOrder', () => {
   })
 })
 
-// A header drop's landing slot: the first midpoint the pointer crossed
+// A header drop's target slot: the first midpoint the pointer crossed
 // within the dragged column's own region (pane or scrolled band).
 describe('insertionSlot', () => {
   // widths 100/200/300 → edges 0, 100, 300, 600; midpoints 50, 200, 450
@@ -137,7 +137,7 @@ describe('insertionSlot', () => {
   })
 
   it('never leaves its region: pane drags stop at the pane edge', () => {
-    // region [0, 1): the pointer far right still lands the pane's end
+    // region [0, 1): the pointer far right still returns the pane's end
     expect(insertionSlot(offsets, 999, 0, 1)).toBe(1)
   })
 })

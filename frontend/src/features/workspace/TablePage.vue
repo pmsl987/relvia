@@ -143,8 +143,8 @@ const {
   dialogOpenInTab,
 } = useEndpointJump(() => props.tab)
 
-// The date/time in-cell editor rides column types: the MySQL mapping
-// lives with the host — the grid stays dialect-free and parses.
+// The date/time in-cell editor follows the column type: the MySQL
+// mapping lives with the host — the grid stays dialect-free and parses.
 const dateCellEditor = (column: { type: string }) => mysqlDateKind(column.type)
 
 // --- edit buffer: staged cells overlay the loaded rows; the grid
@@ -179,15 +179,15 @@ const edit = useTableEdit(() => ({
 }))
 
 /** The live rows' count — the display array's prefix length; the staged
- *  insert block rides after it (id-addressed, survives page swaps). */
+ *  insert block follows it (id-addressed, survives page swaps). */
 const pageRowCount = computed(() => result.value?.rows.length ?? 0)
 
 /** The insert block's membership version. A row joining, leaving, or
  *  moving within the block shifts the display rows at and after the
  *  seam — stale selection and focus coordinates must void the way a
- *  page swap voids them, so the bump rides the grid's data-epoch
- *  input. The watched key is the id sequence: net-length-neutral
- *  membership changes still shift the seam. */
+ *  page swap voids them, so the bump is delivered through the grid's
+ *  data-epoch input. The watched key is the id sequence:
+ *  net-length-neutral membership changes still shift the seam. */
 const insertEpoch = ref(0)
 watch(
   () => edit.inserts.value.map((row) => row.id).join('|'),
@@ -278,7 +278,7 @@ const dataRowRef = (row: number): CoordinateRowRef => ({
   pageEpoch: pageEpoch.value,
 })
 
-/** The empty-value fold the selection verbs and the paste share. */
+/** The empty-value rule the selection verbs and the paste share. */
 const dataCellFold = (
   _row: CoordinateRowRef,
   _rowIndex: number,
@@ -286,7 +286,7 @@ const dataCellFold = (
   text: string,
 ): string | null => emptyValue(text, field)
 
-/** One write entry: the whole walk lands in one stageCells call. */
+/** One write entry: the whole walk ends in one stageCells call. */
 const dataCellApply = (changes: CellChange<CoordinateRowRef>[]): void =>
   edit.stageCells(
     changes.map((change) => ({ row: change.row.index, column: change.field, value: change.after })),
@@ -307,7 +307,7 @@ const dataWalkIO: SelectionIO<CoordinateRowRef> = {
  *  (the primary key drops out of the clear — read-only by contract,
  *  and a whole-row selection always spans it); the paste clamps to
  *  the loaded page (updates cannot grow the table). The row delete
- *  rides Ctrl/Cmd+Delete, one modifier heavier. */
+ *  uses Ctrl/Cmd+Delete, one modifier heavier. */
 const dataActions = useGridActions<CoordinateRowRef>(
   () => dataTableEl.value,
   () => ({
@@ -325,8 +325,8 @@ const dataActions = useGridActions<CoordinateRowRef>(
 )
 
 // --- the insert block's own selection verbs: the same walks with the
-// insert fold (stageInsertText owns the empty-text rule) and no PK
-// exclusion — a new row takes its key from the user. ---
+// insert stage callback (stageInsertText owns the empty-text rule) and
+// no PK exclusion — a new row takes its key from the user. ---
 
 const insertWalkIO: SelectionIO<IdentityRowRef<string>> = {
   resolveRow: (rowIndex) => insertBlockRowAt(edit.inserts.value, pageRowCount.value, rowIndex),
@@ -334,10 +334,10 @@ const insertWalkIO: SelectionIO<IdentityRowRef<string>> = {
   stage: (row, _rowIndex, field, text) => stageInsertText(edit, result.value?.columns ?? [], row.rowId, field, text),
 }
 
-/** The insert block's bundle: the same walks with the insert fold
- *  (stageInsertText owns the empty-text rule), no PK exclusion — a new
- *  row takes its key from the user; the paste grows the block, one new
- *  row per overflow line. */
+/** The insert block's bundle: the same walks with the insert stage
+ *  callback (stageInsertText owns the empty-text rule), no PK
+ *  exclusion — a new row takes its key from the user; the paste grows
+ *  the block, one new row per overflow line. */
 const insertActions = useGridActions<IdentityRowRef<string>>(
   () => dataTableEl.value,
   () => ({
@@ -429,10 +429,10 @@ function onAddRow(): void {
   void nextTick(() => dataTableEl.value?.revealRow(row))
 }
 
-// The last apply's landing count: inserted rows may not be visible
-// (the active WHERE filters them out), so the count needs a channel
-// that does not depend on the grid. The readout footer keeps it as a
-// resident line; the toast is gone — the footer is the record.
+// The last apply's inserted-row count: inserted rows may not be
+// visible (the active WHERE filters them out), so the count needs a
+// channel that does not depend on the grid. The readout footer keeps
+// it as a resident line; the toast is gone — the footer is the record.
 const appliedNotice = ref('')
 
 function showAppliedNotice(message: string): void {
@@ -486,7 +486,7 @@ function onDiscard(): void {
   edit.reset()
 }
 
-/** After a successful apply, the inserted rows land where the
+/** After a successful apply, the inserted rows end up where the
  * server's order puts them — reveal the first one found in the
  * reloaded page (scroll + breathe, the column reveal's language).
  * The watcher is component-scoped (a once-watch registered inside
@@ -542,12 +542,12 @@ function confirmApply(): void {
 // The apply transaction's full window: the RPC plus its trailing
 // refetch. Every lock that reads edit.applying (overlay, toolbar,
 // guards, grid editing) reads this instead — the transaction owns the
-// tab until its refetch has landed, with one overlay instead of an
+// tab until its refetch has finished, with one overlay instead of an
 // applying→loading flicker in between.
 const applyingRefresh = ref(false)
 const applyBusy = computed(() => edit.applying.value || applyingRefresh.value)
 
-// --- the edit verb bar's contract: the page's query locks fold into
+// --- the edit verb bar's contract: the page's query locks merge into
 //     the gates; apply keeps the bulk-scale confirm ---
 const contract: EditSessionContract = {
   pending: computed(() => edit.pending.value.rows),
@@ -574,7 +574,7 @@ async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
   // commit together. The refetch then replaces the page in place —
   // the staged washes hold the grid steady through the round trip,
-  // and the buffer clears only once the fresh page has landed (the
+  // and the buffer clears only once the fresh page has loaded (the
   // values never flash back to the originals in between). The refetch
   // is flagged so its epoch bump skips the drop notice: committed
   // work is not a loss.
@@ -673,7 +673,7 @@ watch(loading, (busy) => {
   if (busy) workspace.previewCell = null
 })
 
-// Preview-panel wiring: the grid's live projection lands in the dock
+// Preview-panel wiring: the grid's live projection reaches the dock
 // tagged with this tab; a focused insert-row cell carries the insert
 // origin (the value is the staged projection, dock-side edits route
 // back into the insert channel); edits made in the dock come back
@@ -900,7 +900,7 @@ watch(columnsMeta, (columns) => {
   columnOrder.value = reconcileOrder(columnOrder.value, columns)
 })
 
-/** A dragged panel row landed: splice into a fresh array — the
+/** A dragged panel row was dropped: splice into a fresh array — the
  *  replace must change the reference, or downstream watchers (the
  *  grid's move animation) see the same value and stay quiet. */
 function onPanelReorder(name: string, before: string | null): void {
@@ -980,7 +980,7 @@ const {
   result: result.value,
 }))
 
-// Column visibility rides a right-edge panel at the table's full
+// Column visibility lives in a right-edge panel at the table's full
 // height (ColumnPanel); changes are seen live on the grid next to it.
 const columnsPanel = ref(false)
 const dataTableEl = useTemplateRef<InstanceType<typeof Grid>>('dataTableEl')
@@ -989,8 +989,8 @@ function onColumnsClick(): void {
   columnsPanel.value = !columnsPanel.value
 }
 
-/** Eye toggle from the panel: showing is direct; hiding rides the
- *  staged-edit guard (same path as the header menu's hide). */
+/** Eye toggle from the panel: showing is direct; hiding goes through
+ *  the staged-edit guard (same path as the header menu's hide). */
 function onPanelToggle(name: string): void {
   if (hiddenColumns.value.has(name)) {
     const next = new Set(hiddenColumns.value)
@@ -1078,7 +1078,7 @@ const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
 const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
   scope.rowId.kind === 'coordinate' && scope.rowId.pageEpoch !== pageEpoch.value
 
-/** The staging entries' shared gate — the instance's folded editable
+/** The staging entries' shared gate — the instance's merged editable
  *  projection (a read-only table or a running apply keeps the menu
  *  open but drops its staging entries). */
 const dataStageGate = computed(() => dataGrid.view.editable)
@@ -1390,7 +1390,7 @@ function goLastPage(): void {
   guardReload(() => void gotoLastPage())
 }
 
-// The page box's draft: synced from the landed page, edited by the
+// The page box's draft: synced from the loaded page, edited by the
 // user, committed on Enter. A commit during a load reverts (the flip
 // is refused there) — the box always reads the truth afterwards.
 const pageInput = ref(String(page.value))
@@ -1629,11 +1629,11 @@ onMounted(async () => {
          the edits channel, drop everything staged. Styled after the
          action row above (same container rhythm, same button form,
          same grouping: row verbs | commit verbs); the staged counts
-         ride beside their verbs, and the result's stats and pager
-         ride the right — a read-only table's bar carries the view
+         sit beside their verbs, and the result's stats and pager
+         sit at the right — a read-only table's bar carries the view
          line alone. The footer below stays a pure readout. -->
-    <!-- the write verb bar: the row verbs and the commit group ride
-         the shared bar (the structure tab's bar — one grammar); the
+    <!-- the write verb bar: the row verbs and the commit group live
+         on the shared bar (the structure tab's bar — one grammar); the
          counts' breakdown and the view line (stats, pager) are this
          page's slots -->
     <UiVerbBar
@@ -1687,7 +1687,7 @@ onMounted(async () => {
       </template>
 
       <template #append>
-      <!-- the result's view line: the stats and the pager ride the
+      <!-- the result's view line: the stats and the pager sit to the
            verbs' right; the footer below keeps the pure readouts -->
       <div
         class="ml-auto flex shrink-0 items-center gap-3 font-mono text-2xs text-muted-foreground"
@@ -1757,7 +1757,7 @@ onMounted(async () => {
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in
-         this tab can raise it. The action row rides above it (z-30):
+         this tab can raise it. The action row sits above it (z-30):
          Stop is the one live button there, every query verb is
          disabled while loading. The apply overlay below covers the
          row too — a transaction owns the tab exclusively -->
@@ -1786,7 +1786,7 @@ onMounted(async () => {
 
     <!-- cell context menu: the mechanism renders the declared entries —
          relation jumps lead, staging actions follow, the planned
-         copy/filter groups fold into submenus. A pick after a page
+         copy/filter groups sit in submenus. A pick after a page
          swap is stale and voids itself (the renderer's epoch test). -->
     <DraftCellMenu
       :entries="dataMenuEntries"
@@ -1932,7 +1932,7 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
-    <!-- export completion / failure: the file's landing spot is its own
+    <!-- export completion / failure: the saved file is its own
          durable record; this only announces the row count -->
     <UiToast
       v-if="exportNotice"

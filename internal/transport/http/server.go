@@ -38,7 +38,7 @@ func New(a *app.App, addr string) *Server {
 func (server *Server) Run(ctx context.Context) error {
 	// Keepalive is explicit: a half-open client (an OS-level death
 	// without a clean TCP close) dies by the probe and frees the
-	// connection; the lease model rides on connections that die on
+	// connection; the lease model relies on connections that die on
 	// their own.
 	listenConfig := net.ListenConfig{KeepAlive: 15 * time.Second}
 	listener, err := listenConfig.Listen(ctx, "tcp", server.server.Addr)

@@ -1,4 +1,4 @@
-/** Temporal-column helpers for grid editing: values ride MySQL's
+/** Temporal-column helpers for grid editing: values follow MySQL's
  * literal formats (the wire passes them through verbatim), so the
  * helpers format local clock time into exactly what the server
  * parses. */

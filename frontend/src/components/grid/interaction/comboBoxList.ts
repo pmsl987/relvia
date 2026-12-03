@@ -6,7 +6,7 @@
 
 /** The option a draft points at. The list is never filtered — the draft
  *  only locates: the first entry it prefixes, case-insensitively (a
- *  full value lands on its own entry); nothing (-1) when it prefixes
+ *  complete value matches its own entry); nothing (-1) when it prefixes
  *  none, so the free text stands and Enter commits it as typed. */
 export function locateComboOption(options: readonly string[], draft: string): number {
   const prefix = draft.trim().toLowerCase()

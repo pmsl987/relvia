@@ -16,7 +16,7 @@ import (
 
 // wrapQueryError classifies a failed pool query so the client gets a
 // stable code instead of rpc.internal: a dial failure names the
-// endpoint, everything else rides as the raw reason.
+// endpoint, everything else passes through as the raw reason.
 func (conn *Conn) wrapQueryError(err error) error {
 	var opErr *net.OpError
 	if errors.As(err, &opErr) && opErr.Op == "dial" {
@@ -146,9 +146,10 @@ func columnInsertRequired(nullable bool, defaultValue *string, extra string) boo
 }
 
 // TableInfo returns the statistics and indexes of one table or view.
-// The property pairs mirror what the server reports — display names in
-// server vocabulary, raw values, empties dropped — so the client is a
-// dumb renderer and new stats need only a query column here.
+// The property pairs mirror what the server reports — display names
+// in the server's own wording, raw values, empties dropped — so the
+// client is a dumb renderer and new stats need only a query column
+// here.
 func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
 	var info domain.TableInfo
 	var kind string
@@ -229,7 +230,7 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	if err != nil {
 		return domain.TableInfo{}, err
 	}
-	// The 8.0-only columns (is_visible, expression) seat their defaults
+	// The 8.0-only columns (is_visible, expression) get fixed defaults
 	// on the legacy read (5.7 / MariaDB: always visible, no functional
 	// parts) so one scan shape serves both versions.
 	statsQuery := `SELECT index_name, non_unique, index_type, column_name, cardinality,

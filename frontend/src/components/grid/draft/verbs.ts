@@ -29,8 +29,8 @@ export interface SelectionIO<R extends RowRef> {
   resolveRow: (rowIndex: number) => R | null
   stage: (row: R, rowIndex: number, field: string, text: string) => unknown
   /** The one write entry for grids whose per-cell write is a batch
-   *  primitive: stage folds only, apply lands the whole walk in one
-   *  call. Absent: stage writes each cell itself. */
+   *  primitive: stage only collects, apply commits the whole walk in
+   *  one call. Absent: stage writes each cell itself. */
   apply?: (changes: CellChange<R>[]) => void
 }
 
@@ -56,7 +56,7 @@ function walkSelection<R extends RowRef>(
   io.apply?.(changes)
 }
 
-/** The committed edit's text lands in every selected cell. */
+/** The committed edit's text goes into every selected cell. */
 export function useDraftFill<R extends RowRef>(
   io: () => SelectionIO<R>,
 ): (payload: FillPayload) => void {

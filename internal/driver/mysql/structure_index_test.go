@@ -295,7 +295,7 @@ func TestIndexChangesColumnInteraction(t *testing.T) {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
 		// MySQL rewrites the key parts itself on DROP COLUMN: the
-		// staged list shrinks to the projected live shape, so the bill
+		// staged list shrinks to the projected live shape, so the plan
 		// carries no clause (a phantom-diff guard for the auto work).
 		if got := plan.clauses(); len(got) != 0 {
 			t.Fatalf("clauses = %v, want none — the server shrinks the index itself", got)
@@ -315,7 +315,7 @@ func TestIndexChangesColumnInteraction(t *testing.T) {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
 		// Both indexes lose every part; the server's implicit index
-		// drop is spelled in the bill instead of staying invisible.
+		// drop is spelled in the plan instead of staying invisible.
 		got := plan.clauses()
 		if len(got) != 2 || got[0] != "DROP INDEX `k_a`" || got[1] != "DROP INDEX `k_ab`" {
 			t.Fatalf("clauses = %v", got)
@@ -488,7 +488,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 
 	t.Run("an unchanged key still seats its members (the nil-draft echo)", func(t *testing.T) {
 		// The regression: a key the draft leaves alone plans no key
-		// clauses, and its seats must still count — the standard
+		// clauses, and its members must still count — the standard
 		// auto_increment primary-key table plans clean.
 		err := autoIncrementSeatCheck(liveColumns,
 			pkPlan{seats: []string{"id"}},

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The index key-parts popover's reference page: the real component
- * with a demo vocabulary. The cell text is the one source — every
+ * with a demo word list. The cell text is the one source — every
  * popover edit recomposes it live, the way the plan follows the draft
  * in the structure tab.
  */

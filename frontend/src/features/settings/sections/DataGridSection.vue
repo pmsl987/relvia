@@ -2,8 +2,8 @@
 /**
  * Data-grid presentation settings: rows per load, the NULL rendering
  * contract, the row-rule tint, and the zebra stripe. Behavior writes
- * through the settings store; the row lines ride the theme variables
- * (see useGridLine).
+ * through the settings store; the row lines come from the theme
+ * variables (see useGridLine).
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'

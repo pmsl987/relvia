@@ -349,7 +349,7 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'edit' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
-    // The first Enter already stepped down: the commit lands there
+    // The first Enter already stepped down: the commit applies there
     expect(events.cellEdit).toHaveBeenCalledWith({ row: 2, column: 'name', text: 'edit' })
   })
 
@@ -386,7 +386,7 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
     grid.cellKeydown(key('Tab'))
-    // The rejected draft never rides out: the withdrawal lands the baseline back.
+    // The rejected draft never gets out: the withdrawal restores the baseline.
     expect(events.cellEdit).toHaveBeenLastCalledWith({ row: 1, column: 'name', text: 'b' })
     expect(grid.editing.value).toBe(false)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 2 }) // the move happened
@@ -426,7 +426,7 @@ describe('edit session', () => {
     grid.editInput({ target: { value: 'zz' } } as unknown as Event)
     grid.cellKeydown(key('Escape'))
     expect(grid.editing.value).toBe(false)
-    // The withdrawal lands the baseline back (the keystroke trail unstages).
+    // The withdrawal restores the baseline (the keystroke trail unstages).
     expect(events.cellEdit).toHaveBeenLastCalledWith({ row: 1, column: 'name', text: 'b' })
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
   })

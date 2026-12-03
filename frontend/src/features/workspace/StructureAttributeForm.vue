@@ -79,8 +79,9 @@ const hasRow = computed(() => props.row !== null)
 
 const autoIncrement = computed(() => props.row?.autoIncrement === 'on')
 
-/** The unsigned modifier rides the type head — the checkbox stages the
- *  recomposed type (the grid's old toggle column's same mind). */
+/** The unsigned modifier lives in the type head — the checkbox
+ *  stages the recomposed type (the grid's old toggle column worked
+ *  the same way). */
 const unsigned = computed(() => unsignedInHead(parts.value.head))
 const stagedUnsigned = computed(() => unsigned.value !== unsignedInHead(splitTypeText(props.live?.type ?? '').head))
 
@@ -150,8 +151,8 @@ const stagedInvisible = computed(
 
 <template>
   <div v-if="row && hasRow" class="flex flex-col px-2 py-1.5">
-    <!-- unsigned: the numeric families — the modifier rides the type
-         head, the checkbox stages the recomposed type -->
+    <!-- unsigned: the numeric families — the modifier lives in the
+         type head, the checkbox stages the recomposed type -->
     <UiFormField
       v-if="isNumeric"
       :label="t('structure.attributes.unsigned')"
@@ -178,7 +179,7 @@ const stagedInvisible = computed(
     </UiFormField>
 
     <!-- on update: the datetime family — a flag, not a choice: the
-         clause's real vocabulary is one word (CURRENT_TIMESTAMP), so
+         clause's only value is one word (CURRENT_TIMESTAMP), so
          the checkbox stages it; switching on keeps a live precision
          variant verbatim, from nothing stages the bare word -->
     <UiFormField
@@ -211,7 +212,7 @@ const stagedInvisible = computed(
     </UiFormField>
 
     <!-- collation: its own row — the pair shares one wire field, so a
-         collation stage rides the "charset:collation" spelling -->
+         collation stage is sent in the "charset:collation" form -->
     <UiFormField
       v-if="isString"
       :label="t('structure.attributes.collation')"

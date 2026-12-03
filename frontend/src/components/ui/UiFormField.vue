@@ -8,10 +8,10 @@
  * tint's text-level sibling — a row wash would bleed across rows
  * sharing one background; a bar would shift the row's layout).
  *
- * The row rides beside px-locked surfaces (the grid's 28px rows, the
+ * The row sits beside px-locked surfaces (the grid's 28px rows, the
  * preview band), so its own box is px-locked the same way: a rem box
  * here would breathe with the UI zoom against the grid's fixed rows.
- * The label rides the same type step as the controls — the form reads
+ * The label uses the same type step as the controls — the form reads
  * as one surface, not a caption column beside an editor column.
  */
 withDefaults(
