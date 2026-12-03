@@ -59,9 +59,11 @@
 （仅代码与数据值——浮层与菜单保持 sans）。数据行高 28px
 （`ROW_HEIGHT`）。
 
-UI 英文文案：按钮、菜单项、对话框与窗口标题用 Title Case；完整句子
-（提示、toast、确认正文、占位符）用 sentence case；格式标识符保持
-小写（`csv`、`json`、`xlsx`）。
+UI 英文文案：按钮、菜单项、对话框与窗口标题用 Title Case（实词大写，
+短介词与冠词小写）；完整句子（提示、toast、确认正文、占位符）用
+sentence case；分区小标签的 ALL CAPS 由 CSS `uppercase` 驱动，文案源
+保持 Title Case；格式标识符小写（`csv`、`json`、`xlsx`）；SQL 关键词
+短语原样（`is null`、`LIKE`）；专名原样（`Kingfisher`）。
 
 ## 尺寸与纵向节奏
 
