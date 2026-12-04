@@ -99,11 +99,11 @@
 
 输入是结构化草稿，不是 SQL。客户端不拼接 DDL，语句由服务端基于表当前状态渲染；`structure.plan` 只读元数据，不执行语句、不读表数据。
 
-### 公共约定（三个页签共用）
+### 公共约定（四个页签共用）
 
 - **origin**：草稿行的 `origin` 是被编辑的现有行名。空 = 新增行；`name` 与 `origin` 不同 = 改名，`name` 是终名。
 - **三态字段**：缺省（字段不出现）= 带入现值；出现 = 生效值。
-- **整网格语义**：`indexes[]` / `foreign_keys[]` 出现时是目标全集，未被认领的现存行渲染 DROP。
+- **整网格语义**：`indexes[]` / `foreign_keys[]` / `checks[]` 出现时是目标全集，未被认领的现存行渲染 DROP。
 - **确定性**：同一草稿对同一表状态渲染出同一组语句与同一 `confirm_hash`；apply 以哈希校验审查与执行之间表未漂移。
 
 ### 字段页签
@@ -213,6 +213,31 @@ MySQL 没有 ALTER FOREIGN KEY：任何变更渲染为 `DROP FOREIGN KEY` + `ADD
 | `action_invalid` | 动作词表之外或 SET DEFAULT |
 
 数据库可证会报错的场景（类型不匹配、SET NULL 打在 NOT NULL 列上、删除依赖索引报 1553）不预先拦截，执行期原文透传。
+
+### 检查页签
+
+`checks[]` 每行的字段：
+
+| 字段 | 含义 |
+|---|---|
+| `origin` / `name` | 按公共约定 |
+| `expression` | 条件原文（裸条件，渲染时加括号） |
+| `enforced` | 三态布尔；false 渲染 NOT ENFORCED，新增行缺省 = ENFORCED |
+
+MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DROP CHECK` + `ADD CONSTRAINT … CHECK (…) [NOT ENFORCED]` 一对，同名一对合法。仅强制翻转（名与条件均未变）渲染窄形式 `ALTER CHECK … {ENFORCED \| NOT ENFORCED}`。`ADD CHECK` 校验存量数据但不重建表，`tier` 为 instant。
+
+与列编辑联动：条件是不透明文本，列改名不穿过表达式；删列撞上存活检查由服务器裁决，原文透传。
+
+检查页签冲突 reason_code：
+
+| reason_code | 情形 |
+|---|---|
+| `check_name_empty` | 名称为空 |
+| `check_name_exists` | schema 作用域查重（草稿内重名同码） |
+| `check_origin_missing` | origin 检查已消失（并发修改） |
+| `check_expression_empty` | 条件为空 |
+
+数据库可证会报错的场景（条件语法、条件引用不存在的列、强制校验撞存量数据报 3819）不预先拦截，执行期原文透传。`information_schema.check_constraints` 不存在的服务器（MySQL 8.0.16 之前 / MariaDB）读取按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
 
 ## 8. 文件导出
 
