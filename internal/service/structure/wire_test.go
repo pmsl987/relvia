@@ -69,6 +69,14 @@ const draftGolden = `{
 			"on_update": "cascade",
 			"on_delete": "set null"
 		}
+	],
+	"checks": [
+		{
+			"origin": "orders_chk_1",
+			"name": "orders_chk_1",
+			"expression": "total >= 0",
+			"enforced": false
+		}
 	]
 }`
 
@@ -141,6 +149,18 @@ func TestPlanRequestWireShape(t *testing.T) {
 	}
 	if fk.OnUpdate != "cascade" || fk.OnDelete != "set null" {
 		t.Errorf("fk actions drifted: %+v", fk)
+	}
+	if len(draft.Checks) != 1 {
+		t.Fatalf("checks lost: %d", len(draft.Checks))
+	}
+	check := draft.Checks[0]
+	if check.Origin != "orders_chk_1" || check.Name != "orders_chk_1" || check.Expression != "total >= 0" {
+		t.Errorf("check wire fields drifted: %+v", check)
+	}
+	// The enforced pointer: false is a real edit and must not collapse
+	// into the untouched nil.
+	if check.Enforced == nil || *check.Enforced {
+		t.Errorf("the enforced pointer lost: %+v", check.Enforced)
 	}
 }
 

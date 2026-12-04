@@ -130,6 +130,24 @@ type StructureForeignKey struct {
 	OnDelete string `json:"on_delete,omitempty"`
 }
 
+// StructureCheck is one row of the draft's checks section: the bare
+// condition plus the enforced flag. Origin is the live constraint
+// name this row edits ("" means a new check; a rename is Name
+// differing from a non-empty Origin — MySQL has no rename, so the
+// server renders a drop and a re-add).
+type StructureCheck struct {
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	// Expression is the bare condition verbatim; the rendered clause
+	// wraps it in parentheses.
+	Expression string `json:"expression"`
+	// Enforced is a pointer because both values are real edits: nil =
+	// untouched (carry the live flag), true/false staged. A flipped
+	// enforced is a definition change (the StructureIndex.Unique
+	// shape).
+	Enforced *bool `json:"enforced,omitempty"`
+}
+
 // StructureDraft carries a whole-table draft against one live table:
 // the column rows, the index rows, plus the table comment when the
 // draft edits it (nil = untouched). The client never sends SQL; the
@@ -150,6 +168,10 @@ type StructureDraft struct {
 	// foreign key edits; a non-nil slice is the target set — a live
 	// constraint it never claims is dropped.
 	ForeignKeys []StructureForeignKey `json:"foreign_keys,omitempty"`
+	// Checks is additive in the same shape: absent (nil) = no check
+	// edits; a non-nil slice is the target set — a live constraint it
+	// never claims is dropped.
+	Checks []StructureCheck `json:"checks,omitempty"`
 }
 
 // StructureStatement is one ALTER of a plan: the rendered SQL, its

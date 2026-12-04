@@ -399,6 +399,204 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 	})
 }
 
+// TestStructureCheckApplyIntegration verifies the checks grid's apply
+// channel against a real server: the add round-trip (with the
+// untouched echo's byte-stability), the same-name condition pair
+// (legal for checks, unlike foreign keys' 1826), the isolated
+// ALTER CHECK flip, and the schema-scoped name refusal the unit
+// fixtures cannot prove against a live catalog.
+func TestStructureCheckApplyIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.orders (" +
+		"id INT PRIMARY KEY, total INT NULL)")
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	// columnEcho stages orders' live columns in the untouched wire
+	// form — the real client always carries the full columns array
+	// (the empty alternative means whole-grid drops).
+	columnEcho := func() []domain.StructureColumn {
+		columns, err := conn.Columns(ctx, schema, "orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := make([]domain.StructureColumn, 0, len(columns))
+		for _, column := range columns {
+			rows = append(rows, domain.StructureColumn{
+				Origin: column.Name, Name: column.Name, Type: column.Type,
+				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+				Primary: column.IsPrimary,
+				Charset: column.Charset, Collation: column.Collation,
+			})
+		}
+		return rows
+	}
+	liveChecks := func() []domain.CheckMeta {
+		t.Helper()
+		info, err := conn.TableInfo(ctx, schema, "orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Checks
+	}
+
+	t.Run("add_applies_and_echoes_zero", func(t *testing.T) {
+		rows := []domain.StructureCheck{{Name: "orders_chk_1", Expression: "`total` >= 0"}}
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierInstant {
+			t.Fatalf("a check add must plan one instant statement: %+v", plan.Statements)
+		}
+		if !strings.Contains(plan.Statements[0].Sql, "ADD CONSTRAINT `orders_chk_1` CHECK (`total` >= 0)") {
+			t.Fatalf("the add clause drifted:\n%s", plan.Statements[0].Sql)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+
+		// The live read round-trips the bare condition and the default
+		// enforced state.
+		live := liveChecks()
+		if len(live) != 1 || live[0].Name != "orders_chk_1" || live[0].Expression != "`total` >= 0" || !live[0].Enforced {
+			t.Fatalf("the check landed wrong: %+v", live)
+		}
+
+		// The untouched echo of the applied constraint must plan zero —
+		// the loaded spelling stages back byte-stable.
+		echo := domain.StructureCheck{
+			Origin: live[0].Name, Name: live[0].Name, Expression: live[0].Expression,
+		}
+		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: []domain.StructureCheck{echo}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(echoPlan.Statements) != 0 {
+			t.Fatalf("an untouched check echo must plan zero statements: %+v", echoPlan.Statements)
+		}
+	})
+
+	t.Run("condition_edit_applies_as_a_same_name_pair", func(t *testing.T) {
+		rows := []domain.StructureCheck{{
+			Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0",
+		}}
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sqlText := plan.Statements[0].Sql
+		if !strings.Contains(sqlText, "DROP CHECK `orders_chk_1`") ||
+			!strings.Contains(sqlText, "ADD CONSTRAINT `orders_chk_1` CHECK (`total` > 0)") {
+			t.Fatalf("the pair drifted:\n%s", sqlText)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+		if live := liveChecks(); len(live) != 1 || live[0].Expression != "`total` > 0" {
+			t.Fatalf("the condition did not land: %+v", live)
+		}
+	})
+
+	t.Run("the_isolated_flip_applies_as_alter_check", func(t *testing.T) {
+		flipped := false
+		rows := []domain.StructureCheck{{
+			Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0", Enforced: &flipped,
+		}}
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 ||
+			!strings.Contains(plan.Statements[0].Sql, "ALTER CHECK `orders_chk_1` NOT ENFORCED") {
+			t.Fatalf("the flip must render the narrow alter:\n%+v", plan.Statements)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+		// The flag reads back through the version conditional comment
+		// the create statement wraps it in.
+		if live := liveChecks(); len(live) != 1 || live[0].Enforced {
+			t.Fatalf("the flip did not land: %+v", live)
+		}
+
+		restored := true
+		rows[0].Enforced = &restored
+		plan, err = conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash); err != nil {
+			t.Fatalf("the flip back: %v", err)
+		}
+		if live := liveChecks(); len(live) != 1 || !live[0].Enforced {
+			t.Fatalf("the restore did not land: %+v", live)
+		}
+	})
+
+	t.Run("refuses_schema_scoped_name_exists", func(t *testing.T) {
+		exec("CREATE TABLE `" + schema + "`.notes (" +
+			"id INT PRIMARY KEY, total INT NULL)")
+		rows := []domain.StructureCheck{{Name: "orders_chk_1", Expression: "`total` >= 0"}}
+		_, err := conn.PlanStructureChange(ctx, schema, "notes",
+			domain.StructureDraft{Columns: func() []domain.StructureColumn {
+				columns, err := conn.Columns(ctx, schema, "notes")
+				if err != nil {
+					t.Fatal(err)
+				}
+				echos := make([]domain.StructureColumn, 0, len(columns))
+				for _, column := range columns {
+					echos = append(echos, domain.StructureColumn{
+						Origin: column.Name, Name: column.Name, Type: column.Type,
+						Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+						Primary: column.IsPrimary,
+						Charset: column.Charset, Collation: column.Collation,
+					})
+				}
+				return echos
+			}(), Checks: rows})
+		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonCheckNameExists) {
+			t.Fatalf("want check_name_exists, got %v", err)
+		}
+	})
+}
+
 // isReason reports whether the coded error carries the plan code and
 // the reason_code param the registry names.
 func isReason(err error, code, reason string) bool {

@@ -353,6 +353,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	checks, err := conn.checkDefinitions(ctx, pooled, schema, table)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 
 	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
 	if err != nil {
@@ -374,6 +378,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, checks, draft.Checks)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -386,13 +394,18 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	// One ALTER carries every clause — the server evaluates them as a
 	// whole, so the run either applies completely or not at all (the
 	// per-statement run's partial application is gone). Clause order
-	// carries two semantic rules: the foreign key drops come before the
-	// column and index drops (the columns grid's drop verb may follow),
-	// and the foreign key adds come last (an added constraint may
-	// reference columns and indexes this same ALTER creates).
+	// carries two semantic rules: the constraint drops come before the
+	// column and index drops (a dropped constraint releases its
+	// columns for the columns grid's drop verb), and the constraint
+	// adds come last (a check validates the final column state; a
+	// foreign key may reference columns and indexes this same ALTER
+	// creates — the foreign key adds stay the very last).
 	clauses := make([]string, 0, len(steps)+3)
 	if len(foreignKeyChangePlan.drop) > 0 {
 		clauses = append(clauses, foreignKeyChangePlan.drop...)
+	}
+	if len(checkChangePlan.drop) > 0 {
+		clauses = append(clauses, checkChangePlan.drop...)
 	}
 	tier := domain.StructureTierInstant
 	kind := ""
@@ -458,10 +471,29 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if len(foreignKeyChangePlan.drop) > 0 && kind == "" {
 		kind = domain.StructureKindDrop
 	}
+	if len(checkChangePlan.drop) > 0 && kind == "" {
+		kind = domain.StructureKindDrop
+	}
 	if commentValue != nil {
 		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
 		if kind == "" {
 			kind = domain.StructureKindModify
+		}
+	}
+	// Check clauses sit just before the foreign key adds: an ALTER
+	// CHECK or ADD CHECK validates the same ALTER's final column state.
+	// All instant — the enforcement scan reads the table, it does not
+	// rebuild it.
+	if len(checkChangePlan.alter) > 0 {
+		clauses = append(clauses, checkChangePlan.alter...)
+		if kind == "" {
+			kind = domain.StructureKindModify
+		}
+	}
+	if len(checkChangePlan.add) > 0 {
+		clauses = append(clauses, checkChangePlan.add...)
+		if kind == "" {
+			kind = domain.StructureKindAdd
 		}
 	}
 	if len(foreignKeyChangePlan.add) > 0 {
@@ -486,7 +518,8 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 			body = "\n  " + strings.Join(clauses, ",\n  ")
 		}
 		column := table
-		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 && indexChangePlan.empty() {
+		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 &&
+			indexChangePlan.empty() && foreignKeyChangePlan.empty() && checkChangePlan.empty() {
 			column = steps[0].column
 		}
 		statements = append(statements, domain.StructureStatement{

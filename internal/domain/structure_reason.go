@@ -38,6 +38,11 @@ const (
 	StructureReasonReferenceColumnMissing  = "reference_column_missing"
 	StructureReasonEngineUnsupported       = "engine_unsupported"
 	StructureReasonActionInvalid           = "action_invalid"
+	// Checks (structure.plan_conflict).
+	StructureReasonCheckNameEmpty       = "check_name_empty"
+	StructureReasonCheckNameExists      = "check_name_exists"
+	StructureReasonCheckOriginMissing   = "check_origin_missing"
+	StructureReasonCheckExpressionEmpty = "check_expression_empty"
 	// Plan failures (structure.plan_failed).
 	StructureReasonTableMissing = "table_missing"
 	StructureReasonNotBaseTable = "not_base_table"
@@ -75,6 +80,10 @@ var StructurePlanReasons = []string{
 	StructureReasonReferenceColumnMissing,
 	StructureReasonEngineUnsupported,
 	StructureReasonActionInvalid,
+	StructureReasonCheckNameEmpty,
+	StructureReasonCheckNameExists,
+	StructureReasonCheckOriginMissing,
+	StructureReasonCheckExpressionEmpty,
 	StructureReasonTableMissing,
 	StructureReasonNotBaseTable,
 }

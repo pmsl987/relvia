@@ -217,6 +217,7 @@ type TableInfo struct {
 	Properties  []Property       `json:"properties"`
 	Indexes     []IndexMeta      `json:"indexes"`
 	ForeignKeys []ForeignKeyMeta `json:"foreign_key_constraints,omitempty"`
+	Checks      []CheckMeta      `json:"check_constraints,omitempty"`
 }
 
 // ForeignKeyMeta is one foreign key constraint of a table, the
@@ -231,6 +232,15 @@ type ForeignKeyMeta struct {
 	RefColumns []string `json:"ref_columns"`
 	OnUpdate   string   `json:"on_update"`
 	OnDelete   string   `json:"on_delete"`
+}
+
+// CheckMeta is one check constraint of a table: the bare condition
+// (the stored clause, the server's own spelling) and its enforced
+// state.
+type CheckMeta struct {
+	Name       string `json:"name"`
+	Expression string `json:"expression"`
+	Enforced   bool   `json:"enforced"`
 }
 
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.

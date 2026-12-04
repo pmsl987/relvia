@@ -330,6 +330,16 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		return domain.TableInfo{}, err
 	}
 	info.ForeignKeys = foreignKeys
+	// Checks read their enforcement off SHOW CREATE TABLE, whose view
+	// shape differs (the four-column view definition) — base tables
+	// only; a view holds no constraints anyway.
+	if info.Kind == domain.TableKindTable {
+		checks, err := conn.tableCheckConstraints(ctx, schema, table)
+		if err != nil {
+			return domain.TableInfo{}, err
+		}
+		info.Checks = checks
+	}
 	return info, nil
 }
 
@@ -381,6 +391,52 @@ func (conn *Conn) tableForeignKeyConstraints(ctx context.Context, schema, table 
 		return nil, conn.wrapQueryError(err)
 	}
 	return constraints, nil
+}
+
+// tableCheckConstraints reads the table's check constraints: the bare
+// condition (the catalog stores its own paren pair around it), and the
+// enforced flag off SHOW CREATE TABLE — the clause table does not
+// carry it. A read failure fails the whole TableInfo — an empty set
+// must never read as "no checks" downstream.
+func (conn *Conn) tableCheckConstraints(ctx context.Context, schema, table string) ([]domain.CheckMeta, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT tc.constraint_name, cc.check_clause
+		FROM information_schema.table_constraints tc
+		JOIN information_schema.check_constraints cc
+		  ON cc.constraint_schema = tc.constraint_schema
+		 AND cc.constraint_name = tc.constraint_name
+		WHERE tc.table_schema = ? AND tc.table_name = ?
+		  AND tc.constraint_type = 'CHECK'
+		ORDER BY tc.constraint_name`, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	checks := make([]domain.CheckMeta, 0, 2)
+	for rows.Next() {
+		var name, clause string
+		if err := rows.Scan(&name, &clause); err != nil {
+			return nil, fmt.Errorf("mysql: scan check constraint: %w", err)
+		}
+		checks = append(checks, domain.CheckMeta{
+			Name:       name,
+			Expression: bareClause(clause),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	var createName, ddl string
+	if err := conn.db.QueryRowContext(ctx,
+		"SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table)).Scan(&createName, &ddl); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	enforcement := checkEnforcementFromDDL(ddl)
+	for index := range checks {
+		checks[index].Enforced = enforcement[checks[index].Name]
+	}
+	return checks, nil
 }
 
 // AllForeignKeys lists every foreign key of the instance (user schemas
