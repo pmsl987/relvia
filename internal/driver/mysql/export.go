@@ -32,7 +32,7 @@ type exportRules struct {
 }
 
 // resolveExportRules layers the request options over the quick-path
-// defaults and rejects values outside the contract (spec-api §10).
+// defaults and rejects values outside the contract (spec-api §8).
 func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
 	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true}
 	if options.Delimiter != "" {
@@ -72,7 +72,7 @@ func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
 // Paging mirrors the query channel: keyset cursor pages while the order
 // columns carry no NULL, offset windows otherwise. Any failure removes
 // the partial file. The encoding rules are the export contract shared
-// with the frontend encoders (spec-api §10).
+// with the frontend encoders (spec-api §8).
 func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
 	if format != "csv" && format != "json" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,

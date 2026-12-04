@@ -214,7 +214,7 @@ async function cancelOnTimeout<T>(
 
 // ---- File export (spec-api: query.export streams the full match set) ----
 
-/** Encoding options of one export (spec-api §10); omitted fields mean
+/** Encoding options of one export (spec-api §8); omitted fields mean
  *  the quick-path defaults. */
 export interface ExportWireOptions {
   delimiter?: ',' | ';' | '\t'

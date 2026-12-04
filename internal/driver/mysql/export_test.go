@@ -8,7 +8,7 @@ import (
 )
 
 // The export encoding rules are a shared contract with the frontend
-// encoders (spec-api §10): these tests pin the Go side, both the
+// encoders (spec-api §8): these tests pin the Go side, both the
 // defaults and the wizard-tunable options.
 
 func defaultRules() exportRules {

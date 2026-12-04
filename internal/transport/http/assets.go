@@ -18,9 +18,9 @@ func AssetsHandler() http.Handler {
 	return spaHandler()
 }
 
-// spaHandler serves the embedded frontend with spec-api caching: hashed
-// asset filenames are immutable, everything else (index.html) revalidates
-// so a new build is picked up on the next reload.
+// spaHandler serves the embedded frontend with hashed-asset caching:
+// hashed asset filenames are immutable, everything else (index.html)
+// revalidates so a new build is picked up on the next reload.
 func spaHandler() http.Handler {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {

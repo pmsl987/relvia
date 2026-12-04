@@ -79,7 +79,7 @@ type ExportResult struct {
 	RowsWritten int64 `json:"rows_written"`
 }
 
-// ExportOptions tunes the encoding of one export (spec-api §10); zero
+// ExportOptions tunes the encoding of one export (spec-api §8); zero
 // values select the defaults of the quick path. NullLiteral is an enum
 // ("\N", "NULL", "EMPTY") because the wire cannot carry an empty
 // string as a choice.
