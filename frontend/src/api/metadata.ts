@@ -97,6 +97,7 @@ export interface TableInfo {
   /** The wire is the server's json tag verbatim (snake_case) — rpc
    *  renames nothing. */
   foreign_key_constraints?: ForeignKeyMeta[]
+  check_constraints?: CheckMeta[]
 }
 
 /** One foreign key constraint of a table, the constraint-level
@@ -109,6 +110,14 @@ export interface ForeignKeyMeta {
   ref_columns: string[]
   on_update: string
   on_delete: string
+}
+
+/** One check constraint of a table: the bare condition (the stored
+ *  clause, the server's own spelling) and its enforced state. */
+export interface CheckMeta {
+  name: string
+  expression: string
+  enforced: boolean
 }
 
 export function fetchSchemas(connectionId: string): Promise<Schema[]> {

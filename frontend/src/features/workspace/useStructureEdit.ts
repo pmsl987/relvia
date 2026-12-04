@@ -5,9 +5,9 @@
  * the apply flow's lifecycle. The host component owns the surface;
  * this owns the buffer, mirroring useTableEdit's lifecycle shape.
  *
- * The three ledgers (fields / indexes / foreign keys) each hold one
- * useDraftLedger session — the log mechanics, the epoch, and the
- * tab's own row selection live in the session, one set per grid
+ * The four ledgers (fields / indexes / foreign keys / checks) each
+ * hold one useDraftLedger session — the log mechanics, the epoch, and
+ * the tab's own row selection live in the session, one set per grid
  * instance.
  */
 
@@ -17,6 +17,7 @@ import {
   fetchColumns,
   fetchTableInfo,
   invalidateColumns,
+  type CheckMeta,
   type ColumnMeta,
   type ForeignKeyMeta,
   type IndexMeta,
@@ -32,6 +33,7 @@ import { RpcError } from '@/api/rpc'
 import { uuid } from '@/lib/id'
 import { parseReferenceText } from '@/lib/parseReference'
 import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKeyDiff'
+import { diffChecks, type StructureDraftCheck } from '@/lib/checkDiff'
 import { FK_ACTION_STAGED_WORDS, sameActionWords } from '@/lib/foreignKeyActions'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
@@ -72,6 +74,9 @@ export function useStructureEdit(tab: {
   /** The live foreign key constraints; the foreign keys section's
    *  read baseline (its edits stage as their own batch). */
   const originalForeignKeys = ref<ForeignKeyMeta[]>([])
+  /** The live check constraints; the checks section's read baseline
+   *  (its edits stage as their own batch). */
+  const originalChecks = ref<CheckMeta[]>([])
 
   // --- the three ledger sessions ---------------------------------------
   // New index rows whose name still shows the derived suggestion —
@@ -81,15 +86,18 @@ export function useStructureEdit(tab: {
   const fieldsLedger = useDraftLedger<StructureDraftColumn>()
   const indexLedger = useDraftLedger<StructureDraftIndex>()
   const fkLedger = useDraftLedger<StructureDraftForeignKey>()
+  const checksLedger = useDraftLedger<StructureDraftCheck>()
   const derivedIndexNames = new Set<number>()
 
   const draft = fieldsLedger.rows
   const indexDraft = indexLedger.rows
   const fkDraft = fkLedger.rows
+  const checkDraft = checksLedger.rows
 
   const nextRowId = ref(1)
   const nextIndexRowId = ref(1)
   const nextFkRowId = ref(1)
+  const nextCheckRowId = ref(1)
 
   const loading = ref(true)
   const error = ref('')
@@ -212,6 +220,35 @@ export function useStructureEdit(tab: {
     fkLedger.reset(base)
   }
 
+  /** The checks section's draft staged from the live constraints. The
+   *  condition stages verbatim (the server's own spelling); enforced
+   *  stages null = untouched. */
+  function draftFromChecks(constraints: CheckMeta[]): StructureDraftCheck[] {
+    return constraints.map((constraint) => ({
+      id: nextIdForCheck(constraint.name),
+      origin: constraint.name,
+      name: constraint.name,
+      expression: constraint.expression,
+      enforced: null,
+    }))
+  }
+
+  const checkRowIdByName = new Map<string, number>()
+  function nextIdForCheck(name: string): number {
+    const known = checkRowIdByName.get(name)
+    if (known !== undefined) return known
+    const id = nextCheckRowId.value++
+    checkRowIdByName.set(name, id)
+    return id
+  }
+
+  function rebuildCheckDraft(): void {
+    const base = draftFromChecks(originalChecks.value)
+    checkRowIdByName.clear()
+    for (const row of base) checkRowIdByName.set(row.name, row.id)
+    checksLedger.reset(base)
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     error.value = ''
@@ -229,9 +266,11 @@ export function useStructureEdit(tab: {
       livePrimaryKey.value = pkIndex ? pkIndex.columns : []
       originalIndexes.value = info.indexes
       originalForeignKeys.value = info.foreign_key_constraints ?? []
+      originalChecks.value = info.check_constraints ?? []
       rebuildDraft()
       rebuildIndexDraft()
       rebuildFkDraft()
+      rebuildCheckDraft()
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -442,6 +481,7 @@ export function useStructureEdit(tab: {
     rebuildDraft()
     rebuildIndexDraft()
     rebuildFkDraft()
+    rebuildCheckDraft()
   }
 
   // --- the foreign keys section's staging verbs -------------------------
@@ -538,6 +578,80 @@ export function useStructureEdit(tab: {
     else if (field === 'reference') stageFkWrites(rowId, [{ field: 'referenceText', after: `${live.ref_table}(${live.ref_columns.join(', ')})` }])
     else if (field === 'on_update') stageFkWrites(rowId, [{ field: 'onUpdate', after: '' }])
     else if (field === 'on_delete') stageFkWrites(rowId, [{ field: 'onDelete', after: '' }])
+    else return false
+    return true
+  }
+
+  // --- the checks section's staging verbs -------------------------------
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture costs no undo step). */
+  function stageCheckWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
+    const row = checkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row) return
+    const record = row as unknown as Record<string, unknown>
+    const ops = writes
+      .filter((write) => record[write.field] !== write.after)
+      .map((write) => ({
+        kind: 'cell' as const,
+        row: { kind: 'identity' as const, rowId },
+        field: write.field,
+        after: write.after,
+      }))
+    if (ops.length > 0) checksLedger.append(ops)
+  }
+
+  /** Stage one check field. Name and expression stage trimmed text;
+   *  enforced stages the boolean (null is the untouched word, the
+   *  unstage verb's alone — a checkbox never stages it). */
+  function stageCheckField(rowId: number, field: string, value: string | boolean): void {
+    const row = checkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    if (field === 'name') {
+      stageCheckWrites(rowId, [{ field, after: String(value).trim() }])
+    } else if (field === 'expression') {
+      stageCheckWrites(rowId, [{ field, after: String(value).trim() }])
+    } else if (field === 'enforced') {
+      if (typeof value !== 'boolean') return
+      stageCheckWrites(rowId, [{ field, after: value }])
+    }
+  }
+
+  function newCheckRow(): StructureDraftCheck {
+    return {
+      id: nextCheckRowId.value++,
+      origin: null,
+      name: '',
+      expression: '',
+      enforced: null,
+    }
+  }
+
+  /** The tail add — the new row appends (the selection does not
+   *  follow: the checks grid names its rows through the paste path). */
+  function addCheck(): StructureDraftCheck {
+    return checksLedger.appendRow(newCheckRow(), false)
+  }
+
+  /** The insert-before add: the row is placed at the anchor's
+   *  position; the reshape bumps the epoch. */
+  function insertCheckBefore(rowId: number): void {
+    const seat = checkDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (seat < 0) return
+    checksLedger.insertRowAt(newCheckRow(), seat, false)
+  }
+
+  /** One field's unstage — the staged value returns to the live
+   *  constraint's (enforced returns to null, the untouched word).
+   *  False when there is nothing to return to. */
+  function unstageCheckField(rowId: number, field: string): boolean {
+    const row = checkDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted || row.origin === null) return false
+    const live = originalChecks.value.find((constraint) => constraint.name === row.origin)
+    if (!live) return false
+    if (field === 'name') stageCheckWrites(rowId, [{ field, after: live.name }])
+    else if (field === 'expression') stageCheckWrites(rowId, [{ field, after: live.expression }])
+    else if (field === 'enforced') stageCheckWrites(rowId, [{ field, after: null }])
     else return false
     return true
   }
@@ -658,10 +772,12 @@ export function useStructureEdit(tab: {
   // The assembly and the verb bar address a ledger by its tab; the
   // log keys are the tabs' own names.
 
-  type LedgerLogKey = 'draft' | 'index' | 'fk'
+  type LedgerLogKey = 'draft' | 'index' | 'fk' | 'check'
 
-  function ledgerOf(log: LedgerLogKey): typeof fieldsLedger | typeof indexLedger | typeof fkLedger {
-    return log === 'draft' ? fieldsLedger : log === 'index' ? indexLedger : fkLedger
+  function ledgerOf(
+    log: LedgerLogKey,
+  ): typeof fieldsLedger | typeof indexLedger | typeof fkLedger | typeof checksLedger {
+    return log === 'draft' ? fieldsLedger : log === 'index' ? indexLedger : log === 'fk' ? fkLedger : checksLedger
   }
 
   function runGesture<T>(log: LedgerLogKey, body: () => T): T {
@@ -700,6 +816,14 @@ export function useStructureEdit(tab: {
     fkLedger.redoOne()
   }
 
+  function undoChecks(): void {
+    checksLedger.undo()
+  }
+
+  function redoChecks(): void {
+    checksLedger.redoOne()
+  }
+
   // --- the local diff (editing marks) ----------------------------------
 
   /** The payload and the diff both address the target shape — rows
@@ -718,12 +842,17 @@ export function useStructureEdit(tab: {
   const fkChanges = computed(() =>
     diffForeignKeys(originalForeignKeys.value, liveFkDraft.value),
   )
+  const liveCheckDraft = computed(() => checkDraft.value.filter((row) => !row.deleted))
+  const checkChanges = computed(() =>
+    diffChecks(originalChecks.value, liveCheckDraft.value),
+  )
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
   const dirtyCount = computed(
     () =>
       changes.value.length +
       indexChanges.value.length +
       fkChanges.value.length +
+      checkChanges.value.length +
       (tableCommentChanged.value ? 1 : 0),
   )
 
@@ -827,6 +956,14 @@ export function useStructureEdit(tab: {
         on_delete: row.onDelete,
       }
     }),
+    checks: liveCheckDraft.value.map((row) => ({
+      origin: row.origin ?? '',
+      name: row.name,
+      expression: row.expression.trim(),
+      // The three-state pointer: absent = untouched (carry the live
+      // flag); false must survive the omitted-key step.
+      enforced: row.enforced ?? undefined,
+    })),
   }))
 
   // --- the server plan (the real statements) --------------------------
@@ -899,7 +1036,7 @@ export function useStructureEdit(tab: {
     planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
   }
 
-  watch([draft, indexDraft, fkDraft, tableComment], () => {
+  watch([draft, indexDraft, fkDraft, checkDraft, tableComment], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
       planError.value = null
@@ -962,6 +1099,7 @@ export function useStructureEdit(tab: {
     fieldsLedger,
     indexLedger,
     fkLedger,
+    checksLedger,
     draft,
     original,
     tableComment,
@@ -969,12 +1107,15 @@ export function useStructureEdit(tab: {
     originalIndexes,
     originalForeignKeys,
     fkDraft,
+    originalChecks,
+    checkDraft,
     selectedRowId: fieldsLedger.selectedRowId,
     selectedRow: fieldsLedger.selectedRow,
     stageField,
     stageTypeParams,
     stageIndexField,
     stageForeignKeyField,
+    stageCheckField,
     addColumn,
     insertColumnBefore,
     addIndex,
@@ -991,6 +1132,13 @@ export function useStructureEdit(tab: {
     unstageForeignKeyDelete: (rowId: number) => fkLedger.restoreRows([rowId]),
     unstageForeignKeyDeletes: (ids: number[]) => fkLedger.restoreRows(ids),
     unstageForeignKeyField,
+    addCheck,
+    insertCheckBefore,
+    stageCheckDelete: (rowId: number) => checksLedger.deleteRows([rowId]),
+    stageCheckDeletes: (ids: number[]) => checksLedger.deleteRows(ids),
+    unstageCheckDelete: (rowId: number) => checksLedger.restoreRows([rowId]),
+    unstageCheckDeletes: (ids: number[]) => checksLedger.restoreRows(ids),
+    unstageCheckField,
     stageDelete: (rowId: number) => fieldsLedger.deleteRows([rowId]),
     stageDeletes: (ids: number[]) => fieldsLedger.deleteRows(ids),
     unstageDelete: (rowId: number) => fieldsLedger.restoreRows([rowId]),
@@ -1002,6 +1150,7 @@ export function useStructureEdit(tab: {
     changes,
     indexChanges,
     fkChanges,
+    checkChanges,
     dirtyCount,
     primaryColumns,
     changedFieldsByRow,
@@ -1010,21 +1159,26 @@ export function useStructureEdit(tab: {
     fieldsEpoch: fieldsLedger.epoch,
     indexEpoch: indexLedger.epoch,
     fkEpoch: fkLedger.epoch,
+    checkEpoch: checksLedger.epoch,
     runGesture,
     beginGesture,
     endGesture,
     undoFields,
     undoIndexes,
     undoForeignKeys,
+    undoChecks,
     redoFields,
     redoIndexes,
     redoForeignKeys,
+    redoChecks,
     canUndoFields: fieldsLedger.canUndo,
     canUndoIndexes: indexLedger.canUndo,
     canUndoForeignKeys: fkLedger.canUndo,
+    canUndoChecks: checksLedger.canUndo,
     canRedoFields: fieldsLedger.canRedo,
     canRedoIndexes: indexLedger.canRedo,
     canRedoForeignKeys: fkLedger.canRedo,
+    canRedoChecks: checksLedger.canRedo,
     plan,
     planError,
     planning,

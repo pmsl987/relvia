@@ -91,6 +91,9 @@ export interface StructureDraftInput {
   /** Additive in the same shape: absent = no foreign key edits; a
    *  constraint the draft never claims is dropped. */
   foreign_keys?: StructureForeignKeyInput[]
+  /** Additive in the same shape: absent = no check edits; a constraint
+   *  the draft never claims is dropped. */
+  checks?: StructureCheckInput[]
 }
 
 /** One row of the draft's foreign keys section, the constraint-level
@@ -105,6 +108,22 @@ export interface StructureForeignKeyInput {
   ref_columns: string[]
   on_update?: string
   on_delete?: string
+}
+
+/** One row of the draft's checks section: the bare condition plus the
+ *  enforced flag. MySQL has no rename or in-place rewrite — the server
+ *  renders any definition change as a DROP+ADD pair; only the isolated
+ *  enforced flip renders ALTER CHECK. */
+export interface StructureCheckInput {
+  /** The live constraint name this row edits; '' = a new check; a
+   *  rename is name differing from a non-empty origin. */
+  origin: string
+  name: string
+  /** The bare condition verbatim; the server wraps it in parentheses. */
+  expression: string
+  /** Pointer because both values are real edits: absent = untouched
+   *  (carry the live flag). */
+  enforced?: boolean
 }
 
 export interface StructureStatement {

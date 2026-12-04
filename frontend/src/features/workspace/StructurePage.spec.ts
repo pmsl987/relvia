@@ -965,3 +965,109 @@ describe('the foreign keys grid write verbs', () => {
     expect(captured.plans.slice(marker).at(-1)?.foreign_keys).toEqual([]) // the target set empties
   })
 })
+
+describe('the checks grid write verbs', () => {
+  /** The checks grid's fixture: one live constraint; installed per test. */
+  function withCheck(): number {
+    const marker = captured.plans.length
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({
+            properties: [],
+            indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+            check_constraints: [
+              {
+                name: 'orders_chk_1',
+                expression: '`total` >= 0',
+                enforced: true,
+              },
+            ],
+          })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    return marker
+  }
+
+  async function openChecksTab(wrapper: VueWrapper): Promise<void> {
+    const pill = wrapper.findAll('button').find((button) => button.text() === '检查')
+    if (!pill) throw new Error('the checks pill not found')
+    await pill.trigger('click')
+    await flushPromises()
+  }
+
+  function checkMachineOf(wrapper: VueWrapper): Machine {
+    return (wrapper.vm.$ as unknown as { setupState: { checkGrid: { handlers: Machine } } })
+      .setupState.checkGrid.handlers
+  }
+
+  function checkColumnSlot(wrapper: VueWrapper, name: string): number {
+    const columns = (wrapper.vm.$ as unknown as { setupState: { checkColumns: Array<{ name: string }> } })
+      .setupState.checkColumns
+    const index = columns.findIndex((column) => column.name === name)
+    if (index === -1) throw new Error(`column ${name} not found`)
+    return index
+  }
+
+  /** The block's own last plan's final check row — the marker keeps a
+   *  straggler plan from a previous test out of the read. */
+  async function lastCheckRow(marker: number): Promise<Record<string, unknown> | undefined> {
+    await settlePlan()
+    const own = captured.plans.slice(marker)
+    return (own.at(-1)?.checks as Array<Record<string, unknown>> | undefined)?.at(-1)
+  }
+
+  it('the tab renders the grid, not the placeholder; the add verb stages a fresh row', async () => {
+    const marker = withCheck()
+    const wrapper = await mountPage()
+    await openChecksTab(wrapper)
+    expect(wrapper.text()).not.toContain('建设中。')
+    await verbButton(wrapper, '添加检查')!.trigger('click')
+    const row = await lastCheckRow(marker)
+    expect(staged(wrapper)).toBe(true)
+    expect(row?.origin).toBe('')
+    expect(row?.enforced).toBeUndefined() // the untouched word rides absent
+  })
+
+  it('the expression cell stages its text; the plan carries the trimmed condition', async () => {
+    const marker = withCheck()
+    const wrapper = await mountPage()
+    await openChecksTab(wrapper)
+    const machine = checkMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, checkColumnSlot(wrapper, 'Expression'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('`total` > 0'))
+    const row = await lastCheckRow(marker)
+    expect(row?.expression).toBe('`total` > 0')
+    expect(row?.origin).toBe('orders_chk_1')
+  })
+
+  it('delete selected starts disabled; a selection stages the whole-grid drop', async () => {
+    const marker = withCheck()
+    const wrapper = await mountPage()
+    await openChecksTab(wrapper)
+    const remove = verbButton(wrapper, '删除检查')
+    expect(remove).toBeDefined()
+    expect(remove!.attributes('disabled')).toBeDefined()
+
+    stubSelection.value = { row: 0, column: 0 }
+    await flushPromises()
+    expect(remove!.attributes('disabled')).toBeUndefined()
+    await remove!.trigger('click')
+    await settlePlan()
+    expect(staged(wrapper)).toBe(true)
+    expect(captured.plans.slice(marker).at(-1)?.checks).toEqual([]) // the target set empties
+  })
+})

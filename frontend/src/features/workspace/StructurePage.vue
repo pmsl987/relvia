@@ -67,6 +67,13 @@ import {
   FOREIGN_KEY_TEXT_COLUMNS,
   foreignKeyRowValues,
 } from '@/lib/foreignKeyGridColumns'
+import {
+  CHECK_COLUMN_SPEC,
+  CHECK_FIELD_COLUMNS,
+  CHECK_SELECTION_CLEAR_TEXT,
+  CHECK_TEXT_COLUMNS,
+  checkRowValues,
+} from '@/lib/checkGridColumns'
 import { FK_ACTION_DDL_WORDS } from '@/lib/foreignKeyActions'
 import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
 import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
@@ -731,18 +738,29 @@ const foreignKeysContract: EditSessionContract = {
   redo: () => edit.redoForeignKeys(),
 }
 
+const checksContract: EditSessionContract = {
+  ...fieldsContract,
+  canUndo: computed(() => !editLocked.value && edit.canUndoChecks.value),
+  canRedo: computed(() => !editLocked.value && edit.canRedoChecks.value),
+  undo: () => edit.undoChecks(),
+  redo: () => edit.redoChecks(),
+}
+
 const editContract = computed(() =>
   activeTab.value === 'fields'
     ? fieldsContract
     : activeTab.value === 'indexes'
       ? indexesContract
-      : foreignKeysContract,
+      : activeTab.value === 'foreignKeys'
+        ? foreignKeysContract
+        : checksContract,
 )
 const onGridTab = computed(
   () =>
     activeTab.value === 'fields' ||
     activeTab.value === 'indexes' ||
-    activeTab.value === 'foreignKeys',
+    activeTab.value === 'foreignKeys' ||
+    activeTab.value === 'checks',
 )
 
 useUndoKeys(
@@ -1209,6 +1227,165 @@ function onAddForeignKey(): void {
   addForeignKeyWithReveal(() => edit.addForeignKey())
 }
 
+// --- the checks tab: the check constraints as an editable grid -------
+// The foreign keys grid's verbs with check words — MySQL renders any
+// definition change as a drop+add pair (the narrow ALTER CHECK runs
+// for the isolated enforcement flip, the plan band's business). The
+// grid's columns and mappings derive from the spec in
+// lib/checkGridColumns — one entry per column.
+
+const checkColumns: GridColumn[] = CHECK_COLUMN_SPEC.map(
+  ({ name }): GridColumn => ({ name, type: 'text' }),
+)
+
+/** Header labels — the checks grid's own terms. */
+const checkHeaderLabels = computed<Record<string, string>>(() => ({
+  Name: t('structure.checks.name'),
+  Expression: t('structure.checks.expression'),
+  Enforced: t('structure.checks.enforced'),
+}))
+
+/** The draft row's cell values via the column spec's single
+ *  projection — the untouched enforced carries the live flag, a
+ *  brand-new row reads the server default (enforced). */
+function checkRowOf(row: typeof edit.checkDraft.value[number]): unknown[] {
+  const live = edit.originalChecks.value.find((check) => check.name === row.origin)
+  return checkRowValues(row, live)
+}
+
+const checkCellEditor: CellEditorFn = (column) => {
+  if (column.name === 'Enforced') return { kind: 'checkbox' }
+  // Name and Expression edit as plain text — the condition is opaque,
+  // no popover (the plan and the database judge it).
+  return null
+}
+
+/** A direct toggle from the checkbox column — Enforced flips the
+ *  flag (the only column that emits this; the editor mapping says
+ *  so). The current reads the draft's stage over the live value; a
+ *  brand-new row reads the server default. */
+function onCheckToggle(payload: { row: number; column: string }): void {
+  if (editLocked.value) return
+  const row = edit.checkDraft.value[payload.row]
+  if (!row) return
+  if (payload.column === 'Enforced') {
+    const live = edit.originalChecks.value.find((check) => check.name === row.origin)
+    const current = row.enforced ?? live?.enforced ?? true
+    edit.stageCheckField(row.id, 'enforced', !current)
+  }
+}
+
+/** The spanning-selection's text verbs stage by row id. */
+function stageCheckCell(rowId: number, column: string, text: string): void {
+  const field = CHECK_TEXT_COLUMNS[column]
+  const row = edit.checkDraft.value.find((candidate) => candidate.id === rowId)
+  if (!field || !row || row.deleted) return
+  edit.stageCheckField(row.id, field, text)
+}
+
+/** The staged-away check fields, from the check diff. */
+function stagedCheckFields(rowId: number): Set<string> {
+  for (const change of edit.checkChanges.value) {
+    if (change.kind === 'redefine' && change.check.id === rowId) {
+      return new Set(change.fields)
+    }
+  }
+  return new Set()
+}
+
+const checkMenu = structureCellMenu({
+  t,
+  locked: () => surfaceLocked.value,
+  stageable: () => !editLocked.value,
+  rowAt: (rowIndex) => {
+    const row = edit.checkDraft.value[rowIndex]
+    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
+  },
+  fieldOf: (column) => CHECK_TEXT_COLUMNS[column] ?? null,
+  stagedFieldsOf: stagedCheckFields,
+  add: () => {
+    edit.addCheck()
+  },
+  insertBefore: (rowId) => edit.insertCheckBefore(rowId),
+  removeOne: (rowId) => edit.stageCheckDelete(rowId),
+  removeMany: (ids) => edit.stageCheckDeletes(ids),
+  restoreOne: (rowId) => edit.unstageCheckDelete(rowId),
+  restoreMany: (ids) => edit.unstageCheckDeletes(ids),
+  unstageCell: (rowId, field) => edit.unstageCheckField(rowId, field),
+  unstageCells: (cells) => {
+    edit.runGesture('check', () => {
+      for (const cell of cells) edit.unstageCheckField(cell.rowId, cell.field)
+    })
+  },
+  pasteIntoCell: (scope) => checkPasteIntoCell(scope),
+  removeEntry: 'split',
+  words: {
+    add: 'structure.menu.addCheck',
+    insert: 'structure.menu.insertCheck',
+    remove: 'structure.menu.removeCheck',
+    removeMany: 'structure.menu.removeChecks',
+    restoreMany: 'structure.menu.restoreChecks',
+    undelete: 'structure.undeleteCheck',
+  },
+})
+const { scope: checkMenuScope, open: openCheckMenu, items: checkMenuItems } = checkMenu
+
+/** The checks grid's assembly (the engine ref comes from the tab's
+ *  template binding). */
+const checkGridEl = ref<InstanceType<typeof Grid> | null>(null)
+const {
+  grid: checkGrid,
+  rows: checkRows,
+  deletedRows: checkDeletedRows,
+  changedCells: checkChangedCells,
+  widthOverrides: checkWidthOverrides,
+  addWithReveal: addCheckWithReveal,
+  hasSelectedRows: hasSelectedCheckRows,
+  deleteSelected: deleteSelectedCheckRows,
+  pasteIntoCell: checkPasteIntoCell,
+  onPaste: onCheckGridPaste,
+} = useStructureGrid({
+  ledger: edit.checksLedger,
+  gridEl: checkGridEl,
+  columns: checkColumns,
+  rowsOf: checkRowOf,
+  changedSlotsOf: (row) => {
+    const change = edit.checkChanges.value.find(
+      (candidate) =>
+        (candidate.kind === 'add' && candidate.check.id === row.id) ||
+        (candidate.kind === 'redefine' && candidate.check.id === row.id),
+    )
+    if (!change || change.kind === 'drop') return []
+    if (change.kind === 'add') return 'all'
+    return change.fields
+      .map((field) => CHECK_FIELD_COLUMNS[field])
+      .filter((column): column is number => column !== undefined)
+  },
+  editor: checkCellEditor,
+  headerLabels: checkHeaderLabels,
+  widthOverrides: { Expression: 320, Enforced: 80 },
+  pasteAdd: () => edit.addCheck(),
+  textColumns: CHECK_TEXT_COLUMNS,
+  clearText: CHECK_SELECTION_CLEAR_TEXT,
+  editable: () => !surfaceLocked.value,
+  busy: () => edit.applying.value,
+  editLocked: () => editLocked.value,
+  events: {
+    cellActivate: ({ row, column }) => {
+      const col = checkColumns[column]
+      if (col) onCheckToggle({ row, column: col.name })
+    },
+    cellMenu: (payload) => openCheckMenu(payload),
+  },
+  stageCell: stageCheckCell,
+})
+
+/** The verb bar's row add — the same gate as every staging entry; the
+ *  new tail row reveals into view. */
+function onAddCheck(): void {
+  addCheckWithReveal(() => edit.addCheck())
+}
+
 // --- the staged plan and its dock mirror -----------------------------
 
 /** The whole plan as one runnable script — the dock's plan-view
@@ -1402,6 +1579,29 @@ const planErrorMessage = computed(() =>
             @paste="onFkGridPaste"
           />
         </div>
+        <!-- the checks tab: the check constraints as an editable
+             grid — the foreign keys grid's verbs with check words;
+             the condition cell edits as plain text (no popover) -->
+        <div v-else-if="activeTab === 'checks'" class="relative flex min-h-0 flex-1 flex-col">
+          <Grid
+            ref="checkGridEl"
+            :instance="checkGrid"
+            :columns="checkColumns"
+            :rows="checkRows"
+            :cell-editor="checkCellEditor"
+            :header-labels="checkHeaderLabels"
+            :corner-menu="false"
+            :row-numbers="false"
+            :header-types="false"
+            :header-comments="false"
+            :changed-cells="checkChangedCells"
+            :deleted-rows="checkDeletedRows"
+            :data-epoch="edit.checkEpoch.value"
+            :width-overrides="checkWidthOverrides"
+            @update-width-overrides="checkWidthOverrides = $event"
+            @paste="onCheckGridPaste"
+          />
+        </div>
         <!-- the other tabs are placeholders until their batches arrive -->
         <div v-else class="flex flex-1 items-center justify-center">
           <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
@@ -1438,7 +1638,7 @@ const planErrorMessage = computed(() =>
             {{ t('structure.addIndex') }}
           </UiButton>
           <UiButton
-            v-else
+            v-else-if="activeTab === 'foreignKeys'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -1447,6 +1647,17 @@ const planErrorMessage = computed(() =>
           >
             <Plus class="size-3" />
             {{ t('structure.addForeignKey') }}
+          </UiButton>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :disabled="editLocked"
+            @click="onAddCheck"
+          >
+            <Plus class="size-3" />
+            {{ t('structure.addCheck') }}
           </UiButton>
           <UiButton
             v-if="activeTab === 'fields'"
@@ -1473,7 +1684,7 @@ const planErrorMessage = computed(() =>
             {{ t('structure.menu.removeIndex') }}
           </UiButton>
           <UiButton
-            v-else
+            v-else-if="activeTab === 'foreignKeys'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -1483,6 +1694,18 @@ const planErrorMessage = computed(() =>
           >
             <Trash2 class="size-3" />
             {{ t('structure.menu.removeForeignKey') }}
+          </UiButton>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :title="t('edit.deleteSelected')"
+            :disabled="editLocked || !hasSelectedCheckRows"
+            @click="deleteSelectedCheckRows"
+          >
+            <Trash2 class="size-3" />
+            {{ t('structure.menu.removeCheck') }}
           </UiButton>
         </template>
         <template #counts>
@@ -1522,6 +1745,10 @@ const planErrorMessage = computed(() =>
     <!-- the foreign keys grid's cell verbs: the shared actions with
          foreign key words -->
     <DraftCellMenu :entries="fkMenuItems" :scope="fkMenuScope" @close="fkMenuScope = null" />
+
+    <!-- the checks grid's cell verbs: the shared actions with check
+         words -->
+    <DraftCellMenu :entries="checkMenuItems" :scope="checkMenuScope" @close="checkMenuScope = null" />
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->

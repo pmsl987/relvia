@@ -699,3 +699,95 @@ describe('useStructureEdit foreign key staging', () => {
     vi.useRealTimers()
   })
 })
+
+describe('useStructureEdit check staging', () => {
+  /** A harness with one live check constraint on the wire. */
+  async function checkHarness() {
+    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [],
+      indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+      check_constraints: [
+        {
+          name: 'orders_chk_1',
+          expression: '`total` >= 0',
+          enforced: true,
+        },
+      ],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    return edit
+  }
+
+  it('stages the check draft from the live constraints', async () => {
+    const edit = await checkHarness()
+    expect(edit.checkDraft.value).toHaveLength(1)
+    expect(edit.checkDraft.value[0]).toMatchObject({
+      origin: 'orders_chk_1',
+      name: 'orders_chk_1',
+      expression: '`total` >= 0',
+      enforced: null,
+    })
+    expect(edit.dirtyCount.value).toBe(0) // a clean draft, checks section included
+  })
+
+  it('plans a check edit: the condition and the enforced flip ride the payload', async () => {
+    vi.useFakeTimers()
+    const edit = await checkHarness()
+    edit.stageCheckField(edit.checkDraft.value[0].id, 'expression', '  `total` > 0  ')
+    edit.stageCheckField(edit.checkDraft.value[0].id, 'enforced', false)
+    await vi.advanceTimersByTimeAsync(500)
+
+    expect(mockedPlan.mock.calls.length).toBeGreaterThan(0)
+    expect(edit.checkChanges.value.length).toBeGreaterThan(0) // the diff saw the edit
+    const payload = draftPayloadOf()
+    expect(payload?.checks).toHaveLength(1)
+    expect(payload?.checks?.[0]).toMatchObject({
+      origin: 'orders_chk_1',
+      name: 'orders_chk_1',
+      expression: '`total` > 0', // the payload trims, the mark diff compares trimmed
+      enforced: false,
+    })
+    vi.useRealTimers()
+  })
+
+  it('an untouched enforced stays absent on the payload (the three-state pointer)', async () => {
+    vi.useFakeTimers()
+    const edit = await checkHarness()
+    edit.stageCheckField(edit.checkDraft.value[0].id, 'name', 'orders_chk_2')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(edit.checkDraft.value[0].enforced).toBeNull()
+    expect(draftPayloadOf()?.checks?.[0]?.enforced).toBeUndefined()
+    vi.useRealTimers()
+  })
+
+  it('counts check edits dirty; undo pops the gesture; a delete is reversible', async () => {
+    const edit = await checkHarness()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageCheckField(edit.checkDraft.value[0].id, 'enforced', false)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.undoChecks()
+    expect(edit.checkDraft.value[0].enforced).toBeNull()
+    expect(edit.canUndoChecks.value).toBe(false)
+
+    edit.stageCheckDelete(edit.checkDraft.value[0].id)
+    expect(edit.checkDraft.value[0].deleted).toBe(true)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.unstageCheckDelete(edit.checkDraft.value[0].id)
+    expect(edit.dirtyCount.value).toBe(0)
+
+    const added = edit.addCheck()
+    expect(edit.checkDraft.value).toHaveLength(2)
+    edit.stageCheckDelete(added.id)
+    expect(edit.checkDraft.value).toHaveLength(1) // a brand-new row leaves outright
+  })
+
+  it('unstaging the enforced flip returns to the untouched word', async () => {
+    const edit = await checkHarness()
+    edit.stageCheckField(edit.checkDraft.value[0].id, 'enforced', false)
+    expect(edit.unstageCheckField(edit.checkDraft.value[0].id, 'enforced')).toBe(true)
+    expect(edit.checkDraft.value[0].enforced).toBeNull()
+  })
+})
