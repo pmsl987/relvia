@@ -31,6 +31,12 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "cursor and include_total are mutually exclusive"}, "")
 	}
+	// Last page shares the same conflict surface: the mode derives the
+	// offset from COUNT itself, a cursor would fight the derived window.
+	if spec.Cursor != nil && spec.Page.Mode == domain.PageModeLast {
+		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
+			map[string]any{"reason": "cursor and page mode last are mutually exclusive"}, "")
+	}
 	var where string
 	var args []any
 	if raw := strings.TrimSpace(spec.Where); raw != "" {
@@ -55,6 +61,25 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		offset = 0
 	}
 
+	// Last page: COUNT resolves the window first, the fetch follows.
+	// Counting before seeking keeps the order monotone — a failed count
+	// short-circuits before any page work — and the count's cost is
+	// what the mode asked for; the seek itself stays a plain offset
+	// window at the derived position.
+	if spec.Page.Mode == domain.PageModeLast {
+		total, err := conn.countRows(ctx, spec, where, args)
+		if err != nil {
+			return domain.Result{}, err
+		}
+		if total == 0 {
+			offset = 0
+		} else {
+			offset = int(((total - 1) / int64(limit)) * int64(limit))
+		}
+		spec.Page.Offset = offset // echo the resolved window back
+		spec.IncludeTotal = false // total already paid for; no second COUNT
+	}
+
 	query, args, err := buildSelect(spec, where, args, limit, offset)
 	if err != nil {
 		return domain.Result{}, err
@@ -68,7 +93,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 			return err
 		}
 		defer rows.Close()
-		collected, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds())
+		collected, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds(), spec.Page)
 		if err != nil {
 			return err
 		}
@@ -224,7 +249,7 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 	return total, nil
 }
 
-func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error) {
+func collectRows(rows *sql.Rows, rowCap, elapsedMs int64, page domain.Page) (domain.Result, error) {
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
 		return domain.Result{}, fmt.Errorf("mysql: column types: %w", err)
@@ -272,7 +297,7 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	return domain.Result{
 		Columns:   columns,
 		Rows:      rowList,
-		Page:      domain.Page{Limit: int(rowCap)},
+		Page:      page,
 		ElapsedMs: elapsedMs,
 		Truncated: truncated,
 	}, nil
@@ -349,7 +374,7 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 }
 
 func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Time) (domain.Result, error) {
-	result, err := collectRows(rows, int64(rowCap), time.Since(started).Milliseconds())
+	result, err := collectRows(rows, int64(rowCap), time.Since(started).Milliseconds(), domain.Page{Limit: rowCap})
 	if err != nil {
 		return domain.Result{}, err
 	}

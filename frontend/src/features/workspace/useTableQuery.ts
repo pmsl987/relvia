@@ -65,10 +65,6 @@ export function useTableQuery(params: () => TableQueryParams) {
   // The in-flight id lets the stop button abort the exact query
   // (query.cancel); empty while idle.
   const queryId = ref('')
-  /** The COUNT leg of a jump-to-last-page: it owns the query id (Stop
-   *  reaches it) without the load overlay — the grid keeps showing the
-   *  current page while the total is being bought. */
-  const counting = ref(false)
   // Reset at each query leg's start: a past cancel must not disable
   // the next Stop.
   const cancelRequested = ref(false)
@@ -136,6 +132,12 @@ export function useTableQuery(params: () => TableQueryParams) {
       const data = await lease.run(runId, () => executeQuery({ ...request, query_id: runId }))
       if (queryId.value !== runId) return
       result.value = data
+      // A server-resolved window (page mode "last") is the truth for
+      // the page box: the resolved offset maps back to its page number
+      // (an empty table lands at offset 0 = page 1).
+      if (request.page.mode === 'last') {
+        page.value = Math.floor(data.page.offset / settings.pageSize) + 1
+      }
       pageEpoch.value++
       if (requery) scrollEpoch.value++
     } catch (e) {
@@ -169,10 +171,12 @@ export function useTableQuery(params: () => TableQueryParams) {
    *  from its first row; a refetch of the same window keeps the
    *  scroll. The rows arrive without the total — a big table's COUNT
    *  costs seconds and no screen waits on it; a readout that needs
-   *  one counts on demand (the export scope). */
-  function fetchPage(target: number, requery: boolean): Promise<void> {
+   *  one counts on demand (the export scope). Mode "last" delegates
+   *  the window to the server (spec-api §3); the target page number
+   *  resolves from the echoed result.page after the load. */
+  function fetchPage(target: number, requery: boolean, mode?: 'last'): Promise<void> {
     const spec = params()
-    page.value = target
+    if (mode !== 'last') page.value = target
     return run(
       {
         conn_id: spec.connectionId,
@@ -180,7 +184,11 @@ export function useTableQuery(params: () => TableQueryParams) {
         table: spec.table,
         where: spec.where,
         order: effectiveOrder(),
-        page: { offset: (target - 1) * settings.pageSize, limit: settings.pageSize },
+        page: {
+          offset: mode === 'last' ? 0 : (target - 1) * settings.pageSize,
+          limit: settings.pageSize,
+          ...(mode ? { mode } : {}),
+        },
       },
       requery,
     )
@@ -202,40 +210,13 @@ export function useTableQuery(params: () => TableQueryParams) {
     fetchPage(bounded, false)
   }
 
-  /** Jump to the last page: the total is bought with one COUNT, only
-   *  when the last page is asked for. The count occupies the query id
-   *  — Stop reaches it, and any navigation in the meantime (a newer
-   *  queryId) discards the jump. */
-  async function gotoLastPage(): Promise<void> {
-    if (loading.value || queryId.value) return
-    const spec = params()
-    const countId = uuid()
-    queryId.value = countId
-    counting.value = true
-    cancelRequested.value = false
-    try {
-      const counted = await lease.run(countId, () =>
-        executeQuery({
-          conn_id: spec.connectionId,
-          schema: spec.schema,
-          table: spec.table,
-          where: spec.where,
-          page: { offset: 0, limit: 1 },
-          include_total: true,
-          query_id: countId,
-        }),
-      )
-      if (queryId.value !== countId) return // a newer navigation owns the id
-      const total = counted.total
-      if (total === undefined) return
-      const last = Math.max(1, Math.ceil(total / settings.pageSize))
-      if (last !== page.value) fetchPage(last, false)
-    } catch {
-      // a failed or stopped count leaves the page where it is
-    } finally {
-      counting.value = false
-      if (queryId.value === countId) queryId.value = ''
-    }
+  /** Jump to the last page: one request in the last-page mode — the
+   *  server counts first, then fetches ceil(total/limit) offset and
+   *  rides the total back on the same response. The resolved window
+   *  echoes in result.page; the page box reads it back. Loading (and
+   *  its delayed overlay) owns the whole wait — no count-only leg. */
+  function gotoLastPage(): void {
+    fetchPage(-1, false, 'last')
   }
 
   /** Re-run the current page in place: same window, fresh values,
@@ -249,7 +230,6 @@ export function useTableQuery(params: () => TableQueryParams) {
   return {
     result,
     loading,
-    counting,
     error,
     cancelled,
     elapsedMs,

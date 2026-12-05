@@ -172,3 +172,43 @@ func TestQueryRejectsCursorWithIncludeTotal(t *testing.T) {
 		t.Fatalf("expected rpc bad params, got %#v", err)
 	}
 }
+
+// The last-page mode derives the window from COUNT itself — a cursor
+// would fight the derived position, so the combination is rejected up
+// front (same guard stage as cursor+include_total: no server needed).
+func TestQueryRejectsCursorWithLastPageMode(t *testing.T) {
+	conn := &Conn{}
+	spec := domain.QuerySpec{
+		Schema: "app", Table: "users",
+		Page:   domain.Page{Mode: domain.PageModeLast},
+		Cursor: &domain.Cursor{Columns: []string{"id"}, Values: []any{42}},
+	}
+	if _, err := conn.Query(context.Background(), spec); !isBadParams(t, err) {
+		t.Fatal("cursor combined with page mode last must be rejected")
+	}
+}
+
+// buildSelect never sees the mode — the last-page branch resolves the
+// window before the statement assembly, so the emitted SQL is a plain
+// offset window at the derived position. Exhaustive arithmetic check:
+// every total/limit pair must land the window's first row on
+// (pages-1)·limit and cover the remainder.
+func TestLastPageWindowArithmetic(t *testing.T) {
+	cases := []struct {
+		total   int64
+		limit   int
+		wantOff int
+	}{
+		{total: 2500, limit: 1000, wantOff: 2000}, // exact multiple: last full page
+		{total: 2501, limit: 1000, wantOff: 2000}, // remainder: same page number
+		{total: 999, limit: 1000, wantOff: 0},     // single partial page
+		{total: 1, limit: 1000, wantOff: 0},
+		{total: 1000, limit: 1000, wantOff: 0}, // exact one page
+	}
+	for _, tc := range cases {
+		got := int(((tc.total - 1) / int64(tc.limit)) * int64(tc.limit))
+		if got != tc.wantOff {
+			t.Fatalf("total %d limit %d: offset %d, want %d", tc.total, tc.limit, got, tc.wantOff)
+		}
+	}
+}

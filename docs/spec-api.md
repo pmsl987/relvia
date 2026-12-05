@@ -49,6 +49,7 @@
 
 - 响应采用列式紧凑编码：`columns` 是列元数据，`rows` 是二维数组。单元格是 JSON 标量，`null` 表示 SQL NULL。
 - `total` 是近似计数，可能缺省（代价敏感的场景跳过 COUNT）。
+- 末页模式：请求的 `page.mode` 为 `"last"` 时，服务端先执行 COUNT 求总行数，再按 `ceil(total / limit)` 计算末页 offset 取回该页，`total` 随页返回。行为约束：与 `cursor` 互斥（违反返回 bad params）；`include_total` 无需同时携带（语义已含）；`Result.page` 回显服务端实际取用的 offset/limit，调用方以此校正页码。COUNT 失败即短路，不执行取数。
 - 深翻页使用游标通道。请求附带 `cursor: { columns, values }`（上一页最后一行在排序键上的取值）时，服务端在 WHERE 中追加行构造器谓词，并忽略 `offset`，页深不影响查询成本。使用条件：`order` 非空、游标列与排序前缀一致、游标值不含 `null`、不与 `include_total` 组合；违反条件返回 bad params。不存在稳定排序键时回退 `offset` 窗口。
 
 ### 单元格编码规则

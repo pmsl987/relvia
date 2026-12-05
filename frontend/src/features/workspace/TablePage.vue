@@ -103,7 +103,6 @@ const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 const {
   result,
   loading,
-  counting,
   error,
   cancelled,
   elapsedMs,
@@ -128,12 +127,11 @@ const {
 
 /** The busy overlay waits out the grace window — a fast page swap or
  *  refresh repaints in place with no flash; only a load slow enough
- *  to wonder about paints over the tab. The COUNT leg of a
- *  jump-to-last-page paints Stop without the overlay (the grid keeps
- *  its current page). */
+ *  to wonder about paints over the tab. The jump to the last page is
+ *  one load request (the server's last-page mode), so loading owns
+ *  its whole wait like any other flip. */
 const loadingPaint = delayedTrue(loading, 250)
-const stopPaint = computed(() => loadingPaint.value || counting.value)
-
+const stopPaint = loadingPaint
 const {
   fkColumns,
   jumpTargets,

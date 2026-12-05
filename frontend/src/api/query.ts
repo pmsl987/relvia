@@ -12,6 +12,9 @@ export interface ResultColumn {
 export interface Page {
   offset: number
   limit: number
+  /** spec-api §3: "last" = the server counts first, then fetches
+   *  ceil(total/limit) offset, total riding the same response. */
+  mode?: 'last'
 }
 
 export interface QueryResult {

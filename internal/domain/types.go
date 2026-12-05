@@ -390,10 +390,16 @@ type OrderTerm struct {
 	Dir    SortDir `json:"dir"`
 }
 
-// Page is an offset pagination window.
+// PageModeLast asks the driver to resolve the last page itself: it
+// counts the match set first, then fetches ceil(total/limit) offset.
+const PageModeLast = "last"
+
+// Page is an offset pagination window. Mode "last" turns the fetch
+// into a count-then-seek (spec-api §3); empty means a plain window.
 type Page struct {
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit"`
+	Mode   string `json:"mode,omitempty"`
 }
 
 // MaxPageLimit is the hard upper bound for one response page (spec-api).
