@@ -48,6 +48,15 @@ func TestCheckEnforcementFromDDL(t *testing.T) {
 	if enforcement := checkEnforcementFromDDL(commented); enforcement["t_chk_3"] {
 		t.Fatalf("the commented flag reads through: %v", enforcement)
 	}
+	// A doubled backtick inside the quoted identifier: the line still
+	// matches, and the name resolves to the catalog's own spelling.
+	doubled := "CREATE TABLE `t` (\n" +
+		"  CONSTRAINT `a``b` CHECK ((`total` > 0)) /*!80016 NOT ENFORCED */\n" +
+		")"
+	doubledEnforcement := checkEnforcementFromDDL(doubled)
+	if doubledEnforcement["a`b"] {
+		t.Fatalf("the doubled-backtick name resolves and reads its flag: %v", doubledEnforcement)
+	}
 }
 
 func TestCheckAddClauseSpellsTheEnforcedState(t *testing.T) {
@@ -64,6 +73,65 @@ func TestCheckAddClauseSpellsTheEnforcedState(t *testing.T) {
 	if clause := checkAddClause("orders_chk_1", "`total` >= 0", true); strings.Contains(clause, "NOT ENFORCED") {
 		t.Fatalf("an enforced clause spells no state, got %q", clause)
 	}
+}
+
+// The name gate's release semantics: the pure function takes the
+// catalog's owner map verbatim, so the released-name cases need no
+// connection.
+func TestRefuseCheckNameCollisions(t *testing.T) {
+	live := []domain.CheckMeta{
+		liveCheck("orders_chk_1", "`total` >= 0", true),
+		liveCheck("orders_chk_2", "`count` > 0", true),
+	}
+	// Both names live on this very table — the gate's catalog read is
+	// schema-wide, the owner map does not care which table holds them.
+	owners := map[string]string{"orders_chk_1": "orders", "orders_chk_2": "orders"}
+
+	t.Run("a name a surviving constraint holds refuses", func(t *testing.T) {
+		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
+		// Both live names claimed: nothing releases, the gate refuses.
+		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
+		err := refuseCheckNameCollisions(owners, draft, live, claimed)
+		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
+			t.Fatalf("want check_name_exists, got %v", err)
+		}
+	})
+
+	t.Run("a name the whole-grid drop releases is free", func(t *testing.T) {
+		// orders_chk_2 appears in no draft row: the run drops it, so a
+		// new constraint may re-take the name.
+		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
+		claimed := map[string]bool{"orders_chk_1": true}
+		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+			t.Fatalf("the released name must pass, got %v", err)
+		}
+	})
+
+	t.Run("a rename's origin drop releases the origin name", func(t *testing.T) {
+		draft := []domain.StructureCheck{
+			{Origin: "orders_chk_2", Name: "orders_chk_3", Expression: "`count` > 0"},
+			{Origin: "", Name: "orders_chk_2", Expression: "a > 0"},
+		}
+		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
+		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+			t.Fatalf("the renamed-away origin must free its name, got %v", err)
+		}
+	})
+
+	t.Run("a same-name pair re-takes its own name and releases nothing", func(t *testing.T) {
+		// A claimed-and-changed row on the same name drops and re-adds
+		// orders_chk_1 — the name never leaves the table, so a second
+		// row claiming it still refuses.
+		draft := []domain.StructureCheck{
+			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0"},
+			{Origin: "", Name: "orders_chk_1", Expression: "b > 0"},
+		}
+		claimed := map[string]bool{"orders_chk_1": true}
+		err := refuseCheckNameCollisions(owners, draft, live, claimed)
+		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
+			t.Fatalf("want check_name_exists (duplicate in draft reaches the gate's owner map), got %v", err)
+		}
+	})
 }
 
 // The classification driver: rows that keep name == origin stay off the
@@ -121,6 +189,42 @@ func TestCheckChangesClassification(t *testing.T) {
 		}
 		if !strings.Contains(plan.alter[0], "ALTER CHECK `orders_chk_1` NOT ENFORCED") {
 			t.Fatalf("alter wrong: %q", plan.alter[0])
+		}
+	})
+
+	t.Run("an isolated flip back to enforced spells the narrow alter's ENFORCED", func(t *testing.T) {
+		restored := true
+		live := []domain.CheckMeta{liveCheck("orders_chk_1", "`total` >= 0", false)}
+		draft := []domain.StructureCheck{
+			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` >= 0", Enforced: &restored},
+		}
+		plan, err := classifyCheck(t, live, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.alter) != 1 || len(plan.drop) != 0 || len(plan.add) != 0 {
+			t.Fatalf("want one alter only, got %v / %v / %v", plan.drop, plan.alter, plan.add)
+		}
+		if !strings.Contains(plan.alter[0], "ALTER CHECK `orders_chk_1` ENFORCED") ||
+			strings.Contains(plan.alter[0], "NOT ENFORCED") {
+			t.Fatalf("alter wrong: %q", plan.alter[0])
+		}
+	})
+
+	t.Run("a not-enforced live constraint carries the flag through a condition pair", func(t *testing.T) {
+		live := []domain.CheckMeta{liveCheck("orders_chk_1", "`total` >= 0", false)}
+		draft := []domain.StructureCheck{
+			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0"},
+		}
+		plan, err := classifyCheck(t, live, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.drop) != 1 || len(plan.add) != 1 {
+			t.Fatalf("want the pair, got %v / %v / %v", plan.drop, plan.alter, plan.add)
+		}
+		if !strings.Contains(plan.add[0], "NOT ENFORCED") {
+			t.Fatalf("the re-add must carry the live not-enforced state: %q", plan.add[0])
 		}
 	})
 

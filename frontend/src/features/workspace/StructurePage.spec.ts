@@ -1070,4 +1070,25 @@ describe('the checks grid write verbs', () => {
     expect(staged(wrapper)).toBe(true)
     expect(captured.plans.slice(marker).at(-1)?.checks).toEqual([]) // the target set empties
   })
+
+  it("the enforced cell toggles the live flag's opposite; flipping back un-stages", async () => {
+    const marker = withCheck()
+    const wrapper = await mountPage()
+    await openChecksTab(wrapper)
+    const machine = checkMachineOf(wrapper)
+    const enforced = checkColumnSlot(wrapper, 'Enforced')
+    machine.clickCell(mouse(), 0, enforced) // the live flag reads true; the first flip stages false
+    const row = await lastCheckRow(marker)
+    expect(row?.enforced).toBe(false)
+    expect(row?.origin).toBe('orders_chk_1')
+    machine.clickCell(mouse(), 0, enforced) // the second flip reads the stage, not the live flag
+    await settlePlan()
+    const draft = (
+      wrapper.vm.$ as unknown as {
+        setupState: { edit: { checkDraft: { value: Array<{ enforced: boolean | null }> } } }
+      }
+    ).setupState.edit.checkDraft.value
+    expect(draft[0]?.enforced).toBe(true) // the toggle read the staged false, not the live true
+    expect(staged(wrapper)).toBe(false) // back at the live value, the diff reads clean — no plan
+  })
 })

@@ -233,7 +233,7 @@ MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DRO
 | reason_code | 情形 |
 |---|---|
 | `check_name_empty` | 名称为空 |
-| `check_name_exists` | schema 作用域查重（草稿内重名同码） |
+| `check_name_exists` | schema 作用域查重（草稿内重名同码）；被本计划释放的名字不拒——整网格删除或改名让位后，同名 ADD 合法 |
 | `check_origin_missing` | origin 检查已消失（并发修改） |
 | `check_expression_empty` | 条件为空 |
 

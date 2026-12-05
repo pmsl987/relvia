@@ -21,8 +21,12 @@ import (
 )
 
 // checkLine matches one SHOW CREATE TABLE constraint line for a check:
-// CONSTRAINT `name` CHECK (...)[ NOT ENFORCED].
-var checkLine = regexp.MustCompile("^\\s*CONSTRAINT\\s+`(.+?)`\\s+CHECK\\b")
+// CONSTRAINT `name` CHECK (...)[ NOT ENFORCED]. The name span takes
+// backtick-doubling into account (a doubled backtick spells a literal
+// backtick inside the quoted identifier); a name that still fails to
+// match reads enforced downstream — the missing key is the flag's
+// default.
+var checkLine = regexp.MustCompile("^\\s*CONSTRAINT\\s+`((?:[^`]|``)+)`\\s+CHECK\\b")
 
 // checkEnforcementFromDDL reads the enforced flag per constraint name
 // off a SHOW CREATE TABLE document. The word is the line's trailing
@@ -38,8 +42,9 @@ func checkEnforcementFromDDL(ddl string) map[string]bool {
 		if matched == nil {
 			continue
 		}
+		name := strings.ReplaceAll(matched[1], "``", "`")
 		trailing := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(line), "*/"))
-		enforcement[matched[1]] = !strings.HasSuffix(trailing, "NOT ENFORCED")
+		enforcement[name] = !strings.HasSuffix(trailing, "NOT ENFORCED")
 	}
 	return enforcement
 }
@@ -252,9 +257,7 @@ func (conn *Conn) checkChanges(
 
 	// The schema-scope name gate: check names are unique across every
 	// table of the schema, so a new (or renamed) name must not collide
-	// with any existing constraint — the same table's included (an
-	// unchanged row skips above on name == origin; a renamed row's new
-	// name is free only if nobody holds it).
+	// with any existing constraint.
 	newNames := make([]string, 0, len(draft))
 	for _, row := range draft {
 		if row.Origin == "" || strings.TrimSpace(row.Name) != row.Origin {
@@ -266,19 +269,49 @@ func (conn *Conn) checkChanges(
 		if err != nil {
 			return checkPlan{}, err
 		}
-		for _, row := range draft {
-			name := strings.TrimSpace(row.Name)
-			if row.Origin != "" && name == row.Origin {
-				continue
-			}
-			if owner, ok := owners[name]; ok {
-				return checkPlan{}, planConflict(domain.StructureReasonCheckNameExists,
-					"the check name "+name+" is already used by "+owner,
-					map[string]any{"name": name, "table": owner})
-			}
+		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+			return checkPlan{}, err
 		}
 	}
 	return plan, nil
+}
+
+// refuseCheckNameCollisions refuses a new (or renamed) name that
+// collides with a check constraint the run does not release. A name
+// this run frees is available again — the whole-grid drop (an
+// unclaimed live constraint) or a rename's origin drop precedes the
+// add in the clause order, and a same-name pair is legal for checks
+// (unlike foreign keys' 1826). A name a surviving constraint holds
+// refuses: the server's own duplicate-name error would land at apply.
+func refuseCheckNameCollisions(
+	owners map[string]string,
+	draft []domain.StructureCheck,
+	live []domain.CheckMeta,
+	claimed map[string]bool,
+) error {
+	released := make(map[string]bool, len(live))
+	for _, check := range live {
+		if !claimed[check.Name] {
+			released[check.Name] = true
+		}
+	}
+	for _, row := range draft {
+		if row.Origin != "" && strings.TrimSpace(row.Name) != row.Origin {
+			released[row.Origin] = true
+		}
+	}
+	for _, row := range draft {
+		name := strings.TrimSpace(row.Name)
+		if row.Origin != "" && name == row.Origin {
+			continue
+		}
+		if owner, ok := owners[name]; ok && !released[name] {
+			return planConflict(domain.StructureReasonCheckNameExists,
+				"the check name "+name+" is already used by "+owner,
+				map[string]any{"name": name, "table": owner})
+		}
+	}
+	return nil
 }
 
 // sameEnforced compares a staged enforced flag against the live one
