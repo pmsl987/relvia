@@ -104,7 +104,7 @@
 
 - **origin**：草稿行的 `origin` 是被编辑的现有行名。空 = 新增行；`name` 与 `origin` 不同 = 改名，`name` 是终名。
 - **三态字段**：缺省（字段不出现）= 带入现值；出现 = 生效值。
-- **整网格语义**：`indexes[]` / `foreign_keys[]` / `checks[]` 出现时是目标全集，未被认领的现存行渲染 DROP。
+- **整网格语义**：`indexes[]` / `foreign_keys[]` / `checks[]` / `triggers[]` 出现时是目标全集，未被认领的现存行渲染 DROP。`columns[]` 必填且恒为全集：草稿未列出的现存列渲染 `DROP COLUMN`，不存在「缺席 = 不动」的形态。
 - **确定性**：同一草稿对同一表状态渲染出同一组语句与同一 `confirm_hash`；apply 以哈希校验审查与执行之间表未漂移。
 
 ### 字段页签
@@ -124,7 +124,7 @@
 | `charset` / `collation` | 均空 = 带入现值（非字符类型为空）；collation 随 charset |
 | `invisible` | `on` / `off` |
 
-主键：全体 `primary` 标记行（按草稿次序、终名）构成目标键。目标键与存活成员一致则不渲染键子句（改名随列带入）；不一致则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)`。键列删除时随列离开目标定义。主键列按服务器规则强制 NOT NULL。自增列必须保有键位置（`pk_auto_increment`；该防护覆盖主键与全部存活二级索引的键列）。
+主键：目标键的成员次序由草稿级字段 `primary_columns`（成员终名清单）承载——清单恰好覆盖全部 `primary` 标记行时按清单次序渲染；缺失、含未标记名或部分覆盖时回退为标记行的草稿次序。目标键与存活键的成员及次序一致则不渲染键子句（改名随列带入）；不一致则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)`。键列删除时随列离开目标定义。主键列按服务器规则强制 NOT NULL。自增列必须保有键位置（`pk_auto_increment`；该防护覆盖主键与全部存活二级索引的键列）。
 
 生成列（`extra` 含 GENERATED）按普通列编辑，表达式由服务端原样带入语句。
 
