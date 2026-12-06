@@ -153,17 +153,23 @@ func columnInsertRequired(nullable bool, defaultValue *string, extra string) boo
 func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
 	var info domain.TableInfo
 	var kind string
-	var engine, rowFormat, collation, comment, createdAt, updatedAt sql.NullString
-	var rowsEst, dataLength, indexLength, autoIncrement *int64 // views report NULL
+	var engine, rowFormat, collation, comment, createdAt, updatedAt, charset sql.NullString
+	var rowsEst, dataLength, indexLength *int64 // views report NULL
+	// The counter is BIGINT UNSIGNED and can sit past int64's ceiling;
+	// as CHAR it scans clean.
+	var autoIncrement sql.NullString
 	err := conn.db.QueryRowContext(ctx, `
-		SELECT table_type, engine, row_format, table_rows, data_length, index_length,
-		       auto_increment, table_collation, table_comment,
-		       DATE_FORMAT(create_time, '%Y-%m-%d %H:%i:%s'),
-		       DATE_FORMAT(update_time, '%Y-%m-%d %H:%i:%s')
-		FROM information_schema.tables
-		WHERE table_schema = ? AND table_name = ?`, schema, table).
+		SELECT t.table_type, t.engine, t.row_format, t.table_rows, t.data_length, t.index_length,
+		       CAST(t.auto_increment AS CHAR), t.table_collation, t.table_comment,
+		       DATE_FORMAT(t.create_time, '%Y-%m-%d %H:%i:%s'),
+		       DATE_FORMAT(t.update_time, '%Y-%m-%d %H:%i:%s'),
+		       c.character_set_name
+		FROM information_schema.tables t
+		LEFT JOIN information_schema.collations c
+		  ON c.collation_name = t.table_collation
+		WHERE t.table_schema = ? AND t.table_name = ?`, schema, table).
 		Scan(&kind, &engine, &rowFormat, &rowsEst, &dataLength, &indexLength,
-			&autoIncrement, &collation, &comment, &createdAt, &updatedAt)
+			&autoIncrement, &collation, &comment, &createdAt, &updatedAt, &charset)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = fmt.Errorf("table not found: %s.%s", schema, table)
@@ -175,7 +181,7 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		Schema:     schema,
 		Name:       table,
 		Kind:       domain.TableKindTable,
-		Properties: make([]domain.Property, 0, 11),
+		Properties: make([]domain.Property, 0, 12),
 		Indexes:    make([]domain.IndexMeta, 0),
 	}
 	if kind != "BASE TABLE" {
@@ -215,7 +221,8 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		{Name: "Rows", Value: int64Text(rowsEst)},
 		{Name: "Data length", Value: byteText(dataLength)},
 		{Name: "Index length", Value: byteText(indexLength)},
-		{Name: "Auto increment", Value: int64Text(autoIncrement)},
+		{Name: "Auto increment", Value: autoIncrement.String},
+		{Name: "Charset", Value: charset.String},
 		{Name: "Collation", Value: collation.String},
 		{Name: "Create time", Value: createdAt.String},
 		{Name: "Update time", Value: updatedAt.String},

@@ -50,6 +50,10 @@ const (
 	StructureReasonTriggerBodyEmpty     = "trigger_body_empty"
 	StructureReasonTriggerTimingInvalid = "trigger_timing_invalid"
 	StructureReasonTriggerEventInvalid  = "trigger_event_invalid"
+	// Table options (structure.plan_conflict).
+	StructureReasonTableAutoIncrementInvalid = "table_auto_increment_invalid"
+	StructureReasonTableCollationMismatch    = "table_collation_mismatch"
+	StructureReasonTableOptionWordInvalid    = "table_option_word_invalid"
 	// Plan failures (structure.plan_failed).
 	StructureReasonTableMissing = "table_missing"
 	StructureReasonNotBaseTable = "not_base_table"
@@ -97,6 +101,9 @@ var StructurePlanReasons = []string{
 	StructureReasonTriggerBodyEmpty,
 	StructureReasonTriggerTimingInvalid,
 	StructureReasonTriggerEventInvalid,
+	StructureReasonTableAutoIncrementInvalid,
+	StructureReasonTableCollationMismatch,
+	StructureReasonTableOptionWordInvalid,
 	StructureReasonTableMissing,
 	StructureReasonNotBaseTable,
 }

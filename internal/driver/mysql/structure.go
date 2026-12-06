@@ -319,12 +319,19 @@ func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string,
 func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	backslashEscapes := conn.backslashEscapes(ctx, pooled)
 	var tableType string
-	var tableComment, engine sql.NullString // NULL on a view row
+	var tableComment, engine, collation, rowFormat, charset sql.NullString // NULL on a view row
+	// The counter is BIGINT UNSIGNED — as CHAR it scans whatever the
+	// driver hands back, past int64's ceiling (the exhaustion marker
+	// sits at 2^64-1).
+	var autoIncrement sql.NullString
 	err := pooled.QueryRowContext(ctx, `
-		SELECT table_type, table_comment, engine
-		FROM information_schema.tables
-		WHERE table_schema = ? AND table_name = ?`, schema, table).
-		Scan(&tableType, &tableComment, &engine)
+		SELECT t.table_type, t.table_comment, t.engine, t.table_collation, t.row_format,
+		       CAST(t.auto_increment AS CHAR), c.character_set_name
+		FROM information_schema.tables t
+		LEFT JOIN information_schema.collations c
+		  ON c.collation_name = t.table_collation
+		WHERE t.table_schema = ? AND t.table_name = ?`, schema, table).
+		Scan(&tableType, &tableComment, &engine, &collation, &rowFormat, &autoIncrement, &charset)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.StructurePlan{}, planFailed(domain.StructureReasonTableMissing,
 			"table not found: "+table, map[string]any{"table": table})
@@ -335,6 +342,14 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if tableType != "BASE TABLE" {
 		return domain.StructurePlan{}, planFailed(domain.StructureReasonNotBaseTable,
 			"not a base table: "+table, map[string]any{"table": table})
+	}
+	tableOptions := tableOptionsDefinition{
+		engine:        engine.String,
+		charset:       charset.String,
+		collation:     collation.String,
+		rowFormat:     rowFormat.String,
+		comment:       tableComment.String,
+		autoIncrement: autoIncrement.String,
 	}
 
 	live, err := conn.columnDefinitions(ctx, pooled, schema, table)
@@ -362,7 +377,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		return domain.StructurePlan{}, err
 	}
 
-	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
+	steps, err := structureSteps(live, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -387,6 +402,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		return domain.StructurePlan{}, err
 	}
 	triggerChangePlan, err := conn.triggerChanges(ctx, pooled, schema, table, triggers, draft.Triggers)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	optionClauses, optionTier, err := conn.tableOptionChanges(ctx, pooled, tableOptions, draft, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -482,8 +501,15 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if len(checkChangePlan.drop) > 0 && kind == "" {
 		kind = domain.StructureKindDrop
 	}
-	if commentValue != nil {
-		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
+	// Table options: engine, counter, charset, collation, row format,
+	// comment — a fixed internal order, seated where the table comment
+	// always sat (before the check clauses). An engine or row-format
+	// clause rebuilds the table; the rest are metadata edits.
+	if len(optionClauses) > 0 {
+		clauses = append(clauses, optionClauses...)
+		if tierRank(tier) < tierRank(optionTier) {
+			tier = optionTier
+		}
 		if kind == "" {
 			kind = domain.StructureKindModify
 		}
@@ -527,7 +553,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 			body = "\n  " + strings.Join(clauses, ",\n  ")
 		}
 		column := table
-		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 &&
+		if len(steps) == 1 && len(optionClauses) == 0 && !pk.drop && len(pk.add) == 0 &&
 			indexChangePlan.empty() && foreignKeyChangePlan.empty() && checkChangePlan.empty() {
 			column = steps[0].column
 		}
@@ -564,9 +590,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 // structureSteps matches draft rows to live columns and emits the
 // steps in execution order: modifies and renames in ordinal order,
 // then adds, then drops. A live column no draft row claims is dropped.
-// The second return is the table comment's new value when the draft
-// edits it (nil = untouched).
-func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTableComment string) ([]structureStep, *string, error) {
+func structureSteps(live []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
 	liveByName := make(map[string]*columnDefinition, len(live))
 	claimed := make(map[string]bool, len(draft.Columns))
 	modifySteps := make([]structureStep, 0, len(live))
@@ -607,20 +631,20 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 	for _, column := range draft.Columns {
 		name := strings.TrimSpace(column.Name)
 		if name == "" {
-			return nil, nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
+			return nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
 		}
 		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText) {
-			return nil, nil, planConflict(domain.StructureReasonTypeInvalid,
+			return nil, planConflict(domain.StructureReasonTypeInvalid,
 				"type text is not a plain type word: "+typeText, map[string]any{"type": typeText})
 		}
 		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText) {
-			return nil, nil, planConflict(domain.StructureReasonModifierInvalid,
+			return nil, planConflict(domain.StructureReasonModifierInvalid,
 				"the UNSIGNED/ZEROFILL modifiers apply to numeric types only: "+typeText,
 				map[string]any{"type": typeText})
 		}
 		if column.Origin == "" {
 			if strings.TrimSpace(column.Type) == "" {
-				return nil, nil, planConflict(domain.StructureReasonTypeMissing,
+				return nil, planConflict(domain.StructureReasonTypeMissing,
 					"new column "+name+" needs a type", map[string]any{"column": name})
 			}
 			addSteps = append(addSteps, structureStep{
@@ -632,11 +656,11 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		}
 		definition := liveByName[column.Origin]
 		if definition == nil {
-			return nil, nil, planConflict(domain.StructureReasonOriginMissing,
+			return nil, planConflict(domain.StructureReasonOriginMissing,
 				"column no longer exists: "+column.Origin, map[string]any{"column": column.Origin})
 		}
 		if claimed[column.Origin] {
-			return nil, nil, planConflict(domain.StructureReasonOriginDuplicate,
+			return nil, planConflict(domain.StructureReasonOriginDuplicate,
 				"duplicate draft row: "+column.Origin, map[string]any{"column": column.Origin})
 		}
 		seatMoved := !stay[stayPos]
@@ -679,16 +703,11 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		})
 	}
 
-	var commentValue *string
-	if draft.TableComment != nil && *draft.TableComment != liveTableComment {
-		commentValue = draft.TableComment
-	}
-
 	steps := make([]structureStep, 0, len(modifySteps)+len(addSteps)+len(dropSteps))
 	steps = append(steps, modifySteps...)
 	steps = append(steps, addSteps...)
 	steps = append(steps, dropSteps...)
-	return steps, commentValue, nil
+	return steps, nil
 }
 
 // lisStay marks, over a sequence of live indices, the longest strictly

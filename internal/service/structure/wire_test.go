@@ -19,6 +19,11 @@ const draftGolden = `{
 	"schema": "shop",
 	"table": "orders",
 	"table_comment": "the orders table",
+	"engine": "InnoDB",
+	"charset": "utf8mb4",
+	"collation": "utf8mb4_0900_ai_ci",
+	"row_format": "DYNAMIC",
+	"auto_increment": "1000",
 	"primary_columns": ["id"],
 	"columns": [
 		{
@@ -100,6 +105,21 @@ func TestPlanRequestWireShape(t *testing.T) {
 	draft := request.StructureDraft
 	if draft.TableComment == nil || *draft.TableComment != "the orders table" {
 		t.Errorf("table_comment lost: %+v", draft.TableComment)
+	}
+	if draft.Engine == nil || *draft.Engine != "InnoDB" {
+		t.Errorf("engine lost: %+v", draft.Engine)
+	}
+	if draft.Charset == nil || *draft.Charset != "utf8mb4" {
+		t.Errorf("charset lost: %+v", draft.Charset)
+	}
+	if draft.Collation == nil || *draft.Collation != "utf8mb4_0900_ai_ci" {
+		t.Errorf("collation lost: %+v", draft.Collation)
+	}
+	if draft.RowFormat == nil || *draft.RowFormat != "DYNAMIC" {
+		t.Errorf("row_format lost: %+v", draft.RowFormat)
+	}
+	if draft.AutoIncrement == nil || *draft.AutoIncrement != "1000" {
+		t.Errorf("auto_increment lost: %+v", draft.AutoIncrement)
 	}
 	if len(draft.PrimaryColumns) != 1 || draft.PrimaryColumns[0] != "id" {
 		t.Errorf("primary_columns lost: %+v", draft.PrimaryColumns)

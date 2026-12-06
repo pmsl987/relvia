@@ -530,12 +530,9 @@ func TestPlanStatementsShapes(t *testing.T) {
 		{Name: "name", Origin: "name", Type: "varchar(120)", Nullable: true, Comment: "renamed comment"},
 	}}
 
-	steps, comment, err := structureSteps(live, draft, "")
+	steps, err := structureSteps(live, draft)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if comment != nil {
-		t.Fatalf("untouched table comment must not plan a statement")
 	}
 	if len(steps) != 1 || steps[0].kind != domain.StructureKindModify {
 		t.Fatalf("want one modify step, got %+v", steps)
@@ -546,7 +543,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 		draftColumn("id", "id", "int", false),
 		draftColumn("name", "title", "varchar(100)", true),
 	}}
-	steps, _, err = structureSteps(live, renameDraft, "")
+	steps, err = structureSteps(live, renameDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +553,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 
 	// An unclaimed live column is a drop; a column-less draft drops
 	// everything.
-	dropSteps, _, err := structureSteps(live, domain.StructureDraft{}, "")
+	dropSteps, err := structureSteps(live, domain.StructureDraft{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,13 +577,13 @@ func TestSeatMoves(t *testing.T) {
 	}
 
 	// An unchanged order plans nothing.
-	steps, _, err := structureSteps(live, echo("a", "b", "c"), "")
+	steps, err := structureSteps(live, echo("a", "b", "c"))
 	if err != nil || len(steps) != 0 {
 		t.Fatalf("unchanged echo: %v %+v", err, steps)
 	}
 	// Swapping the first two needs one statement: the longest sorted
 	// subsequence (a, c) stays, b moves to FIRST.
-	steps, _, err = structureSteps(live, echo("b", "a", "c"), "")
+	steps, err = structureSteps(live, echo("b", "a", "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -596,7 +593,7 @@ func TestSeatMoves(t *testing.T) {
 	}
 	// Moving b to the tail needs one statement: pulling c up after a
 	// (the LIS view of the same intent — b is squeezed after it).
-	steps, _, err = structureSteps(live, echo("a", "c", "b"), "")
+	steps, err = structureSteps(live, echo("a", "c", "b"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +601,7 @@ func TestSeatMoves(t *testing.T) {
 		t.Fatalf("tail move: %+v", steps)
 	}
 	// Dropping the middle leaves its neighbor seated — no phantom move.
-	steps, _, err = structureSteps(live, echo("a", "c"), "")
+	steps, err = structureSteps(live, echo("a", "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +615,7 @@ func TestSeatMoves(t *testing.T) {
 		draftColumn("b", "b", "int", false),
 		draftColumn("c", "c", "int", false),
 	}}
-	steps, _, err = structureSteps(live, midDraft, "")
+	steps, err = structureSteps(live, midDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,7 +631,7 @@ func TestSeatMoves(t *testing.T) {
 		draftColumn("a", "x", "int", false),
 		draftColumn("c", "c", "int", false),
 	}}
-	steps, _, err = structureSteps(live, renameDraft, "")
+	steps, err = structureSteps(live, renameDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +651,7 @@ func TestPlanConflicts(t *testing.T) {
 	// planConflictOf runs the full plan path's checks that need no
 	// server: step building plus the name-evolution simulation.
 	planConflictOf := func(draft domain.StructureDraft) error {
-		steps, _, err := structureSteps(live, draft, "")
+		steps, err := structureSteps(live, draft)
 		if err != nil {
 			return err
 		}
@@ -668,11 +665,11 @@ func TestPlanConflicts(t *testing.T) {
 	}
 	// Generated columns edit like any other: the renderer carries the
 	// expression, the plan review covers it.
-	edited, _, err := structureSteps(live, domain.StructureDraft{Columns: []domain.StructureColumn{
+	edited, err := structureSteps(live, domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		draftColumn("b", "b", "int", false),
 		{Name: "gen", Origin: "gen", Type: "int", Comment: "touched"},
-	}}, "")
+	}})
 	if err != nil || len(edited) != 1 || edited[0].kind != domain.StructureKindModify {
 		t.Fatalf("a generated column edit must plan one modify, got %v %+v", err, edited)
 	}
@@ -683,7 +680,7 @@ func TestPlanConflicts(t *testing.T) {
 		draftColumn("b", "b", "int", false),
 		draftColumn("gen", "gen", "int", false),
 	}}
-	steps, _, err := structureSteps(live, echoDraft, "")
+	steps, err := structureSteps(live, echoDraft)
 	if err != nil {
 		t.Fatalf("an unchanged generated echo must plan cleanly, got %v", err)
 	}
@@ -691,10 +688,10 @@ func TestPlanConflicts(t *testing.T) {
 		t.Fatalf("an unchanged echo must plan nothing, got %+v", steps)
 	}
 	// A draft that omits the generated column drops it like any other.
-	dropped, _, dropErr := structureSteps(live, domain.StructureDraft{Columns: []domain.StructureColumn{
+	dropped, dropErr := structureSteps(live, domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		draftColumn("b", "b", "int", false),
-	}}, "")
+	}})
 	if dropErr != nil {
 		t.Fatal(dropErr)
 	}
@@ -919,7 +916,7 @@ func TestStatementOrderAndWorstTier(t *testing.T) {
 		draftColumn("edit", "edit", "bigint", false),
 		{Name: "fresh", Type: "int", Nullable: true},
 	}}
-	steps, _, err := structureSteps(live, draft, "")
+	steps, err := structureSteps(live, draft)
 	if err != nil {
 		t.Fatal(err)
 	}

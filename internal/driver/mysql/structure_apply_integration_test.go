@@ -861,6 +861,309 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 	})
 }
 
+// The table-options apply path over a real server: an echo of the live
+// options plans nothing, each option renders its clause (merged into
+// one ALTER with the fixed internal order), the tier grades engine and
+// row format as rebuilds, and the three refusal codes fire before any
+// statement runs.
+func TestStructureTableOptionsApplyIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.opts (" +
+		"id INT PRIMARY KEY AUTO_INCREMENT, " +
+		"label VARCHAR(50) NULL) " +
+		"ENGINE=InnoDB ROW_FORMAT=COMPACT COMMENT='seed'")
+	exec("INSERT INTO `" + schema + "`.opts (id, label) VALUES (1, 'a'), (2, 'b')")
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	columnEcho := func() []domain.StructureColumn {
+		columns, err := conn.Columns(ctx, schema, "opts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := make([]domain.StructureColumn, 0, len(columns))
+		for _, column := range columns {
+			rows = append(rows, domain.StructureColumn{
+				Origin: column.Name, Name: column.Name, Type: column.Type,
+				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+				Primary: column.IsPrimary,
+				Charset: column.Charset, Collation: column.Collation,
+			})
+		}
+		return rows
+	}
+	showCreate := func() string {
+		t.Helper()
+		var create string
+		if err := control.QueryRowContext(ctx,
+			"SHOW CREATE TABLE `"+schema+"`.`opts`").Scan(new(sql.NullString), &create); err != nil {
+			t.Fatalf("show create: %v", err)
+		}
+		return create
+	}
+	// The catalog's counter value, whatever its caching state: staging
+	// exactly it back must plan nothing (the same-source comparison the
+	// always-sending client relies on).
+	liveCounter := func() string {
+		t.Helper()
+		var counter sql.NullString
+		if err := control.QueryRowContext(ctx, `
+			SELECT CAST(auto_increment AS CHAR) FROM information_schema.tables
+			WHERE table_schema = ? AND table_name = 'opts'`, schema).
+			Scan(&counter); err != nil {
+			t.Fatalf("query counter: %v", err)
+		}
+		if !counter.Valid {
+			t.Fatal("the counter read invalid on a table with rows")
+		}
+		return counter.String
+	}
+	// The live charset and collation read the same way: a server whose
+	// utf8mb4 default collation differs from the 8.0 one still echoes
+	// clean.
+	liveCharsetAndCollation := func() (string, string) {
+		t.Helper()
+		var charset, collation sql.NullString
+		if err := control.QueryRowContext(ctx, `
+			SELECT c.character_set_name, t.table_collation
+			FROM information_schema.tables t
+			LEFT JOIN information_schema.collations c ON c.collation_name = t.table_collation
+			WHERE t.table_schema = ? AND t.table_name = 'opts'`, schema).
+			Scan(&charset, &collation); err != nil {
+			t.Fatalf("query charset: %v", err)
+		}
+		return charset.String, collation.String
+	}
+
+	t.Run("echo_with_live_words_plans_nothing", func(t *testing.T) {
+		liveCharset, liveCollation := liveCharsetAndCollation()
+		draft := domain.StructureDraft{
+			Columns:       columnEcho(),
+			Engine:        ptrString("innodb"),    // the catalog's CamelCase, case-insensitive
+			Charset:       ptrString(liveCharset), // derived from the collation
+			Collation:     ptrString(liveCollation),
+			RowFormat:     ptrString("compact"), // same, and uppercased only when it renders
+			AutoIncrement: ptrString(liveCounter()),
+			TableComment:  ptrString("seed"),
+		}
+		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 0 {
+			t.Fatalf("a live echo must plan nothing, got %+v", plan.Statements)
+		}
+	})
+
+	t.Run("row_format_and_comment_share_one_alter", func(t *testing.T) {
+		draft := domain.StructureDraft{
+			Columns:      columnEcho(),
+			RowFormat:    ptrString("DYNAMIC"),
+			TableComment: ptrString("reworded"),
+		}
+		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierRebuild {
+			t.Fatalf("a row-format change must plan one rebuild statement: %+v", plan.Statements)
+		}
+		sqlText := plan.Statements[0].Sql
+		if !strings.Contains(sqlText, "ROW_FORMAT=DYNAMIC") || !strings.Contains(sqlText, "COMMENT='reworded'") {
+			t.Fatalf("the alter drifted:\n%s", sqlText)
+		}
+		if strings.Index(sqlText, "ROW_FORMAT=DYNAMIC") > strings.Index(sqlText, "COMMENT='reworded'") {
+			t.Fatalf("row format must precede comment in the options order:\n%s", sqlText)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+		if create := showCreate(); !strings.Contains(create, "ROW_FORMAT=DYNAMIC") ||
+			!strings.Contains(create, "COMMENT='reworded'") {
+			t.Fatalf("the applied table drifted:\n%s", create)
+		}
+	})
+
+	t.Run("auto_increment_sets_and_reads_back", func(t *testing.T) {
+		draft := domain.StructureDraft{
+			Columns:       columnEcho(),
+			AutoIncrement: ptrString("5000"),
+		}
+		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierInstant {
+			t.Fatalf("a counter change must plan one instant statement: %+v", plan.Statements)
+		}
+		if !strings.Contains(plan.Statements[0].Sql, "AUTO_INCREMENT=5000") {
+			t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+		if create := showCreate(); !strings.Contains(create, "AUTO_INCREMENT=5000") {
+			t.Fatalf("the counter did not persist:\n%s", create)
+		}
+		// The catalog serves its cached counter (information_schema
+		// stats expiry), so a value past int64 cannot be driven through
+		// it here; the CAST read is the guard, not a testable path.
+	})
+
+	t.Run("charset_alone_adopts_the_default_collation", func(t *testing.T) {
+		// A charset without its collation is legal: the server fills
+		// the new charset's default collation, so no pair is judged.
+		draft := domain.StructureDraft{Columns: columnEcho(), Charset: ptrString("latin1")}
+		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierInstant {
+			t.Fatalf("a lone charset change must plan one instant statement: %+v", plan.Statements)
+		}
+		if !strings.Contains(plan.Statements[0].Sql, "DEFAULT CHARSET=latin1") ||
+			strings.Contains(plan.Statements[0].Sql, "COLLATE") {
+			t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash); err != nil {
+			t.Fatal(err)
+		}
+		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=latin1") {
+			t.Fatalf("the table default did not change:\n%s", create)
+		}
+		revert := domain.StructureDraft{
+			Columns:   columnEcho(),
+			Charset:   ptrString("utf8mb4"),
+			Collation: ptrString("utf8mb4_0900_ai_ci"),
+		}
+		plan, err = conn.PlanStructureChange(ctx, schema, "opts", revert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", revert, plan.ConfirmHash); err != nil {
+			t.Fatal(err)
+		}
+		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=utf8mb4") {
+			t.Fatalf("the revert did not land:\n%s", create)
+		}
+	})
+
+	t.Run("charset_pair_changes_then_reverts", func(t *testing.T) {
+		draft := domain.StructureDraft{
+			Columns:   columnEcho(),
+			Charset:   ptrString("latin1"),
+			Collation: ptrString("latin1_swedish_ci"),
+		}
+		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierInstant {
+			t.Fatalf("a default-charset change must plan one instant statement: %+v", plan.Statements)
+		}
+		sqlText := plan.Statements[0].Sql
+		if !strings.Contains(sqlText, "DEFAULT CHARSET=latin1") || !strings.Contains(sqlText, "COLLATE=latin1_swedish_ci") {
+			t.Fatalf("the alter drifted:\n%s", sqlText)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash); err != nil {
+			t.Fatal(err)
+		}
+		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=latin1") {
+			t.Fatalf("the table default did not change:\n%s", create)
+		}
+
+		revert := domain.StructureDraft{
+			Columns:   columnEcho(),
+			Charset:   ptrString("utf8mb4"),
+			Collation: ptrString("utf8mb4_0900_ai_ci"),
+		}
+		plan, err = conn.PlanStructureChange(ctx, schema, "opts", revert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", revert, plan.ConfirmHash); err != nil {
+			t.Fatal(err)
+		}
+		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=utf8mb4") {
+			t.Fatalf("the revert did not land:\n%s", create)
+		}
+	})
+
+	t.Run("engine_changes_rebuild_both_ways", func(t *testing.T) {
+		for _, engine := range []string{"MyISAM", "InnoDB"} {
+			draft := domain.StructureDraft{Columns: columnEcho(), Engine: ptrString(engine)}
+			plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierRebuild {
+				t.Fatalf("an engine change must plan one rebuild statement: %+v", plan.Statements)
+			}
+			if !strings.Contains(plan.Statements[0].Sql, "ENGINE="+engine) {
+				t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
+			}
+			result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+			if err != nil || result.Applied != 1 {
+				t.Fatalf("apply %s: %v %+v", engine, err, result)
+			}
+			if create := showCreate(); !strings.Contains(create, "ENGINE="+engine) {
+				t.Fatalf("engine %s did not land:\n%s", engine, create)
+			}
+		}
+	})
+
+	t.Run("refusals", func(t *testing.T) {
+		_, err := conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+			Columns:       columnEcho(),
+			AutoIncrement: ptrString("0"),
+		})
+		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTableAutoIncrementInvalid) {
+			t.Fatalf("want table_auto_increment_invalid, got %v", err)
+		}
+		_, err = conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+			Columns:   columnEcho(),
+			Charset:   ptrString("latin1"),
+			Collation: ptrString("utf8mb4_bin"),
+		})
+		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTableCollationMismatch) {
+			t.Fatalf("want table_collation_mismatch, got %v", err)
+		}
+		_, err = conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+			Columns: columnEcho(),
+			Charset: ptrString("latin1, DROP COLUMN label"),
+		})
+		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTableOptionWordInvalid) {
+			t.Fatalf("want table_option_word_invalid, got %v", err)
+		}
+	})
+}
+
 // isReason reports whether the coded error carries the plan code and
 // the reason_code param the registry names.
 func isReason(err error, code, reason string) bool {

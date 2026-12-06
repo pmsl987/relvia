@@ -165,12 +165,24 @@ type StructureTrigger struct {
 }
 
 // StructureDraft carries a whole-table draft against one live table:
-// the column rows, the index rows, plus the table comment when the
-// draft edits it (nil = untouched). The client never sends SQL; the
-// server re-reads the live table and renders the statements itself.
+// the column rows, the index rows, plus the table-level options when
+// the draft edits them (nil = untouched). The client never sends SQL;
+// the server re-reads the live table and renders the statements
+// itself.
 type StructureDraft struct {
-	TableComment *string           `json:"table_comment,omitempty"`
-	Columns      []StructureColumn `json:"columns"`
+	TableComment *string `json:"table_comment,omitempty"`
+	// Engine, Charset, Collation, RowFormat, and AutoIncrement stage the
+	// table-level options in the same three-state shape: nil = untouched,
+	// a non-nil pointer = the staged value (an empty string stages
+	// nothing — unlike the comment, an option has no empty state to
+	// clear to). AutoIncrement rides a string because the counter is a
+	// BIGINT UNSIGNED, past JSON number precision.
+	Engine        *string           `json:"engine,omitempty"`
+	Charset       *string           `json:"charset,omitempty"`
+	Collation     *string           `json:"collation,omitempty"`
+	RowFormat     *string           `json:"row_format,omitempty"`
+	AutoIncrement *string           `json:"auto_increment,omitempty"`
+	Columns       []StructureColumn `json:"columns"`
 	// PrimaryColumns is the intended primary key's member order (final
 	// names). The server renders the key in this order when it carries
 	// every primary-marked column; a missing, stale, or partial list
