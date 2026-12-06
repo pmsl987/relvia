@@ -14,14 +14,14 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// TestStructureIndexKitchenSinkIntegration verifies the index grid
+// TestStructureIndexApplyIntegration verifies the index grid
 // against a real MySQL 8.x server: the untouched echo of every index
 // family (FULLTEXT/SPATIAL/HASH/prefix/expression/invisible/commented)
 // plans zero statements, and explicit edits survive apply with their
 // definitions whole. Judgment pinned to MySQL 8.x: functional key
 // parts need 8.0.13+; the 5.7/MariaDB false negatives fall under the
 // ROADMAP's registered acceptance debt.
-func TestStructureIndexKitchenSinkIntegration(t *testing.T) {
+func TestStructureIndexApplyIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
