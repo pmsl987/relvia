@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { fold, undo, type DraftAction, type DraftRowSpine } from './ledger'
+import { fold, undo, type DraftAction, type DraftRowIdentity } from './ledger'
 import type { CoordinateRowRef, IdentityRowRef } from './refs'
 
-interface Row extends DraftRowSpine {
+interface Row extends DraftRowIdentity {
   name: string
   parts: string
 }

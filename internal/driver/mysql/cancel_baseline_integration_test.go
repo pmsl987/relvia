@@ -33,11 +33,11 @@ func TestCancelLeavesServerQueryRunningIntegration(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	victim, err := sql.Open("mysql", dsn)
+	cancelled, err := sql.Open("mysql", dsn)
 	if err != nil {
-		t.Fatalf("open victim: %v", err)
+		t.Fatalf("open cancelled: %v", err)
 	}
-	t.Cleanup(func() { _ = victim.Close() })
+	t.Cleanup(func() { _ = cancelled.Close() })
 
 	marker := fmt.Sprintf("kingfisher_wd_%d", time.Now().UnixNano())
 	query := "SELECT SLEEP(30) /* " + marker + " */"
@@ -56,7 +56,7 @@ func TestCancelLeavesServerQueryRunningIntegration(t *testing.T) {
 	defer cancel()
 	outcome := make(chan error, 1)
 	go func() {
-		rows, err := victim.QueryContext(queryCtx, query)
+		rows, err := cancelled.QueryContext(queryCtx, query)
 		if err == nil {
 			_ = rows.Close()
 		}
@@ -68,7 +68,7 @@ func TestCancelLeavesServerQueryRunningIntegration(t *testing.T) {
 	for {
 		select {
 		case err := <-outcome:
-			t.Fatalf("victim query finished before reaching the processlist: %v", err)
+			t.Fatalf("cancelled query finished before reaching the processlist: %v", err)
 		default:
 		}
 		if running, _ := probe(); running == 1 {

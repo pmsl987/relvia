@@ -274,24 +274,24 @@ func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table str
 // The handler derives a non-cancelling context: a closed tab or a hot
 // reload disconnecting mid-plan must not abort the run — stopping is
 // query.cancel's job alone (spec §5).
-type planWitnessConn struct {
+type planRecordingConn struct {
 	entered chan struct{}
 	release chan struct{}
 	seen    chan error
 	fakeConn
 }
 
-func (conn planWitnessConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn planRecordingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	conn.entered <- struct{}{}
 	<-conn.release
 	conn.seen <- ctx.Err()
 	return domain.StructurePlan{}, nil
 }
 
-type witnessDriver struct{ conn kingfisherdriver.Conn }
+type recordingDriver struct{ conn kingfisherdriver.Conn }
 
-func (driver witnessDriver) Name() string { return "fake" }
-func (driver witnessDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver recordingDriver) Name() string { return "fake" }
+func (driver recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
 	return driver.conn, nil
 }
 
@@ -300,7 +300,7 @@ func TestStructurePlanSurvivesDisconnectedRequest(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	seen := make(chan error, 1)
-	kingfisherdriver.Register(witnessDriver{conn: planWitnessConn{
+	kingfisherdriver.Register(recordingDriver{conn: planRecordingConn{
 		entered: entered, release: release, seen: seen,
 	}})
 

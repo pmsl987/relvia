@@ -34,9 +34,9 @@ export type DraftOp<R extends RowRef = RowRef> =
 /** The table options the options form stages, beside the rows. */
 export type TableOptionField = 'engine' | 'charset' | 'collation' | 'rowFormat' | 'autoIncrement'
 
-/** The draft row's shared spine: the stable id, the live origin (null
+/** The draft row's shared identity: the stable id, the live origin (null
  *  = born in this draft), the staged-delete flag. */
-export interface DraftRowSpine {
+export interface DraftRowIdentity {
   id: number | string
   origin: string | null
   deleted?: boolean
@@ -51,7 +51,7 @@ function refIndexOf(rows: Array<{ id: number | string }>, ref: RowRef): number {
  *  A cell write on a deleted row stages nothing; ops addressing a row
  *  the view no longer holds no-op. The snapshot and the log stay
  *  untouched. */
-export function fold<E extends DraftRowSpine>(
+export function fold<E extends DraftRowIdentity>(
   live: readonly E[],
   actions: readonly DraftAction[],
 ): E[] {

@@ -540,13 +540,13 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  the first tab when the active one is among the closed. */
     closeTabs(ids: string[]): void {
       if (ids.length === 0) return
-      const doomed = new Set(ids)
-      this.tabs = this.tabs.filter((tab) => !doomed.has(tab.id))
+      const closing = new Set(ids)
+      this.tabs = this.tabs.filter((tab) => !closing.has(tab.id))
       for (const id of ids) {
         delete this.tabFilters[id]
         delete this.tabStatus[id]
       }
-      if (doomed.has(this.activeTabId)) {
+      if (closing.has(this.activeTabId)) {
         this.activeTabId = this.tabs[0]?.id ?? ''
         this.previewCell = null // closes bypass activateTab; same reset applies
         this.followDockContext()

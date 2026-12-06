@@ -19,15 +19,15 @@ import type { IdentityRowRef } from '@/components/grid/draft/refs'
 type LedgerAction = DraftAction<IdentityRowRef<number>>
 type LedgerOp = DraftOp<IdentityRowRef<number>>
 
-/** The draft row's shared spine with numeric ids (the structure
- *  ledgers' addressing; fold's own spine admits string ids too). */
-export interface StructureRowSpine {
+/** The draft row's shared identity with numeric ids (the structure
+ *  ledgers' addressing; fold's own identity admits string ids too). */
+export interface StructureRowIdentity {
   id: number
   origin: string | null
   deleted?: boolean
 }
 
-export function useDraftLedger<Row extends StructureRowSpine>() {
+export function useDraftLedger<Row extends StructureRowIdentity>() {
   /** The live snapshot the draft stages from; the rebuild verb
    *  replaces it whole. Shallow: the fold clones rows per read, the
    *  snapshot swaps wholesale. */
@@ -268,6 +268,6 @@ export function useDraftLedger<Row extends StructureRowSpine>() {
   }
 }
 
-export type DraftLedger<Row extends StructureRowSpine = StructureRowSpine> = ReturnType<
+export type DraftLedger<Row extends StructureRowIdentity = StructureRowIdentity> = ReturnType<
   typeof useDraftLedger<Row>
 >

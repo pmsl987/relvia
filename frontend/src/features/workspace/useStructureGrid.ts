@@ -22,7 +22,7 @@ import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelecti
 import type { GridColumn } from '@/components/grid/contract'
 import type { CellEditorFn } from '@/components/grid/interaction/cellEditor'
 import type { CellInteractionEvents } from '@/components/grid/interaction/useCellInteraction'
-import type { StructureRowSpine } from './useDraftLedger'
+import type { StructureRowIdentity } from './useDraftLedger'
 import type { DraftLedger } from './useDraftLedger'
 
 /** The events the assembly owns — the tab passes everything else. */
@@ -31,7 +31,7 @@ type TabEvents = Omit<
   'cellEdit' | 'rowDelete' | 'selectionFill' | 'selectionClear'
 >
 
-export interface StructureGridIO<Row extends StructureRowSpine> {
+export interface StructureGridIO<Row extends StructureRowIdentity> {
   ledger: DraftLedger<Row>
   /** An outside-owned engine ref (the tab's template binding); absent
    *  the session owns one. */
@@ -74,7 +74,7 @@ export interface StructureGridIO<Row extends StructureRowSpine> {
   stageCell: (rowId: number, column: string, text: string) => void
 }
 
-export function useStructureGrid<Row extends StructureRowSpine>(io: StructureGridIO<Row>) {
+export function useStructureGrid<Row extends StructureRowIdentity>(io: StructureGridIO<Row>) {
   const gridEl = io.gridEl ?? ref<InstanceType<typeof Grid> | null>(null)
 
   const rows = computed(() => io.ledger.rows.value.map(io.rowsOf))
