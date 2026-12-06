@@ -89,7 +89,7 @@
 
 | 服务 | 方法 | 说明 |
 |---|---|---|
-| system | ping / memory | 存活与版本；进程内存读数 |
+| system | ping / memory | 活性与版本；进程内存读数 |
 | connection | list / save / delete / test / test_config | 连接配置管理（save 为 upsert：空 ID 创建、有 ID 更新）；test 与 test_config 分别测试已保存与未保存的配置 |
 | metadata | schemas / tables / columns / foreign_keys / table_info | 库、表、列与外键元数据；table_info 返回单表存储统计、索引清单与外键约束聚合（含列清单、被引用的表与列、两个动作，均用数据库原词） |
 | query | exec / exec_sql / apply_changes / cancel / renew / export | 结构化查询、自由语句执行、编辑缓冲单事务提交、取消、读查询租约续期、全量结果流式导出 |
@@ -124,7 +124,7 @@
 | `charset` / `collation` | 均空 = 带入现值（非字符类型为空）；collation 随 charset |
 | `invisible` | `on` / `off` |
 
-主键：目标键的成员次序由草稿级字段 `primary_columns`（成员终名清单）承载——清单恰好覆盖全部 `primary` 标记行时按清单次序渲染；缺失、含未标记名或部分覆盖时回退为标记行的草稿次序。目标键与存活键的成员及次序一致则不渲染键子句（改名随列带入）；不一致则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)`。键列删除时随列离开目标定义。主键列按服务器规则强制 NOT NULL。自增列必须保有键位置（`pk_auto_increment`；该防护覆盖主键与全部存活二级索引的键列）。
+主键：目标键的成员次序由草稿级字段 `primary_columns`（成员终名清单）承载——清单恰好覆盖全部 `primary` 标记行时按清单次序渲染；缺失、含未标记名或部分覆盖时回退为标记行的草稿次序。目标键与现值键的成员及次序一致则不渲染键子句（改名随列带入）；不一致则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)`。键列删除时随列离开目标定义。主键列按服务器规则强制 NOT NULL。自增列必须保有键位置（`pk_auto_increment`；该防护覆盖主键与全部现值二级索引的键列）。
 
 生成列（`extra` 含 GENERATED）按普通列编辑，表达式由服务端原样带入语句。
 
@@ -196,7 +196,7 @@ FK 依赖索引的删除由服务器裁决（错误 1553，由 apply 逐条上�
 
 MySQL 没有 ALTER FOREIGN KEY：任何变更渲染为 `DROP FOREIGN KEY` + `ADD CONSTRAINT … FOREIGN KEY …` 一对，动作显式拼写。NO ACTION 与 RESTRICT 视为同义，改动在这对同义词之间不产生子句；显示与渲染忠实原文。
 
-与列编辑联动：列改名穿过约束两侧的列清单，未编辑的约束零子句；删列撞上存活约束会被拒绝（`constraint_column_claimed`，删约束是用户自己的动作，不顺带渲染）；显式编辑引用不存在的列会被拒绝（`constraint_column_missing`）。
+与列编辑联动：列改名穿过约束两侧的列清单，未编辑的约束零子句；删列撞上现值约束会被拒绝（`constraint_column_claimed`，删约束是用户自己的动作，不顺带渲染）；显式编辑引用不存在的列会被拒绝（`constraint_column_missing`）。
 
 外键页签冲突 reason_code：
 
@@ -206,7 +206,7 @@ MySQL 没有 ALTER FOREIGN KEY：任何变更渲染为 `DROP FOREIGN KEY` + `ADD
 | `constraint_name_exists` | schema 作用域查重 |
 | `constraint_origin_missing` | origin 约束已消失（并发修改） |
 | `constraint_column_missing` | 列名不存在 |
-| `constraint_column_claimed` | 删列撞上存活约束 |
+| `constraint_column_claimed` | 删列撞上现值约束 |
 | `reference_invalid` | 引用写法无效或跨 schema |
 | `reference_table_missing` | 被引用表不存在 |
 | `reference_column_missing` | 被引用列不存在 |
@@ -227,7 +227,7 @@ MySQL 没有 ALTER FOREIGN KEY：任何变更渲染为 `DROP FOREIGN KEY` + `ADD
 
 MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DROP CHECK` + `ADD CONSTRAINT … CHECK (…) [NOT ENFORCED]` 一对，同名一对合法。仅强制翻转（名与条件均未变）渲染窄形式 `ALTER CHECK … {ENFORCED \| NOT ENFORCED}`。`ADD CHECK` 校验存量数据但不重建表，`tier` 为 instant。
 
-与列编辑联动：条件是不透明文本，列改名不穿过表达式；删列撞上存活检查由服务器裁决，原文透传。
+与列编辑联动：条件是不透明文本，列改名不穿过表达式；删列撞上现值检查由服务器裁决，原文透传。
 
 检查页签冲突 reason_code：
 
@@ -251,7 +251,7 @@ MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DRO
 | `event` | INSERT / UPDATE / DELETE；同上 |
 | `body` | 主体原文，渲染原样带入，不做转义 |
 
-MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGGER \`db\`.\`name\`` 与 `CREATE TRIGGER \`db\`.\`name\` {BEFORE\|AFTER} {INSERT\|UPDATE\|DELETE} ON \`db\`.\`table\` FOR EACH ROW <body>` 一对，不进 ALTER，`tier` 为 instant。触发器语句排在 ALTER 语句之后，先全部 DROP 再 CREATE，同名一对合法。重建的触发器的 CREATE 携带 `FOR EACH ROW PRECEDES \`<同组内最近一个本计划之后仍存活的触发器>\``，保持其原有执行位，引用用终名；离组的行（timing / event 被编辑）与新增行不带子句，无存活后继时无子句。重建的副作用如实发生：definer 变为执行连接的用户，`sql_mode` / 字符集 / 创建时间随重建会话刷新。
+MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGGER \`db\`.\`name\`` 与 `CREATE TRIGGER \`db\`.\`name\` {BEFORE\|AFTER} {INSERT\|UPDATE\|DELETE} ON \`db\`.\`table\` FOR EACH ROW <body>` 一对，不进 ALTER，`tier` 为 instant。触发器语句排在 ALTER 语句之后，先全部 DROP 再 CREATE，同名一对合法。重建的触发器的 CREATE 携带 `FOR EACH ROW PRECEDES \`<同组内最近一个本计划之后仍在的触发器>\``，保持其原有执行位，引用用终名；离组的行（timing / event 被编辑）与新增行不带子句，无仍存在的后继时无子句。重建的副作用如实发生：definer 变为执行连接的用户，`sql_mode` / 字符集 / 创建时间随重建会话刷新。
 
 与列编辑联动：body 是不透明文本，列改名不穿过 body；未编辑的触发器零语句；删列撞上触发器引用由服务器裁决，原文透传。
 
@@ -281,7 +281,7 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 | `row_format` | 行格式；渲染大写规范词 |
 | `auto_increment` | 自增计数器下一个值，字符串承载（BIGINT UNSIGNED 超 JSON 数精度） |
 
-出现且与存活值相等的字段不渲染子句（engine / row_format / charset / collation 比对不区分大小写，auto_increment 按数值相等）；空串视同缺省（选项没有可清除的空态）。四个词字段（engine / charset / collation / row_format）须为纯词（仅字母、数字、下划线），否则拒绝——子句串以逗号分隔，别的内容可能夹带第二条子句。渲染并入唯一一条 ALTER：表选项子句位于列与键子句之后、检查的 ALTER / ADD 子句之前（检查的 DROP 子句按既定语序位于语句头部），组内固定次序 `ENGINE → AUTO_INCREMENT → DEFAULT CHARSET → COLLATE → ROW_FORMAT → COMMENT`。
+出现且与现值相等的字段不渲染子句（engine / row_format / charset / collation 比对不区分大小写，auto_increment 按数值相等）；空串视同缺省（选项没有可清除的空态）。四个词字段（engine / charset / collation / row_format）须为纯词（仅字母、数字、下划线），否则拒绝——子句串以逗号分隔，别的内容可能夹带第二条子句。渲染并入唯一一条 ALTER：表选项子句位于列与键子句之后、检查的 ALTER / ADD 子句之前（检查的 DROP 子句按既定语序位于语句头部），组内固定次序 `ENGINE → AUTO_INCREMENT → DEFAULT CHARSET → COLLATE → ROW_FORMAT → COMMENT`。
 
 `tier`：`engine` 或 `row_format` 任一渲染即 rebuild（重建表）；计数器、表默认字符集/排序规则、表注释为 instant。仅表级选项渲染时语句 kind 为 modify。
 
