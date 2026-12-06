@@ -794,7 +794,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 
 	t.Run("the_dropped_successor_is_skipped", func(t *testing.T) {
 		exec("CREATE TRIGGER `" + schema + "`.orders_trg_c BEFORE INSERT ON `" + schema + "`.orders " +
-			"FOR EACH ROW SET NEW.id = NEW.id")
+			"FOR EACH ROW SET @marked = NEW.id")
 		rows := triggerEcho()                                 // orders_trg_a, orders_trg_b, orders_trg_c
 		rows[0].Body = "SET NEW.total = IFNULL(NEW.total, 0)" // edit a
 		rows = append(rows[:1], rows[2])                      // drop b: vanish from the draft
@@ -803,9 +803,12 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(plan.Statements) != 2 ||
-			!strings.Contains(plan.Statements[0].Sql, "DROP TRIGGER `"+schema+"`.`orders_trg_b`") ||
-			!strings.Contains(plan.Statements[1].Sql, "PRECEDES `orders_trg_c`") {
+		// Editing a's body is itself a drop+create pair, so the plan
+		// carries both drops (name-sorted) before the one create.
+		if len(plan.Statements) != 3 ||
+			!strings.Contains(plan.Statements[0].Sql, "DROP TRIGGER `"+schema+"`.`orders_trg_a`") ||
+			!strings.Contains(plan.Statements[1].Sql, "DROP TRIGGER `"+schema+"`.`orders_trg_b`") ||
+			!strings.Contains(plan.Statements[2].Sql, "PRECEDES `orders_trg_c`") {
 			t.Fatalf("the pin must skip the dropped successor:\n%+v", plan.Statements)
 		}
 		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
@@ -832,9 +835,13 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			strings.Contains(plan.Statements[1].Sql, "PRECEDES") {
 			t.Fatalf("the mover must append unpinned:\n%+v", plan.Statements)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
-			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
-			t.Fatalf("apply: %v", err)
+		// The status check matters here: a create that MySQL refuses (a
+		// body illegal in the target timing, say) reports as failed
+		// data, not as an error.
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
+		if err != nil || result.Applied != 2 {
+			t.Fatalf("apply: %v %+v", err, result)
 		}
 		if order := liveGroupOrder("AFTER", "UPDATE"); len(order) != 1 || order[0] != "orders_trg_c" {
 			t.Fatalf("the mover did not land in its new group: %v", order)
