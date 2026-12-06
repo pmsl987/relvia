@@ -36,7 +36,7 @@ import type { MenuItem, MenuScope } from '@/components/grid/draft/menu'
 import type { CellEditorFn } from '@/components/grid/interaction/cellEditor'
 import type { GridColumn } from '@/components/grid/contract'
 import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelection'
-import { seatMoves, seatTargetAt } from '@/components/grid/rowMotion'
+import { slotMoves, targetSlotAt } from '@/components/grid/rowMotion'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
@@ -450,13 +450,13 @@ let endGripDrag: (() => void) | null = null
 
 /** Run one order-changing verb with the settle slide: the pre-move ids
  *  are captured, the verb mutates, and the grid slides every displaced
- *  row from the position it just left (rowMotion.seatMoves handed to
+ *  row from the position it just left (rowMotion.slotMoves handed to
  *  the grid in the same tick as the mutation — that tick is where the
  *  mid-flight residuals are sampled). */
 function withSeatSlide(verb: () => void): void {
   const before = edit.draft.value.map((row) => row.id)
   verb()
-  fieldsGridEl.value?.slideRows(seatMoves(before, edit.draft.value.map((row) => row.id)))
+  fieldsGridEl.value?.slideRows(slotMoves(before, edit.draft.value.map((row) => row.id)))
 }
 
 /** Rows whose position moved from the server's ordinal, by grid
@@ -489,7 +489,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     if (!viewport) return
     // the viewport's top is row zero's unscrolled top; the scroll
     // offset carries the band math back onto the content
-    const target = seatTargetAt(
+    const target = targetSlotAt(
       e.clientY,
       viewport.getBoundingClientRect().top,
       viewport.scrollTop,

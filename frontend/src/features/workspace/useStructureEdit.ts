@@ -609,9 +609,9 @@ export function useStructureEdit(tab: {
    *  position (add then move — the reducer's two ops); the reshape
    *  bumps the epoch. */
   function insertColumnBefore(rowId: number): void {
-    const seat = draft.value.findIndex((candidate) => candidate.id === rowId)
-    if (seat < 0) return
-    fieldsLedger.insertRowAt(newColumnRow(), seat)
+    const index = draft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    fieldsLedger.insertRowAt(newColumnRow(), index)
   }
 
   /** One field's unstage for the columns grid — the draft field
@@ -716,9 +716,9 @@ export function useStructureEdit(tab: {
   /** The insert-before add: the row is placed at the anchor's
    *  position; the reshape bumps the epoch. */
   function insertForeignKeyBefore(rowId: number): void {
-    const seat = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (seat < 0) return
-    fkLedger.insertRowAt(newForeignKeyRow(), seat, false)
+    const index = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    fkLedger.insertRowAt(newForeignKeyRow(), index, false)
   }
 
   /** One field's unstage — the staged value returns to the live
@@ -791,9 +791,9 @@ export function useStructureEdit(tab: {
   /** The insert-before add: the row is placed at the anchor's
    *  position; the reshape bumps the epoch. */
   function insertCheckBefore(rowId: number): void {
-    const seat = checkDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (seat < 0) return
-    checksLedger.insertRowAt(newCheckRow(), seat, false)
+    const index = checkDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    checksLedger.insertRowAt(newCheckRow(), index, false)
   }
 
   /** One field's unstage — the staged value returns to the live
@@ -867,9 +867,9 @@ export function useStructureEdit(tab: {
   /** The insert-before add: the row is placed at the anchor's
    *  position; the reshape bumps the epoch. */
   function insertTriggerBefore(rowId: number): void {
-    const seat = triggerDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (seat < 0) return
-    triggersLedger.insertRowAt(newTriggerRow(), seat, false)
+    const index = triggerDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    triggersLedger.insertRowAt(newTriggerRow(), index, false)
   }
 
   /** One field's unstage — the staged value returns to the live
@@ -975,9 +975,9 @@ export function useStructureEdit(tab: {
   /** The insert-before add: the row is placed at the anchor's
    *  position; the reshape bumps the epoch. */
   function insertIndexBefore(rowId: number): void {
-    const seat = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
-    if (seat < 0) return
-    const row = indexLedger.insertRowAt(newIndexRow(), seat)
+    const index = indexDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (index < 0) return
+    const row = indexLedger.insertRowAt(newIndexRow(), index)
     derivedIndexNames.add(row.id)
   }
 

@@ -228,10 +228,10 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
   /** The insert-before add: the row is placed at the anchor's
    *  position (add then move — the reducer's two ops); the reshape
    *  bumps the epoch. */
-  function insertRowAt(row: Row, seat: number, select = true): Row {
+  function insertRowAt(row: Row, at: number, select = true): Row {
     append([
       { kind: 'rowAdd', row: rowRef(row.id), entity: row },
-      { kind: 'rowMove', row: rowRef(row.id), to: seat },
+      { kind: 'rowMove', row: rowRef(row.id), to: at },
     ])
     if (select) selectedRowId.value = row.id
     epoch.value++

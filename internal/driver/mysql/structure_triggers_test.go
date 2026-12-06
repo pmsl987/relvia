@@ -180,7 +180,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 	})
 }
 
-// The slot-restore driver: seatTriggerCreates is pure, so the ordering
+// The slot-restore driver: orderTriggerCreates is pure, so the ordering
 // semantics run without a connection — synthetic live sets carry the
 // catalog's ACTION_ORDER and the inputs are hand-built from the draft
 // the classifier would produce.
@@ -200,7 +200,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_b": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		if len(statements) != 2 {
 			t.Fatalf("want two creates, got %v", statements)
 		}
@@ -232,7 +232,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_c": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		if len(statements) != 1 || !strings.Contains(statements[0].sql, "PRECEDES `orders_trg_c`") {
 			t.Fatalf("the create must skip past the dropped successor, got %v", statements)
 		}
@@ -253,7 +253,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_b": {name: "orders_trg_b", timing: "BEFORE", event: "UPDATE"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		if len(statements) != 2 {
 			t.Fatalf("want two creates, got %v", statements)
 		}
@@ -285,7 +285,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_b": {name: "orders_trg_b", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_c": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		if len(statements) != 3 {
 			t.Fatalf("want three creates, got %v", statements)
 		}
@@ -319,7 +319,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_x": {name: "orders_trg_x", timing: "AFTER", event: "DELETE"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		if len(statements) != 1 || strings.Contains(statements[0].sql, "PRECEDES") {
 			t.Fatalf("another group's trigger is no successor, got %v", statements)
 		}
@@ -340,7 +340,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_x": {name: "orders_trg_m", timing: "BEFORE", event: "UPDATE"},
 		}
-		statements := seatTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
 		wantName := []string{"orders_trg_a", "orders_trg_b", "orders_trg_z", "orders_trg_m"}
 		if len(statements) != len(wantName) {
 			t.Fatalf("want %d statements, got %v", len(wantName), statements)

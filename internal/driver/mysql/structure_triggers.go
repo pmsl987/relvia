@@ -30,7 +30,7 @@ type triggerGroupKey struct {
 
 // triggerDefinition is one live trigger read whole for planning. Order
 // is the trigger's slot inside its group (the catalog's ACTION_ORDER);
-// it seats recreated triggers and stays internal — the wire's
+// it orders recreated triggers and stays internal — the wire's
 // TriggerMeta carries no order.
 type triggerDefinition struct {
 	Name   string
@@ -270,7 +270,7 @@ func (conn *Conn) triggerChanges(
 		}
 	}
 
-	plan.create = seatTriggerCreates(schema, table, creates, live, claimRow)
+	plan.create = orderTriggerCreates(schema, table, creates, live, claimRow)
 
 	// Drops emit in name order: the block reads as one sorted list,
 	// and a row reorder does not move the statements, so the confirm
@@ -281,7 +281,7 @@ func (conn *Conn) triggerChanges(
 	return plan, nil
 }
 
-// seatTriggerCreates resolves each staying create's PRECEDES clause
+// orderTriggerCreates resolves each staying create's PRECEDES clause
 // and orders the creates for execution. Within one (timing, event)
 // group the recreated triggers run deepest slot first: a PRECEDES
 // reference names a trigger that must exist by then, and that trigger
@@ -290,7 +290,7 @@ func (conn *Conn) triggerChanges(
 // slot (draft adds and group movers) append after them, name order;
 // groups iterate in word order — the order across groups is inert,
 // only kept deterministic.
-func seatTriggerCreates(
+func orderTriggerCreates(
 	schema, table string,
 	creates []triggerCreate,
 	live []triggerDefinition,
@@ -317,7 +317,7 @@ func seatTriggerCreates(
 	// claimed slot — claimed by a row that stays in this group, and
 	// never the row's own origin. Nothing qualifies (a sole trigger, a
 	// dropped or moved-out tail): no clause, the append lands where
-	// the group's end already seats the trigger.
+	// the group's end already orders the trigger.
 	for index := range creates {
 		create := &creates[index]
 		if !create.stayGroup {

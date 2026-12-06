@@ -165,13 +165,13 @@ func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, 
 // carries its final name, a dropped member leaves with its column —
 // are the key it would replace. Equal member lists need no clause;
 // one ALTER carries the key clauses and the column clauses together,
-// so placement is the clause order's only concern. Seats is the key's
+// so placement is the clause order's only concern. Members is the key's
 // final membership either way (the auto_increment membership union
 // reads it whether or not the key itself changes).
 type pkPlan struct {
 	drop  bool     // a DROP PRIMARY KEY clause is part of the ALTER
 	add   []string // the new key's member columns, draft order; nil = no clause
-	seats []string // the key's final members (the draft's intended key)
+	members []string // the key's final members (the draft's intended key)
 }
 
 // primaryKeyChange resolves the draft's key intent against the live
@@ -193,7 +193,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 	}
 	add := orderedPrimaryColumns(draft)
 	if sameStrings(surviving, add) {
-		return pkPlan{seats: add}, nil
+		return pkPlan{members: add}, nil
 	}
 
 	member := make(map[string]bool, len(livePK))
@@ -219,7 +219,7 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 	}
 
 	drop := len(livePK) > 0 && len(surviving) > 0
-	return pkPlan{drop: drop, add: add, seats: add}, nil
+	return pkPlan{drop: drop, add: add, members: add}, nil
 }
 
 // orderedPrimaryColumns reads the intended key order: the draft's
@@ -440,22 +440,22 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		if grade := stepTier(step); tierRank(grade) > tierRank(tier) {
 			tier = grade
 		}
-		seat := ""
+		placement := ""
 		if step.positionFirst {
-			seat = " FIRST"
+			placement = " FIRST"
 		} else if step.positionAfter != "" {
-			seat = " AFTER " + quoteIdent(step.positionAfter)
+			placement = " AFTER " + quoteIdent(step.positionAfter)
 		}
 		switch step.kind {
 		case domain.StructureKindRename:
 			clauses = append(clauses, "CHANGE COLUMN "+quoteIdent(step.draft.Origin)+" "+
-				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
+				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.live, backslashEscapes)+placement)
 		case domain.StructureKindModify:
 			clauses = append(clauses, "MODIFY COLUMN "+quoteIdent(step.draft.Name)+" "+
-				renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
+				renderColumnDefinition(step.draft, step.live, backslashEscapes)+placement)
 		case domain.StructureKindAdd:
 			clauses = append(clauses, "ADD COLUMN "+quoteIdent(step.draft.Name)+" "+
-				renderColumnDefinition(step.draft, nil, backslashEscapes)+seat)
+				renderColumnDefinition(step.draft, nil, backslashEscapes)+placement)
 		case domain.StructureKindDrop:
 			clauses = append(clauses, "DROP COLUMN "+quoteIdent(step.column))
 		}
@@ -488,7 +488,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	}
 	// Secondary-index clauses: all instant (online, reversible, no
 	// rebuild) — drops, then renames, then adds. The foreign key
-	// drops already seated ahead (see the clause order rules above).
+	// drops already placed ahead (see the clause order rules above).
 	if indexClauses := indexChangePlan.clauses(); len(indexClauses) > 0 {
 		clauses = append(clauses, indexClauses...)
 		if kind == "" {

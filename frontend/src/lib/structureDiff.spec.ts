@@ -111,7 +111,7 @@ describe('diffStructure', () => {
     expect(changes).toContainEqual({ kind: 'drop', origin: 'legacy' })
   })
 
-  it('reports a seat move as a modify carrying only the position field', () => {
+  it('reports a position change as a modify carrying only the position field', () => {
     const original = [liveColumn(), liveColumn({ name: 'id', type: 'int', nullable: false })]
     // Swap the two rows' order: the longest sorted subsequence keeps
     // one row put (the plan's own fewest-moves rule), the other moves.

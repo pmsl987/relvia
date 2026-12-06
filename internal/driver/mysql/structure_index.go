@@ -653,9 +653,9 @@ func autoIncrementSeatCheck(
 	// The primary key's final membership — the draft's intended key,
 	// whether or not the key itself changes (an unchanged key still
 	// counts its members in).
-	pkSeats := make(map[string]bool, len(pk.seats))
-	for _, name := range pk.seats {
-		pkSeats[name] = true
+	pkMembers := make(map[string]bool, len(pk.members))
+	for _, name := range pk.members {
+		pkMembers[name] = true
 	}
 
 	// Index membership: each surviving index's effective parts, through
@@ -713,7 +713,7 @@ func autoIncrementSeatCheck(
 		if dropped[name] || dropped[live[index].Name] {
 			continue // the column drops with its membership
 		}
-		if pkSeats[name] || indexSeats[name] {
+		if pkMembers[name] || indexSeats[name] {
 			continue
 		}
 		return planConflict(domain.StructureReasonPkAutoIncrement,

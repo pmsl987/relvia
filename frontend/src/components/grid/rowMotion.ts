@@ -5,10 +5,10 @@
  *  make every offset arithmetic; nothing here measures the layout. */
 
 /** The row slot a drag's pointer is over: the viewport-relative
- *  pointer Y plus the scroll offset, one row per band, clamped to the
+ *  pointer Y plus the scroll offset, one row per slot, clamped to the
  *  row set. This is the grip drag's drop slot; the reorder verb's own
  *  clamp backs this one up. */
-export function seatTargetAt(
+export function targetSlotAt(
   pointerY: number,
   viewportTop: number,
   scrollTop: number,
@@ -16,14 +16,14 @@ export function seatTargetAt(
   rowHeight: number,
 ): number {
   if (rowCount === 0) return 0
-  const band = Math.floor((pointerY - viewportTop + scrollTop) / rowHeight)
-  return Math.max(0, Math.min(rowCount - 1, band))
+  const slot = Math.floor((pointerY - viewportTop + scrollTop) / rowHeight)
+  return Math.max(0, Math.min(rowCount - 1, slot))
 }
 
 /** The per-slot displacement of one reorder: new index → old index, for
  *  rows whose slot changed only (rows that kept their slot animate
  *  nothing). */
-export function seatMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
+export function slotMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
   const moves = new Map<number, number>()
   if (before.length !== after.length) return moves
   const oldIndexById = new Map(before.map((id, index) => [id, index]))
@@ -38,7 +38,7 @@ export function seatMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
  *  slides only when both its old and new slots sit inside — a slot
  *  outside means the row is entering or leaving the window, and there
  *  is no point sliding from a position the user never saw. */
-export function seatInView(
+export function slotInView(
   index: number,
   scrollTop: number,
   viewportHeight: number,

@@ -69,7 +69,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "id", Type: "int", Primary: true},
 			}},
-			want: pkPlan{seats: []string{"id"}},
+			want: pkPlan{members: []string{"id"}},
 		},
 		{
 			name:   "key kept through a rename",
@@ -78,7 +78,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "oid", Type: "int", Primary: true},
 			}},
-			want: pkPlan{seats: []string{"oid"}},
+			want: pkPlan{members: []string{"oid"}},
 		},
 		{
 			name:   "key removed",
@@ -97,7 +97,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "id", Name: "id", Type: "int"},
 				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
 			}},
-			want: pkPlan{drop: true, add: []string{"label"}, seats: []string{"label"}},
+			want: pkPlan{drop: true, add: []string{"label"}, members: []string{"label"}},
 		},
 		{
 			name:   "key removed while its auto_increment column stays",
@@ -137,7 +137,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				},
 				PrimaryColumns: []string{"a", "id"},
 			},
-			want: pkPlan{drop: true, add: []string{"a", "id"}, seats: []string{"a", "id"}},
+			want: pkPlan{drop: true, add: []string{"a", "id"}, members: []string{"a", "id"}},
 		},
 		{
 			name:   "a partial explicit list falls back to the draft order",
@@ -151,7 +151,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				},
 				PrimaryColumns: []string{"b"},
 			},
-			want: pkPlan{drop: true, add: []string{"id", "a", "b"}, seats: []string{"id", "a", "b"}},
+			want: pkPlan{drop: true, add: []string{"id", "a", "b"}, members: []string{"id", "a", "b"}},
 		},
 		{
 			name:   "key column dropping removes the key with it",
@@ -168,7 +168,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
 				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
 			}},
-			want: pkPlan{add: []string{"label"}, seats: []string{"label"}},
+			want: pkPlan{add: []string{"label"}, members: []string{"label"}},
 		},
 		{
 			name:   "key added onto a new column under its final name",
@@ -178,7 +178,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "id", Name: "id", Type: "int"},
 				{Name: "sku", Type: "varchar(20)", Primary: true},
 			}},
-			want: pkPlan{add: []string{"sku"}, seats: []string{"sku"}},
+			want: pkPlan{add: []string{"sku"}, members: []string{"sku"}},
 		},
 		{
 			name:   "composite key kept whole",
@@ -188,7 +188,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "a", Name: "a", Type: "int", Primary: true},
 				{Origin: "b", Name: "b", Type: "int", Primary: true},
 			}},
-			want: pkPlan{seats: []string{"a", "b"}},
+			want: pkPlan{members: []string{"a", "b"}},
 		},
 		{
 			name:   "composite key kept through renames",
@@ -198,7 +198,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "a", Name: "x", Type: "int", Primary: true},
 				{Origin: "b", Name: "y", Type: "int", Primary: true},
 			}},
-			want: pkPlan{seats: []string{"x", "y"}},
+			want: pkPlan{members: []string{"x", "y"}},
 		},
 		{
 			name:   "composite key shrinks when a member column drops",
@@ -207,7 +207,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
 				{Origin: "b", Name: "b", Type: "int", Primary: true},
 			}},
-			want: pkPlan{seats: []string{"b"}},
+			want: pkPlan{members: []string{"b"}},
 		},
 		{
 			name:   "composite key member revoked",
@@ -217,7 +217,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "a", Name: "a", Type: "int", Primary: true},
 				{Origin: "b", Name: "b", Type: "int"},
 			}},
-			want: pkPlan{drop: true, add: []string{"a"}, seats: []string{"a"}},
+			want: pkPlan{drop: true, add: []string{"a"}, members: []string{"a"}},
 		},
 		{
 			name:   "composite key widened by a member claim",
@@ -228,7 +228,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "b", Name: "b", Type: "int", Primary: true},
 				{Origin: "id", Name: "id", Type: "int", Primary: true},
 			}},
-			want: pkPlan{drop: true, add: []string{"a", "b", "id"}, seats: []string{"a", "b", "id"}},
+			want: pkPlan{drop: true, add: []string{"a", "b", "id"}, members: []string{"a", "b", "id"}},
 		},
 		{
 			name:   "member order is the draft order",
@@ -238,7 +238,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "b", Name: "b", Type: "int", Primary: true},
 				{Origin: "a", Name: "a", Type: "int", Primary: true},
 			}},
-			want: pkPlan{drop: true, add: []string{"b", "a"}, seats: []string{"b", "a"}},
+			want: pkPlan{drop: true, add: []string{"b", "a"}, members: []string{"b", "a"}},
 		},
 		{
 			name:   "auto_increment member keeps its seat through the rekey",
@@ -248,7 +248,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "id", Name: "id", Type: "int", Primary: true},
 				{Origin: "label", Name: "label", Type: "varchar(50)", Primary: true},
 			}},
-			want: pkPlan{drop: true, add: []string{"id", "label"}, seats: []string{"id", "label"}},
+			want: pkPlan{drop: true, add: []string{"id", "label"}, members: []string{"id", "label"}},
 		},
 		{
 			name:   "auto_increment member dropping lets the key change in the same ALTER",
@@ -258,7 +258,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 				{Origin: "a", Name: "a", Type: "int"},
 				{Origin: "b", Name: "b", Type: "int", Primary: true},
 			}},
-			want: pkPlan{drop: true, add: []string{"b"}, seats: []string{"b"}},
+			want: pkPlan{drop: true, add: []string{"b"}, members: []string{"b"}},
 		},
 	}
 	for _, testCase := range cases {

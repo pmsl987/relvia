@@ -452,9 +452,9 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 		liveIndex("k_a", "BTREE", colPart("a")),
 	}
 
-	t.Run("no seat anywhere refuses", func(t *testing.T) {
+	t.Run("no key anywhere refuses", func(t *testing.T) {
 		err := autoIncrementSeatCheck(liveColumns,
-			pkPlan{drop: true, seats: []string{"a"}},
+			pkPlan{drop: true, members: []string{"a"}},
 			liveIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
 			nil)
@@ -463,10 +463,10 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("a secondary seat covers it", func(t *testing.T) {
+	t.Run("a secondary key covers it", func(t *testing.T) {
 		// k_a staged with the auto_increment column as a part.
 		err := autoIncrementSeatCheck(liveColumns,
-			pkPlan{drop: true, seats: []string{"a"}},
+			pkPlan{drop: true, members: []string{"a"}},
 			liveIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("id"))},
 			nil)
@@ -477,7 +477,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 
 	t.Run("staying in the PK passes", func(t *testing.T) {
 		err := autoIncrementSeatCheck(liveColumns,
-			pkPlan{seats: []string{"id"}},
+			pkPlan{members: []string{"id"}},
 			liveIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
 			nil)
@@ -486,12 +486,12 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 		}
 	})
 
-	t.Run("an unchanged key still seats its members (the nil-draft echo)", func(t *testing.T) {
+	t.Run("an unchanged key still members its members (the nil-draft echo)", func(t *testing.T) {
 		// The regression: a key the draft leaves alone plans no key
 		// clauses, and its members must still count — the standard
 		// auto_increment primary-key table plans clean.
 		err := autoIncrementSeatCheck(liveColumns,
-			pkPlan{seats: []string{"id"}},
+			pkPlan{members: []string{"id"}},
 			liveIndexes,
 			nil, // no index edits
 			nil)

@@ -67,7 +67,7 @@ import {
   ROW_HEIGHT,
   scrolledColumnRange,
 } from './columnSizing'
-import { parseTransformY, seatInView, slideFromOffset } from './rowMotion'
+import { parseTransformY, slotInView, slideFromOffset } from './rowMotion'
 import { overlayPosition } from './overlayAnchor'
 import { applyPanelDatePick, mergePanelTime } from './interaction/calendarGrid'
 import DateCellOverlay from './interaction/DateCellOverlay.vue'
@@ -1674,7 +1674,7 @@ function slideElement(target: HTMLElement | null, from: number): void {
 
 /** An in-place reorder's slide. The host captures its row order before
  *  the move verb, mutates, then hands the per-slot displacement
- *  (new index → old index, from rowMotion.seatMoves) here — same tick
+ *  (new index → old index, from rowMotion.slotMoves) here — same tick
  *  as the mutation, before the re-render: each slot still shows its
  *  previous content, and that mid-flight transform belongs to the row
  *  now leaving it, so it is sampled as the row's residual. */
@@ -1689,8 +1689,8 @@ function slideRows(moves: Map<number, number>): void {
   }
   void nextTick().then(() => {
     for (const [newIndex, oldIndex] of moves) {
-      if (!seatInView(newIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
-      if (!seatInView(oldIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
+      if (!slotInView(newIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
+      if (!slotInView(oldIndex, el.scrollTop, el.clientHeight, ROW_HEIGHT)) continue
       const from = slideFromOffset(oldIndex, newIndex, residual.get(oldIndex) ?? 0, ROW_HEIGHT)
       slideElement(bodyRowEl(newIndex), from)
       slideElement(gutterRowEl(newIndex), from)
@@ -2182,7 +2182,7 @@ defineExpose({
    *  in-place reorders. */
   breatheRow,
   /** The slot-swap slide for an in-place reorder: call in the same
-   *  tick as the mutation, with rowMotion.seatMoves(before, after). */
+   *  tick as the mutation, with rowMotion.slotMoves(before, after). */
   slideRows,
   /** The focused cell, read-only. */
   focusedCell: computed(() => focusedCell.value),

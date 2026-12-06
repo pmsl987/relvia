@@ -315,7 +315,7 @@ func TestMetadataIntegration(t *testing.T) {
 		changeColumn := strings.Index(sqlText, "CHANGE COLUMN")
 		zz := strings.Index(sqlText, "`zz_new_fk`")
 		if !(dropFk < changeColumn && changeColumn < addFk && addFk < zz) {
-			t.Fatalf("clause seats wrong (dropFk %d, changeColumn %d, addFk %d, zz %d): %s",
+			t.Fatalf("clauses ordered wrong (dropFk %d, changeColumn %d, addFk %d, zz %d): %s",
 				dropFk, changeColumn, addFk, zz, sqlText)
 		}
 		if plan.Statements[0].Tier != domain.StructureTierRebuild {
