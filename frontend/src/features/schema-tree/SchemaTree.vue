@@ -864,8 +864,8 @@ async function exportTable(format: ExportFormat): Promise<void> {
 
                   <!-- columns: no extra block indent — the rows mirror
                        the table row's chevron+icon advance so column
-                       names sit under the table name (text staircase,
-                       not container staircase) -->
+                       names sit under the table name (text indent,
+                       not container nesting) -->
                   <div v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))">
                     <div
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
@@ -992,7 +992,7 @@ async function exportTable(format: ExportFormat): Promise<void> {
       </div>
     </UiDialog>
 
-    <!-- table context menu (open data is live; DDL opens the shell) -->
+    <!-- table context menu (open data works; DDL opens the shell) -->
     <UiPopoverMenu
       :open="!!tableMenu"
       :x="tableMenu?.x ?? 0"

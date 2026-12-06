@@ -18,7 +18,7 @@ const loadedAt = new Date().toLocaleTimeString()
 const grid = useTemplateRef<InstanceType<typeof Grid>>('grid')
 
 // Raw DOM event stream: which mouse/drag events actually reach the
-// document and in what order — a swallowed mouseup (native text drag)
+// document and in what order — a consumed mouseup (native text drag)
 // or a surprise selectstart shows itself here, one reproduction away.
 const RAW_EVENTS = ['mousedown', 'mouseup', 'click', 'dblclick', 'dragstart', 'dragend', 'selectstart'] as const
 

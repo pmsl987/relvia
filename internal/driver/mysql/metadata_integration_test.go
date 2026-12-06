@@ -109,7 +109,7 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("column key projection wrong: id=%q name=%q created_at=%q",
 				id.ColumnKey, name.ColumnKey, createdAt.ColumnKey)
 		}
-		// A bare NOT NULL PK with no default: the insert band's
+		// A bare NOT NULL PK with no default: the insert block's
 		// required flag.
 		if id.Default != nil || !id.InsertRequired {
 			t.Fatalf("id must be insert-required without a default: %+v", id)
@@ -279,7 +279,7 @@ func TestMetadataIntegration(t *testing.T) {
 	// the adds emit in name order.
 	t.Run("foreign_key_plan", func(t *testing.T) {
 		draft := domain.StructureDraft{
-			// The columns grid is whole-grid too: every live column is
+			// The columns grid is whole-grid too: every current column is
 			// present, and the rename edits its row in place.
 			Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},

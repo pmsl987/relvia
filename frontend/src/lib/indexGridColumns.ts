@@ -44,18 +44,18 @@ export const INDEX_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = Objec
 )
 
 /** The draft row's cell values, slot-aligned to INDEX_COLUMN_SPEC's
- *  order; the untouched kind and unique carry the live values. */
+ *  order; the untouched kind and unique carry the current values. */
 export function indexRowValues(
   row: StructureDraftIndex,
-  live: { kind?: string; unique?: boolean; comment?: string } | undefined,
+  current: { kind?: string; unique?: boolean; comment?: string } | undefined,
 ): unknown[] {
-  const kind = row.kind !== '' ? row.kind.toUpperCase() : live?.kind ?? 'BTREE'
+  const kind = row.kind !== '' ? row.kind.toUpperCase() : current?.kind ?? 'BTREE'
   const valueOf: Record<IndexGridColumnSpec['field'], unknown> = {
     name: row.name,
     parts: row.partsText,
-    unique: row.unique ?? live?.unique ?? false,
+    unique: row.unique ?? current?.unique ?? false,
     kind,
-    comment: row.comment ?? live?.comment ?? '',
+    comment: row.comment ?? current?.comment ?? '',
   }
   return INDEX_COLUMN_SPEC.map((column) => valueOf[column.field])
 }

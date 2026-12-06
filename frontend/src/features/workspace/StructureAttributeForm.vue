@@ -8,7 +8,7 @@
  * charset block, a generated column the read-only expression, every
  * row the invisibility toggle. The controls read and stage the draft
  * fields; the wire's plan channel renders the statements against the
- * live table.
+ * current table.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -19,10 +19,10 @@ import type { StructureDraftColumn } from '@/lib/structureDiff'
 import { splitTypeText, unsignedInHead } from '@/lib/mysqlTypes'
 
 const props = defineProps<{
-  /** The selected draft row; null renders nothing (the band's empty
+  /** The selected draft row; null renders nothing (the strip's empty
    *  state is absence, not a shell). */
   row: StructureDraftColumn | null
-  /** The live column — the untouched baseline the staged marks and
+  /** The current column — the untouched baseline the staged marks and
    *  the untouched-state fallbacks read against. */
   live: {
     type?: string
@@ -68,13 +68,13 @@ const isString = computed(() => STRING_FAMILIES.has(family.value))
 const isGenerated = computed(() => (props.live?.extra ?? '').includes('GENERATED'))
 
 /** The form paints for every row — a family with no conditional block
- *  still earns the invisibility line, so the band never reads as a
+ *  still earns the invisibility line, so the strip never reads as a
  *  rendering failure; the empty family is a state, not an absence. */
 const hasRow = computed(() => props.row !== null)
 
 // --- values: the draft fields (always present — the draft stages the
-// wire's states from the live column at load); 'none' stages the
-// on-update clause off, switching on keeps a live precision variant
+// wire's states from the current column at load); 'none' stages the
+// on-update clause off, switching on keeps an existing precision variant
 // verbatim and stages the bare word from nothing ---
 
 const autoIncrement = computed(() => props.row?.autoIncrement === 'on')
@@ -94,16 +94,16 @@ const hasOnUpdate = computed(() => {
   return value !== '' && value !== 'none'
 })
 
-/** The live column's own clause — the switching-on checkbox restores
- *  a precision variant verbatim (the draft's 'none' waystation does
- *  not keep it; the live column is its source). */
+/** The current column's own clause — the switching-on checkbox restores
+ *  a precision variant verbatim (the draft's 'none' sentinel does
+ *  not keep it; the current column is its source). */
 const currentOnUpdateClause = computed(() => {
   const live = props.live?.extra ?? ''
   const marker = live.indexOf('on update ')
   return marker >= 0 ? live.slice(marker + 'on update '.length).trim() : ''
 })
 
-/** The clause a switching-on checkbox stages: a live precision
+/** The clause a switching-on checkbox stages: an existing precision
  *  variant keeps its own spelling, from nothing stages the bare
  *  word. */
 function stageOnUpdate(): string {
@@ -132,8 +132,8 @@ function stageCharset(nextCharset: string): void {
   emit('stage', 'charset', carried ? `${nextCharset}:${collation.value}` : nextCharset)
 }
 
-// --- staging marks: the row wash on lines whose staged value diverges
-// from the live column's — the changed-cell tint's form-level sibling.
+// --- staging marks: a visual pass over the lines whose staged value
+// diverges from the current column's — the changed-cell tint's form-level sibling.
 const stagedAutoIncrement = computed(
   () => (props.row?.autoIncrement === 'on') !== (props.live?.extra ?? '').includes('auto_increment'),
 )
@@ -180,7 +180,7 @@ const stagedInvisible = computed(
 
     <!-- on update: the datetime family — a flag, not a choice: the
          clause's only value is one word (CURRENT_TIMESTAMP), so
-         the checkbox stages it; switching on keeps a live precision
+         the checkbox stages it; switching on keeps an existing precision
          variant verbatim, from nothing stages the bare word -->
     <UiFormField
       v-if="isDatetime"

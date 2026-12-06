@@ -120,7 +120,7 @@ const props = withDefaults(defineProps<{
   deletedRows?: Set<number>
   /** The trailing block of new rows (staged inserts): the block's rows
    *  carry the `*` gutter mark (the green body is the host's
-   *  changed-cells wash, the structure grids' new-row design). */
+   *  changed-cells tint, the structure grids' new-row design). */
   newRowCount?: number
   /** Column comments (name → text) for the header's comment line — the
    *  metadata side channel; query-result grids have none. */
@@ -147,10 +147,10 @@ const props = withDefaults(defineProps<{
    *  grid. */
   bottomPad?: number
   /** The gutter's row-move verb tooltip text — presence turns the
-   *  gutter button per row into a slim drag grip (the row handle's own
-   *  column, outside the scroll). The press emits gripPress; the host
+   *  gutter button per row into a slim drag handle (the row handle's own
+   *  column, outside the scroll). The press emits handlePress; the host
    *  owns the drag. */
-  rowGrip?: string
+  rowHandle?: string
   /** Instance pin for the row-number gutter — absent follows the
    *  global settings store; pinned hosts decouple from its flips. */
   rowNumbers?: boolean
@@ -173,7 +173,7 @@ const emit = defineEmits<{
   /** Right-click on a column header — the host renders the header menu. */
   headerMenu: [payload: { x: number; y: number; column: string }]
   /** The text editor's trailing action button was pressed (the
-   *  calendar entry's decoration slot); the host summons its overlay.
+   *  calendar entry's decoration slot); the host opens its overlay.
    *  The payload carries the CELL's box (the overlay aligns to the
    *  cell — the combobox list's anchoring mind), not the button's.
    *  The edit session stays open — the press never takes focus. */
@@ -184,9 +184,9 @@ const emit = defineEmits<{
       column: string
     },
   ]
-  /** A press on the gutter's drag grip — button-filtered,
+  /** A press on the gutter's drag handle — button-filtered,
    *  row-addressed; the drag gesture lives with the host. */
-  gripPress: [row: number, event: PointerEvent]
+  handlePress: [row: number, event: PointerEvent]
   /** A header drag finished (the drop): the column moves before
    *  `before` (null = the tail) — the same contract the column panel's
    *  drag speaks, so one host handler serves both entries. */
@@ -237,7 +237,7 @@ const header = ref<HTMLElement | null>(null)
  *  in both: sticky cells, no per-frame JS. */
 const headerScroll = ref<HTMLElement | null>(null)
 
-/** The row under the pointer, for the hover band. Tracked by
+/** The row under the pointer, for the hover stripe. Tracked by
  *  coordinates from one viewport mousemove, not per-row listeners:
  *  virtualized rows enter and leave the DOM under a still pointer,
  *  which never fires enter events — the y math stays correct through
@@ -256,7 +256,7 @@ let pointerY = -1
 
 /** A held button means an interaction owns the pointer (selection
  *  drag, edit sweep): its own paint already marks the position, a
- *  hover band on top reads as noise, and its re-renders would fight
+ *  hover stripe on top reads as noise, and its re-renders would fight
  *  the interaction's — hover stands down until the button releases. */
 function onHoverMove(event: MouseEvent): void {
   pointerY = event.clientY
@@ -264,8 +264,8 @@ function onHoverMove(event: MouseEvent): void {
 }
 
 /** Wheel-scrolling moves rows under a still pointer — recompute from
- *  the remembered y so the band keeps marking the row under the
- *  pointer. A cleared band means the pointer left; it stays left. */
+ *  the remembered y so the stripe keeps marking the row under the
+ *  pointer. A cleared stripe means the pointer left; it stays left. */
 function onHoverScroll(): void {
   if (hoveredRow.value !== -1) hoveredRow.value = rowAtY(pointerY)
 }
@@ -463,7 +463,7 @@ function scrollBy(dx: number, dy: number): void {
   container.scrollTop += dy
 }
 /** The cell under a client point, clamped into the scrollport minus
- *  its bars — a fling past the rim reads as its edge row (a drag may
+ *  its bars — a fling past the edge reads as its edge row (a drag may
  *  leave the viewport). */
 function hitTest(x: number, y: number): { row: number; column: number } | null {
   const container = viewport.value
@@ -531,7 +531,7 @@ function isFocusedCell(row: number, column: number): boolean {
  *  chip, later the option list): the caret is still reachable, so a
  *  blur there must not settle the session. Clicking another cell runs
  *  setFocus on mousedown (before the native blur), so a
- *  viewport-bound blur during a live session only happens for the
+ *  viewport-bound blur during an active session only happens for the
  *  overlays. */
 function onOverlaySurface(node: Node | null): boolean {
   if (!node) return false
@@ -544,7 +544,7 @@ function onSessionSurface(node: Node | null): boolean {
 }
 
 /** A press anywhere but the editing cell and the session's own
- *  overlays leaves the session — another cell, the blank band under
+ *  overlays leaves the session — another cell, the blank strip under
  *  the rows, the header, the gutter, anything outside the grid — and
  *  closes the overlays with it. The blur alone misses the controls that
  *  keep focus by preventing the press default (the column header, the
@@ -580,7 +580,7 @@ function focusedRowValues(): readonly unknown[] | null {
   return cell ? (props.rows[cell.row] ?? null) : null
 }
 
-/** The live resolution of the focused cell's draft against its editor
+/** The active resolution of the focused cell's draft against its editor
  *  kind (null on plain-text columns and on an empty draft — nothing is
  *  wrong yet): the normalized text a commit would send, or 'invalid'
  *  for the red ring. The commit gate itself lives in the interaction
@@ -759,7 +759,7 @@ function onPanelPick(dateText: string): void {
   editorPanelOpen.value = false
 }
 
-/** The panel's time row merges live (same rule as a pick, mirrored
+/** The panel's time row merges in real time (same rule as a pick, mirrored
  *  diverged flag); a rejecting text merges nothing — the row's own
  *  ring says why. */
 function onPanelTimeInput(timeText: string): void {
@@ -804,7 +804,7 @@ const panelAnchor = computed(() => {
 // overflow-hidden clipper (truncate) AND the containing block
 // (sticky/absolute), so anything anchored below its row-height box
 // paints zero pixels — invisible in every environment, state or no
-// state. Coordinates come from the focused cell's live rect: below by
+// state. Coordinates come from the focused cell's current rect: below by
 // default, flipped above near the window's bottom edge, clamped to
 // the window on the left (overlayPosition, pure math).
 const overlayAnchor = ref<{ left: number; top: number } | null>(null)
@@ -836,7 +836,7 @@ const chipText = computed(() => {
   return resolution.normalized !== editDraft.value ? resolution.normalized : null
 })
 
-/** The query channel's cell geometry: the live client rect of the
+/** The query channel's cell geometry: the current client rect of the
  *  cell at (row, raw index), null when the row is not rendered
  *  (virtualization) or the session has moved on. */
 function cellRect(
@@ -952,7 +952,7 @@ function forceVirtualizerSync(): void {
 
 // Sometimes the initial window calculation runs before the layout or
 // scroll state is final (fresh mount, KeepAlive re-attach), leaving a
-// blank band that only the next scroll fixes — force one recalculation
+// blank strip that only the next scroll fixes — force one recalculation
 // once everything has settled. Same entry point the adapter itself uses
 // for options changes; a no-op when state was already correct.
 onMounted(() => {
@@ -972,7 +972,7 @@ onMounted(() => {
 onActivated(() => {
   forceVirtualizerSync()
   // The re-attach frame can leave the visible range stale (the blank
-  // band at the return edge). One pixel out and back, a frame apart,
+  // strip at the return edge). One pixel out and back, a frame apart,
   // fires two real scroll events and re-derives the range through the
   // virtualizer's own listeners — a same-frame write-back dispatches
   // none.
@@ -994,12 +994,12 @@ onDeactivated(() => {
   document.removeEventListener('mouseup', endDrags)
   document.removeEventListener('pointerdown', onOutsidePress, true)
   // Settle the edit session before the freeze: a parked focused input
-  // would swallow the next press after reactivation (it reads as
+  // would consume the next press after reactivation (it reads as
   // native caret territory). The draft commits; nothing survives focus.
   clearFocus()
   resetDrag()
   endResize()
-  hoveredRow.value = -1 // the pointer is elsewhere; the band must not persist
+  hoveredRow.value = -1 // the pointer is elsewhere; the stripe must not persist
 })
 
 /** One release ends whichever drag runs — cell or gutter; only one can
@@ -1044,7 +1044,7 @@ const scrollLeft = ref(0)
 const viewportWidth = ref(0)
 
 const shownColumns = computed(() => {
-  // User order first (a header drag's live preview stands in for it),
+  // User order first (a header drag's active preview stands in for it),
   // pins partition on top of it — the pane leads, keeping the user's
   // relative order inside it.
   const ordered = pinnedFirst(
@@ -1060,7 +1060,7 @@ const columnWidths = computed(() => shownColumns.value.map(({ column }) => effec
 const offsets = computed(() => columnOffsets(columnWidths.value))
 const totalWidth = computed(() => offsets.value[offsets.value.length - 1] ?? 0)
 /** The content's scroll width: the columns alone — the gutter (the
- *  drag grip's home) lives outside the scroller. */
+ *  drag handle's home) lives outside the scroller. */
 const contentWidth = computed(() => totalWidth.value)
 
 // --- frozen pane: the pinned columns stay at the left edge while the
@@ -1181,8 +1181,8 @@ function endResize(): void {
 // Double-click the resize handle: fit the column to its content — the
 // header label and every loaded cell of the column, measured with the
 // canvas (string widths, no layout passes). The scan covers all loaded
-// rows capped at 50k; the result clamps into the band the type
-// heuristics live in, so a long-text column fits its viewport band
+// rows capped at 50k; the result clamps into the range the type
+// heuristics live in, so a long-text column fits its viewport range
 // rather than its longest row.
 const AUTOFIT_SCAN_CAP = 50_000
 const AUTOFIT_MAX_WIDTH = 400
@@ -1237,7 +1237,7 @@ onBeforeUnmount(endResize)
 // (dead zone + press delay, or a wide swipe) — a sloppy click must
 // not jumble columns. Past the threshold the dragged header floats
 // under the pointer (a ghost), and each midpoint the pointer crosses
-// splices a PREVIEW order: the other columns FLIP aside live — body
+// splices a PREVIEW order: the other columns FLIP aside in real time — body
 // cells included — and the release commits the preview through the
 // panel's own reorder contract (a seamless switch: the layout
 // already shows it). A drag never crosses the pane boundary: pinning
@@ -1250,14 +1250,14 @@ const HEADER_DRAG_DELAY_MS = 120
 let headerPress: { name: string; x: number; y: number; t: number } | null = null
 /** The dragged column's name, null while no drag runs. */
 const headerDragged = ref<string | null>(null)
-/** The live preview order while the drag runs (null = no splice yet) —
+/** The active preview order while the drag runs (null = no splice yet) —
  *  shownColumns renders through it and the FLIP watcher animates every
  *  change, so the yield is the ordinary reorder path wearing a
  *  preview. */
 const headerPreviewOrder = ref<string[] | null>(null)
 /** The ghost's drift off its frozen base (see headerGrabLeft): the
  *  pointer's travel since the grab, plus the scroll since then on the
- *  scrolled band — auto-scroll moves the slot under the pointer, and
+ *  scrolled range — auto-scroll moves the slot under the pointer, and
  *  the ghost must not lag it. A pinned header never scrolls, so its
  *  drift carries no scroll term (the sticky element does not move
  *  with the content). */
@@ -1269,11 +1269,11 @@ const headerGhostDx = ref(0)
  *  tab-strip model (the dragged one holds still, the others make
  *  way). */
 const headerGrabLeft = ref(0)
-// A finished drag swallows the click that follows its release — reset
+// A finished drag consumes the click that follows its release — reset
 // on a timeout, not in the click handler: released off the header, no
-// click ever arrives and a flag reset there would swallow the next
+// click ever arrives and a flag reset there would consume the next
 // real one.
-let headerSwallowed = false
+let headerConsumed = false
 let headerScrollRaf = 0
 let headerPointerX = 0
 let headerGrabX = 0
@@ -1345,7 +1345,7 @@ function dragHeaderStep(): void {
   headerPreviewOrder.value = next
 }
 
-/** The same edge band the cell drag's auto-scroll uses, horizontal
+/** The same edge zone the cell drag's auto-scroll uses, horizontal
  * only — the header cannot scroll vertically. Scrolling the body
  * carries the header along through the standing scroll sync. */
 function headerScrollStep(): void {
@@ -1396,8 +1396,8 @@ function releaseHeaderDrag(): void {
         ].filter((el): el is HTMLElement => !!el)
       : []
   const floated = new Map(settle.map((el) => [el, el.getBoundingClientRect().left]))
-  headerSwallowed = true
-  setTimeout(() => (headerSwallowed = false), 0)
+  headerConsumed = true
+  setTimeout(() => (headerConsumed = false), 0)
   endHeaderDrag()
   if (slot >= 0 && before !== dragged) emit('reorder', dragged, before)
   void nextTick(() => {
@@ -1512,14 +1512,14 @@ function onHeaderContext(event: MouseEvent, column: string): void {
   emit('headerMenu', { x: event.clientX, y: event.clientY, column })
 }
 
-/** The gutter drag grip's press: button-filtered, row-addressed; the
+/** The gutter drag handle's press: button-filtered, row-addressed; the
  *  drag gesture lives with the host. The default is cancelled —
  *  the press must not start a text selection (the drag follows the
  *  pointer stream, not the mouse one). */
-function onGripDown(event: PointerEvent, row: number): void {
+function onHandleDown(event: PointerEvent, row: number): void {
   if (event.button !== 0) return
   event.preventDefault()
-  emit('gripPress', row, event)
+  emit('handlePress', row, event)
 }
 
 // The column panel's locate: bring one column fully into view and
@@ -1531,7 +1531,7 @@ function revealColumn(name: string): void {
   const slot = shownColumns.value.findIndex(({ column }) => column.name === name)
   const element = viewport.value
   if (slot === -1 || !element) return
-  // A pinned column is always in view — the chase would have nowhere
+  // A pinned column is always in view — the follow would have nowhere
   // to go; only the arrival flash applies.
   if (slot < pinnedCount.value) {
     flashColumn(name)
@@ -1545,7 +1545,7 @@ function revealColumn(name: string): void {
   if (left < element.scrollLeft + paneWidth.value) target = Math.max(0, left - paneWidth.value)
   else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
   // The flash starts when the travel ends — starting it with the
-  // chase would spend it mid-flight, before the eye arrives.
+  // follow would spend it mid-flight, before the eye arrives.
   if (target !== element.scrollLeft) animateScroll(element, target, () => flashColumn(name))
   else flashColumn(name)
 }
@@ -1561,7 +1561,7 @@ let revealRaf = 0
 /** The reveal jump becomes a short exponential follow (the selection
  *  box's own language): the eye keeps the travel's direction and
  *  distance instead of teleporting. User input cancels — their scroll
- *  wins, and a cancelled chase flashes nothing. */
+ *  wins, and a cancelled follow flashes nothing. */
 let revealAbort: AbortController | null = null
 
 function animateScroll(element: HTMLElement, target: number, onArrive: () => void): void {
@@ -1576,7 +1576,7 @@ function animateScroll(element: HTMLElement, target: number, onArrive: () => voi
     const before = element.scrollLeft
     element.scrollLeft = before + (target - before) * k
     // scrollLeft snaps to device pixels: a sub-pixel tail makes no
-    // progress and would chase forever — snap the last stretch; it is
+    // progress and would follow forever — snap the last stretch; it is
     // invisible.
     const stalled = Math.abs(element.scrollLeft - before) < 0.5
     if (stalled || Math.abs(target - element.scrollLeft) < 1) {
@@ -1597,10 +1597,10 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(revealRaf)
 })
 
-/** The row band's paint: one class per resolved tone — the focused
- *  band marks the current row at the selection wash's strength but,
+/** The row stripe's paint: one class per resolved tone — the focused
+ *  stripe marks the current row at the selection tint's strength but,
  *  borderless and full width, never reads as a selection extent. The
- *  zebra stripe is the fallback (a view wash, not a state — odd rows
+ *  zebra stripe is the fallback (a view tint, not a state — odd rows
  *  only, so the first row keeps the card's own). */
 const ROW_TONE_CLASS: Record<RowTone, string> = {
   'row-deleted': 'bg-error/15',
@@ -1698,7 +1698,7 @@ function slideRows(moves: Map<number, number>): void {
   })
 }
 
-/** Live preview for a captured fill: while the session runs, a pending
+/** Active preview for a captured fill: while the session runs, a pending
  *  cell renders the draft itself, and both its text and its NULL
  *  styling read the draft — an empty original must not paint its
  *  placeholder classes under incoming text. Every other cell falls
@@ -1709,8 +1709,8 @@ function previewText(row: number, index: number, value: unknown): unknown {
 }
 
 /** A frozen cell is the only opaque cell in the grid — the pane must
- *  not leak the scrolled content behind it. The washes that normally
- *  stack as translucent layers (the row band under the cell, the
+ *  not leak the scrolled content behind it. The tints that normally
+ *  stack as translucent layers (the row stripe under the cell, the
  *  changed fill on it) collapse into one computed background: several
  *  background-color utilities on one element resolve by stylesheet
  *  order, not by intent. The zebra stripe merges into the base at the
@@ -1737,7 +1737,7 @@ function frozenCellBg(row: number, index: number): string {
   return base
 }
 
-/** The frozen header cell's backdrop: the header wash (bg-muted/75)
+/** The frozen header cell's backdrop: the header tint (bg-muted/75)
  *  pre-composited over the card, one opaque value instead of a
  *  translucent class over scrolled cells sliding underneath. */
 const FROZEN_HEADER_BG = 'color-mix(in oklab, var(--muted) 75%, var(--card))'
@@ -1782,7 +1782,7 @@ function onGutterWheel(event: WheelEvent): void {
 }
 
 // --- selection paints on the cells themselves — no overlay box, no
-// pane twin, no chase. The wash and the region border are one inline
+// pane twin, no follow. The tint and the region border are one inline
 // box-shadow list: the fill via an oversized inset spread, the border
 // as 1px inset lines on exactly the edges where the set-neighbor is
 // absent. Zero layout impact (a real border would shift the text on
@@ -1794,24 +1794,24 @@ function onGutterWheel(event: WheelEvent): void {
 // interpolating cell every frame, and the 999px spread makes each of
 // those paints large — one crossing animates dozens of cells and the
 // frame budget dies. The spreadsheet convention snaps per cell too. ---
-const SELECTION_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%, transparent)'
+const SELECTION_TINT = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 10%, transparent)'
 // A captured fill's queued cells while the edit session runs: the same
 // hue family as the editor ring (one operation), one step lighter than
-// the selection wash and frameless — it is a promise, not a selection.
-// The commit hands the paint over to the staged wash (success).
-const PENDING_FILL_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 7%, transparent)'
-// The floating column during a header drag: the same wash family one
+// the selection tint and frameless — it is a promise, not a selection.
+// The commit hands the paint over to the staged tint (success).
+const PENDING_FILL_TINT = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 7%, transparent)'
+// The floating column during a header drag: the same tint family one
 // step lighter still — a held thing, not a selected one.
-const GHOST_COLUMN_WASH = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 5%, transparent)'
+const GHOST_COLUMN_TINT = 'inset 0 0 0 999px color-mix(in oklab, var(--primary) 5%, transparent)'
 const PANE_EDGE_SHADOW =
   '2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent)' // mirrors .pane-edge
 
 /** A plain header click picks the column alone; Ctrl/Cmd+click toggles
  *  it into the pick — multi-column selection for the batch verbs. A
- *  finished header drag swallows its own release click (the drag was
+ *  finished header drag consumes its own release click (the drag was
  *  the gesture, not a pick). */
 function headerClick(event: MouseEvent, index: number): void {
-  if (headerSwallowed) return
+  if (headerConsumed) return
   if (event.ctrlKey || event.metaKey) toggleColumn(index)
   else selectColumn(index)
 }
@@ -1819,22 +1819,22 @@ function headerClick(event: MouseEvent, index: number): void {
 /** One cell's shadow stack: the pane edge (the last pinned cell) plus
  *  the selection's fill and boundary lines — only where the cell
  *  itself is the painter: a column paints its own selection when its
- *  band's box does not own it (the pane's twin absent, or a
+ *  range's box does not own it (the pane's twin absent, or a
  *  non-contiguous set the box cannot follow); scrolled cells likewise
- *  hand off to the band box when it owns their band. */
+ *  hand off to the range box when it owns their range. */
 function cellShadow(row: number, index: number, paneEdge: boolean, painted: boolean): string | undefined {
   const parts: string[] = []
   if (paneEdge) parts.push(PANE_EDGE_SHADOW)
   const marked = bodyDecorations.value.isMarked
   if (painted && marked(row, index, 'selected')) {
-    parts.push(SELECTION_WASH)
+    parts.push(SELECTION_TINT)
     if (!marked(row - 1, index, 'selected')) parts.push('inset 0 1px 0 0 var(--primary)')
     if (!marked(row + 1, index, 'selected')) parts.push('inset 0 -1px 0 0 var(--primary)')
     if (!marked(row, index - 1, 'selected')) parts.push('inset 1px 0 0 0 var(--primary)')
     if (!marked(row, index + 1, 'selected')) parts.push('inset -1px 0 0 0 var(--primary)')
   }
-  if (marked(row, index, 'fill-pending')) parts.push(PENDING_FILL_WASH)
-  if (marked(row, index, 'ghost-column')) parts.push(GHOST_COLUMN_WASH)
+  if (marked(row, index, 'fill-pending')) parts.push(PENDING_FILL_TINT)
+  if (marked(row, index, 'ghost-column')) parts.push(GHOST_COLUMN_TINT)
   return parts.length > 0 ? parts.join(', ') : undefined
 }
 
@@ -1850,9 +1850,9 @@ function slotVisible(slot: number): boolean {
 /** The data index of each shown column's slot. */
 const slotOfData = computed(() => new Map(shownColumns.value.map(({ index }, slot) => [index, slot])))
 
-/** The selection's bounding row/slot range within a slot band — the
+/** The selection's bounding row/slot range within a slot range — the
  *  one derivation all three box projections speak. `slotIn` picks the
- *  band (scrolled slots, pane slots, or every slot for the gutter's
+ *  range (scrolled slots, pane slots, or every slot for the gutter's
  *  row-only view); a pick widens to full columns when no cells joined;
  *  the full-rectangle guard (optional — the gutter's box means "rows
  *  touched", which a split selection still has) keeps a box honest
@@ -1883,8 +1883,8 @@ function selectionBounds(
   )
 }
 
-/** The selection's scrolled band as one box — the follow's home turf.
- *  Derived from the set (occluded slots never joined, so the band is
+/** The selection's scrolled range as one box — the follow's home turf.
+ *  Derived from the set (occluded slots never joined, so the range is
  *  contiguous by construction); the full-rectangle guard falls back to
  *  per-cell painting for the shapes a box cannot be (the
  *  discontiguous future). A picked column follows the same convention
@@ -1905,14 +1905,14 @@ const selectionBox = computed(() => {
   }
 })
 
-/** Whether the box owns the scrolled band — when it does, scrolled
+/** Whether the box owns the scrolled range — when it does, scrolled
  *  cells leave selection painting to it (one moving element, the
  *  frame budget's old friend). */
 const boxPaintsScrolled = computed(() => selectionBox.value !== null)
 
-/** The pane's own segment of the same selection — the band box's twin,
+/** The pane's own segment of the same selection — the range box's twin,
  *  so a selection crossing the pane edge moves as one body on both
- *  sides (the pane cells used to light up instantly while the band was
+ *  sides (the pane cells used to light up instantly while the box was
  *  still gliding). Same derivation with the slot range capped below
  *  the pinned count, same full-rectangle guard. */
 const selectionPaneBox = computed(() => {
@@ -1955,7 +1955,7 @@ const selectionGutterBox = computed(() => {
 })
 
 /** The split selection's gutter segments — static siblings of the
- *  chased box, painted instantly like the body's per-cell fallback for
+ *  followed box, painted instantly like the body's per-cell fallback for
  *  the shapes a box cannot be. */
 const splitGutterRuns = computed(() =>
   gutterDecorations.value.length > 1
@@ -1966,7 +1966,7 @@ const splitGutterRuns = computed(() =>
     : [],
 )
 
-/** The box chases its target every frame instead of via a CSS
+/** The box follows its target every frame instead of via a CSS
  *  transition. A transition retarget mid-flight restarts its curve —
  *  sprint out of the old target, settle into the new one — so chained
  *  cell crossings pulse, which reads as dropped frames. Per-frame
@@ -1976,16 +1976,16 @@ const splitGutterRuns = computed(() =>
  *  constant — a tight τ kills the visible glide, a loose τ trails the
  *  pointer. But the two percepts never coexist: tracking matters only
  *  while the target hops, animation only once it goes quiet. So two
- *  regimes switched by target quiet-time: fast drags never pause long
+ *  modes switched by target quiet-time: fast drags never pause long
  *  enough to release and hug the pointer; slow drags release between
  *  crossings and every hop becomes a short glide; the drag stop and
  *  programmatic extents (shift+click, shift+arrows) close their
  *  remaining gap visibly. */
 const BOX_TRACK_TAU = 50 // ms — target hopping: hug it
 const BOX_SETTLE_TAU = 160 // ms — target quiet: glide the gap shut
-const BOX_QUIET_MS = 100 // hop silence that switches the regime
-/** One chased rectangle. The scrolled band's box and the pane's twin
- *  are two instances sharing one rAF and one regime clock — the two
+const BOX_QUIET_MS = 100 // hop silence that switches the mode
+/** One followed rectangle. The scrolled range's box and the pane's twin
+ *  are two instances sharing one rAF and one mode clock — the two
  *  segments of a single selection move as one body. */
 interface BoxFollow {
   anim: { left: number; top: number; width: number; height: number }
@@ -2077,14 +2077,14 @@ function boxStep(now: number): void {
 
 watch(
   [selectionBox, selectionPaneBox, selectionGutterBox],
-  ([band, pane, gutter], [prevBand, prevPane, prevGutter]) => {
-    if (!band && !pane && !gutter) return
+  ([box, pane, gutter], [prevBox, prevPane, prevGutter]) => {
+    if (!box && !pane && !gutter) return
     boxTargetAt = performance.now()
     // A fresh box starts ON its target (no fly-in from a stale spot);
     // later hops always glide from wherever the box stands — even
-    // after the chase had fully settled in between.
+    // after the follow had fully settled in between.
     for (const [follow, target, prev] of [
-      [boxFollows[0], band, prevBand],
+      [boxFollows[0], box, prevBox],
       [boxFollows[1], pane, prevPane],
       [boxFollows[2], gutter, prevGutter],
     ] as const) {
@@ -2105,7 +2105,7 @@ watch(
 onBeforeUnmount(() => cancelAnimationFrame(boxRaf))
 onDeactivated(() => {
   // The handle must zero with the cancel: a stale non-zero boxRaf keeps
-  // every restart guard (`!boxRaf`) false, freezing the chase at its
+  // every restart guard (`!boxRaf`) false, freezing the follow at its
   // last geometry across the KeepAlive boundary.
   cancelAnimationFrame(boxRaf)
   boxRaf = 0
@@ -2188,7 +2188,7 @@ defineExpose({
   focusedCell: computed(() => focusedCell.value),
   /** Abort the open edit without committing — for hosts that replace
    *  the focused cell's content programmatically (the staged paste);
-   *  a live draft would otherwise clobber the new value on blur. */
+   *  an active draft would otherwise clobber the new value on blur. */
   cancelEdit,
   /** The first picked column, read-only — the paste anchor's
    *  fallback. */
@@ -2373,12 +2373,12 @@ defineExpose({
             v-for="virtualRow in virtualizer.getVirtualItems()"
             :key="virtualRow.index"
           >
-            <!-- the drag-grip gutter: the host's row-move verb starts
-                 here; a staged-deleted row's grip goes inert. The row
+            <!-- the drag-handle gutter: the host's row-move verb starts
+                 here; a staged-deleted row's handle goes inert. The row
                  tint keeps its projection — the gutter stays the row's
                  own column, only the verb changes. -->
             <button
-              v-if="rowGrip !== undefined"
+              v-if="rowHandle !== undefined"
               type="button"
               tabindex="-1"
               :data-index="virtualRow.index"
@@ -2392,8 +2392,8 @@ defineExpose({
                 height: ROW_HEIGHT + 'px',
                 lineHeight: ROW_HEIGHT + 'px',
               }"
-              :title="rowGrip"
-              @pointerdown="onGripDown($event, virtualRow.index)"
+              :title="rowHandle"
+              @pointerdown="onHandleDown($event, virtualRow.index)"
             >
               <GripVertical class="size-3" />
             </button>
@@ -2428,7 +2428,7 @@ defineExpose({
             class="pointer-events-none absolute border border-primary bg-primary/10"
           ></div>
           <!-- split selections: the touched rows' own segments, the
-               contiguous case handled by the chased box above -->
+               contiguous case handled by the followed box above -->
           <div
             v-for="(run, index) in splitGutterRuns"
             :key="index"
@@ -2560,10 +2560,10 @@ defineExpose({
                  directly, no edit session (the "display stays text"
                  rule bends for exactly this kind). The wrapper covers
                  the whole cell (inset-0, past the cell's padding) and
-                 carries the focused wash on its OWN layer, the way the
+                 carries the focused tint on its OWN layer, the way the
                  text cells carry theirs on their input: a toggled cell
-                 is staged at once, and the staged tint and the wash on
-                 one element would resolve by stylesheet order, not by
+                 is staged at once, and the staged tint and the focused
+                 tint on one element would resolve by stylesheet order, not by
                  intent. The control itself is display only (no pointer
                  events) — the click belongs to the cell, so the native
                  box never flips a second time; the keydown is bound on
@@ -2589,7 +2589,7 @@ defineExpose({
               <!-- the icon checkbox cell: the host's icon
                    paints the checked mark (the Key column's toggle —
                    unchecked keeps the cell empty); the checkbox's whole
-                   machinery (whole-cell click, Space, focus wash) runs
+                   machinery (whole-cell click, Space, focus tint) runs
                    on it unchanged -->
               <component
                 :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
@@ -2783,8 +2783,8 @@ defineExpose({
             </template>
           </div>
         </div>
-        <!-- The scrolled band's selection: ONE box object (fill and
-             border live on the same div, so they cannot desync), chased
+        <!-- The scrolled range's selection: ONE box object (fill and
+             border live on the same div, so they cannot desync), followed
              per frame; its left sliver slides under the pane's opaque
              pinned cells. The pane's twin below is the same follow's
              second projection — one selection, one motion, on both

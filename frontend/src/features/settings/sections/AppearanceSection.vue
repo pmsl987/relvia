@@ -98,7 +98,7 @@ const themePick = computed<ThemeChoice>({
 /** Preset cards are this section's only previewed group — the
  * difference between presets is surface separation, which only a
  * miniature reads at a glance. Fixed zinc palette classes, so the
- * preview never follows the live theme. The presets shape the
+ * preview never follows the current theme. The presets shape the
  * default palette only: under a pack the cards disable — a pack
  * ships its official colors, and the pick resumes when it is off. */
 interface PresetCard {
@@ -107,7 +107,7 @@ interface PresetCard {
   surface: string
   card: string
   cardBg: string
-  band: string
+  bar: string
 }
 
 const presetCards = computed<PresetCard[]>(() => [
@@ -117,7 +117,7 @@ const presetCards = computed<PresetCard[]>(() => [
     surface: 'bg-zinc-100',
     card: '',
     cardBg: 'bg-zinc-50',
-    band: 'bg-zinc-200',
+    bar: 'bg-zinc-200',
   },
   {
     value: 'retro',
@@ -125,7 +125,7 @@ const presetCards = computed<PresetCard[]>(() => [
     surface: 'bg-zinc-200',
     card: 'border border-zinc-500 shadow-1',
     cardBg: 'bg-white',
-    band: 'bg-zinc-500',
+    bar: 'bg-zinc-500',
   },
 ])
 </script>
@@ -150,11 +150,11 @@ const presetCards = computed<PresetCard[]>(() => [
           @click="setSurface(preset.value)"
         >
           <span class="block h-14 overflow-hidden rounded" :class="preset.surface">
-            <span :class="preset.band" class="block h-2" />
+            <span :class="preset.bar" class="block h-2" />
             <span class="flex gap-1 p-1">
               <span class="block h-8 w-3 rounded" :class="[preset.cardBg, preset.card]" />
               <span class="flex flex-1 flex-col gap-1">
-                <span :class="preset.band" class="block h-1.5 rounded" />
+                <span :class="preset.bar" class="block h-1.5 rounded" />
                 <span class="mt-1 block h-3 w-2/3 rounded" :class="[preset.cardBg, preset.card]" />
               </span>
             </span>

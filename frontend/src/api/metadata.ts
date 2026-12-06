@@ -31,7 +31,7 @@ export interface ColumnMeta {
   default?: string | null
   /** An INSERT omitting this column would fail (NOT NULL, no
    *  default, no auto-increment escape) — the driver judges, the
-   *  band flags it before the server rejects the apply. */
+   *  bar flags it before the server rejects the apply. */
   insert_required?: boolean
   /** The server's column-level index projection: 'PRI' | 'UNI' |
    *  'MUL' | absent (none). Composite members beyond the leading
@@ -138,7 +138,7 @@ export function fetchTables(connectionId: string, schema: string): Promise<Table
   return rpc<TableMeta[]>('metadata.tables', { connection_id: connectionId, schema })
 }
 
-/** Not memoized: storage stats drift, so every summon refetches. */
+/** Not memoized: storage stats drift, so every opening refetches. */
 export function fetchTableInfo(
   connectionId: string,
   schema: string,
@@ -161,7 +161,7 @@ export function clearMetadataCache(): void {
 }
 
 /** Drop one table's memoized columns — the structure editor refetches
- *  after its applies changed the live shape. */
+ *  after its applies changed the current shape. */
 export function invalidateColumns(connectionId: string, schema: string, table: string): void {
   columnsCache.delete(`${connectionId}:${schema}.${table}`)
 }

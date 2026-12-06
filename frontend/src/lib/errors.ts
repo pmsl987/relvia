@@ -26,7 +26,7 @@ export function isQueryCancelled(error: unknown): boolean {
 /**
  * A plan refusal names its cause: the server codes the reason
  * (reason_code + column/type params) and the cause reads in the
- * user's language — a generic "the draft disagrees with the live
+ * user's language — a generic "the draft disagrees with the current
  * table" says nothing a person can act on. Unknown reason codes fall
  * back to the generic message.
  */

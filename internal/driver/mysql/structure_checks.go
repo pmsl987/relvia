@@ -1,7 +1,7 @@
 package mysql
 
 // The checks section's plan: the draft's check rows resolve against
-// the live constraints, and MySQL's missing rename or in-place
+// the current constraints, and MySQL's missing rename or in-place
 // rewrite means every definition change renders a DROP+ADD pair —
 // only the isolated enforced flip renders the narrower ALTER CHECK.
 // Clause order follows semantics: the DROP CHECK clauses run before
@@ -90,7 +90,7 @@ func bareClause(clause string) string {
 	return strings.TrimSpace(clause[1 : len(clause)-1])
 }
 
-// checkDefinitions reads the table's live check constraints over the
+// checkDefinitions reads the table's current check constraints over the
 // plan's pooled connection — table_constraints locates the table
 // (the clause table names none), the join carries the clause, and the
 // enforced flag comes off SHOW CREATE TABLE (the clause table does
@@ -137,8 +137,8 @@ func (conn *Conn) checkDefinitions(ctx context.Context, pooled *sql.Conn, schema
 	return checks, nil
 }
 
-// checkChanges resolves the draft's check rows against the live
-// constraints. Whole-grid semantics: a live constraint no draft row
+// checkChanges resolves the draft's check rows against the current
+// constraints. Whole-grid semantics: a current constraint no draft row
 // claims is dropped; a claimed row whose effective definition changed
 // renders a DROP+ADD pair (MySQL has no rename or in-place rewrite),
 // and the isolated enforced flip renders the narrower ALTER CHECK.
@@ -174,7 +174,7 @@ func (conn *Conn) checkChanges(
 	}
 
 	plan := checkPlan{}
-	// Whole-grid drops: a live constraint no draft row claims. A
+	// Whole-grid drops: a current constraint no draft row claims. A
 	// claimed-and-changed constraint drops with its pair below.
 	for _, check := range current {
 		if !claimed[check.Name] {
@@ -196,7 +196,7 @@ func (conn *Conn) checkChanges(
 		}
 		seen[name] = true
 
-		// A stale origin — the live constraint the row claims to edit
+		// A stale origin — the current constraint the row claims to edit
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
 		if row.Origin != "" && currentByName[row.Origin] == nil {
@@ -207,7 +207,7 @@ func (conn *Conn) checkChanges(
 		currentRow := currentByName[row.Origin]
 
 		// The unchanged check runs first: a row the server already
-		// holds renders no clauses — and no validation either, the live
+		// holds renders no clauses — and no validation either, the current
 		// constraint is its own proof.
 		if currentRow != nil && name == row.Origin &&
 			strings.TrimSpace(row.Expression) == currentRow.Expression &&
@@ -224,7 +224,7 @@ func (conn *Conn) checkChanges(
 				"the check "+name+" has no expression",
 				map[string]any{"name": name})
 		}
-		// The enforced flag: nil carries the live value; a new
+		// The enforced flag: nil carries the current value; a new
 		// constraint without a stage reads ENFORCED — the server's
 		// default.
 		enforced := currentRow == nil || currentRow.Enforced
@@ -250,7 +250,7 @@ func (conn *Conn) checkChanges(
 	}
 
 	// The alters and adds emit in name order (the drop clauses read
-	// the live catalog's own name order): a row reorder does not move
+	// the current catalog's own name order): a row reorder does not move
 	// the statements, so the confirm hash stays stable.
 	sort.Strings(plan.alter)
 	sort.Strings(plan.add)
@@ -279,7 +279,7 @@ func (conn *Conn) checkChanges(
 // refuseCheckNameCollisions refuses a new (or renamed) name that
 // collides with a check constraint the run does not release. A name
 // this run frees is available again — the whole-grid drop (an
-// unclaimed live constraint) or a rename's origin drop precedes the
+// unclaimed current constraint) or a rename's origin drop precedes the
 // add in the clause order, and a same-name pair is legal for checks
 // (unlike foreign keys' 1826). A name a surviving constraint holds
 // refuses: the server's own duplicate-name error would land at apply.
@@ -314,8 +314,8 @@ func refuseCheckNameCollisions(
 	return nil
 }
 
-// sameEnforced compares a staged enforced flag against the live one
-// (a nil stage carries the live value). The unchanged pre-check's
+// sameEnforced compares a staged enforced flag against the current one
+// (a nil stage carries the current value). The unchanged pre-check's
 // three-state comparison.
 func sameEnforced(staged *bool, current bool) bool {
 	return staged == nil || *staged == current

@@ -151,7 +151,7 @@ type ColumnMeta struct {
 	Default *string `json:"default,omitempty"`
 	// InsertRequired marks a column an INSERT may not omit — NOT NULL,
 	// no default, and none of the server's implicit escapes. The
-	// insert band flags these before the server rejects the apply.
+	// insert block flags these before the server rejects the apply.
 	InsertRequired bool `json:"insert_required,omitempty"`
 	// ColumnKey is the server's own column-level index projection:
 	// "PRI" (primary-key member), "UNI" (leading column of a unique

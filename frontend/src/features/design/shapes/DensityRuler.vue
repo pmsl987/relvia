@@ -67,7 +67,7 @@ const rows = [
     </div>
 
     <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-      Live surfaces at real size
+      Working surfaces at real size
     </h2>
     <div class="max-w-2xl overflow-hidden rounded border border-border">
       <div class="h-7 border-b border-border bg-muted/50 px-2 font-mono text-2xs font-semibold leading-7">

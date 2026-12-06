@@ -21,7 +21,7 @@ export interface StructureDraftForeignKey {
   /** The reference cell's free text — the single editor. */
   referenceText: string
   /** The staged action word ('restrict' | 'cascade' | 'set null' |
-   *  'no action') or '' (untouched — carry the live value). */
+   *  'no action') or '' (untouched — carry the current value). */
   onUpdate: string
   onDelete: string
   /** A staged delete (a brand-new row leaves outright). */
@@ -41,11 +41,11 @@ export type ForeignKeyChange =
   | { kind: 'redefine'; origin: string; fk: StructureDraftForeignKey; fields: ForeignKeyField[] }
 
 /** The actions compare through the shared synonym rule; an untouched
- *  side ('' — the live value carries) never reads as a change. The
- *  staged words are the lowercase set, the live side the server's own
+ *  side ('' — the current value carries) never reads as a change. The
+ *  staged words are the lowercase set, the current side the server's own
  *  spellings. */
-function sameAction(live: string, staged: string): boolean {
-  return staged === '' || sameActionWords(live, staged)
+function sameAction(current: string, staged: string): boolean {
+  return staged === '' || sameActionWords(current, staged)
 }
 
 export function diffForeignKeys(
@@ -61,15 +61,15 @@ export function diffForeignKeys(
       changes.push({ kind: 'add', fk: row })
       continue
     }
-    const live = currentByName.get(row.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
+    const current = currentByName.get(row.origin)
+    if (!current) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: ForeignKeyField[] = []
     if (row.name.trim() !== row.origin) fields.push('name')
-    if (JSON.stringify(row.columns) !== JSON.stringify(live.columns)) fields.push('columns')
-    if (row.referenceText !== `${live.ref_table}(${live.ref_columns.join(', ')})`) fields.push('reference')
-    if (!sameAction(live.on_update, row.onUpdate)) fields.push('on_update')
-    if (!sameAction(live.on_delete, row.onDelete)) fields.push('on_delete')
+    if (JSON.stringify(row.columns) !== JSON.stringify(current.columns)) fields.push('columns')
+    if (row.referenceText !== `${current.ref_table}(${current.ref_columns.join(', ')})`) fields.push('reference')
+    if (!sameAction(current.on_update, row.onUpdate)) fields.push('on_update')
+    if (!sameAction(current.on_delete, row.onDelete)) fields.push('on_delete')
     if (fields.length > 0) {
       changes.push({ kind: 'redefine', origin: row.origin, fk: row, fields })
     }

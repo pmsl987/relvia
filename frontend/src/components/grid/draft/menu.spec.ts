@@ -53,7 +53,7 @@ describe('useDraftMenu scope snapshot', () => {
     })
   })
 
-  it('a spanning selection splits live and staged-deleted rows into buckets', () => {
+  it('a spanning selection splits current and staged-deleted rows into buckets', () => {
     const scope = opened({
       selection: {
         rows: [0, 1],
@@ -127,7 +127,7 @@ describe('useDraftMenu revert targets', () => {
     expect(scope?.unstageCellBatch).toEqual([{ rowId: 10, field: 'name' }])
   })
 
-  it('new rows have no live value to return to — no revert target', () => {
+  it('new rows have no current value to return to — no revert target', () => {
     const scope = opened({ row: 2 }, revertingIO)
     expect(scope?.unstageCell).toBeNull()
     expect(scope?.unstageCellBatch).toBeNull()

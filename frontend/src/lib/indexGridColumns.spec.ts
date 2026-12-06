@@ -57,7 +57,7 @@ describe('indexGridColumns', () => {
     expect(values[INDEX_FIELD_COLUMNS.name]).toBe('n')
     expect(values[INDEX_FIELD_COLUMNS.parts]).toBe('a')
     expect(values[INDEX_FIELD_COLUMNS.unique]).toBe(false)
-    expect(values[INDEX_FIELD_COLUMNS.kind]).toBe('BTREE') // the staged '' carries the live kind
+    expect(values[INDEX_FIELD_COLUMNS.kind]).toBe('BTREE') // the staged '' carries the current kind
     expect(values[INDEX_FIELD_COLUMNS.comment]).toBe('')
   })
 })

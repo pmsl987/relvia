@@ -176,7 +176,7 @@ const edit = useTableEdit(() => ({
   },
 }))
 
-/** The live rows' count — the display array's prefix length; the staged
+/** The current rows' count — the display array's prefix length; the staged
  *  insert block follows it (id-addressed, survives page swaps). */
 const pageRowCount = computed(() => result.value?.rows.length ?? 0)
 
@@ -251,7 +251,7 @@ const changedCells = computed(() => {
   return changed
 })
 
-/** The display rows' two identities: live rows by page coordinate, the
+/** The display rows' two identities: current rows by page coordinate, the
  *  trailing block by insert id (insertBlock.ts owns the seam). The one
  *  kind test — every consumer routes through here. */
 function resolveDisplayRow(rowIndex: number): DataRowRef | null {
@@ -301,7 +301,7 @@ const dataWalkIO: SelectionIO<CoordinateRowRef> = {
   apply: dataCellApply,
 }
 
-/** The data grid's wiring bundle: fill and clear walk the live rows
+/** The data grid's wiring bundle: fill and clear walk the current rows
  *  (the primary key drops out of the clear — read-only by contract,
  *  and a whole-row selection always spans it); the paste clamps to
  *  the loaded page (updates cannot grow the table). The row delete
@@ -397,7 +397,7 @@ const displayColumns = computed(() =>
 
 /** A paste with structure (tab or newline) stages cell by cell from
  *  the anchor — the focused cell, the picked column's first row, or
- *  the grid's top-left. An anchor in the live rows clamps to the
+ *  the grid's top-left. An anchor in the current rows clamps to the
  *  loaded page (updates cannot grow the table); an anchor in the
  *  insert block grows it. A plain single value stays with the input's
  *  native paste. The paste replaced the focused cell's content — the
@@ -441,7 +441,7 @@ function showAppliedNotice(message: string): void {
  *  resize writes and the layout order reads. */
 const widthOverrides = ref<Record<string, number>>({})
 
-/** Row removal by refs: live rows stage their delete (restorable),
+/** Row removal by refs: current rows stage their delete (restorable),
  *  insert rows drop out of the block (undoable through the ledger);
  *  one gesture covers a mixed batch. */
 function removeRowsByRefs(refs: DataRowRef[]): void {
@@ -517,10 +517,10 @@ function emptyValue(text: string, column: string): string | null {
 }
 
 /** Past this scale an apply stops being glance-verifiable — the staged
- *  washes turn one homogeneous tint and the counts beside the verbs
+ *  marks turn one homogeneous tint and the counts beside the verbs
  *  become abstract numbers. The commit is the one irreversible step,
  *  so past the threshold it restates the scale once, as a guard
- *  dialog. Below it, zero friction: the washes ARE the review. */
+ *  dialog. Below it, zero friction: the staged marks ARE the review. */
 const APPLY_CONFIRM_SCALE = 100
 const applyGuard = ref(false)
 
@@ -571,7 +571,7 @@ useUndoKeys(
 async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
   // commit together. The refetch then replaces the page in place —
-  // the staged washes hold the grid steady through the round trip,
+  // the staged marks hold the grid steady through the round trip,
   // and the buffer clears only once the fresh page has loaded (the
   // values never flash back to the originals in between). The refetch
   // is flagged so its epoch bump skips the drop notice: committed
@@ -671,7 +671,7 @@ watch(loading, (busy) => {
   if (busy) workspace.previewCell = null
 })
 
-// Preview-panel wiring: the grid's live projection reaches the dock
+// Preview-panel wiring: the grid's current projection reaches the dock
 // tagged with this tab; a focused insert-row cell carries the insert
 // origin (the value is the staged projection, dock-side edits route
 // back into the insert channel); edits made in the dock come back
@@ -788,7 +788,7 @@ const findMatches = computed(() =>
   findGridMatches(displayRows.value, findColumnOrder.value, findQuery.value),
 )
 
-// Typing jumps to the first match live (the browser-find behavior);
+// Typing jumps to the first match immediately (the browser-find behavior);
 // every keystroke restarts the walk.
 watch(findQuery, () => {
   findIndex.value = 0
@@ -979,7 +979,7 @@ const {
 }))
 
 // Column visibility lives in a right-edge panel at the table's full
-// height (ColumnPanel); changes are seen live on the grid next to it.
+// height (ColumnPanel); changes are seen at once on the grid next to it.
 const columnsPanel = ref(false)
 const dataTableEl = useTemplateRef<InstanceType<typeof Grid>>('dataTableEl')
 
@@ -1046,7 +1046,7 @@ function doHideColumn(name: string): void {
 
 // --- cell context menu: the mechanism owns the scope snapshot and
 // the dispatch; the entries declare the host's verbs. Row identity
-// is the display row's kind — live rows by page coordinate + the
+// is the display row's kind — current rows by page coordinate + the
 // epoch it was captured under (a pick after a page swap is stale and
 // voids itself), insert rows by id. ---
 const dataMenuIO: MenuIO<DataRowRef> = {
@@ -1082,7 +1082,7 @@ const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
 const dataStageGate = computed(() => dataGrid.view.editable)
 
 /** The cells a set-null may touch: the selection's non-key cells on
- *  live rows, else the clicked cell alone (a key is never null — a
+ *  current rows, else the clicked cell alone (a key is never null — a
  *  provable failure the verb excludes; deleted rows are owned by
  *  their delete). Insert rows take their key from the user — every
  *  cell is eligible there. */
@@ -1097,13 +1097,13 @@ function nullEligibleCells(
   return cellEligible(clicked) ? [clicked] : []
 }
 
-/** The live coordinate of a revert target — insert rows never carry
+/** The current coordinate of a revert target — insert rows never carry
  * one (the menu suppresses their revert targets). */
 function currentIndexOf(ref: DataRowRef): number | null {
   return ref.kind === 'coordinate' ? ref.index : null
 }
 
-/** Set-NULL by cell: live rows stage through the page channel, insert
+/** Set-NULL by cell: current rows stage through the page channel, insert
  *  cells through the insert channel — one gesture covers a mixed
  *  selection. */
 function stageNullsByCell(cells: Array<{ row: number; column: string }>): void {
@@ -1136,7 +1136,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
   {
     verb: 'cellMenu.related',
     icon: Table2,
-    // A jump filters the target table by a live row's value — insert
+    // A jump filters the target table by a current row's value — insert
     // rows have no row to jump from yet.
     visible: (scope) =>
       scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
@@ -1178,7 +1178,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
         : t('cellMenu.undo'),
     run: (scope) => {
       const targets = scope.unstageCellBatch ?? []
-      // Live rows revert through the page channel, insert cells through
+      // Current rows revert through the page channel, insert cells through
       // the insert channel — one gesture covers a mixed selection.
       edit.runGesture(() => {
         const live = targets
@@ -1228,7 +1228,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
     },
   },
   {
-    // Live rows stage their delete; insert rows drop out of the block.
+    // Current rows stage their delete; insert rows drop out of the block.
     verb: 'cellMenu.deleteRow',
     icon: Trash2,
     visible: (scope) =>
@@ -1295,7 +1295,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
 ]
 
 /** Ctrl/Cmd+Delete shares the menu's staging primitives; the key is
- *  immediate — no snapshot, no staleness. Live rows keep the single-row
+ *  immediate — no snapshot, no staleness. Current rows keep the single-row
  *  toggle; a lone listed insert row removes itself (the listed row, not
  *  the focus row the single path would take). */
 const runRowDelete = useDraftRowDelete<DataRowRef>(() => ({
@@ -1404,7 +1404,7 @@ function commitPageJump(): void {
 
 // The bottom dock overlays the shell's lower edge. Query tabs honor it
 // with their split clamp; this tab has no internal split, so the whole
-// tab yields — rows and the footer stay clear of the dock band instead
+// tab yields — rows and the footer stay clear of the dock strip instead
 // of hiding under it.
 const dockInset = computed(() => (workspace.bottomOpen ? workspace.bottomHeight : 0))
 
@@ -1756,7 +1756,7 @@ onMounted(async () => {
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in
          this tab can raise it. The action row sits above it (z-30):
-         Stop is the one live button there, every query verb is
+         Stop is the one enabled button there, every query verb is
          disabled while loading. The apply overlay below covers the
          row too — a transaction owns the tab exclusively -->
     <UiOverlay v-if="loadingPaint">

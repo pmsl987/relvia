@@ -89,7 +89,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 
 	t.Run("a name a surviving constraint holds refuses", func(t *testing.T) {
 		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
-		// Both live names claimed: nothing releases, the gate refuses.
+		// Both current names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
 		err := refuseCheckNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {

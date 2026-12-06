@@ -4,7 +4,7 @@
  * caller's coordinates, dismissed by Escape, a press outside the card, or
  * any scroll (the card is screen-anchored; scrolling would detach it from
  * the anchor it points at).
- * No backdrop overlay — it would swallow the hover events a menubar
+ * No backdrop overlay — it would consume the hover events a menubar
  * needs for open-then-sweep title switching. Toggle-style callers must
  * stopPropagation on their trigger's mousedown or the closing press
  * would immediately reopen on the same click. Items go in the slot as

@@ -6,7 +6,7 @@
  * epoch wiring, the action bundle (fill / clear / paste), the
  * row-delete verb, and the add verb's reveal. The tab keeps its own
  * projections and events (the fields tab's type compose and key
- * marks, the overlays' summons); the factory stops at the assembly —
+ * marks, the overlays' opening); the factory stops at the assembly —
  * the grid differences stay with the tabs.
  */
 
@@ -51,7 +51,7 @@ export interface StructureGridIO<Row extends StructureRowIdentity> {
   headerLabels: ComputedRef<Record<string, string>>
   /** The narrow columns' fixed widths (local map, not persisted). */
   widthOverrides?: Record<string, number>
-  /** The grip verb's standing mark (the fields grid's moved rows). */
+  /** The handle verb's standing mark (the fields grid's moved rows). */
   movedRows?: () => Set<number>
   /** Paste growth: lines past the draft's end append a new row each
    *  (the indexes / foreign keys grids); absent clamps to the rows. */
@@ -275,22 +275,22 @@ export function useStructureGrid<Row extends StructureRowIdentity>(io: Structure
   }
 }
 
-/** The parts overlays' summon state machine (one per tab): the toggle
- *  summon from the cell's action entry, the suppression window that
+/** The parts overlays' opening state machine (one per tab): the opening
+ *  toggle from the cell's action entry, the suppression window that
  *  recognizes the press that just closed it (the outside-press guard
  *  runs on pointerdown — before this click), and the compose/close
  *  verbs. */
-export interface PartsSummonPayload {
+export interface PartsOpenPayload {
   cell: { left: number; top: number; right: number; bottom: number }
   row: number
   column: string
 }
 
-export function usePartsSummon(io: {
-  /** The summoned cell's column name. */
+export function usePartsOpen(io: {
+  /** The triggering cell's column name. */
   column: string
   /** The draft row at the addressed grid index; a deleted row
-   *  summons nothing. */
+   *  opens nothing. */
   rowAt: (rowIndex: number) => { id: number; deleted?: boolean } | null | undefined
   /** The cell text the popover opens over. */
   textOf: (rowId: number) => string
@@ -304,7 +304,7 @@ export function usePartsSummon(io: {
   } | null>(null)
   let suppressUntil = 0
 
-  function summon(payload: PartsSummonPayload): void {
+  function toggle(payload: PartsOpenPayload): void {
     if (payload.column !== io.column) return
     if (open.value) {
       open.value = null
@@ -325,5 +325,5 @@ export function usePartsSummon(io: {
     suppressUntil = performance.now() + 150
   }
 
-  return { open, summon, compose, close }
+  return { open, toggle, compose, close }
 }

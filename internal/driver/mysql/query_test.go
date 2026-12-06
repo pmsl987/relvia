@@ -12,7 +12,7 @@ import (
 )
 
 // The wire cell-encoding contract (spec-api §3): the integration suite
-// covers the mainstream types on a live table; this pins the branches
+// covers the mainstream types on a real table; this pins the branches
 // only reachable here — blob length markers, parse-failure fallbacks,
 // and the unsigned variants.
 func TestEncodeCell(t *testing.T) {

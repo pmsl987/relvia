@@ -28,7 +28,7 @@ const visibleEntries = computed(() => {
   return props.entries.filter((entry) => (entry.visible ? entry.visible(open) : true))
 })
 
-/** The child list renders live from the group's own derivation. */
+/** The child list renders directly from the group's own derivation. */
 function childrenOf(group: MenuGroup<Id>): MenuItem<Id>[] {
   return props.scope ? group.children(props.scope) : []
 }

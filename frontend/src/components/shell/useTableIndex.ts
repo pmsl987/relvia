@@ -1,6 +1,6 @@
 /**
  * Table index for the command palette's object entries: every table of
- * every connection, pulled once per session on first summon and cached
+ * every connection, pulled once per session on first open and cached
  * module-level — the Everything-style contract (full index, instant
  * client-side filtering). System schemas stay out; they are noise for
  * "quickly open a table".

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * The structure page's plan band: the staged DDL as one selectable
+ * The structure page's plan bar: the staged DDL as one selectable
  * document (horizontal, resizable from its top edge), the plan error
  * in the reader's place, copy-all on the title row. Content comes
  * from the props; the owning page feeds its session state.
@@ -16,7 +16,7 @@ const props = defineProps<{ sql: string; planning: boolean; error: string }>()
 
 const { t } = useI18n()
 
-const band = ref<HTMLElement | null>(null)
+const root = ref<HTMLElement | null>(null)
 const height = ref(96)
 let drag: { startY: number; startHeight: number } | null = null
 
@@ -24,7 +24,7 @@ let drag: { startY: number; startHeight: number } | null = null
  *  own range — measured once at mount; a later window resize keeps
  *  the user's drag as the height's authority. */
 function initHeight(): void {
-  const card = band.value?.parentElement
+  const card = root.value?.parentElement
   if (!card) return
   const max = Math.max(96, card.clientHeight - 208)
   height.value = Math.max(48, Math.min(max, Math.floor(card.clientHeight / 3)))
@@ -35,11 +35,11 @@ function onResizeStart(event: MouseEvent): void {
 }
 
 function onResizeMove(event: MouseEvent): void {
-  if (!drag || !band.value) return
+  if (!drag || !root.value) return
   // The ceiling is the card itself: leave the toolbar, the section
   // strip, and a working minimum of the grid above; beyond that the
-  // band takes whatever the card has.
-  const card = band.value.parentElement
+  // root takes whatever the card has.
+  const card = root.value.parentElement
   const max = card ? Math.max(96, card.clientHeight - 208) : 320
   height.value = Math.max(48, Math.min(max, drag.startHeight + drag.startY - event.clientY))
 }
@@ -64,7 +64,7 @@ function copyPreview(): void {
 </script>
 
 <template>
-  <div ref="band" class="flex shrink-0 flex-col bg-muted/40">
+  <div ref="root" class="flex shrink-0 flex-col bg-muted/40">
     <UiResizeHandle
       direction="row"
       class="shrink-0"

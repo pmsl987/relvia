@@ -18,7 +18,7 @@ export interface StructureDraftCheck {
   /** The bare condition verbatim (the rendered clause wraps its own
    *  parentheses). */
   expression: string
-  /** Three-state: null = untouched (carry the live flag). */
+  /** Three-state: null = untouched (carry the current flag). */
   enforced: boolean | null
   /** A staged delete (a brand-new row leaves outright). */
   deleted?: boolean
@@ -41,13 +41,13 @@ export function diffChecks(original: CheckMeta[], draft: StructureDraftCheck[]):
       changes.push({ kind: 'add', check: row })
       continue
     }
-    const live = currentByName.get(row.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
+    const current = currentByName.get(row.origin)
+    if (!current) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: CheckField[] = []
     if (row.name.trim() !== row.origin) fields.push('name')
-    if (row.expression.trim() !== live.expression) fields.push('expression')
-    if (row.enforced !== null && row.enforced !== live.enforced) fields.push('enforced')
+    if (row.expression.trim() !== current.expression) fields.push('expression')
+    if (row.enforced !== null && row.enforced !== current.enforced) fields.push('enforced')
     if (fields.length > 0) {
       changes.push({ kind: 'redefine', origin: row.origin, check: row, fields })
     }

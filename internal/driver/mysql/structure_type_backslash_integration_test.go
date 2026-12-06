@@ -19,11 +19,11 @@ import (
 // gate ignores a backslash inside quotes, so texts like enum('a\')
 // pass it while the server's reading of the closing quote depends on
 // the session dialect: under the default sql_mode the backslash
-// escapes the quote and the literal swallows the rest of the clause
+// escapes the quote and the literal absorbs the rest of the clause
 // up to the next quote, under NO_BACKSLASH_ESCAPES the quote closes
 // where the gate reads it closing. The settled verdict this test
 // guards: no escape is possible. Every quoted parameter is wrapped in
-// the type's own parentheses, so the swallowed reading always lands
+// the type's own parentheses, so the absorbed reading always lands
 // the trailing bytes inside the parameter list — the server answers
 // with a syntax refusal (statement failed, nothing applied), never
 // with a smuggled clause. The composite legs drive the strongest
@@ -130,7 +130,7 @@ func TestStructureTypeBackslashAdjudication(t *testing.T) {
 	// The composite attack: the type text's unclosed quote shifts the
 	// server's reading into the trailing comment clause, and a comment
 	// staged as ", DROP COLUMN canary -- " turns the shifted tail into
-	// a live clause the renderer never meant to write. This is the
+	// a real clause the renderer never meant to write. This is the
 	// strongest known escape attempt through the type surface; the
 	// canary is the oracle.
 	t.Run("default_dialect/composite_type_shift_and_hostile_comment", func(t *testing.T) {

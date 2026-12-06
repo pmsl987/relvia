@@ -20,10 +20,10 @@ export type HeaderMark = 'selected' | 'arrival-flash' | 'primary-key'
 /** Header decorations: the marks of the column at a raw index. */
 export type HeaderDecorations = (index: number) => HeaderMark[]
 
-/** Marks a gutter band can carry. */
+/** Marks a gutter range can carry. */
 export type GutterMark = 'selected'
 
-/** A gutter band's decoration: one inclusive row run. */
+/** A gutter range's decoration: one inclusive row run. */
 export interface GutterRange {
   fromRow: number
   toRow: number
@@ -61,7 +61,7 @@ export interface CellMenuPayload {
   selection: SelectionScope | null
 }
 
-/** The row band's ladder, resolved to one tone: deleted > moved >
+/** The row stripe's tone priority, resolved to one tone: deleted > moved >
  *  focused > hovered. The single semantic point the decoration
  *  producer delegates to. */
 export function resolveRowTone(
@@ -80,13 +80,13 @@ export function resolveRowTone(
   return null
 }
 
-/** The row band's resolved tone — one per the ladder (deleted > moved
+/** The row stripe's resolved tone — one per the tone priority (deleted > moved
  *  > focused > hovered); the producer merges the sources, the engine
  *  paints. */
 export type RowTone = 'row-deleted' | 'row-moved' | 'row-focused' | 'row-hovered'
 
 /** Body decorations: the per-cell mark probe, the column-identity
- *  marks, and the row band's resolved tone. Pull per rendered cell —
+ *  marks, and the row stripe's resolved tone. Pull per rendered cell —
  *  the visible window only. isMarked answers single-mark queries
  *  without allocating (the hot shadow path runs it five times per
  *  cell). */
@@ -98,12 +98,12 @@ export interface BodyDecorations {
   rowTone: (row: number) => RowTone | null
 }
 
-/** Auto-scroll band: inside this rim the viewport chases the drag,
- *  ramping from rest at the band's inner edge to full speed at the
- *  viewport rim — deep enough to reach, narrow enough not to fire on
+/** Auto-scroll zone: inside this edge zone the viewport follows the drag,
+ *  ramping from rest at the zone's inner edge to full speed at the
+ *  viewport edge — deep enough to reach, narrow enough not to fire on
  *  edge-adjacent work. */
 export const DRAG_EDGE_PX = 48
-/** Full-speed auto-scroll per frame, per axis: horizontal chases wide
+/** Full-speed auto-scroll per frame, per axis: horizontal follows wide
  *  tables (a sweep covers dozens of columns), vertical only 28px rows
  *  — the axes earned different speeds, the horizontal one user-tuned
  *  twice. The horizontal pair serves the header drag's scroll too. */
@@ -149,7 +149,7 @@ export interface GridInstance {
   decorations: GridDecorations
   handlers: {
     cancelEdit(): void
-    /** The widget picks replace the draft out of band; the diverged
+    /** The widget picks replace the draft directly; the diverged
      *  flag recomputes inside the machine. */
     replaceDraft(text: string): void
     clearFocus(): void

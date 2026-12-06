@@ -59,7 +59,7 @@ describe('parseReferenceText', () => {
 })
 
 describe('diffForeignKeys', () => {
-  it('an untouched row renders nothing; a dropped live name is a drop', () => {
+  it('an untouched row renders nothing; a dropped current name is a drop', () => {
     expect(diffForeignKeys([currentRow()], [draftRow()])).toEqual([])
     expect(diffForeignKeys([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'fk_a' }])
   })
@@ -82,13 +82,13 @@ describe('diffForeignKeys', () => {
   })
 
   it('the comparison is case-insensitive across the server spellings', () => {
-    // the staged word is lowercase; the live side keeps the server's
+    // the staged word is lowercase; the current side keeps the server's
     // own spelling
     expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
     expect(diffForeignKeys([currentRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
   })
 
-  it('an untouched action never reads as a change (the live value carries)', () => {
+  it('an untouched action never reads as a change (the current value carries)', () => {
     expect(diffForeignKeys([currentRow({ on_update: 'CASCADE', on_delete: 'SET NULL' })], [draftRow()])).toEqual([])
   })
 
@@ -113,14 +113,14 @@ describe('foreignKeyGridColumns', () => {
     ])
   })
 
-  it('the untouched actions carry the live words; a touched row rides its own DDL spelling', () => {
+  it('the untouched actions carry the current words; a touched row rides its own DDL spelling', () => {
     expect(
       foreignKeyRowValues(
         { name: 'fk', columnsText: 'a', referenceText: 'other(id)', onUpdate: '', onDelete: 'cascade' },
         { on_update: 'NO ACTION', on_delete: 'RESTRICT' },
       ),
     ).toEqual(['fk', 'a', 'other(id)', 'NO ACTION', 'CASCADE'])
-    // No live row (a brand-new constraint): the server default shows.
+    // No current row (a brand-new constraint): the server default shows.
     expect(
       foreignKeyRowValues(
         { name: 'fk', columnsText: '', referenceText: '', onUpdate: '', onDelete: '' },

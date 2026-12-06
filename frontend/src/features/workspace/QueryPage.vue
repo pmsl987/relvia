@@ -199,8 +199,8 @@ const dragging = ref(false)
 let splitStartY = 0
 let splitStartHeight = 0
 
-// The dock covers the shell's bottom band — the panel must keep its
-// divider above the dock's top with a readable band of grid visible,
+// The dock covers the shell's bottom strip — the panel must keep its
+// divider above the dock's top with a readable strip of grid visible,
 // so the floor rises with the dock; the ceiling guards the editor.
 function clampHeight(next: number, bounds: DOMRect): number {
   const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
@@ -221,8 +221,8 @@ function onSplitMove(event: MouseEvent): void {
   resultsHeight.value = clampHeight(splitStartHeight + (splitStartY - event.clientY), bounds)
 }
 
-// Summoning the dock re-legitimizes the panel once: a panel now sitting
-// inside the dock's band is lifted to the floor so the divider starts
+// Opening the dock re-legitimizes the panel once: a panel now sitting
+// inside the dock's strip is lifted to the floor so the divider starts
 // legal — including the remount case (KeepAlive rebuilds run this setup
 // with the dock already open). Resizing an open dock stays hands-off —
 // the grid never moves.
@@ -237,7 +237,7 @@ watch(
 )
 
 // Window shrinks tighten the ceiling without a drag ever running —
-// re-clamp the saved height back inside the legal band.
+// re-clamp the saved height back inside the legal range.
 const shellObserver = new ResizeObserver(() => {
   const bounds = shell.value?.getBoundingClientRect()
   if (bounds) resultsHeight.value = clampHeight(resultsHeight.value, bounds)

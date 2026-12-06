@@ -15,7 +15,7 @@ type Driver interface {
 	Connect(ctx context.Context, config domain.ConnConfig) (Conn, error)
 }
 
-// Conn is a live connection to a database: liveness, metadata, and
+// Conn is an open connection to a database: liveness, metadata, and
 // bounded row queries. Implementations are safe for concurrent use
 // (the MySQL one wraps a database/sql pool). Cancellation contract: a
 // cancelled context must stop the running statement server-side, not
@@ -46,7 +46,7 @@ type Conn interface {
 	// removes the partial file.
 	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
 	// PlanStructureChange diffs a structure draft against the table's
-	// live columns and renders the ALTER statements it would run, each
+	// current columns and renders the ALTER statements it would run, each
 	// with its consequence tier.
 	PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error)
 	// ApplyStructureChange replans the draft, verifies the caller's

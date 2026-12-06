@@ -1,7 +1,7 @@
 /** Structure-draft diff: the editing state's own view of what changed.
  *
  *  The authoritative statements come from the server's plan (it renders
- *  against the live table); this diff drives what the editor shows
+ *  against the current table); this diff drives what the editor shows
  *  while editing — the changed-cell marks, the staged count, the
  *  commit verbs' enabled state. Its comparison rules mirror the
  *  server's (the nullable-column default rule, type-spelling
@@ -14,7 +14,7 @@ import type { ColumnMeta } from '@/api/metadata'
 
 /** One draft row. `id` is the draft's own stable row identity (rows
  *  are addressed by it, not by name — names are editable); `origin`
- *  names the live column the row edits (null = a new column). Every
+ *  names the current column the row edits (null = a new column). Every
  *  row edits, moves, and drops freely — generated columns included
  *  (the renderer carries their expression; the review document's tier
  *  and confirmation step are the guard, not the editor). */
@@ -33,9 +33,9 @@ export interface StructureDraftColumn {
    *  key, several are composite). */
   primary: boolean
   /** The rare attributes, in the wire's own states: 'on'/'off' stage
-   *  the flag against the live one; '' leaves the on-update clause
+   *  the flag against the current one; '' leaves the on-update clause
    *  alone, 'none' stages it off, text stages it; charset '' carries
-   *  the live pair, text stages it. */
+   *  the current pair, text stages it. */
   autoIncrement: 'on' | 'off'
   onUpdate: string
   charset: string
@@ -68,7 +68,7 @@ export type StructureChange =
 /** Normalize a type's spelling for comparison: lowercase with
  *  whitespace dropped outside quoted values ('VARCHAR ( 20 )' equals
  *  'varchar(20)'; enum('a b') and enum('ab') stay different — dropping
- *  an inner space would swallow the edit) — the same normalization the
+ *  an inner space would silently discard the edit) — the same normalization the
  *  server's plan applies. */
 function foldType(text: string): string {
   const lowered = text.toLowerCase()
@@ -114,62 +114,62 @@ function renderedNullable(draft: StructureDraftColumn): boolean {
   return draft.nullable && !draft.primary
 }
 
-/** The live column's rare attributes in the wire's own states — the
+/** The current column's rare attributes in the wire's own states — the
  *  comparison baseline for the fields the draft stages over them. */
-function currentAutoIncrement(live: ColumnMeta): boolean {
-  return (live.extra ?? '').includes('auto_increment')
+function currentAutoIncrement(current: ColumnMeta): boolean {
+  return (current.extra ?? '').includes('auto_increment')
 }
-function currentInvisible(live: ColumnMeta): boolean {
-  return (live.extra ?? '').includes('INVISIBLE')
+function currentInvisible(current: ColumnMeta): boolean {
+  return (current.extra ?? '').includes('INVISIBLE')
 }
-function currentOnUpdate(live: ColumnMeta): string {
-  const marker = (live.extra ?? '').indexOf('on update ')
-  return marker >= 0 ? (live.extra as string).slice(marker + 'on update '.length).trim() : ''
+function currentOnUpdate(current: ColumnMeta): string {
+  const marker = (current.extra ?? '').indexOf('on update ')
+  return marker >= 0 ? (current.extra as string).slice(marker + 'on update '.length).trim() : ''
 }
 
-/** Fields of one draft row that differ from its live column.
- *  `primaryKeys` lists the live key's member columns (empty = the
+/** Fields of one draft row that differ from its current column.
+ *  `primaryKeys` lists the current key's member columns (empty = the
  *  table has none). */
 export function changedFields(
-  live: ColumnMeta,
+  current: ColumnMeta,
   draft: StructureDraftColumn,
   primaryKeys: readonly string[] = [],
 ): StructureField[] {
   const fields: StructureField[] = []
-  if (draft.name.trim() !== live.name) fields.push('name')
-  // An empty type on a claimed row carries the live type (the plan's
+  if (draft.name.trim() !== current.name) fields.push('name')
+  // An empty type on a claimed row carries the current type (the plan's
   // own render rule) — not an edit.
-  if (draft.type.trim() !== '' && foldType(draft.type) !== foldType(live.type)) {
+  if (draft.type.trim() !== '' && foldType(draft.type) !== foldType(current.type)) {
     fields.push('type')
   }
-  if (renderedNullable(draft) !== live.nullable) fields.push('nullable')
+  if (renderedNullable(draft) !== current.nullable) fields.push('nullable')
   if (normalizeDefault(draft.default, draft.nullable) !==
-      normalizeDefault(live.default ?? null, live.nullable)) {
+      normalizeDefault(current.default ?? null, current.nullable)) {
     fields.push('default')
   }
-  if (draft.primary !== primaryKeys.includes(live.name)) fields.push('primary')
-  if (draft.comment !== live.comment) fields.push('comment')
+  if (draft.primary !== primaryKeys.includes(current.name)) fields.push('primary')
+  if (draft.comment !== current.comment) fields.push('comment')
   // The rare attributes are always present (the draft stages the
-  // wire's own states from the live column at load); a field fires
-  // when its staged state diverges from the live one.
+  // wire's own states from the current column at load); a field fires
+  // when its staged state diverges from the current one.
   const onAuto = draft.autoIncrement === 'on'
-  if (onAuto !== currentAutoIncrement(live)) fields.push('auto_increment')
-  if (draft.onUpdate !== currentOnUpdate(live)) fields.push('on_update')
-  if (draft.charset !== (live.charset ?? '') ||
-      draft.collation !== (live.collation ?? '')) {
+  if (onAuto !== currentAutoIncrement(current)) fields.push('auto_increment')
+  if (draft.onUpdate !== currentOnUpdate(current)) fields.push('on_update')
+  if (draft.charset !== (current.charset ?? '') ||
+      draft.collation !== (current.collation ?? '')) {
     fields.push('charset')
   }
   const onInvisible = draft.invisible === 'on'
-  if (onInvisible !== currentInvisible(live)) fields.push('invisible')
+  if (onInvisible !== currentInvisible(current)) fields.push('invisible')
   return fields
 }
 
 /** The rows already sitting in a mutual order the plan keeps: the
- * longest strictly increasing subsequence of live indices in draft
+ * longest strictly increasing subsequence of current indices in draft
  * order — the same rule the server-side plan's position clauses
  * follow (fewest statements; a vanishing row never shifts its
  * neighbors). */
-function seatStays(orderIndices: number[]): Set<number> {
+function slotStays(orderIndices: number[]): Set<number> {
   const stays = new Set<number>()
   if (orderIndices.length === 0) return stays
   const tails: number[] = [] // positions of candidate subsequence tails
@@ -192,11 +192,11 @@ function seatStays(orderIndices: number[]): Set<number> {
   return stays
 }
 
-/** The draft's change list: adds (new rows), drops (live columns no
+/** The draft's change list: adds (new rows), drops (current columns no
  *  row claims), and modifies with their changed fields (a rename is a
  *  modify whose fields include 'name'; a move adds 'position' —
  *  the draft's order is the intended column order, the same rule the
- *  plan's AFTER/FIRST clauses follow). `primaryKeys` lists the live
+ *  plan's AFTER/FIRST clauses follow). `primaryKeys` lists the current
  *  key's member columns. */
 export function diffStructure(
   original: ColumnMeta[],
@@ -207,7 +207,7 @@ export function diffStructure(
   const changes: StructureChange[] = []
   const claimed = new Set<string>()
 
-  // Moves: of the claimed rows' live indices in draft order, the
+  // Moves: of the claimed rows' current indices in draft order, the
   // longest already-sorted subsequence stays put and the rest count
   // as moved.
   const claimedOrder: Array<{ id: number; origin: string; currentIndex: number }> = []
@@ -217,7 +217,7 @@ export function diffStructure(
     if (currentIndex >= 0) claimedOrder.push({ id: row.id, origin: row.origin, currentIndex })
   }
   const movedRowIds = new Set<number>()
-  const stays = seatStays(claimedOrder.map((entry) => entry.currentIndex))
+  const stays = slotStays(claimedOrder.map((entry) => entry.currentIndex))
   claimedOrder.forEach((entry, position) => {
     if (!stays.has(position)) movedRowIds.add(entry.id)
   })
@@ -227,10 +227,10 @@ export function diffStructure(
       changes.push({ kind: 'add', column })
       continue
     }
-    const live = currentByName.get(column.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
+    const current = currentByName.get(column.origin)
+    if (!current) continue // a vanished origin is the plan channel's error to raise
     claimed.add(column.origin)
-    const fields = changedFields(live, column, primaryKeys)
+    const fields = changedFields(current, column, primaryKeys)
     if (movedRowIds.has(column.id)) {
       fields.push('position')
     }

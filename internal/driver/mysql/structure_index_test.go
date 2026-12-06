@@ -23,7 +23,7 @@ func TestIndexChangesRefusesExplicitlyClearedParts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "at least one key part") {
 		t.Fatalf("cleared parts must refuse, got %v", err)
 	}
-	// Absent parts carry the live list — the echo stays clause-free.
+	// Absent parts carry the current list — the echo stays clause-free.
 	draft = []domain.StructureIndex{{Origin: "k_a", Name: "k_a"}}
 	plan, err := indexChanges(current, draft, "", currentColumns, nil, false)
 	if err != nil || !plan.empty() {
@@ -295,7 +295,7 @@ func TestIndexChangesColumnInteraction(t *testing.T) {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
 		// MySQL rewrites the key parts itself on DROP COLUMN: the
-		// staged list shrinks to the projected live shape, so the plan
+		// staged list shrinks to the projected current shape, so the plan
 		// carries no clause (a phantom-diff guard for the auto work).
 		if got := plan.clauses(); len(got) != 0 {
 			t.Fatalf("clauses = %v, want none — the server shrinks the index itself", got)
@@ -442,7 +442,7 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 	})
 }
 
-func TestAutoIncrementSeatCheck(t *testing.T) {
+func TestAutoIncrementKeyCheck(t *testing.T) {
 	currentColumns := []columnDefinition{
 		{Name: "id", Type: "int", Extra: "auto_increment"},
 		currentColumn("a", "int"),
@@ -453,7 +453,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 	}
 
 	t.Run("no key anywhere refuses", func(t *testing.T) {
-		err := autoIncrementSeatCheck(currentColumns,
+		err := autoIncrementKeyCheck(currentColumns,
 			pkPlan{drop: true, members: []string{"a"}},
 			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
@@ -465,7 +465,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 
 	t.Run("a secondary key covers it", func(t *testing.T) {
 		// k_a staged with the auto_increment column as a part.
-		err := autoIncrementSeatCheck(currentColumns,
+		err := autoIncrementKeyCheck(currentColumns,
 			pkPlan{drop: true, members: []string{"a"}},
 			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("id"))},
@@ -476,7 +476,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 	})
 
 	t.Run("staying in the PK passes", func(t *testing.T) {
-		err := autoIncrementSeatCheck(currentColumns,
+		err := autoIncrementKeyCheck(currentColumns,
 			pkPlan{members: []string{"id"}},
 			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
@@ -490,7 +490,7 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 		// The regression: a key the draft leaves alone plans no key
 		// clauses, and its members must still count — the standard
 		// auto_increment primary-key table plans clean.
-		err := autoIncrementSeatCheck(currentColumns,
+		err := autoIncrementKeyCheck(currentColumns,
 			pkPlan{members: []string{"id"}},
 			currentIndexes,
 			nil, // no index edits

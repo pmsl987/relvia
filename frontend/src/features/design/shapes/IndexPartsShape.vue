@@ -2,7 +2,7 @@
 /**
  * The index key-parts popover's reference page: the real component
  * with a demo word list. The cell text is the one source — every
- * popover edit recomposes it live, the way the plan follows the draft
+ * popover edit recomposes it immediately, the way the plan follows the draft
  * in the structure tab.
  */
 import { computed, ref } from 'vue'
@@ -34,7 +34,7 @@ function onAnchorClick(): void {
 <template>
   <DocShell
     name="Index parts editor"
-    purpose="Structured key-parts view over the free-text cell. Every edit recomposes the text live — no confirm step."
+    purpose="Structured key-parts view over the free-text cell. Every edit recomposes the text immediately — no confirm step."
   >
     <DocSection title="Live demo">
       <div class="flex max-w-xl flex-col gap-2">
@@ -49,13 +49,13 @@ function onAnchorClick(): void {
         <div class="rounded border border-border bg-muted/40 px-2 py-1.5">
           <p class="text-3xs text-muted-foreground">the cell keeps the free text (the one source)</p>
           <p class="font-mono text-2xs text-foreground select-text">{{ text || '—' }}</p>
-          <p class="mt-1.5 text-3xs text-muted-foreground">the plan follows live (simulated)</p>
+          <p class="mt-1.5 text-3xs text-muted-foreground">the plan follows at once (simulated)</p>
           <pre class="font-mono text-2xs text-foreground select-text">{{ simulatedSql }}</pre>
         </div>
       </div>
       <template #notes>
-        In the real grid a right-click on the parts cell summons this
-        popover anchored under the cell. Drag the grip to reorder (the
+        In the real grid a right-click on the parts cell opens this
+        popover anchored under the cell. Drag the handle to reorder (the
         key order is the leftmost-prefix semantics), pick a column from
         the word list, type a prefix length, toggle DESC. A functional
         part shows as a read-only expression row. Escape closes the

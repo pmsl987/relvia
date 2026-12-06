@@ -154,7 +154,7 @@ describe('the controller decoration producers', () => {
     expect(body.columnMarks(2)).toEqual(['foreign-key'])
   })
 
-  it('the row tone ladder folds deleted > moved > focused > hovered', () => {
+  it('the row tone priority folds deleted > moved > focused > hovered', () => {
     const { instance, engineFacts } = harness()
     instance.handlers.pressCell(mouse(100, 100, 1000), 1, 1)
     engineFacts.hovered = 0
@@ -166,7 +166,7 @@ describe('the controller decoration producers', () => {
     expect(instance.decorations.body().rowTone(1)).toBe('row-deleted')
   })
 
-  it('a picked column washes the gutter as one full run', () => {
+  it('a picked column tints the gutter as one full run', () => {
     const { instance } = harness()
     instance.handlers.selectColumn(1)
     expect(instance.decorations.gutter()).toEqual([
@@ -174,7 +174,7 @@ describe('the controller decoration producers', () => {
     ])
   })
 
-  it('contiguous cells run as one band, splits stay apart', () => {
+  it('contiguous cells form one run, splits stay apart', () => {
     const { instance } = harness({
       rows: [
         [1, 'a', null],

@@ -18,7 +18,7 @@ type Scope = 'conflict' | 'failure'
 
 /** Parse the Go registry: the constants above the plan_failed group
  *  comment are conflict scope, the ones below it are failure scope. A
- *  missing marker or a thin harvest means the scan rotted — fail loud
+ *  missing marker or a thin count means the scan rotted — fail loud
  *  instead of passing vacuously. */
 function registry(): Map<string, Scope> {
   const path = fileURLToPath(

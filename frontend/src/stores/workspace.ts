@@ -93,7 +93,7 @@ export function queryContextOf(tab: WorkspaceTab | undefined): QueryContext | nu
   return read ? read(tab) : null
 }
 
-/** The inspected object of the right dock: captured at summon, followed
+/** The inspected object of the right dock: captured when the dock opens, followed
  *  between table tabs, persisted with the dock's open state. */
 export interface DockContext {
   connectionId: string
@@ -128,7 +128,7 @@ export interface PreviewCell {
   editable?: boolean
   /** 'insert' when the focused cell lives in the grid's trailing insert
    *  block (row is a display row; the host resolves it to the insert
-   *  buffer by id, and the empty-text rule differs); absent = a live
+   *  buffer by id, and the empty-text rule differs); absent = a current
    *  page row. */
   origin?: 'insert'
 }
@@ -139,7 +139,7 @@ export interface PreviewEdit {
   tabId: string
   row: number
   column: string
-  /** Raw text; empty string stages NULL on live rows (same rule as grid
+  /** Raw text; empty string stages NULL on current rows (same rule as grid
    *  edits) and runs the insert empty-text rule on insert-block rows. */
   text: string
   seq: number
@@ -169,8 +169,8 @@ interface PersistedState {
   tabs: WorkspaceTab[]
   activeTabId: string
   sidebarWidth: number
-  /** Right dock (panel views): exists only while a view is summoned;
-   *  width persists so a summoned layout stays as the user shaped it. */
+  /** Right dock (panel views): exists only while a view is open;
+   *  width persists so an opened layout stays as the user shaped it. */
   dockOpen: boolean
   dockWidth: number
   /** Which inspector sub-view the dock shows; a shape preference like
@@ -555,7 +555,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
-    /** Per-tab live status for the tab strip (busy sweep, dirty dot);
+    /** Per-tab current status for the tab strip (busy sweep, dirty dot);
      *  owned by the mounted tab component, cleared on close. */
     setTabStatus(id: string, status: { busy: boolean; pending: number }): void {
       this.tabStatus[id] = status
@@ -567,7 +567,7 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     /** Clamp the sidebar width without persisting — the drag loop calls
      *  this every frame; persistence happens once on drag end. Only a
-     *  floor here: the physical max (leave the main area its band) is a
+     *  floor here: the physical max (leave the main area its strip) is a
      *  render-time clamp in useSidebarResize. */
     setSidebarWidth(width: number): void {
       this.sidebarWidth = Math.max(180, width)
@@ -584,7 +584,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
-    /** Summon the dock for a context. Every entry point (menu, tool
+    /** Open the dock for a context. Every entry point (menu, tool
      *  strip, tree) comes through here: an explicit context wins, else
      *  the active tab's table context, else the previously inspected
      *  object stays. */
@@ -608,7 +608,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.structureApplied = { ...context, seq: (this.structureApplied?.seq ?? 0) + 1 }
     },
 
-    /** Summon/dismiss the dock; a summon persists the shape the user
+    /** Open/dismiss the dock; an opening persists the shape the user
      *  left it in, a dismiss only the width. Closing keeps the context
      *  for the session — reopening shows the last object without a
      *  flash of the hint. */

@@ -632,7 +632,7 @@ function portTarget(endpoint: unknown) {
 let themeObserver: MutationObserver | null = null
 
 /** Snapshot every position: pending placements (drops/expansions for
- *  nodes not yet rendered) overlaid by the graph's live positions. */
+ *  nodes not yet rendered) overlaid by the graph's current positions. */
 function emitPositions(): void {
   const positions: Record<string, { x: number; y: number }> = {}
   for (const [key, position] of nodePositions) positions[key] = position

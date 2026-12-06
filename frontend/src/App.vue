@@ -137,7 +137,7 @@ onMounted(() => window.addEventListener('hashchange', onHashChange))
 onUnmounted(() => window.removeEventListener('hashchange', onHashChange))
 
 // The right dock inspects one captured object: table-tab switches move
-// it (the store's follow hook), other summon paths pin their own.
+// it (the store's follow hook), other opening paths pin their own.
 const dockContext = computed(() => workspace.dockContext)
 const dockViews = ['ddl', 'info'] as const
 
@@ -260,7 +260,7 @@ onMounted(() => void relationsStore.loadEdges())
         </div>
         <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.dockHint') }}</p>
       </UiDock>
-      <!-- tool strip: the docks' summon rail, split like the JetBrains
+      <!-- tool strip: the toolbar that opens the docks, split like the JetBrains
            grammar — upper half owns right-dock views, lower half owns
            bottom-dock views; panels stay discoverable while collapsed -->
       <div class="flex w-8 shrink-0 flex-col items-center border-l border-border py-1">
@@ -277,8 +277,8 @@ onMounted(() => void relationsStore.loadEdges())
           <TableProperties class="size-3" />
         </button>
         <span class="flex-1" />
-        <!-- plan band summon: the structure page's staged-DDL review
-             surface (a horizontal band over the page's verb bar) -->
+        <!-- plan bar opening: the structure page's staged-DDL review
+             surface (a horizontal bar over the page's verb bar) -->
         <button
           class="flex size-6 cursor-pointer items-center justify-center rounded disabled:pointer-events-none disabled:opacity-35"
           :class="
@@ -321,7 +321,7 @@ onMounted(() => void relationsStore.loadEdges())
     />
     <SettingsWindow v-if="settingsOpen" @close="settingsOpen = false" />
 
-    <!-- command palette: Ctrl+K summon, entries from the shell -->
+    <!-- command palette: Ctrl+K opens it, entries from the shell -->
     <UiCommandPalette :open="paletteOpen" :items="paletteItems" @run="onPaletteRun" @close="paletteOpen = false" />
 
     <!-- global planned-feature notice (shells with unimplemented actions) -->

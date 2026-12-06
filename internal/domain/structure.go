@@ -23,7 +23,7 @@ const (
 )
 
 // StructureColumn is one column of a structure draft: the six edited
-// attributes plus Origin, the live column name this row edits (""
+// attributes plus Origin, the current column name this row edits (""
 // means a new column; a rename is Name differing from a non-empty
 // Origin).
 type StructureColumn struct {
@@ -41,25 +41,25 @@ type StructureColumn struct {
 	Comment string  `json:"comment"`
 	// Primary marks the row as a member of the draft's primary key:
 	// the key's member order follows the draft's PrimaryColumns,
-	// falling back to the marked rows' draft order. Live key membership
+	// falling back to the marked rows' draft order. Current key membership
 	// resolves through the claiming rows (a rename carries the key
 	// with the column); equal keys plan no key clauses.
 	Primary bool `json:"primary,omitempty"`
 	// AutoIncrement stages the AUTO_INCREMENT attribute in the wire's
-	// three-state form: "" = untouched (carry the live attribute),
+	// three-state form: "" = untouched (carry the current attribute),
 	// "on" = stage it on, "off" = stage it off. Only the integer
 	// families accept it, and the column must belong to a key while it
 	// carries the attribute (the 1075 refusal).
 	AutoIncrement string `json:"auto_increment,omitempty"`
 	// OnUpdate stages the ON UPDATE clause in the wire's three-state
-	// form: "" = untouched (carry the live clause), "none" = stage it
+	// form: "" = untouched (carry the current clause), "none" = stage it
 	// off (the clause drops), anything else = the expression verbatim
 	// ("CURRENT_TIMESTAMP" is the spelled case; a precision variant
 	// carries its own parentheses). The timestamp/datetime families
 	// only — the server refuses the rest.
 	OnUpdate string `json:"on_update,omitempty"`
 	// Charset/Collation stage the column's character set: both empty =
-	// untouched (carry the live pair, or none on a non-character
+	// untouched (carry the current pair, or none on a non-character
 	// type). A charset without its collation stages the charset alone
 	// (the server picks its default collation); a collation always
 	// goes with its charset.
@@ -84,21 +84,21 @@ type StructureIndexPart struct {
 
 // StructureIndex is one row of the draft's index grid, secondary
 // indexes only: PRIMARY is the columns grid's key marks, never a row
-// here. Origin is the live index name this row edits ("" means a new
+// here. Origin is the current index name this row edits ("" means a new
 // index; a rename is Name differing from a non-empty Origin).
 type StructureIndex struct {
 	Origin string `json:"origin"`
 	Name   string `json:"name"`
 	// Kind stages the index type in the wire's three-state form:
-	// "" = untouched (carry the live kind), "btree"/"hash"/"fulltext"/
+	// "" = untouched (carry the current kind), "btree"/"hash"/"fulltext"/
 	// "spatial" = staged.
 	Kind string `json:"kind,omitempty"`
 	// Unique is a pointer because both values are real edits: nil =
-	// untouched (carry the live flag), true/false staged. A flipped
+	// untouched (carry the current flag), true/false staged. A flipped
 	// unique is a definition change.
 	Unique *bool `json:"unique,omitempty"`
 	// Parts stages the key list: absent (nil) = untouched (carry the
-	// live parts); present (empty included) = the staged target set —
+	// current parts); present (empty included) = the staged target set —
 	// empty is refused (an index needs at least one key part).
 	Parts []StructureIndexPart `json:"parts"`
 	// Invisible stages the INVISIBLE attribute in the same three-state
@@ -112,7 +112,7 @@ type StructureIndex struct {
 
 // StructureForeignKey is one row of the draft's foreign keys section:
 // the constraint-level aggregate (columns + reference + actions).
-// Origin is the live constraint name this row edits ("" means a new
+// Origin is the current constraint name this row edits ("" means a new
 // constraint; a rename is Name differing from a non-empty Origin).
 type StructureForeignKey struct {
 	Origin string `json:"origin"`
@@ -124,14 +124,14 @@ type StructureForeignKey struct {
 	RefTable   string   `json:"ref_table"`
 	RefColumns []string `json:"ref_columns"`
 	// OnUpdate/OnDelete stage the referential actions in the three-state
-	// form: "" = untouched (carry the live value), else one of restrict /
+	// form: "" = untouched (carry the current value), else one of restrict /
 	// cascade / set null / no action.
 	OnUpdate string `json:"on_update,omitempty"`
 	OnDelete string `json:"on_delete,omitempty"`
 }
 
 // StructureCheck is one row of the draft's checks section: the bare
-// condition plus the enforced flag. Origin is the live constraint
+// condition plus the enforced flag. Origin is the current constraint
 // name this row edits ("" means a new check; a rename is Name
 // differing from a non-empty Origin — MySQL has no rename, so the
 // server renders a drop and a re-add).
@@ -142,14 +142,14 @@ type StructureCheck struct {
 	// wraps it in parentheses.
 	Expression string `json:"expression"`
 	// Enforced is a pointer because both values are real edits: nil =
-	// untouched (carry the live flag), true/false staged. A flipped
+	// untouched (carry the current flag), true/false staged. A flipped
 	// enforced is a definition change (the StructureIndex.Unique
 	// shape).
 	Enforced *bool `json:"enforced,omitempty"`
 }
 
 // StructureTrigger is one row of the draft's triggers section. Origin
-// is the live trigger name this row edits ("" means a new trigger; a
+// is the current trigger name this row edits ("" means a new trigger; a
 // rename is Name differing from a non-empty Origin — MySQL has no
 // rename or in-place rewrite, so the server renders a drop and a
 // re-create). Timing is BEFORE/AFTER, Event is INSERT/UPDATE/DELETE,
@@ -164,10 +164,10 @@ type StructureTrigger struct {
 	Body string `json:"body"`
 }
 
-// StructureDraft carries a whole-table draft against one live table:
+// StructureDraft carries a whole-table draft against one current table:
 // the column rows, the index rows, plus the table-level options when
 // the draft edits them (nil = untouched). The client never sends SQL;
-// the server re-reads the live table and renders the statements
+// the server re-reads the current table and renders the statements
 // itself.
 type StructureDraft struct {
 	TableComment *string `json:"table_comment,omitempty"`
@@ -189,19 +189,19 @@ type StructureDraft struct {
 	// falls back to the marked rows' draft order.
 	PrimaryColumns []string `json:"primary_columns,omitempty"`
 	// Indexes is additive. Absent (nil) = no index edits; a non-nil
-	// slice is the target set — a live index it never claims is
+	// slice is the target set — a current index it never claims is
 	// dropped (whole-grid semantics, guarded by the plan review).
 	Indexes []StructureIndex `json:"indexes"`
 	// ForeignKeys is additive in the same shape: absent (nil) = no
-	// foreign key edits; a non-nil slice is the target set — a live
+	// foreign key edits; a non-nil slice is the target set — a current
 	// constraint it never claims is dropped.
 	ForeignKeys []StructureForeignKey `json:"foreign_keys,omitempty"`
 	// Checks is additive in the same shape: absent (nil) = no check
-	// edits; a non-nil slice is the target set — a live constraint it
+	// edits; a non-nil slice is the target set — a current constraint it
 	// never claims is dropped.
 	Checks []StructureCheck `json:"checks,omitempty"`
 	// Triggers is additive in the same shape: absent (nil) = no trigger
-	// edits; a non-nil slice is the target set — a live trigger it
+	// edits; a non-nil slice is the target set — a current trigger it
 	// never claims is dropped. Trigger edits render standalone DROP /
 	// CREATE statements after the ALTER, not ALTER clauses.
 	Triggers []StructureTrigger `json:"triggers,omitempty"`
@@ -227,7 +227,7 @@ type StructurePlan struct {
 
 // ConfirmHash derives a plan's confirmation token: one SHA-256 over
 // the statements' SQL in execution order. Apply replans and compares —
-// a live table that changed underneath the review yields a different
+// a current table that changed underneath the review yields a different
 // hash and the apply refuses.
 func ConfirmHash(statements []string) string {
 	digest := sha256.Sum256([]byte(strings.Join(statements, "\n")))
@@ -253,7 +253,7 @@ type StructureStatementStatus struct {
 // or clean end): every statement's status, applied count first. DDL
 // commits implicitly — applied statements stay applied regardless of
 // what later statements did; transport-level failures (cancellation
-// among them) surface as errors instead, with the live table as the
+// among them) surface as errors instead, with the current table as the
 // only record of how far the run reached.
 type StructureApplyResult struct {
 	Statuses []StructureStatementStatus `json:"statuses"`

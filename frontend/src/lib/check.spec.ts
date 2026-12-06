@@ -24,7 +24,7 @@ function currentRow(overrides: Partial<CheckMeta> = {}): CheckMeta {
 }
 
 describe('diffChecks', () => {
-  it('an untouched row renders nothing; a dropped live name is a drop', () => {
+  it('an untouched row renders nothing; a dropped current name is a drop', () => {
     expect(diffChecks([currentRow()], [draftRow()])).toEqual([])
     expect(diffChecks([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'orders_chk_1' }])
   })
@@ -67,7 +67,7 @@ describe('checkGridColumns', () => {
     expect(Object.keys(CHECK_TEXT_COLUMNS).sort()).toEqual(['Expression', 'Name'])
   })
 
-  it('the untouched enforced carries the live value; a new row reads the server default', () => {
+  it('the untouched enforced carries the current value; a new row reads the server default', () => {
     expect(checkRowValues(draftRow(), { enforced: true })).toEqual([
       'orders_chk_1',
       '`total` >= 0',

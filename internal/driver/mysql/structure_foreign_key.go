@@ -1,7 +1,7 @@
 package mysql
 
 // The foreign keys section's plan: the draft's constraint rows resolve
-// against the live aggregates, and MySQL's missing ALTER FOREIGN KEY
+// against the current aggregates, and MySQL's missing ALTER FOREIGN KEY
 // means every change renders a DROP+ADD pair. Clause order follows
 // semantics: the DROP FOREIGN KEY clauses run before column and index
 // drops, the ADD FOREIGN KEY clauses last — an added constraint may
@@ -30,7 +30,7 @@ func (plan foreignKeyPlan) empty() bool {
 
 // actionValues are the staged referential actions the wire accepts,
 // mapped to the DDL words. SET DEFAULT is absent: InnoDB and MariaDB
-// refuse it, so the value can never appear on a live table.
+// refuse it, so the value can never appear on a current table.
 var actionValues = map[string]string{
 	"restrict":  "RESTRICT",
 	"cascade":   "CASCADE",
@@ -55,7 +55,7 @@ func sameAction(current, staged string) bool {
 // The database stays silent here, so the plan speaks.
 var foreignKeyEngines = map[string]bool{"INNODB": true, "NDB": true}
 
-// foreignKeyDefinitions reads the table's live foreign key aggregates
+// foreignKeyDefinitions reads the table's current foreign key aggregates
 // over the plan's pooled connection. A read failure fails the plan —
 // an empty set must never read as "no foreign keys" downstream.
 func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]domain.ForeignKeyMeta, error) {
@@ -101,7 +101,7 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 }
 
 // foreignKeyChanges resolves the draft's constraint rows against the
-// live aggregates. Whole-grid semantics: a live constraint no draft
+// current aggregates. Whole-grid semantics: a current constraint no draft
 // row claims is dropped; a claimed row whose effective definition
 // changed renders a DROP+ADD pair (MySQL has no ALTER FOREIGN KEY).
 // Column renames project through both column lists of a
@@ -120,7 +120,7 @@ func (conn *Conn) foreignKeyChanges(
 	// A nil draft carries no foreign key edits at all (the field's
 	// absent form); a non-nil slice is the target set, empty included.
 	// The nil path also skips the local gates on purpose: a draft that
-	// edits no constraints cannot collide, and a dropped column a live
+	// edits no constraints cannot collide, and a dropped column a current
 	// constraint still holds is the database's own error to raise
 	// (error 1826, verbatim) — the plan does not speak for a grid the
 	// user never touched.
@@ -157,7 +157,7 @@ func (conn *Conn) foreignKeyChanges(
 	}
 
 	// The engine gate (only ADDs can reach here — the storing engines
-	// hold every live constraint).
+	// hold every current constraint).
 	if !foreignKeyEngines[strings.ToUpper(engine)] {
 		for _, row := range draft {
 			return foreignKeyPlan{}, planConflict(domain.StructureReasonEngineUnsupported,
@@ -178,7 +178,7 @@ func (conn *Conn) foreignKeyChanges(
 	}
 
 	plan := foreignKeyPlan{}
-	// Whole-grid drops: a live constraint no draft row claims. A
+	// Whole-grid drops: a current constraint no draft row claims. A
 	// claimed-and-changed constraint drops further down, with its
 	// redefinition — MySQL has no ALTER FOREIGN KEY, so every change
 	// is a DROP+ADD pair.
@@ -206,7 +206,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 		seen[name] = true
 
-		// A stale origin — the live constraint the row claims to edit
+		// A stale origin — the current constraint the row claims to edit
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
 		if row.Origin != "" && currentByName[row.Origin] == nil {
@@ -219,7 +219,7 @@ func (conn *Conn) foreignKeyChanges(
 		// The unchanged check runs first, on the raw spellings
 		// projected (the server matches pre-rename names and rewrites):
 		// a row the server rewrites for free renders no clauses — and
-		// no validation either, the live constraint is its own proof.
+		// no validation either, the current constraint is its own proof.
 		// A column a surviving unchanged constraint holds, dropped by
 		// the columns grid in this same run, reports through the
 		// claimed-column gate below.
@@ -300,7 +300,7 @@ func (conn *Conn) foreignKeyChanges(
 				map[string]any{"name": name})
 		}
 
-		// The actions: "" carries the live word (a new constraint
+		// The actions: "" carries the current word (a new constraint
 		// spells NO ACTION — the catalog's word for an undeclared
 		// action, the same word the grid shows), a staged word maps to
 		// its DDL form; anything else refuses.
@@ -379,7 +379,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 	}
 
-	// The adds emit in name order (the drop clauses read the live
+	// The adds emit in name order (the drop clauses read the current
 	// catalog's own name order): a row reorder does not move the
 	// statements, so the confirm hash stays stable.
 	sort.Strings(plan.add)
@@ -415,9 +415,9 @@ func (conn *Conn) foreignKeyChanges(
 	return plan, nil
 }
 
-// sameActionStrings compares a staged action word against the live
+// sameActionStrings compares a staged action word against the current
 // one through the synonym equivalence (an empty stage carries the
-// live value). The unchanged pre-check's raw-spelling comparison.
+// current value). The unchanged pre-check's raw-spelling comparison.
 func sameActionStrings(staged, current string) bool {
 	if staged == "" {
 		return true
@@ -429,7 +429,7 @@ func sameActionStrings(staged, current string) bool {
 	return sameAction(current, word)
 }
 
-// stagedAction resolves one action side: "" carries the live value, a
+// stagedAction resolves one action side: "" carries the current value, a
 // staged word maps through actionValues, anything else refuses.
 func stagedAction(staged, current, name string) (string, error) {
 	if staged == "" {

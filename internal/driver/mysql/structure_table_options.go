@@ -9,7 +9,7 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// tableOptionsDefinition is the table's live option state, read in the
+// tableOptionsDefinition is the table's current option state, read in the
 // same information_schema row that gates the plan's table existence.
 // The charset has no column of its own: it derives from the collation
 // through the collations catalog. autoIncrement is "" when the catalog
@@ -43,7 +43,7 @@ type optionPair struct {
 // comma-separated, so anything else could smuggle a second clause in
 // (the column type's own gate, for the same reason).
 func tableOptionClauses(
-	live tableOptionsDefinition,
+	current tableOptionsDefinition,
 	draft domain.StructureDraft,
 	backslashEscapes bool,
 ) ([]string, string, optionPair, error) {
@@ -58,7 +58,7 @@ func tableOptionClauses(
 	tier := domain.StructureTierInstant
 
 	engine := staged(draft.Engine)
-	if engine != "" && !strings.EqualFold(engine, live.engine) {
+	if engine != "" && !strings.EqualFold(engine, current.engine) {
 		if !bareOptionWord(engine) {
 			return nil, "", optionPair{}, planConflict(domain.StructureReasonTableOptionWordInvalid,
 				"the engine is not a bare word: "+engine,
@@ -74,13 +74,13 @@ func tableOptionClauses(
 				"the auto-increment counter is not a positive integer: "+counter,
 				map[string]any{"value": counter})
 		}
-		if current, err := strconv.ParseUint(live.autoIncrement, 10, 64); err != nil || current != next {
+		if counter, err := strconv.ParseUint(current.autoIncrement, 10, 64); err != nil || counter != next {
 			clauses = append(clauses, "AUTO_INCREMENT="+strconv.FormatUint(next, 10))
 		}
 	}
 	charsetClause := ""
 	charset := staged(draft.Charset)
-	if charset != "" && !strings.EqualFold(charset, live.charset) {
+	if charset != "" && !strings.EqualFold(charset, current.charset) {
 		if !bareOptionWord(charset) {
 			return nil, "", optionPair{}, planConflict(domain.StructureReasonTableOptionWordInvalid,
 				"the charset is not a bare word: "+charset,
@@ -91,7 +91,7 @@ func tableOptionClauses(
 	}
 	collationClause := ""
 	collation := staged(draft.Collation)
-	if collation != "" && !strings.EqualFold(collation, live.collation) {
+	if collation != "" && !strings.EqualFold(collation, current.collation) {
 		if !bareOptionWord(collation) {
 			return nil, "", optionPair{}, planConflict(domain.StructureReasonTableOptionWordInvalid,
 				"the collation is not a bare word: "+collation,
@@ -101,7 +101,7 @@ func tableOptionClauses(
 		clauses = append(clauses, collationClause)
 	}
 	rowFormat := strings.ToUpper(staged(draft.RowFormat))
-	if rowFormat != "" && !strings.EqualFold(rowFormat, live.rowFormat) {
+	if rowFormat != "" && !strings.EqualFold(rowFormat, current.rowFormat) {
 		if !bareOptionWord(rowFormat) {
 			return nil, "", optionPair{}, planConflict(domain.StructureReasonTableOptionWordInvalid,
 				"the row format is not a bare word: "+rowFormat,
@@ -110,7 +110,7 @@ func tableOptionClauses(
 		clauses = append(clauses, "ROW_FORMAT="+rowFormat)
 		tier = domain.StructureTierRebuild
 	}
-	if draft.TableComment != nil && *draft.TableComment != live.comment {
+	if draft.TableComment != nil && *draft.TableComment != current.comment {
 		clauses = append(clauses, "COMMENT="+quoteString(*draft.TableComment, backslashEscapes))
 	}
 
@@ -150,11 +150,11 @@ func bareOptionWord(word string) bool {
 func (conn *Conn) tableOptionChanges(
 	ctx context.Context,
 	pooled *sql.Conn,
-	live tableOptionsDefinition,
+	current tableOptionsDefinition,
 	draft domain.StructureDraft,
 	backslashEscapes bool,
 ) ([]string, string, error) {
-	clauses, tier, pair, err := tableOptionClauses(live, draft, backslashEscapes)
+	clauses, tier, pair, err := tableOptionClauses(current, draft, backslashEscapes)
 	if err != nil {
 		return nil, "", err
 	}

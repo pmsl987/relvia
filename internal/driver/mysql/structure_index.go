@@ -22,7 +22,7 @@ func indexKindWord(kind string) string {
 	return kind
 }
 
-// indexPart is one key part of a live index: either a column (possibly
+// indexPart is one key part of a current index: either a column (possibly
 // prefix-length, possibly descending) or a functional expression
 // (8.0 functional index, read verbatim).
 type indexPart struct {
@@ -32,7 +32,7 @@ type indexPart struct {
 	Expression string // verbatim server text; "" for a column part
 }
 
-// indexDefinition is one live index read whole: every attribute a
+// indexDefinition is one current index read whole: every attribute a
 // DROP+ADD redefine must re-name to survive (the same mind as
 // columnDefinition for MODIFY).
 type indexDefinition struct {
@@ -99,7 +99,7 @@ func indexDefinitionOrderOf(create string) map[string]int {
 	return order
 }
 
-// indexDefinitions reads the table's live indexes with every definition
+// indexDefinitions reads the table's current indexes with every definition
 // attribute, ordered by definition order then key position — one
 // statistics row per key part, grouped under the repeated index name.
 // Same pinned connection discipline as columnDefinitions.
@@ -227,8 +227,8 @@ var indexKindValues = map[string]string{
 // a phantom diff on the next plan, so the plan refuses up front.
 var hashKindEngines = map[string]bool{"MEMORY": true, "NDB": true}
 
-// indexChanges resolves the draft's index rows against the live
-// secondary indexes. Whole-grid semantics: a live index no draft row
+// indexChanges resolves the draft's index rows against the current
+// secondary indexes. Whole-grid semantics: a current index no draft row
 // claims is dropped; a claimed row whose definition changed renders a
 // DROP+ADD pair; a name-only change renders RENAME INDEX. Column
 // renames pass through key parts (MySQL rewrites them on column
@@ -322,7 +322,7 @@ func indexChanges(
 
 		// FULLTEXT/SPATIAL cannot be unique; HASH only stores on the
 		// engines that have it (elsewhere USING HASH silently stores
-		// BTREE — a phantom diff on the next plan). A live HASH index
+		// BTREE — a phantom diff on the next plan). A current HASH index
 		// proves its engine already stores one.
 		if uniqueStaged(row.Unique) && (stagedKind == "FULLTEXT" || stagedKind == "SPATIAL") {
 			return indexPlan{}, planConflict(domain.StructureReasonIndexKindUnique,
@@ -342,7 +342,7 @@ func indexChanges(
 		// renames pass through, and a dropped column leaves every part
 		// list (staged or carried) — an ADD naming a column the same
 		// ALTER drops would be an illegal statement. Absent parts carry
-		// the live list; a present-but-empty list is an explicit clear
+		// the current list; a present-but-empty list is an explicit clear
 		// and the plan refuses it (an index needs at least one part).
 		if row.Parts != nil && len(row.Parts) == 0 {
 			return indexPlan{}, planConflict(domain.StructureReasonIndexPartsEmpty,
@@ -401,8 +401,8 @@ func indexChanges(
 				map[string]any{"index": row.Origin})
 		}
 
-		// Effective definition: untouched fields carry the live ones;
-		// the comparison baseline is the live parts after the
+		// Effective definition: untouched fields carry the current ones;
+		// the comparison baseline is the current parts after the
 		// column-side projection (a renamed member or a shrunk list is
 		// not the draft's edit — MySQL rewrites those parts itself).
 		kind := effectiveKind(row.Kind, currentRow.Kind)
@@ -435,14 +435,14 @@ func indexChanges(
 			// rewrite for key parts, the kind, or the decorations —
 			// the redefinition is a DROP+ADD pair, and the ADD carries
 			// the final name and the full definition (decorations
-			// included, live ones carried).
+			// included, current ones carried).
 			plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
 			plan.add = append(plan.add,
 				renderAddIndexClause(row, name, kind, unique, currentRow, parts, backslashEscapes))
 		}
 	}
 
-	// Whole-grid semantics: a live secondary index no draft row claims
+	// Whole-grid semantics: a current secondary index no draft row claims
 	// is dropped (the plan review is the guard).
 	for _, definition := range current {
 		if definition.Primary || claimed[definition.Name] {
@@ -457,8 +457,8 @@ func indexChanges(
 	return plan, nil
 }
 
-// effectiveKind merges the staged kind onto the live one: "" carries
-// the live kind (or BTREE on an add — the server default). The staged
+// effectiveKind merges the staged kind onto the current one: "" carries
+// the current kind (or BTREE on an add — the server default). The staged
 // text maps through indexKindValues; the unknown-word case was
 // already refused in the validation gates.
 func effectiveKind(staged, current string) string {
@@ -473,7 +473,7 @@ func effectiveKind(staged, current string) string {
 	return "BTREE"
 }
 
-// effectiveUnique merges the staged unique onto the live one.
+// effectiveUnique merges the staged unique onto the current one.
 func effectiveUnique(staged *bool, current bool) bool {
 	if staged != nil {
 		return *staged
@@ -486,7 +486,7 @@ func uniqueStaged(staged *bool) bool {
 	return staged != nil && *staged
 }
 
-// shrinkParts projects a live part list through the column-side
+// shrinkParts projects a current part list through the column-side
 // resolution: renamed members take their final names, dropped members
 // leave the list.
 func shrinkParts(parts []indexPart, dropped map[string]bool, renameMap map[string]string) []indexPart {
@@ -564,8 +564,8 @@ func invisibleChanged(row domain.StructureIndex, current *indexDefinition) bool 
 // (the effective unique on a non-FULLTEXT/SPATIAL kind), the parts,
 // then USING HASH only when the kind is HASH (BTREE is the default and
 // FULLTEXT/SPATIAL take no USING), then COMMENT and INVISIBLE in the
-// SHOW CREATE order. Untouched decorations carry the live ones (nil
-// live on an add) — a DROP+ADD redefine that dropped the comment or
+// SHOW CREATE order. Untouched decorations carry the current ones (nil
+// current on an add) — a DROP+ADD redefine that dropped the comment or
 // the INVISIBLE flag would silently reset them, the very reset the
 // full-definition render exists to prevent.
 func renderAddIndexClause(
@@ -637,13 +637,13 @@ func renderIndexPart(part indexPart) string {
 	return text
 }
 
-// autoIncrementSeatCheck refuses a draft that would leave an
+// autoIncrementKeyCheck refuses a draft that would leave an
 // auto_increment column with no key membership: the column must be a
 // member of the primary key or of any surviving secondary index, in
 // the run's final state (the 1075 refusal, locally provable). This is
 // the union guard — primaryKeyChange's own check only sees PK
 // membership.
-func autoIncrementSeatCheck(
+func autoIncrementKeyCheck(
 	current []columnDefinition,
 	pk pkPlan,
 	indexes []indexDefinition,
@@ -670,7 +670,7 @@ func autoIncrementSeatCheck(
 			dropped[step.column] = true
 		}
 	}
-	indexSeats := make(map[string]bool)
+	indexSlots := make(map[string]bool)
 	for _, definition := range indexes {
 		if definition.Primary {
 			continue
@@ -686,7 +686,7 @@ func autoIncrementSeatCheck(
 			if resolved := renameMap[name]; resolved != "" {
 				name = resolved
 			}
-			indexSeats[name] = true
+			indexSlots[name] = true
 		}
 	}
 	for _, row := range draft {
@@ -698,7 +698,7 @@ func autoIncrementSeatCheck(
 			if resolved := renameMap[name]; resolved != "" {
 				name = resolved
 			}
-			indexSeats[name] = true
+			indexSlots[name] = true
 		}
 	}
 
@@ -713,7 +713,7 @@ func autoIncrementSeatCheck(
 		if dropped[name] || dropped[current[index].Name] {
 			continue // the column drops with its membership
 		}
-		if pkMembers[name] || indexSeats[name] {
+		if pkMembers[name] || indexSlots[name] {
 			continue
 		}
 		return planConflict(domain.StructureReasonPkAutoIncrement,
@@ -725,7 +725,7 @@ func autoIncrementSeatCheck(
 
 // indexSurvives reports whether any draft row claims this index (whole-
 // grid semantics: unclaimed = dropped). A nil draft edits no indexes —
-// every live index survives.
+// every current index survives.
 func indexSurvives(definition indexDefinition, draft []domain.StructureIndex) bool {
 	if draft == nil {
 		return true

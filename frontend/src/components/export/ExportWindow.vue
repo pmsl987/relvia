@@ -3,7 +3,7 @@
  * The advanced-export window (wizard form, one screen): scope, format,
  * and per-format encoding options over the same encoders and export
  * channel the quick path uses. Data-level hosts (table tab) pass the
- * live filter/order and the loaded page; object-level hosts (tree)
+ * current filter/order and the loaded page; object-level hosts (tree)
  * omit them and export the whole table.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
@@ -33,7 +33,7 @@ const props = defineProps<{
   connectionId: string
   schema: string
   table: string
-  /** Data-level context: the tab's live WHERE text and effective
+  /** Data-level context: the tab's current WHERE text and effective
    *  order; the loaded page enables the loaded scope. */
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]

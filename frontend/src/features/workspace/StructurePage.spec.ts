@@ -39,12 +39,12 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * 3. Bug sentinels: every fixed bug adds one case.
  *
  * Anchored here: the key toggle (order sentinel included), the null
- * toggle, the type cell's live publish, add column, delete selected
+ * toggle, the type cell's immediate publish, add column, delete selected
  * (both gates and the enabled path), apply (anchor, empty-draft
  * guard, plan-missing guard, plan-error guard, in-apply lock, the
  * stop click, the failure-keeps-buffer contract), discard, undo
  * (discriminated from discard), redo, the unmount stop path. The
- * indexes grid's block adds: the unique toggle (the live flag's
+ * indexes grid's block adds: the unique toggle (the current flag's
  * opposite), the kind's lowercase staging, the rename's wire form, the
  * parts text's parse-through, add index, delete selected (the gate
  * and the whole-grid drop).
@@ -54,7 +54,7 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * browser-level layer would cover the render; out of scope by the
  * project's no-browser-tooling ruling), the cell-menu verbs' run
  * wiring (their visible gate is anchored below), the
- * key-parts popover, fill/paste/clear wiring, the grip drag
+ * key-parts popover, fill/paste/clear wiring, the handle drag
  * reorder, the attribute form's staging wiring, the dock mirror, the
  * table comment. Their
  * semantics live in the headless specs; only their wiring is open.
@@ -300,7 +300,7 @@ async function settlePlan(): Promise<void> {
   await flushPromises()
 }
 
-/** The index grid's fixture: one live secondary index (the grid
+/** The index grid's fixture: one existing secondary index (the grid
  *  shows secondary indexes only — PRIMARY never renders a row).
  *  Installed per test; the base mock's table_info carries PRIMARY
  *  alone. */
@@ -405,7 +405,7 @@ describe('the fields grid write verbs', () => {
     expect(staged(wrapper)).toBe(true)
   })
 
-  it('the type cell publishes live while typing — the count appears before the commit', async () => {
+  it('the type cell publishes immediately while typing — the count appears before the commit', async () => {
     const wrapper = await mountPage()
     const machine = machineOf(wrapper)
     machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Type'))
@@ -738,7 +738,7 @@ describe("the cell menu's visible wiring", () => {
 })
 
 describe('the indexes grid write verbs', () => {
-  it("the unique cell stages the live flag's opposite; the plan carries it", async () => {
+  it("the unique cell stages the current flag's opposite; the plan carries it", async () => {
     withSecondaryIndex()
     const wrapper = await mountPage()
     await openIndexesTab(wrapper)
@@ -746,10 +746,10 @@ describe('the indexes grid write verbs', () => {
     const unique = indexOfColumn(wrapper, 'Unique')
     machine.clickCell(mouse(), 0, unique)
     const row = await lastIndexRow()
-    expect(row?.unique).toBe(true) // the live flag reads false; the first flip stages true
+    expect(row?.unique).toBe(true) // the current flag reads false; the first flip stages true
     machine.clickCell(mouse(), 0, unique)
     const flipped = await lastIndexRow()
-    expect(flipped?.unique).toBe(false) // the second flip reads the staged value, not the live one
+    expect(flipped?.unique).toBe(false) // the second flip reads the staged value, not the current one
   })
 
   it("the kind cell stages the wire's lowercase word", async () => {
@@ -828,7 +828,7 @@ describe('the indexes grid write verbs', () => {
 })
 
 describe('the foreign keys grid write verbs', () => {
-  /** The fk grid's fixture: one live constraint; installed per test. */
+  /** The fk grid's fixture: one existing constraint; installed per test. */
   function withForeignKey(): number {
     const marker = captured.plans.length
     server.use(
@@ -886,7 +886,7 @@ describe('the foreign keys grid write verbs', () => {
   }
 
   /** The block's own last plan's final fk row — the marker keeps a
-   *  straggler plan from a previous test out of the read. */
+   *  leftover plan from a previous test out of the read. */
   async function lastFkRow(marker: number): Promise<Record<string, unknown> | undefined> {
     await settlePlan()
     const own = captured.plans.slice(marker)
@@ -917,7 +917,7 @@ describe('the foreign keys grid write verbs', () => {
     expect(row?.ref_columns).toEqual(['tenant_id'])
   })
 
-  it('the action cell stages the wire word; the live value carries untouched', async () => {
+  it('the action cell stages the wire word; the current value carries untouched', async () => {
     const marker = withForeignKey()
     const wrapper = await mountPage()
     await openForeignKeysTab(wrapper)
@@ -927,7 +927,7 @@ describe('the foreign keys grid write verbs', () => {
     machine.editInput(textInput('CASCADE'))
     const row = await lastFkRow(marker)
     expect(row?.on_delete).toBe('cascade')
-    expect(row?.on_update).toBe('') // the untouched side stays empty (the live value carries)
+    expect(row?.on_update).toBe('') // the untouched side stays empty (the current value carries)
   })
 
   it('the name cell stages a rename; origin and the new name ride together', async () => {
@@ -952,7 +952,7 @@ describe('the foreign keys grid write verbs', () => {
     machine.cellKeydown(key('F2'))
     machine.editInput(textInput('gen'))
     const row = await lastFkRow(marker)
-    expect(row?.columns).toEqual(['gen']) // the live pick 'label' would be an echo — zero changes
+    expect(row?.columns).toEqual(['gen']) // the current pick 'label' would be an echo — zero changes
   })
 
   it('delete selected starts disabled; a selection stages the whole-grid drop', async () => {
@@ -974,7 +974,7 @@ describe('the foreign keys grid write verbs', () => {
 })
 
 describe('the checks grid write verbs', () => {
-  /** The checks grid's fixture: one live constraint; installed per test. */
+  /** The checks grid's fixture: one existing constraint; installed per test. */
   function withCheck(): number {
     const marker = captured.plans.length
     server.use(
@@ -1029,7 +1029,7 @@ describe('the checks grid write verbs', () => {
   }
 
   /** The block's own last plan's final check row — the marker keeps a
-   *  straggler plan from a previous test out of the read. */
+   *  leftover plan from a previous test out of the read. */
   async function lastCheckRow(marker: number): Promise<Record<string, unknown> | undefined> {
     await settlePlan()
     const own = captured.plans.slice(marker)
@@ -1078,30 +1078,30 @@ describe('the checks grid write verbs', () => {
     expect(captured.plans.slice(marker).at(-1)?.checks).toEqual([]) // the target set empties
   })
 
-  it("the enforced cell toggles the live flag's opposite; flipping back un-stages", async () => {
+  it("the enforced cell toggles the current flag's opposite; flipping back un-stages", async () => {
     const marker = withCheck()
     const wrapper = await mountPage()
     await openChecksTab(wrapper)
     const machine = checkMachineOf(wrapper)
     const enforced = checkColumnSlot(wrapper, 'Enforced')
-    machine.clickCell(mouse(), 0, enforced) // the live flag reads true; the first flip stages false
+    machine.clickCell(mouse(), 0, enforced) // the current flag reads true; the first flip stages false
     const row = await lastCheckRow(marker)
     expect(row?.enforced).toBe(false)
     expect(row?.origin).toBe('orders_chk_1')
-    machine.clickCell(mouse(), 0, enforced) // the second flip reads the stage, not the live flag
+    machine.clickCell(mouse(), 0, enforced) // the second flip reads the stage, not the current flag
     await settlePlan()
     const draft = (
       wrapper.vm.$ as unknown as {
         setupState: { edit: { checkDraft: { value: Array<{ enforced: boolean | null }> } } }
       }
     ).setupState.edit.checkDraft.value
-    expect(draft[0]?.enforced).toBe(true) // the toggle read the staged false, not the live true
-    expect(staged(wrapper)).toBe(false) // back at the live value, the diff reads clean — no plan
+    expect(draft[0]?.enforced).toBe(true) // the toggle read the staged false, not the current true
+    expect(staged(wrapper)).toBe(false) // back at the current value, the diff reads clean — no plan
   })
 })
 
 describe('the triggers grid write verbs', () => {
-  /** The triggers grid's fixture: one live trigger; installed per test. */
+  /** The triggers grid's fixture: one existing trigger; installed per test. */
   function withTrigger(): number {
     const marker = captured.plans.length
     server.use(
@@ -1268,7 +1268,7 @@ describe('the options form tab', () => {
     expect(state.optionValues.comment).toBe('the fixture') // the log's tail leaves; the baseline stands
   })
 
-  it('a locked surface swallows the staging funnel', async () => {
+  it('a locked surface consumes the staging funnel', async () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
         const body = await rpcBody(request)

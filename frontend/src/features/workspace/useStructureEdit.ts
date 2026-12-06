@@ -1,6 +1,6 @@
 /**
  * The structure tab's editing state: the whole-table draft staged from
- * the live columns, the local diff that drives the editing marks, the
+ * the current columns, the local diff that drives the editing marks, the
  * debounced plan that renders the real statements server-side, and
  * the apply flow's lifecycle. The host component owns the surface;
  * this owns the buffer, mirroring useTableEdit's lifecycle shape.
@@ -64,29 +64,29 @@ export function useStructureEdit(tab: {
   schema: string
   table: string
 }) {
-  // --- the live snapshot and the draft staged from it ----------------
+  // --- the current snapshot and the draft staged from it ----------------
 
   const original = ref<ColumnMeta[]>([])
   const originalTableComment = ref('')
-  /** The live table options (the options form's baseline); the comment
+  /** The current table options (the options form's baseline); the comment
    *  rides its own ref — its shape shipped first. Row format keeps the
    *  catalog's own casing ("Dynamic"); comparisons fold case. */
   const originalTableOptions = ref<Record<TableOptionField, string>>({
     engine: '', charset: '', collation: '', rowFormat: '', autoIncrement: '',
   })
-  /** The live primary key's member columns in key order, resolved
+  /** The current primary key's member columns in key order, resolved
    *  from the table's indexes; empty when the table has none. */
   const currentPrimaryKey = ref<string[]>([])
-  /** The live secondary indexes (PRIMARY excluded — the columns grid's
+  /** The current secondary indexes (PRIMARY excluded — the columns grid's
    *  key marks carry it); the index grid's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
-  /** The live foreign key constraints; the foreign keys section's
+  /** The current foreign key constraints; the foreign keys section's
    *  read baseline (its edits stage as their own batch). */
   const originalForeignKeys = ref<ForeignKeyMeta[]>([])
-  /** The live check constraints; the checks section's read baseline
+  /** The current check constraints; the checks section's read baseline
    *  (its edits stage as their own batch). */
   const originalChecks = ref<CheckMeta[]>([])
-  /** The live triggers; the triggers section's read baseline (its
+  /** The current triggers; the triggers section's read baseline (its
    *  edits stage as their own batch). */
   const originalTriggers = ref<TriggerMeta[]>([])
 
@@ -128,7 +128,7 @@ export function useStructureEdit(tab: {
       comment: column.comment,
       primary: currentPrimaryKey.value.includes(column.name),
       // The rare attributes stage as undefined = untouched: the form's
-      // first paint reads the live column (through the host's stand-in
+      // first paint reads the current column (through the host's stand-in
       // readers), and the draft only learns a field when the user
       // touches it.
       autoIncrement: column.extra?.includes('auto_increment') ? ('on' as const) : ('off' as const),
@@ -147,7 +147,7 @@ export function useStructureEdit(tab: {
     fieldsLedger.reset(draftFromColumns(original.value))
   }
 
-  /** The index grid's draft staged from the live secondary indexes
+  /** The index grid's draft staged from the current secondary indexes
    *  (PRIMARY excluded). The parts cell stages as free text — the
    *  parts' rendered spelling (column, prefix, desc, expression). */
   function draftFromIndexes(indexes: IndexMeta[]): StructureDraftIndex[] {
@@ -157,7 +157,7 @@ export function useStructureEdit(tab: {
         id: nextIdForIndex(index.name),
         origin: index.name,
         name: index.name,
-        kind: '', // untouched — the live kind carries
+        kind: '', // untouched — the current kind carries
         unique: null,
         partsText: renderIndexParts(index),
         invisible: '',
@@ -165,7 +165,7 @@ export function useStructureEdit(tab: {
       }))
   }
 
-  /** Render one live index's parts into the parts cell's text form.
+  /** Render one existing index's parts into the parts cell's text form.
    *  Bare column names — the grid's value convention (Field, Type,
    *  and Default all render bare); the quoted spelling is the SQL
    *  preview's business. */
@@ -203,10 +203,10 @@ export function useStructureEdit(tab: {
     indexLedger.reset(base)
   }
 
-  /** The foreign keys section's draft staged from the live constraint
+  /** The foreign keys section's draft staged from the current constraint
    *  aggregates. The reference cell stages as free text — the
    *  reference's rendered spelling `table(col, col)`; the actions
-   *  stage as the staged words ('' carries the live value). */
+   *  stage as the staged words ('' carries the current value). */
   function draftFromForeignKeys(constraints: ForeignKeyMeta[]): StructureDraftForeignKey[] {
     return constraints.map((constraint) => ({
       id: nextIdForForeignKey(constraint.name),
@@ -235,7 +235,7 @@ export function useStructureEdit(tab: {
     fkLedger.reset(base)
   }
 
-  /** The checks section's draft staged from the live constraints. The
+  /** The checks section's draft staged from the current constraints. The
    *  condition stages verbatim (the server's own spelling); enforced
    *  stages null = untouched. */
   function draftFromChecks(constraints: CheckMeta[]): StructureDraftCheck[] {
@@ -264,9 +264,9 @@ export function useStructureEdit(tab: {
     checksLedger.reset(base)
   }
 
-  /** The triggers section's draft staged from the live triggers. The
+  /** The triggers section's draft staged from the current triggers. The
    *  body stages verbatim (the server's own spelling); the words
-   *  stage as the live words. */
+   *  stage as the current words. */
   function draftFromTriggers(triggers: TriggerMeta[]): StructureDraftTrigger[] {
     return triggers.map((trigger) => ({
       id: nextIdForTrigger(trigger.name),
@@ -333,7 +333,7 @@ export function useStructureEdit(tab: {
     }
   }
 
-  /** Refetch after an apply changed the live shape; the draft rebuilds
+  /** Refetch after an apply changed the current shape; the draft rebuilds
    *  on what the apply actually changed. */
   async function reload(): Promise<void> {
     invalidateColumns(tab.connectionId, tab.schema, tab.table)
@@ -433,7 +433,7 @@ export function useStructureEdit(tab: {
   }
 
   /** One option's draft view: the log's last write for the field over
-   *  the live baseline (an untouched field reads its live value). */
+   *  the current baseline (an untouched field reads its current value). */
   function tableOptionOf(field: TableOptionField) {
     return computed({
       get: () => {
@@ -615,7 +615,7 @@ export function useStructureEdit(tab: {
   }
 
   /** One field's unstage for the columns grid — the draft field
-   *  returns to the live column's value. False when there is nothing
+   *  returns to the current column's value. False when there is nothing
    *  to return to: a deleted or brand-new row, or an unknown field. */
   function unstageField(rowId: number, field: string): boolean {
     const row = draft.value.find((candidate) => candidate.id === rowId)
@@ -668,7 +668,7 @@ export function useStructureEdit(tab: {
   /** Stage one foreign key field. The field words are the draft row's
    *  own property names (the merge writes them verbatim); reference
    *  stages through referenceText, the actions stage the staged word
-   *  unless it reads as the live value's synonym — then '' (the
+   *  unless it reads as the current value's synonym — then '' (the
    *  buffer records edits, not spellings). */
   function stageForeignKeyField(rowId: number, field: string, value: string | string[]): void {
     const row = fkDraft.value.find((candidate) => candidate.id === rowId)
@@ -721,7 +721,7 @@ export function useStructureEdit(tab: {
     fkLedger.insertRowAt(newForeignKeyRow(), index, false)
   }
 
-  /** One field's unstage — the staged value returns to the live
+  /** One field's unstage — the staged value returns to the current
    *  constraint's. False when there is nothing to return to. */
   function unstageForeignKeyField(rowId: number, field: string): boolean {
     const row = fkDraft.value.find((candidate) => candidate.id === rowId)
@@ -796,7 +796,7 @@ export function useStructureEdit(tab: {
     checksLedger.insertRowAt(newCheckRow(), index, false)
   }
 
-  /** One field's unstage — the staged value returns to the live
+  /** One field's unstage — the staged value returns to the current
    *  constraint's (enforced returns to null, the untouched word).
    *  False when there is nothing to return to. */
   function unstageCheckField(rowId: number, field: string): boolean {
@@ -872,7 +872,7 @@ export function useStructureEdit(tab: {
     triggersLedger.insertRowAt(newTriggerRow(), index, false)
   }
 
-  /** One field's unstage — the staged value returns to the live
+  /** One field's unstage — the staged value returns to the current
    *  trigger's. False when there is nothing to return to. */
   function unstageTriggerField(rowId: number, field: string): boolean {
     const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
@@ -918,7 +918,7 @@ export function useStructureEdit(tab: {
 
   /** Stage one index field. The fields mirror the wire: name/kind are
    *  text (kind is lowercased on stage — the wire's word form),
-   *  unique toggles through null (first flip stages the live flag's
+   *  unique toggles through null (first flip stages the current flag's
    *  opposite), parts stage as the cell's free text, invisible walks
    *  the three-state words, comment stages a string over null. */
   function stageIndexField(rowId: number, field: string, value: string | boolean): void {
@@ -981,9 +981,9 @@ export function useStructureEdit(tab: {
     derivedIndexNames.add(row.id)
   }
 
-  /** One field's unstage — the draft field returns to the live value
+  /** One field's unstage — the draft field returns to the current value
    *  (the three-state words map back to untouched; parts recomposes
-   *  the live list). False when there is nothing to return to: a
+   *  the current list). False when there is nothing to return to: a
    *  deleted or brand-new row, or an unknown field. */
   function unstageIndexField(rowId: number, field: string): boolean {
     const row = indexDraft.value.find((candidate) => candidate.id === rowId)
@@ -1109,7 +1109,7 @@ export function useStructureEdit(tab: {
       (tableCommentChanged.value ? 1 : 0),
   )
 
-  /** The intended primary key's member order: seeded by the live key's
+  /** The intended primary key's member order: seeded by the current key's
    *  own order — the rows mirror the table's column order, which a
    *  key's member order need not follow, and seeding by row order
    *  would stage a DROP+ADD primary key on an untouched draft — then
@@ -1127,7 +1127,7 @@ export function useStructureEdit(tab: {
       const id = idByOrigin.get(name)
       if (id !== undefined && !order.includes(id)) order.push(id)
     }
-    // A live key member the seeding above did not place keeps its row
+    // A current key member the seeding above did not place keeps its row
     // order — totality before order.
     for (const row of fieldsLedger.base.value) {
       if (row.primary && row.origin && !order.includes(row.id)) order.push(row.id)
@@ -1166,7 +1166,7 @@ export function useStructureEdit(tab: {
     return marks
   })
 
-  /** The live key projection per draft row — the Key column's read-only
+  /** The current key projection per draft row — the Key column's read-only
    *  marks for rows carrying their own index (UNI/MUL); primary-key
    *  membership is the rows' toggle instead. */
   const keyMarkByRow = computed(() => {
@@ -1182,7 +1182,7 @@ export function useStructureEdit(tab: {
   const draftPayload = computed<StructureDraftInput>(() => ({
     table_comment: tableComment.value,
     // Only drifted options travel: an untouched field's absence is the
-    // wire's "carry the live value", immune to a catalog that lags.
+    // wire's "carry the current value", immune to a catalog that lags.
     engine: tableOptionPayload('engine'),
     charset: tableOptionPayload('charset'),
     collation: tableOptionPayload('collation'),
@@ -1233,7 +1233,7 @@ export function useStructureEdit(tab: {
       origin: row.origin ?? '',
       name: row.name,
       expression: row.expression.trim(),
-      // The three-state pointer: absent = untouched (carry the live
+      // The three-state pointer: absent = untouched (carry the current
       // flag); false must survive the omitted-key step.
       enforced: row.enforced ?? undefined,
     })),
@@ -1280,7 +1280,7 @@ export function useStructureEdit(tab: {
   // --- plan hold: a continuous gesture (the drag reorder) mutates the
   // draft many times in a row — replanning per swap would fire one
   // server round-trip per swap and churn the
-  // SQL band mid-gesture. Held, the band keeps the pre-gesture plan
+  // SQL bar mid-gesture. Held, the bar keeps the pre-gesture plan
   // marked as updating (the commit button is disabled while planning);
   // released, one debounced replan covers the whole gesture. ---
   let planHeld = false
@@ -1302,7 +1302,7 @@ export function useStructureEdit(tab: {
     if (!planHeld) return
     planHeld = false
     if (!heldDirty) {
-      planning.value = false // a click on the grip changed nothing
+      planning.value = false // a click on the handle changed nothing
       return
     }
     if (dirtyCount.value === 0) {

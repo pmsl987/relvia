@@ -326,7 +326,7 @@ describe('useTableQuery paging', () => {
 })
 
 // The Stop flag guards one leg: a cancel in a past leg must not
-// swallow the next leg's Stop — the count leg owns the query id
+// consume the next leg's Stop — the count leg owns the query id
 // without going through run().
 describe('useTableQuery cancellation', () => {
   beforeEach(() => {
@@ -356,7 +356,7 @@ describe('useTableQuery cancellation', () => {
     expect(mockedCancel).toHaveBeenCalledTimes(1)
 
     // The last-page load is a normal leg now (one request through
-    // run()) — the past Stop must not swallow this leg's Stop.
+    // run()) — the past Stop must not consume this leg's Stop.
     let rejectLast!: (reason?: unknown) => void
     const lastHeld = new Promise<QueryResult>((_resolve, reject) => (rejectLast = reject))
     mockedExec.mockImplementationOnce(() => lastHeld)

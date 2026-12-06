@@ -1,7 +1,7 @@
 /**
  * Command palette assembly: commands come from the shared registry,
  * table entries from the session-cached index (loaded on first open),
- * and double-Shift summons it (the Search Everywhere convention).
+ * and double-Shift opens it (the Search Everywhere convention).
  * Action payloads go through the shell's menu dispatch, so both
  * entrances share one execution path. Extracted so the shell stays
  * assembly.
@@ -53,7 +53,7 @@ export function useCommandPalette(options: { runAction: (action: MenuAction) => 
     workspace.openTable(payload.table.connectionId, payload.table.schema, payload.table.table)
   }
 
-  // Double-Shift summons the palette; any other keypress resets the
+  // Double-Shift opens the palette; any other keypress resets the
   // pairing window so shift-letter typing never trips it.
   let lastShiftAt = 0
   function onGlobalKeydown(event: KeyboardEvent): void {

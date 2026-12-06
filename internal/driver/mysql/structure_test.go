@@ -15,7 +15,7 @@ import (
 // The plan's full-definition rendering is the safety property this
 // file pins: a MODIFY naming only the edited fields would silently
 // reset auto_increment, collation, and expression defaults — the
-// classic ALTER footgun. These tests fail the moment a carry-over
+// classic ALTER pitfall. These tests fail the moment a carry-over
 // regresses.
 
 func textPointer(text string) *string { return &text }
@@ -47,15 +47,15 @@ func TestPrimaryKeyChange(t *testing.T) {
 	}
 
 	cases := []struct {
-		name    string
-		current    []columnDefinition
-		currentPK  []string
-		draft   domain.StructureDraft
-		want    pkPlan
-		errCode string
+		name      string
+		current   []columnDefinition
+		currentPK []string
+		draft     domain.StructureDraft
+		want      pkPlan
+		errCode   string
 	}{
 		{
-			name:   "no key, none claimed",
+			name:      "no key, none claimed",
 			current:   current,
 			currentPK: nil,
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -63,7 +63,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			}},
 		},
 		{
-			name:   "key kept by the same column",
+			name:      "key kept by the same column",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -72,7 +72,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{members: []string{"id"}},
 		},
 		{
-			name:   "key kept through a rename",
+			name:      "key kept through a rename",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -81,7 +81,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{members: []string{"oid"}},
 		},
 		{
-			name:   "key removed",
+			name:      "key removed",
 			current:   plainLive,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -90,7 +90,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true},
 		},
 		{
-			name:   "key moved to another column",
+			name:      "key moved to another column",
 			current:   plainLive,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -100,7 +100,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"label"}, members: []string{"label"}},
 		},
 		{
-			name:   "key removed while its auto_increment column stays",
+			name:      "key removed while its auto_increment column stays",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -109,7 +109,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			errCode: "pk_auto_increment",
 		},
 		{
-			name:   "a staged-off attribute leaves with the seat",
+			name:      "a staged-off attribute leaves with the membership",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -118,7 +118,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true},
 		},
 		{
-			name:   "a staged-on attribute still refuses the seat loss",
+			name:      "a staged-on attribute still refuses the membership loss",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -127,7 +127,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			errCode: "pk_auto_increment",
 		},
 		{
-			name:   "the explicit member order carries",
+			name:      "the explicit member order carries",
 			current:   autoComposite,
 			currentPK: []string{"id", "a"},
 			draft: domain.StructureDraft{
@@ -140,7 +140,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"a", "id"}, members: []string{"a", "id"}},
 		},
 		{
-			name:   "a partial explicit list falls back to the draft order",
+			name:      "a partial explicit list falls back to the draft order",
 			current:   autoComposite,
 			currentPK: []string{"id", "a"},
 			draft: domain.StructureDraft{
@@ -154,7 +154,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"id", "a", "b"}, members: []string{"id", "a", "b"}},
 		},
 		{
-			name:   "key column dropping removes the key with it",
+			name:      "key column dropping removes the key with it",
 			current:   plainLive,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -162,7 +162,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			}},
 		},
 		{
-			name:   "key added onto a current column",
+			name:      "key added onto a current column",
 			current:   current,
 			currentPK: nil,
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -171,7 +171,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{add: []string{"label"}, members: []string{"label"}},
 		},
 		{
-			name:   "key added onto a new column under its final name",
+			name:      "key added onto a new column under its final name",
 			current:   current,
 			currentPK: nil,
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -181,7 +181,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{add: []string{"sku"}, members: []string{"sku"}},
 		},
 		{
-			name:   "composite key kept whole",
+			name:      "composite key kept whole",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -191,7 +191,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{members: []string{"a", "b"}},
 		},
 		{
-			name:   "composite key kept through renames",
+			name:      "composite key kept through renames",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -201,7 +201,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{members: []string{"x", "y"}},
 		},
 		{
-			name:   "composite key shrinks when a member column drops",
+			name:      "composite key shrinks when a member column drops",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -210,7 +210,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{members: []string{"b"}},
 		},
 		{
-			name:   "composite key member revoked",
+			name:      "composite key member revoked",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -220,7 +220,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"a"}, members: []string{"a"}},
 		},
 		{
-			name:   "composite key widened by a member claim",
+			name:      "composite key widened by a member claim",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -231,7 +231,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"a", "b", "id"}, members: []string{"a", "b", "id"}},
 		},
 		{
-			name:   "member order is the draft order",
+			name:      "member order is the draft order",
 			current:   autoComposite,
 			currentPK: []string{"a", "b"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -241,7 +241,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"b", "a"}, members: []string{"b", "a"}},
 		},
 		{
-			name:   "auto_increment member keeps its seat through the rekey",
+			name:      "auto_increment member keeps its membership through the rekey",
 			current:   current,
 			currentPK: []string{"id"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -251,7 +251,7 @@ func TestPrimaryKeyChange(t *testing.T) {
 			want: pkPlan{drop: true, add: []string{"id", "label"}, members: []string{"id", "label"}},
 		},
 		{
-			name:   "auto_increment member dropping lets the key change in the same ALTER",
+			name:      "auto_increment member dropping lets the key change in the same ALTER",
 			current:   autoComposite,
 			currentPK: []string{"id", "a"},
 			draft: domain.StructureDraft{Columns: []domain.StructureColumn{
@@ -283,16 +283,16 @@ func TestPrimaryKeyChange(t *testing.T) {
 
 func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 	cases := []struct {
-		name  string
-		current  columnDefinition
-		draft domain.StructureColumn
-		want  string
+		name    string
+		current columnDefinition
+		draft   domain.StructureColumn
+		want    string
 	}{
 		{
-			name:  "auto_increment survives an unrelated edit",
-			current:  columnDefinition{Name: "seq", Type: "int unsigned", Extra: "auto_increment"},
-			draft: draftColumn("seq", "seq", "int unsigned", false),
-			want:  "int unsigned NOT NULL AUTO_INCREMENT",
+			name:    "auto_increment survives an unrelated edit",
+			current: columnDefinition{Name: "seq", Type: "int unsigned", Extra: "auto_increment"},
+			draft:   draftColumn("seq", "seq", "int unsigned", false),
+			want:    "int unsigned NOT NULL AUTO_INCREMENT",
 		},
 		{
 			name: "collation survives an unrelated edit",
@@ -316,10 +316,10 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want:  "int GENERATED ALWAYS AS (`a` * 2) STORED NOT NULL",
 		},
 		{
-			name:  "invisibility survives an unrelated edit",
-			current:  columnDefinition{Name: "hidden", Type: "int", Extra: "INVISIBLE"},
-			draft: draftColumn("hidden", "hidden", "int", false),
-			want:  "int NOT NULL INVISIBLE",
+			name:    "invisibility survives an unrelated edit",
+			current: columnDefinition{Name: "hidden", Type: "int", Extra: "INVISIBLE"},
+			draft:   draftColumn("hidden", "hidden", "int", false),
+			want:    "int NOT NULL INVISIBLE",
 		},
 		{
 			name: "on-update clause survives",
@@ -345,13 +345,13 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want: "datetime NULL DEFAULT CURRENT_TIMESTAMP",
 		},
 		{
-			name:  "on-update staged expression renders verbatim",
-			current:  columnDefinition{Name: "touched", Type: "datetime"},
-			draft: domain.StructureColumn{Origin: "touched", Name: "touched", Type: "datetime", Nullable: true, OnUpdate: "CURRENT_TIMESTAMP"},
-			want:  "datetime NULL ON UPDATE CURRENT_TIMESTAMP",
+			name:    "on-update staged expression renders verbatim",
+			current: columnDefinition{Name: "touched", Type: "datetime"},
+			draft:   domain.StructureColumn{Origin: "touched", Name: "touched", Type: "datetime", Nullable: true, OnUpdate: "CURRENT_TIMESTAMP"},
+			want:    "datetime NULL ON UPDATE CURRENT_TIMESTAMP",
 		},
 		{
-			name: "unchanged literal default carries unquoted",
+			name:    "unchanged literal default carries unquoted",
 			current: columnDefinition{Name: "role", Type: "varchar(20)", Default: textPointer("user")},
 			draft: func() domain.StructureColumn {
 				column := draftColumn("role", "role", "varchar(20)", false)
@@ -361,7 +361,7 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want: "varchar(20) NOT NULL DEFAULT 'user'",
 		},
 		{
-			name: "a primary-key column renders NOT NULL",
+			name:    "a primary-key column renders NOT NULL",
 			current: columnDefinition{Name: "sku", Type: "varchar(20)", Nullable: true},
 			draft: domain.StructureColumn{
 				Origin: "sku", Name: "sku", Type: "varchar(20)", Nullable: true, Primary: true,
@@ -369,7 +369,7 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 			want: "varchar(20) NOT NULL",
 		},
 		{
-			name: "three states: none, NULL, empty string, literal, numeric, word",
+			name:    "three states: none, NULL, empty string, literal, numeric, word",
 			current: columnDefinition{Name: "c", Type: "varchar(20)"},
 			draft: func() domain.StructureColumn {
 				column := draftColumn("c", "c", "varchar(20)", true)
@@ -388,7 +388,7 @@ func TestRenderColumnDefinitionCarriesLiveAttributes(t *testing.T) {
 		})
 	}
 
-	// The three-state spellings render one at a time against a live
+	// The three-state spellings render one at a time against a current
 	// column with no default. On a nullable column an explicit "NULL"
 	// carries as no clause — the same default by the wire's rule.
 	current := currentColumn("c", "varchar(20)")
@@ -551,7 +551,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 		t.Fatalf("want one rename step, got %+v", steps)
 	}
 
-	// An unclaimed live column is a drop; a column-less draft drops
+	// An unclaimed current column is a drop; a column-less draft drops
 	// everything.
 	dropSteps, err := structureSteps(current, domain.StructureDraft{})
 	if err != nil {
@@ -562,7 +562,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 	}
 }
 
-func TestSeatMoves(t *testing.T) {
+func TestSlotMoves(t *testing.T) {
 	current := []columnDefinition{
 		{Name: "a", Type: "int"},
 		{Name: "b", Type: "int"},
@@ -589,7 +589,7 @@ func TestSeatMoves(t *testing.T) {
 	}
 	if len(steps) != 1 || steps[0].kind != domain.StructureKindModify ||
 		steps[0].column != "b" || !steps[0].positionFirst {
-		t.Fatalf("want one FIRST seat move over b, got %+v", steps)
+		t.Fatalf("want one FIRST position move over b, got %+v", steps)
 	}
 	// Moving b to the tail needs one statement: pulling c up after a
 	// (the LIS view of the same intent — b is squeezed after it).
@@ -600,7 +600,7 @@ func TestSeatMoves(t *testing.T) {
 	if len(steps) != 1 || steps[0].column != "c" || steps[0].positionAfter != "a" {
 		t.Fatalf("tail move: %+v", steps)
 	}
-	// Dropping the middle leaves its neighbor seated — no phantom move.
+	// Dropping the middle leaves its neighbor in place — no phantom move.
 	steps, err = structureSteps(current, echo("a", "c"))
 	if err != nil {
 		t.Fatal(err)
@@ -608,7 +608,7 @@ func TestSeatMoves(t *testing.T) {
 	if len(steps) != 1 || steps[0].kind != domain.StructureKindDrop || steps[0].column != "b" {
 		t.Fatalf("a drop closes ranks without moving neighbors: %+v", steps)
 	}
-	// An add between two live columns anchors after the row above it.
+	// An add between two current columns anchors after the row above it.
 	midDraft := domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		{Name: "mid", Type: "int", Nullable: true},
@@ -638,7 +638,7 @@ func TestSeatMoves(t *testing.T) {
 	if len(steps) != 2 || steps[0].column != "b" || !steps[0].positionFirst ||
 		steps[1].kind != domain.StructureKindRename ||
 		steps[1].positionFirst || steps[1].positionAfter != "" {
-		t.Fatalf("the rename keeps its seat, the moved row carries it: %+v", steps)
+		t.Fatalf("the rename keeps its position, the moved row carries it: %+v", steps)
 	}
 }
 
@@ -704,14 +704,14 @@ func TestPlanConflicts(t *testing.T) {
 	}}); !isCode(err, domain.ErrCodeStructurePlanConflict) {
 		t.Fatalf("a type text with a clause separator must conflict, got %v", err)
 	}
-	// Renaming onto a live name collides.
+	// Renaming onto a current name collides.
 	if err := planConflictOf(domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "b", "int", false),
 		draftColumn("b", "b", "int", false),
 	}}); !isCode(err, domain.ErrCodeStructurePlanConflict) {
 		t.Fatalf("rename onto a current name must conflict, got %v", err)
 	}
-	// An add of a live name collides before the drop reaches it.
+	// An add of a current name collides before the drop reaches it.
 	if err := planConflictOf(domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		{Name: "b", Type: "int", Nullable: true},
@@ -757,14 +757,14 @@ func TestChangedFieldsThreeStateDefaults(t *testing.T) {
 		t.Fatal("type spelling differences must not count as changes")
 	}
 
-	// An empty type text on a claimed row carries the live type — not
+	// An empty type text on a claimed row carries the current type — not
 	// an edit (a phantom data_loss statement would follow without
 	// this).
 	if changedFields(&current, draftColumn("c", "c", "", true)).typ {
 		t.Fatal("an empty draft type must carry the current type, not change it")
 	}
 
-	// OnUpdate's own stage word: "none" against a live clause flags the
+	// OnUpdate's own stage word: "none" against a current clause flags the
 	// drop (a misread leaves the clause stale or renders the word
 	// verbatim — the server's 1064).
 	currentOnUpdate := columnDefinition{Name: "touched", Type: "datetime",
@@ -799,10 +799,10 @@ func TestStepTierPrimaryKeyTightensNullability(t *testing.T) {
 	draft := draftColumn("c", "c", "int", true)
 	draft.Primary = true
 	tier := stepTier(structureStep{
-		kind:   domain.StructureKindModify,
-		column: "c",
-		current:   &columnDefinition{Name: "c", Type: "int", Nullable: true},
-		draft:  draft,
+		kind:    domain.StructureKindModify,
+		column:  "c",
+		current: &columnDefinition{Name: "c", Type: "int", Nullable: true},
+		draft:   draft,
 	})
 	if tier != domain.StructureTierDataLoss {
 		t.Fatalf("want data_loss, got %s", tier)
@@ -824,7 +824,7 @@ func TestStepTiers(t *testing.T) {
 	cases := []struct {
 		name     string
 		kind     string
-		current     *columnDefinition
+		current  *columnDefinition
 		draft    domain.StructureColumn
 		wantTier string
 	}{
@@ -901,7 +901,7 @@ func TestStepTiers(t *testing.T) {
 		draft: draftColumn("c", "c", "int", false), positionAfter: "b",
 	})
 	if tier != domain.StructureTierRebuild {
-		t.Fatalf("seat move tier: %q", tier)
+		t.Fatalf("position move tier: %q", tier)
 	}
 }
 

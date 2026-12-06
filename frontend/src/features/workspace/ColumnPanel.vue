@@ -13,7 +13,7 @@
  * make way around the slot; the reset button, shown only while an
  * arrangement exists, returns the table's own); beside the search,
  * the set-level hide/show-everything button. Runs along the table's
- * left edge at its full height, so changes are seen live; search narrows
+ * left edge at its full height, so changes are seen at once; search narrows
  * wide tables.
  */
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'

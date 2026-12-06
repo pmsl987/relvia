@@ -15,14 +15,14 @@ import type { IndexMeta, IndexPartMeta } from '@/api/metadata'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 
 /** One draft row. Same identity mind as the column draft: `id` is the
- *  stable row identity, `origin` names the live index (null = new). */
+ *  stable row identity, `origin` names the current index (null = new). */
 export interface StructureDraftIndex {
   id: number
   origin: string | null
   name: string
   /** 'btree' | 'hash' | 'fulltext' | 'spatial' | '' (untouched). */
   kind: string
-  /** null = untouched (carry the live flag). */
+  /** null = untouched (carry the current flag). */
   unique: boolean | null
   /** The parts cell's free text — the single editor for all parts. */
   partsText: string
@@ -43,14 +43,14 @@ export type IndexChange =
   | { kind: 'rename'; origin: string; index: StructureDraftIndex }
   | { kind: 'redefine'; origin: string; index: StructureDraftIndex; fields: IndexField[] }
 
-/** Resolve an index kind's staged word against the live one: ''
- *  carries the live kind (or 'BTREE' — the server default). The
- *  staged words are the wire's lowercase words; the live kind arrives
+/** Resolve an index kind's staged word against the current one: ''
+ *  carries the current kind (or 'BTREE' — the server default). The
+ *  staged words are the wire's lowercase words; the current kind arrives
  *  already normalized by the server's read path (RTREE never reaches
  *  the client). */
-function effectiveKind(staged: string, live: string): string {
+function effectiveKind(staged: string, current: string): string {
   if (staged !== '') return staged.toUpperCase()
-  if (live !== '') return live
+  if (current !== '') return current
   return 'BTREE'
 }
 
@@ -73,9 +73,9 @@ function parseForCompare(draft: StructureDraftIndex): IndexPartMeta[] | null {
  *  count as their defaults, expression text through the quote-aware
  *  normalization (the same normalization the server reuses from its
  *  type comparison). */
-function sameParts(live: readonly IndexPartMeta[], draft: readonly IndexPartMeta[]): boolean {
-  if (live.length !== draft.length) return false
-  return live.every((part, index) => {
+function sameParts(current: readonly IndexPartMeta[], draft: readonly IndexPartMeta[]): boolean {
+  if (current.length !== draft.length) return false
+  return current.every((part, index) => {
     const other = draft[index]
     if ((part.desc ?? false) !== (other.desc ?? false)) return false
     if ((part.expression ?? '') !== '' || (other.expression ?? '') !== '') {
@@ -119,25 +119,25 @@ function foldText(text: string): string {
   return folded
 }
 
-/** Fields of one draft row that differ from its live index. The
+/** Fields of one draft row that differ from its current index. The
  *  name-only case never reaches here (the caller classifies the
  *  rename separately). */
-export function changedIndexFields(live: IndexMeta, draft: StructureDraftIndex): IndexField[] {
+export function changedIndexFields(current: IndexMeta, draft: StructureDraftIndex): IndexField[] {
   const fields: IndexField[] = []
-  if (effectiveKind(draft.kind, live.kind) !== live.kind) fields.push('kind')
-  if ((draft.unique ?? live.unique) !== live.unique) fields.push('unique')
+  if (effectiveKind(draft.kind, current.kind) !== current.kind) fields.push('kind')
+  if ((draft.unique ?? current.unique) !== current.unique) fields.push('unique')
   const draftParts = parseForCompare(draft)
-  if (draftParts === null || !sameParts(live.parts ?? [], draftParts)) fields.push('parts')
-  if ((draft.invisible === 'on') !== (live.invisible ?? false) && draft.invisible !== '') {
+  if (draftParts === null || !sameParts(current.parts ?? [], draftParts)) fields.push('parts')
+  if ((draft.invisible === 'on') !== (current.invisible ?? false) && draft.invisible !== '') {
     fields.push('invisible')
   }
-  if (draft.comment !== null && draft.comment !== (live.comment ?? '')) {
+  if (draft.comment !== null && draft.comment !== (current.comment ?? '')) {
     fields.push('comment')
   }
   return fields
 }
 
-/** The index draft's change list: adds, drops (live indexes no row
+/** The index draft's change list: adds, drops (current indexes no row
  *  claims), renames (name-only), and redefines (definition or
  *  decoration changes, with their changed fields). PRIMARY never
  *  appears — the caller builds the draft from the secondary indexes. */
@@ -154,11 +154,11 @@ export function diffIndexes(
       changes.push({ kind: 'add', index: row })
       continue
     }
-    const live = currentByName.get(row.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
+    const current = currentByName.get(row.origin)
+    if (!current) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     if (row.name.trim() !== row.origin) {
-      const fields = changedIndexFields(live, row)
+      const fields = changedIndexFields(current, row)
       changes.push(
         fields.length > 0
           ? { kind: 'redefine', origin: row.origin, index: row, fields: ['name', ...fields] }
@@ -166,7 +166,7 @@ export function diffIndexes(
       )
       continue
     }
-    const fields = changedIndexFields(live, row)
+    const fields = changedIndexFields(current, row)
     if (fields.length > 0) {
       changes.push({ kind: 'redefine', origin: row.origin, index: row, fields })
     }

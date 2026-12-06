@@ -374,7 +374,7 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
-    // The keystroke published live; the rejection added nothing.
+    // The keystroke published in real time; the rejection added nothing.
     expect(events.cellEdit).toHaveBeenCalledTimes(1)
     expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'zzz' })
     expect(grid.editing.value).toBe(true)
@@ -392,7 +392,7 @@ describe('edit session', () => {
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 2 }) // the move happened
   })
 
-  it('a widget pick publishes live like a keystroke — the session continues', () => {
+  it('a widget pick publishes in real time like a keystroke — the session continues', () => {
     const { grid, events } = focused()
     grid.cellKeydown(key('F2'))
     grid.replaceDraft('INT')
@@ -479,7 +479,7 @@ describe('edit session', () => {
     grid.cellKeydown(key('F2'))
     grid.editInput({ target: { value: 'bb' } } as unknown as Event)
     grid.editBlur({ relatedTarget: {} } as FocusEvent)
-    // Only the live publication; the excused blur added nothing.
+    // Only the real-time publication; the excused blur added nothing.
     expect(events.cellEdit).toHaveBeenCalledTimes(1)
     expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'bb' })
     expect(grid.editing.value).toBe(true)
@@ -638,7 +638,7 @@ describe('keyboard navigation', () => {
     grid.cellKeydown(key('ArrowLeft'))
     expect(grid.editing.value).toBe(true)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
-    // The caret stroke added nothing beyond the live publication.
+    // The caret stroke added nothing beyond the real-time publication.
     expect(events.cellEdit).toHaveBeenCalledTimes(1)
   })
 
@@ -1064,10 +1064,10 @@ describe('selection fill (typing on a spanning selection)', () => {
     expect(cellSetKeyList(grid.fillPendingKeys.value)).toEqual(['0,1', '1,1'])
     grid.editInput({ target: { value: '5' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
-    expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0) // hands over to the staged wash
+    expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0) // hands over to the staged tint
   })
 
-  it('pending cells mirror the draft live, not at commit', () => {
+  it('pending cells mirror the draft in real time, not at commit', () => {
     const { grid } = focused()
     grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
     grid.cellKeydown(key('7'))

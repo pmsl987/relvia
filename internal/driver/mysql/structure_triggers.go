@@ -1,7 +1,7 @@
 package mysql
 
 // The triggers section's plan: the draft's trigger rows resolve
-// against the live triggers, and MySQL's missing ALTER or RENAME
+// against the current triggers, and MySQL's missing ALTER or RENAME
 // TRIGGER means every edit renders a DROP+CREATE pair of standalone
 // statements — never ALTER clauses. Each CREATE carries a PRECEDES
 // clause pinning the trigger back into its original execution slot
@@ -28,7 +28,7 @@ type triggerGroupKey struct {
 	event  string
 }
 
-// triggerDefinition is one live trigger read whole for planning. Order
+// triggerDefinition is one current trigger read whole for planning. Order
 // is the trigger's slot inside its group (the catalog's ACTION_ORDER);
 // it orders recreated triggers and stays internal — the wire's
 // TriggerMeta carries no order.
@@ -86,7 +86,7 @@ type claimedTrigger struct {
 	event  string
 }
 
-// triggerDefinitions reads the table's live triggers over the plan's
+// triggerDefinitions reads the table's current triggers over the plan's
 // pooled connection, name order. A read failure fails the plan — an
 // empty set must never read as "no triggers" downstream.
 func (conn *Conn) triggerDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]triggerDefinition, error) {
@@ -112,8 +112,8 @@ func (conn *Conn) triggerDefinitions(ctx context.Context, pooled *sql.Conn, sche
 	return triggers, rows.Err()
 }
 
-// triggerChanges resolves the draft's trigger rows against the live
-// triggers. Whole-grid semantics: a live trigger no draft row claims
+// triggerChanges resolves the draft's trigger rows against the current
+// triggers. Whole-grid semantics: a current trigger no draft row claims
 // is dropped; a claimed row whose effective definition changed renders
 // a DROP+CREATE pair (MySQL has no rename or in-place rewrite, and no
 // narrow form — unlike checks there is no isolated flip). The body is
@@ -154,7 +154,7 @@ func (conn *Conn) triggerChanges(
 	claimRow := make(map[string]claimedTrigger, len(draft))
 
 	plan := triggerPlan{}
-	// Whole-grid drops: a live trigger no draft row claims. A claimed-
+	// Whole-grid drops: a current trigger no draft row claims. A claimed-
 	// and-changed trigger drops with its pair below.
 	for _, trigger := range current {
 		if !claimed[trigger.Name] {
@@ -180,7 +180,7 @@ func (conn *Conn) triggerChanges(
 		}
 		seen[name] = true
 
-		// A stale origin — the live trigger the row claims to edit is
+		// A stale origin — the current trigger the row claims to edit is
 		// gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new trigger.
 		if row.Origin != "" && currentByName[row.Origin] == nil {
@@ -192,7 +192,7 @@ func (conn *Conn) triggerChanges(
 
 		// The unchanged trigger runs first: a row the server already
 		// holds renders no statements — and no validation either, the
-		// live trigger is its own proof. The words compare after
+		// current trigger is its own proof. The words compare after
 		// normalization (the server stores them upper-case); the body
 		// compares trimmed on both sides, so incidental catalog
 		// whitespace never stages a pair.
@@ -296,7 +296,7 @@ func orderTriggerCreates(
 	current []triggerDefinition,
 	claimRow map[string]claimedTrigger,
 ) []triggerStatement {
-	// The live groups in slot order: the successor scan walks a group
+	// The current groups in slot order: the successor scan walks a group
 	// ascending, and the first candidate past the slot is the nearest.
 	groups := make(map[triggerGroupKey][]triggerDefinition)
 	for _, trigger := range current {
@@ -393,7 +393,7 @@ func orderTriggerCreates(
 
 // refuseTriggerNameCollisions refuses a new (or renamed) name that
 // collides with a trigger the run does not release. A name this run
-// frees is available again — the whole-grid drop (an unclaimed live
+// frees is available again — the whole-grid drop (an unclaimed current
 // trigger) or a rename's origin drop precedes the create in statement
 // order, and a same-name pair is legal. A name a surviving trigger
 // holds refuses: the server's own duplicate-name error would land at

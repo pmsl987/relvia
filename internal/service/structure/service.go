@@ -32,7 +32,7 @@ type PlanRequest struct {
 	domain.StructureDraft
 }
 
-// Plan renders the draft's statements against the table's live state
+// Plan renders the draft's statements against the table's current state
 // — the review surface; nothing executes here.
 func (service *Service) Plan(ctx context.Context, request PlanRequest) (domain.StructurePlan, error) {
 	conn, err := service.resolver.Connect(ctx, request.ConnID)

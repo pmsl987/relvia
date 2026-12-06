@@ -41,14 +41,14 @@ export function diffTriggers(original: TriggerMeta[], draft: StructureDraftTrigg
       changes.push({ kind: 'add', trigger: row })
       continue
     }
-    const live = currentByName.get(row.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
+    const current = currentByName.get(row.origin)
+    if (!current) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: TriggerField[] = []
     if (row.name.trim() !== row.origin) fields.push('name')
-    if (row.timing.trim().toUpperCase() !== live.timing) fields.push('timing')
-    if (row.event.trim().toUpperCase() !== live.event) fields.push('event')
-    if (row.body.trim() !== live.body) fields.push('body')
+    if (row.timing.trim().toUpperCase() !== current.timing) fields.push('timing')
+    if (row.event.trim().toUpperCase() !== current.event) fields.push('event')
+    if (row.body.trim() !== current.body) fields.push('body')
     if (fields.length > 0) {
       changes.push({ kind: 'redefine', origin: row.origin, trigger: row, fields })
     }

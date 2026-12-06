@@ -6,7 +6,7 @@
 
 /** The row slot a drag's pointer is over: the viewport-relative
  *  pointer Y plus the scroll offset, one row per slot, clamped to the
- *  row set. This is the grip drag's drop slot; the reorder verb's own
+ *  row set. This is the handle drag's drop slot; the reorder verb's own
  *  clamp backs this one up. */
 export function targetSlotAt(
   pointerY: number,
@@ -34,7 +34,7 @@ export function slotMoves<Id>(before: Id[], after: Id[]): Map<number, number> {
   return moves
 }
 
-/** The extended viewport band (one row of grace at each edge): a row
+/** The extended viewport range (one row of grace at each edge): a row
  *  slides only when both its old and new slots sit inside — a slot
  *  outside means the row is entering or leaving the window, and there
  *  is no point sliding from a position the user never saw. */
@@ -51,7 +51,7 @@ export function slotInView(
 /** Where a row's flight starts: its pre-move offset plus any residual
  *  motion it still carried. The residual is the mid-flight transform of
  *  the slot its content just left — carried over, a rapid swap chain
- *  (the live drag) glides instead of restarting every 28px step. */
+ *  (the active drag) glides instead of restarting every 28px step. */
 export function slideFromOffset(
   oldIndex: number,
   newIndex: number,

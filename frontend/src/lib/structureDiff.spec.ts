@@ -47,10 +47,10 @@ describe('changedFields', () => {
   })
 
   it('keeps whitespace inside quoted type values — an edited enum space is a real change', () => {
-    const live = currentColumn({ type: "enum('a b','c')" })
+    const current = currentColumn({ type: "enum('a b','c')" })
     // Deleting the value's inner space is an edit, not a respelling.
-    expect(changedFields(live, draftRow({ type: "enum('ab','c')" }))).toEqual(['type'])
-    expect(changedFields(live, draftRow({ type: "ENUM('a b','c')" }))).toEqual([])
+    expect(changedFields(current, draftRow({ type: "enum('ab','c')" }))).toEqual(['type'])
+    expect(changedFields(current, draftRow({ type: "ENUM('a b','c')" }))).toEqual([])
   })
 
   it('treats an explicit NULL and no clause as the same default on a nullable column', () => {
@@ -99,7 +99,7 @@ describe('diffStructure', () => {
     expect(changes[0]).toMatchObject({ kind: 'modify', origin: 'label', fields: ['name'] })
   })
 
-  it('reports new rows as adds and unclaimed live columns as drops', () => {
+  it('reports new rows as adds and unclaimed current columns as drops', () => {
     const original = [currentColumn(), currentColumn({ name: 'legacy' })]
     const draft = [
       draftRow(),

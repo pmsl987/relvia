@@ -36,7 +36,7 @@ export interface InsertRow {
   values: Map<string, unknown>
 }
 
-/** The data grid's op addresses: live rows by page coordinate, insert
+/** The data grid's op addresses: current rows by page coordinate, insert
  *  rows by id. */
 export type DataRowRef = CoordinateRowRef | IdentityRowRef<string>
 type DataAction = DraftAction<DataRowRef>
@@ -143,7 +143,7 @@ export function useTableEdit(context: () => {
   const deletedRows = computed(() => view.value.deletedRows)
   const inserts = computed(() => view.value.inserts)
 
-  /** The coordinate ref one data action addresses a live row by. */
+  /** The coordinate ref one data action addresses a current row by. */
   function dataRef(row: number): CoordinateRowRef {
     return { kind: 'coordinate', index: row, pageEpoch: context().pageEpoch ?? 0 }
   }
@@ -247,7 +247,7 @@ export function useTableEdit(context: () => {
   /** The apply guard's scale: every unit is one cell written (modified
    *  or inserted) or one row destroyed — the measure of how much a
    *  mistake at this size costs, and past a threshold of how far it
-   *  outruns a glance at the washes. */
+   *  outruns a glance at the staged tints. */
   const bulkScale = computed(
     () => pending.value.cells + pending.value.inserted + pending.value.deleted,
   )

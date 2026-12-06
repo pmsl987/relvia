@@ -41,16 +41,16 @@ export const CHECK_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = Objec
 )
 
 /** The draft row's cell values, slot-aligned to CHECK_COLUMN_SPEC's
- *  order; the untouched enforced carries the live value, a brand-new
+ *  order; the untouched enforced carries the current value, a brand-new
  *  row reads the server's default (ENFORCED). */
 export function checkRowValues(
   row: StructureDraftCheck,
-  live: { enforced?: boolean } | undefined,
+  current: { enforced?: boolean } | undefined,
 ): unknown[] {
   const valueOf: Record<CheckGridColumnSpec['field'], unknown> = {
     name: row.name,
     expression: row.expression,
-    enforced: row.enforced ?? live?.enforced ?? true,
+    enforced: row.enforced ?? current?.enforced ?? true,
   }
   return CHECK_COLUMN_SPEC.map((column) => valueOf[column.field])
 }

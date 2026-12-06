@@ -56,7 +56,7 @@ describe('ledger fold', () => {
     expect(view.map((row) => row.deleted)).toEqual([false, true])
   })
 
-  it('adds at the tail and re-seats by move: add then move composes an insert-before', () => {
+  it('adds at the tail and re-slots by move: add then move composes an insert-before', () => {
     const fresh: Row = { id: 3, origin: null, name: 'c', parts: '' }
     const inserted: DraftAction = {
       ops: [
@@ -71,8 +71,8 @@ describe('ledger fold', () => {
     // A move clamps to the view and drops a move to the same slot.
     const clamp: DraftAction = { ops: [{ kind: 'rowMove', row: id(1), to: 99 }] }
     expect(fold(base, [clamp]).map((row) => row.id)).toEqual([2, 1])
-    const sameSeat: DraftAction = { ops: [{ kind: 'rowMove', row: id(1), to: 0 }] }
-    expect(fold(base, [sameSeat]).map((row) => row.id)).toEqual([1, 2])
+    const sameSlot: DraftAction = { ops: [{ kind: 'rowMove', row: id(1), to: 0 }] }
+    expect(fold(base, [sameSlot]).map((row) => row.id)).toEqual([1, 2])
   })
 
   it('addresses coordinate rows by their index', () => {

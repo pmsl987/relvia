@@ -3,9 +3,9 @@
  * Value view of the bottom dock: mirrors the focused cell's full
  * content — long TEXT/JSON values that truncate in the grid stay
  * readable here. Two-way with the grid per the edit spec: the
- * displayed value tracks the cell live (grid typing reaches this
+ * displayed value tracks the cell as it changes (grid typing reaches this
  * panel keystroke by keystroke), and for editable cells this textarea
- * stages into the same buffer live — one buffer, two editors, both
+ * stages into the same buffer immediately — one buffer, two editors, both
  * directions per keystroke. The dock owns height, dismissal, and
  * persistence; this is pure content.
  */
@@ -16,12 +16,12 @@ const props = defineProps<{
   /** The focused cell's projection, or null when nothing is focused. */
   cell: { row: number; column: string; type: string; value: unknown; tabId?: string; editable?: boolean } | null
   /** The owning tab is mid-apply: the buffer is frozen, the dock mirrors
-   *  that instead of swallowing keystrokes. */
+   *  that instead of consuming keystrokes. */
   editLocked?: boolean
 }>()
 
 const emit = defineEmits<{
-  /** Live dock-side edit; empty text stages NULL, same rule as grid
+  /** Active dock-side edit; empty text stages NULL, same rule as grid
    *  edits. */
   edit: [text: string]
 }>()
@@ -68,7 +68,7 @@ watch(
   { immediate: true, deep: true },
 )
 
-// Live staging, symmetric with the grid→dock direction: every
+// Immediate staging, symmetric with the grid→dock direction: every
 // keystroke (outside IME composition) goes into the owning tab's
 // buffer, so the grid cell follows character by character. Staging
 // the current value is a no-op; typing back to the original unwinds

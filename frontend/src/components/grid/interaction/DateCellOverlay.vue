@@ -37,7 +37,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{
   pick: [dateText: string]
-  /** The row's live text — the host merges it while it parses. */
+  /** The row's current text — the host merges it while it parses. */
   timeInput: [timeText: string]
   /** Enter/Tab in the row: the host returns focus to the cell input. */
   timeDone: []

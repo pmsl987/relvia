@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 
-/** 'system' follows the OS preference and tracks its changes live. */
+/** 'system' follows the OS preference and tracks its changes as they
+ *  happen. */
 export type ThemeMode = 'light' | 'dark' | 'system'
 
 const KEY = 'kingfisher.theme'
@@ -15,7 +16,7 @@ const mode = ref<ThemeMode>(initial())
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
 
-/** Resolves 'system' against the live OS preference. */
+/** Resolves 'system' against the current OS preference. */
 export function resolved(mode: ThemeMode): 'light' | 'dark' {
   if (mode === 'system') return media.matches ? 'dark' : 'light'
   return mode
@@ -392,7 +393,7 @@ export function useSurfacePreset() {
 /** Theme packs: a named whole-app palette — chrome, primary, and the
  *  editor colors in one table (the IDEA-theme model). 'default' is
  *  the shipped look and writes nothing: the light/dark pick, surface
- *  preset, and tone dial all stay live. Every other pack brings its
+ *  preset, and tone dial all stay active. Every other pack brings its
  *  own brightness (it drives the dark class) and replaces the full
  *  token set while it is on, and those default-look controls stand
  *  down until the pack is switched off — a pack is its official
@@ -557,7 +558,7 @@ const PACKS: Record<Exclude<ThemePack, 'default'>, PackDef> = {
   solarizedDark: {
     dark: true,
     tokens: {
-      // base03/base02 chrome-to-content; the band/border steps blend
+      // base03/base02 chrome-to-content; the bar/border steps blend
       // base02 toward the blue accent.
       '--background': '#002b36',
       '--foreground': '#93a1a1',

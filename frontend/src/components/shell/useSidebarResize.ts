@@ -46,7 +46,7 @@ export function useSidebarResize() {
     ),
   )
   // And for the bottom dock: at most the content column's height minus
-  // the main area's readable band.
+  // the main area's readable height.
   const viewportHeight = ref(window.innerHeight)
   const effectiveBottomHeight = computed(() =>
     Math.min(

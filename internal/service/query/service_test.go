@@ -17,7 +17,7 @@ import (
 
 // The happy paths of Exec are covered end-to-end by the transport
 // tests (query.exec over the wire); the one property only this package
-// can witness is cancellation actually reaching the connection.
+// can observe is cancellation actually reaching the connection.
 
 // blockingConn parks inside Query until its context is cancelled.
 type blockingConn struct {
@@ -410,7 +410,7 @@ func TestApplyBatchIDRetryAfterRollbackExecutes(t *testing.T) {
 }
 
 // TestExportRequestDecode pins the wire shape of query.export: the
-// request embeds QuerySpec, whose own decoder would swallow the whole
+// request embeds QuerySpec, whose own decoder would consume the whole
 // payload — the override must keep Format, Path, and Options.
 func TestExportRequestDecode(t *testing.T) {
 	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}],"options":{"delimiter":";","null_literal":"NULL"}}`)

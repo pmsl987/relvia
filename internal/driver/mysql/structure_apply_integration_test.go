@@ -81,7 +81,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 		}
 		return info.Indexes
 	}
-	// columnEcho stages every live column in the untouched wire form —
+	// columnEcho stages every current column in the untouched wire form —
 	// the real client's draftPayload always carries the full columns
 	// array, and the empty alternative means whole-grid drops.
 	columnEcho := func() []domain.StructureColumn {
@@ -109,9 +109,9 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 		}
 		return domain.IndexMeta{}, false
 	}
-	// indexDraft stages every live index in the wire's untouched echo
+	// indexDraft stages every current index in the wire's untouched echo
 	// form: origin + name, empty kind, nil unique, nil parts, empty
-	// invisible, nil comment — each spells "carry the live value".
+	// invisible, nil comment — each spells "carry the current value".
 	indexEcho := func() []domain.StructureIndex {
 		t.Helper()
 		metas := currentIndexes()
@@ -209,7 +209,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 
 // TestStructureForeignKeyApplyIntegration verifies the FK grid's apply
 // channel against a real server: a clean add-then-edit run, and the
-// three refusal codes the unit fixtures cannot prove against a live
+// three refusal codes the unit fixtures cannot prove against a real
 // catalog (reference_table_missing, reference_column_missing, and the
 // schema-scoped constraint_name_exists).
 func TestStructureForeignKeyApplyIntegration(t *testing.T) {
@@ -245,7 +245,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// columnEcho stages orders' live columns in the untouched wire
+	// columnEcho stages orders' current columns in the untouched wire
 	// form — the real client always carries the full columns array
 	// (the empty alternative means whole-grid drops).
 	columnEcho := func() []domain.StructureColumn {
@@ -285,7 +285,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
 
-		// The constraint's live read round-trips the server's own words.
+		// The constraint's current read round-trips the server's own words.
 		info, err := conn.TableInfo(ctx, schema, "orders")
 		if err != nil {
 			t.Fatal(err)
@@ -404,7 +404,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 // untouched echo's byte-stability), the same-name condition pair
 // (legal for checks, unlike foreign keys' 1826), the isolated
 // ALTER CHECK flip, and the schema-scoped name refusal the unit
-// fixtures cannot prove against a live catalog.
+// fixtures cannot prove against a real catalog.
 func TestStructureCheckApplyIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -436,7 +436,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 	}
 	defer conn.Close()
 
-	// columnEcho stages orders' live columns in the untouched wire
+	// columnEcho stages orders' current columns in the untouched wire
 	// form — the real client always carries the full columns array
 	// (the empty alternative means whole-grid drops).
 	columnEcho := func() []domain.StructureColumn {
@@ -483,7 +483,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
 
-		// The live read round-trips the bare condition and the default
+		// The current read round-trips the bare condition and the default
 		// enforced state.
 		current := currentChecks()
 		if len(current) != 1 || current[0].Name != "orders_chk_1" || current[0].Expression != "`total` >= 0" || !current[0].Enforced {
@@ -603,7 +603,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 // byte-stability, the slot restore that pins a recreated trigger back
 // before its surviving successor, the dropped-successor skip, the
 // group mover's unpinned append, and the schema-scoped name refusal
-// the unit fixtures cannot prove against a live catalog.
+// the unit fixtures cannot prove against a real catalog.
 func TestStructureTriggerApplyIntegration(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -659,7 +659,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		}
 		return info.Triggers
 	}
-	// triggerEcho carries every live trigger in the untouched wire
+	// triggerEcho carries every current trigger in the untouched wire
 	// form — the real client always carries the full triggers array
 	// (a missing row would be a whole-grid drop).
 	triggerEcho := func() []domain.StructureTrigger {
@@ -861,7 +861,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 	})
 }
 
-// The table-options apply path over a real server: an echo of the live
+// The table-options apply path over a real server: an echo of the current
 // options plans nothing, each option renders its clause (merged into
 // one ALTER with the fixed internal order), the tier grades engine and
 // row format as rebuilds, and the three refusal codes fire before any
@@ -942,7 +942,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		}
 		return counter.String
 	}
-	// The live charset and collation read the same way: a server whose
+	// The current charset and collation read the same way: a server whose
 	// utf8mb4 default collation differs from the 8.0 one still echoes
 	// clean.
 	currentCharsetAndCollation := func() (string, string) {
@@ -959,7 +959,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		return charset.String, collation.String
 	}
 
-	t.Run("echo_with_live_words_plans_nothing", func(t *testing.T) {
+	t.Run("echo_with_current_words_plans_nothing", func(t *testing.T) {
 		currentCharset, currentCollation := currentCharsetAndCollation()
 		draft := domain.StructureDraft{
 			Columns:       columnEcho(),

@@ -13,7 +13,7 @@
  * - setSelection / extendSelection / clearSelection are the only
  *   writers of the selection anchor and extent.
  *
- * Focus sovereignty: a cell press is always preventDefault'ed (a
+ * Focus ownership: a cell press is always preventDefault'ed (a
  * press inside the focused input is native caret territory). The
  * browser resolves a press's focus from the hit-tested element while
  * our input is not yet mounted — a blank-spot press resolves to the
@@ -28,7 +28,7 @@ import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from '../contract'
 import type { CellMenuPayload, SelectionScope } from '../contract'
 import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
 
-/** Live projection of the focused cell for the preview dock: emitted
+/** Active projection of the focused cell for the preview dock: emitted
  *  on focus change and on every value move while editing. */
 export interface FocusedProjection {
   row: number
@@ -39,7 +39,7 @@ export interface FocusedProjection {
 }
 
 /** The props slice the machine reads (pass the component's props —
- *  reactive access keeps the watches live). */
+ *  reactive access keeps the watches active). */
 export interface CellInteractionProps {
   editable?: boolean
   rows: unknown[][]
@@ -106,7 +106,7 @@ export interface CellInteractionHost {
    *  eye, not the table's declaration order. Absent = table order. */
   displayOrder?: () => number[]
   /** Whether a display slot is visible to the eye at expansion time —
-   *  the pane's own columns and the unoccluded scrolled band. The
+   *  the pane's own columns and the unoccluded scrolled range. The
    *  drag never sweeps columns it cannot see (the ones hidden under
    *  the pinned pane). Absent = everything visible. */
   slotVisible?: (slot: number) => boolean
@@ -206,7 +206,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   // Last known pointer position while dragging (client coordinates).
   // A document-level mousemove keeps it current — cell hovers are too
   // discrete a source: a fast fling's last hover fires far from the
-  // edge, or the pointer leaves the grid entirely, and the edge band
+  // edge, or the pointer leaves the grid entirely, and the edge zone
   // then never arms.
   const dragPointer = { x: 0, y: 0 }
   let dragScrollRaf = 0
@@ -319,7 +319,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  cells as row + column-name pairs, rows ascending, columns in
    *  display order within each row. A picked column IS a selection —
    *  every loaded row of it — derived here rather than materialized
-   *  into the set: the paint stays the pick's own wash, and the scope
+   *  into the set: the paint stays the pick's own tint, and the scope
    *  can never go stale against the rows. */
   function selectionScope(): SelectionScope | null {
     const raw = selectionScopeCells()
@@ -397,7 +397,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
   }
 
-  /** Whether the set is exactly the live anchor-extent rectangle (an
+  /** Whether the set is exactly the current anchor-extent rectangle (an
    *  empty accumulated base, no picks, distinct endpoints): bounds
    *  readers may take the endpoints without walking the set. */
   const pureRectangle = computed(() => {
@@ -484,7 +484,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The widget picks (the combo, the calendar, the time merge)
-   *  replace the draft out of band; the publication policy is the
+   *  replace the draft directly; the publication policy is the
    *  typing path's — one funnel, the commit normalizes. */
   function replaceDraft(text: string): void {
     editDraft.value = text
@@ -530,7 +530,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The publication policy in one address: every draft change reaches
-   *  the staging hosts live, so the toolbar surfaces and the cell washes
+   *  the staging hosts in real time, so the toolbar surfaces and the cell tints
    *  follow while typing. The raw draft goes out (an editor's
    *  normalization belongs to the commit); a fill session holds its
    *  broadcast for the commit, and IME composition text never leaves. */
@@ -571,9 +571,9 @@ export function useCellInteraction(host: CellInteractionHost) {
   const fillPendingKeys = computed(() => editFillCells.value)
 
   /** The draft mirrored into every captured cell while the session runs,
-   *  live keystroke by keystroke — the batch effect is the gesture's whole
+   *  keystroke by keystroke — the batch effect is the gesture's whole
    *  point, and deferring the sibling cells' paint to the commit reads as
-   *  "only the focused cell changed". Null outside a live pending cell
+   *  "only the focused cell changed". Null outside an active pending cell
    *  (the caller falls back to the cell's own value). */
   function pendingFillText(row: number, column: number): string | null {
     if (!editing.value) return null
@@ -648,7 +648,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       if (!event.shiftKey) clearSelection()
       return
     }
-    // The press default is ours to skip (see focus sovereignty above).
+    // The press default is ours to skip (see focus ownership above).
     event.preventDefault()
     // Ctrl+press toggles one cell into the split selection — no drag
     // arms from it (a rectangle producer starting on a toggle would
@@ -699,10 +699,10 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** The cell under the standing pointer, clamped into the viewport's
-   *  content box — a pointer driven past the grid's rim selects along
-   *  the rim (Excel reads outside-the-grid as its edge), so the
+   *  content box — a pointer driven past the grid's edge selects along
+   *  the edge (Excel reads outside-the-grid as its edge), so the
    *  scroll and the selection never part company. The clamp aims a
-   *  scrollbar-width inside the rim: hit-testing the scrollbar band
+   *  scrollbar-width inside the edge: hit-testing the scrollbar strip
    *  hits the container (or nothing), never a cell. Hit-tested,
    *  not computed: the scrolled geometry (sticky pane, per-column
    *  widths) is the layout engine's truth. */
@@ -722,9 +722,9 @@ export function useCellInteraction(host: CellInteractionHost) {
       dragScrollRaf = 0
       return
     }
-    // Clamped ramp: rest at the band's inner rim, full speed at the
-    // viewport rim and beyond it — a flung pointer leaves the viewport,
-    // and distance past the rim must not outrun full speed.
+    // Clamped ramp: rest at the zone's inner edge, full speed at the
+    // viewport edge and beyond it — a flung pointer leaves the viewport,
+    // and distance past the edge must not outrun full speed.
     const speed = (full: number, depth: number) =>
       full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const xDepth = dragPointer.x - rect.left
@@ -896,7 +896,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  anchor projects to its row — the gutter speaks rows, not cells).
    *  A plain press also arms a drag: moving down the gutter extends
    *  the span. The focus moves onto the row so the keyboard stays
-   *  live. */
+   *  active. */
   function pressRowHeader(event: MouseEvent, row: number): void {
     if (event.button !== 0) return
     event.preventDefault()
@@ -905,7 +905,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     const first = order[0]
     const last = order[order.length - 1]
     if (event.ctrlKey || event.metaKey) {
-      // Row-level toggle: merge the live rectangle into the base first,
+      // Row-level toggle: merge the current rectangle into the base first,
       // then the row's keys go in or out as one unit.
       const anchor = selectionAnchor.value
       const extent = selectionExtent.value
@@ -996,7 +996,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  the pointer extends the span. The span follows the pointer
    *  wherever it goes over the grid — the gutter is where the drag
    *  starts, not where it must stay: the cell drag's own clamped
-   *  hit-test reads the row from any column (a fling past the rim
+   *  hit-test reads the row from any column (a fling past the edge
    *  reads as its edge row), hit-tested per frame because the scroll
    *  moves rows under a still pointer. */
   function rowDragStep(): void {
@@ -1325,7 +1325,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
   }
 
-  /** Live draft sync from the edit input. */
+  /** Active draft sync from the edit input. */
   function editInput(event: Event): void {
     editDraft.value = (event.target as HTMLInputElement).value
     editDiverged.value = editDraft.value !== editBaseline.value
@@ -1356,7 +1356,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  the pick (its only keyboard exit); a typing stroke (printable,
    *  Backspace, the IME's Process) opens the fill session IN the grid,
    *  the pick itself as the captured scope — the same session a cell
-   *  selection's typing gets, mirrored live down the picked columns.
+   *  selection's typing gets, mirrored in real time down the picked columns.
    *  Strokes aimed at some control's own input — filter bar, menus,
    *  dialogs — are that control's. */
   function columnKeydown(event: KeyboardEvent): void {
@@ -1457,12 +1457,12 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   // --- projections and environment rules ---
 
-  // Live projection of the focused cell — the draft while editing,
+  // Active projection of the focused cell — the draft while editing,
   // the merged value otherwise — so the preview dock follows
   // keystroke by keystroke, not only on focus arrival. An undefined
   // passes through: an insert row's untouched cell has no value yet
   // and reads blank dock-side; only an explicit null is the NULL
-  // mirror (live pages carry string|null, never undefined).
+  // mirror (current pages carry string|null, never undefined).
   const focusedProjection = computed<FocusedProjection | null>(() => {
     const cell = focusedCell.value
     if (!cell) return null
@@ -1531,9 +1531,9 @@ export function useCellInteraction(host: CellInteractionHost) {
             if (!hiddenIndexes.has(column)) cellSetAdd(kept, row, column)
           }
         }
-        // The base follows the prune: a stale base would resurrect a
+        // The base follows the prune: a stale base would restore a
         // hidden column on the next extension, and the set would stop
-        // matching the live rectangle.
+        // matching the current rectangle.
         selectionBase.value = kept
         selectedCells.value = kept
       }

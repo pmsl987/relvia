@@ -1,5 +1,5 @@
 /** The selection's box geometry as pure functions: the bounding
- *  row/slot range of the selected cells within a slot band, walked
+ *  row/slot range of the selected cells within a slot range, walked
  *  from the set, or taken from the standing rectangle's endpoints
  *  when the set is exactly that rectangle. */
 
@@ -10,7 +10,7 @@ export interface SelectionBounds {
   slots: [number, number]
 }
 
-/** The bounds of the selected cells inside a slot band: every cell
+/** The bounds of the selected cells inside a slot range: every cell
  *  whose slot passes slotIn contributes; a pick widens to full
  *  columns when no cells joined; requireRectangle drops the bounds
  *  when the joining cells do not fill their own bounding rectangle
@@ -60,7 +60,7 @@ export function walkSelectionBounds(
  *  exactly that rectangle (an empty accumulated base and no picks —
  *  the interaction machine's pureRectangle projection): the slot
  *  span narrows from each end until a slot passes slotJoins (the
- *  set-membership and band filters combined), the row span is the
+ *  set-membership and range filters combined), the row span is the
  *  endpoints' own. A missing slot mapping, no surviving slot, or a
  *  non-joining slot inside the span (a hole — the set is not the
  *  full rectangle, the walk's rectangle guard owns that verdict)

@@ -316,7 +316,7 @@ describe('useTableEdit row delete', () => {
     })
     expect(edit.dropEdits()).toBe(1)
     expect(edit.changeSet.value).toBeNull()
-    expect(edit.inserts.value).toHaveLength(0) // the removal must not resurrect
+    expect(edit.inserts.value).toHaveLength(0) // the removal must not bring it back
   })
 
   it('discards the row’s staged cells when deleted', () => {

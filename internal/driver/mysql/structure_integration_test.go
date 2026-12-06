@@ -15,7 +15,7 @@ import (
 )
 
 // TestStructureIntegration verifies plan and apply against a real
-// MySQL server: the full-definition carry-over on a live table, the
+// MySQL server: the full-definition carry-over on a real table, the
 // drift guard, and the apply channel's stop-on-failure reporting. Set
 // KF_TEST_MYSQL_DSN to run.
 func TestStructureIntegration(t *testing.T) {
@@ -70,9 +70,9 @@ func TestStructureIntegration(t *testing.T) {
 	}
 
 	draftOf := func() domain.StructureDraft {
-		// Read the live columns through the driver's own projection and
-		// re-derive the wire draft from them: origin = live name, the
-		// five attributes echoing the live values, the rare attributes
+		// Read the current columns through the driver's own projection and
+		// re-derive the wire draft from them: origin = current name, the
+		// five attributes echoing the current values, the rare attributes
 		// in their untouched echo states.
 		columns, err := conn.Columns(ctx, schema, "items")
 		if err != nil {
@@ -266,7 +266,7 @@ func TestStructureIntegration(t *testing.T) {
 		}
 	})
 
-	t.Run("apply_reseats_columns", func(t *testing.T) {
+	t.Run("apply_reorders_columns", func(t *testing.T) {
 		draft := draftOf()
 		// Move the tail column to the front — one rebuild statement,
 		// the longest sorted subsequence stays put.
@@ -280,15 +280,15 @@ func TestStructureIntegration(t *testing.T) {
 			for _, statement := range plan.Statements {
 				t.Logf("%s %s: %s", statement.Column, statement.Tier, statement.Sql)
 			}
-			t.Fatalf("want one rebuild seat move, got %d", len(plan.Statements))
+			t.Fatalf("want one rebuild position move, got %d", len(plan.Statements))
 		}
 		result, err := conn.ApplyStructureChange(ctx, schema, "items", draft, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
 		create := showCreate()
-		noteSeat, idSeat := strings.Index(create, "`note`"), strings.Index(create, "`id`")
-		if noteSeat < 0 || idSeat < 0 || noteSeat > idSeat {
+		noteAt, idAt := strings.Index(create, "`note`"), strings.Index(create, "`id`")
+		if noteAt < 0 || idAt < 0 || noteAt > idAt {
 			t.Fatalf("the moved column must lead:\n%s", create)
 		}
 	})
@@ -306,7 +306,7 @@ func removeDraftColumn(columns []domain.StructureColumn, origin string) []domain
 
 // TestStructureGeneratedColumnEdits pins the generated-column path:
 // edits carry the expression verbatim (a MODIFY without the AS clause
-// silently turns the column plain — the footgun the carry-over exists
+// silently turns the column plain — the pitfall the carry-over exists
 // for), and drops move like any other column's.
 func TestStructureGeneratedColumnEdits(t *testing.T) {
 	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
@@ -687,7 +687,7 @@ func TestStructureAllTypes(t *testing.T) {
 		draft := domain.StructureDraft{}
 		for _, column := range columns {
 			// The rare attributes echo in the wire's untouched states:
-			// empty stage words and empty charset spell "carry the live
+			// empty stage words and empty charset spell "carry the current
 			// one" — an untouched echo must plan zero statements.
 			autoIncrement := ""
 			if strings.Contains(column.Extra, "auto_increment") {
@@ -729,7 +729,7 @@ func TestStructureAllTypes(t *testing.T) {
 	t.Run("unrelated_edits_carry_every_attribute_family", func(t *testing.T) {
 		draft := echo()
 		carry := map[string][]string{
-			// The rendered text keeps each family's live spelling whole.
+			// The rendered text keeps each family's current spelling whole.
 			"pk":          {"bigint unsigned", "AUTO_INCREMENT"},
 			"t_int_zf":    {"zerofill"},
 			"t_ts":        {"DEFAULT CURRENT_TIMESTAMP(3)", "on update CURRENT_TIMESTAMP(3)"},

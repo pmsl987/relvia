@@ -3,7 +3,7 @@
  * One row of a popover menu: the inset-hover shape shared by every
  * menu (pattern layer). mono fits identifier-ish rows (table names);
  * danger marks destructive entries with its own error-tinted hover;
- * disabled rows read as unavailable and swallow their click.
+ * disabled rows read as unavailable and consume their click.
  */
 withDefaults(defineProps<{ mono?: boolean; danger?: boolean; disabled?: boolean }>(), {
   mono: false,

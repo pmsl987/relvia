@@ -59,7 +59,7 @@ afterEach(() => {
   scope = null
 })
 
-/** The composable plus a loaded live snapshot; the harness awaits the
+/** The composable plus a loaded current snapshot; the harness awaits the
  *  initial load so each test starts from a staged draft. */
 async function harness() {
   mockedFetchColumns.mockResolvedValue(currentColumns as never)
@@ -129,7 +129,7 @@ describe('useStructureEdit staging', () => {
     expect(edit.draft.value[1].name).toBe('title')
   })
 
-  it('stages deletes reversibly — live rows dim, brand-new rows leave', async () => {
+  it('stages deletes reversibly — current rows dim, brand-new rows leave', async () => {
     const edit = await harness()
     edit.stageDelete(edit.draft.value[2].id) // generated included
     edit.stageDelete(edit.draft.value[0].id)
@@ -153,7 +153,7 @@ describe('useStructureEdit staging', () => {
     expect(edit.dirtyCount.value).toBe(1)
   })
 
-  it('seats a row at an arbitrary index — the drag grip (clamped)', async () => {
+  it('places a row at an arbitrary index — the drag handle (clamped)', async () => {
     const edit = await harness()
     edit.moveRowTo(edit.draft.value[0].id, 2)
     expect(edit.draft.value.map((row) => row.name)).toEqual(['label', 'gen', 'id'])
@@ -166,7 +166,7 @@ describe('useStructureEdit staging', () => {
 
   it('stages the primary membership as a set: claim, revoke, move', async () => {
     const edit = await harness()
-    const id = edit.draft.value[0].id // the live key's row
+    const id = edit.draft.value[0].id // the current key's row
     const labelId = edit.draft.value[1].id
     expect(edit.draft.value[0].primary).toBe(true)
     expect(edit.dirtyCount.value).toBe(0)
@@ -186,11 +186,11 @@ describe('useStructureEdit staging', () => {
 
     edit.stageField(labelId, 'primary', false)
     edit.stageField(labelId, 'nullable', true)
-    edit.stageField(id, 'primary', true) // back on the live holder: clean
+    edit.stageField(id, 'primary', true) // back on the current holder: clean
     expect(edit.dirtyCount.value).toBe(0)
   })
 
-  it('marks every live composite member and stages around it', async () => {
+  it('marks every current composite member and stages around it', async () => {
     mockedFetchColumns.mockResolvedValue([
       { name: 'a', type: 'int', nullable: false, is_primary: true, comment: '' },
       { name: 'b', type: 'int', nullable: false, is_primary: true, comment: '' },
@@ -220,11 +220,11 @@ describe('useStructureEdit staging', () => {
     edit.stageField(id, 'primary', true) // claiming leaves the nullable flag alone
     expect(edit.draft.value[0].nullable).toBe(false)
 
-    // The live id column is NOT NULL; the dirty count stays at zero
+    // The current id column is NOT NULL; the dirty count stays at zero
     // because the rendered nullability (a member is NOT NULL) matches.
     expect(edit.dirtyCount.value).toBe(0)
 
-    const labelId = edit.draft.value[1].id // a live nullable column
+    const labelId = edit.draft.value[1].id // an existing nullable column
     edit.stageField(labelId, 'primary', true)
     expect(edit.dirtyCount.value).toBe(1) // primary claim + the rendered NOT NULL state
 
@@ -264,7 +264,7 @@ describe('useStructureEdit staging', () => {
     expect(edit.primaryColumns.value).toEqual(['id', 'alpha', 'beta'])
   })
 
-  it('seeds the member order by the live key order, not the row order', async () => {
+  it('seeds the member order by the current key order, not the row order', async () => {
     mockedFetchColumns.mockResolvedValue([
       { name: 'a', type: 'int', nullable: false, is_primary: true, comment: '' },
       { name: 'b', type: 'int', nullable: false, is_primary: true, comment: '' },
@@ -276,7 +276,7 @@ describe('useStructureEdit staging', () => {
     scope = effectScope()
     const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
     await edit.load()
-    // An untouched draft keeps the live key's order — no DROP+ADD
+    // An untouched draft keeps the current key's order — no DROP+ADD
     // primary key rides an unrelated edit on such a table.
     expect(edit.primaryColumns.value).toEqual(['b', 'a'])
     // A claim still takes the tail.
@@ -372,7 +372,7 @@ describe('useStructureEdit table options staging', () => {
 })
 
 describe('useStructureEdit plan', () => {
-  it('plans a debounced draft payload with the live columns echoed', async () => {
+  it('plans a debounced draft payload with the current columns echoed', async () => {
     vi.useFakeTimers()
     const edit = await harness()
     edit.stageField(edit.draft.value[1].id, 'type', 'varchar(80)')
@@ -430,7 +430,7 @@ describe('useStructureEdit plan', () => {
     edit.moveRowTo(id, 1)
     await vi.advanceTimersByTimeAsync(500)
     expect(mockedPlan).toHaveBeenCalledTimes(0) // mid-gesture: no server round-trip
-    expect(edit.planning.value).toBe(true) // the band flags the stale plan
+    expect(edit.planning.value).toBe(true) // the bar flags the stale plan
 
     edit.releasePlan()
     await vi.advanceTimersByTimeAsync(500)
@@ -443,7 +443,7 @@ describe('useStructureEdit plan', () => {
     vi.useFakeTimers()
     const edit = await harness()
     edit.holdPlan()
-    edit.releasePlan() // a bare grip click: no mutation ever fired
+    edit.releasePlan() // a bare handle click: no mutation ever fired
     await vi.advanceTimersByTimeAsync(500)
     expect(mockedPlan).toHaveBeenCalledTimes(0)
     expect(edit.planning.value).toBe(false)
@@ -453,7 +453,7 @@ describe('useStructureEdit plan', () => {
   it('holds off a replan scheduled right before the gesture', async () => {
     vi.useFakeTimers()
     const edit = await harness()
-    // An edit arms the debounced request; the grip takes hold before
+    // An edit arms the debounced request; the handle takes hold before
     // it fires — the hold must keep the server quiet mid-gesture.
     edit.stageField(edit.draft.value[1].id, 'comment', 'x')
     edit.holdPlan()
@@ -567,7 +567,7 @@ describe('useStructureEdit index staging', () => {
     return edit
   }
 
-  it('stages the index draft from the live secondary indexes; PRIMARY excluded', async () => {
+  it('stages the index draft from the current secondary indexes; PRIMARY excluded', async () => {
     const edit = await indexHarness()
     expect(edit.indexDraft.value).toHaveLength(1)
     expect(edit.indexDraft.value[0]).toMatchObject({ origin: 'k_label', name: 'k_label' })
@@ -704,7 +704,7 @@ describe('useStructureEdit index staging', () => {
 })
 
 describe('useStructureEdit foreign key staging', () => {
-  /** A harness with one live foreign key constraint on the wire. */
+  /** A harness with one existing foreign key constraint on the wire. */
   async function fkHarness() {
     mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
@@ -727,7 +727,7 @@ describe('useStructureEdit foreign key staging', () => {
     return edit
   }
 
-  it('stages the fk draft from the live constraint aggregates', async () => {
+  it('stages the fk draft from the current constraint aggregates', async () => {
     const edit = await fkHarness()
     expect(edit.fkDraft.value).toHaveLength(1)
     expect(edit.fkDraft.value[0]).toMatchObject({
@@ -795,7 +795,7 @@ describe('useStructureEdit foreign key staging', () => {
     expect(edit.fkDraft.value).toHaveLength(1) // a brand-new row leaves outright
   })
 
-  it('the untouched actions stay empty on the draft and the payload (the live value carries)', async () => {
+  it('the untouched actions stay empty on the draft and the payload (the current value carries)', async () => {
     vi.useFakeTimers()
     const edit = await fkHarness()
     edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'name', 'fk_renamed')
@@ -807,7 +807,7 @@ describe('useStructureEdit foreign key staging', () => {
 })
 
 describe('useStructureEdit check staging', () => {
-  /** A harness with one live check constraint on the wire. */
+  /** A harness with one existing check constraint on the wire. */
   async function checkHarness() {
     mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
@@ -827,7 +827,7 @@ describe('useStructureEdit check staging', () => {
     return edit
   }
 
-  it('stages the check draft from the live constraints', async () => {
+  it('stages the check draft from the current constraints', async () => {
     const edit = await checkHarness()
     expect(edit.checkDraft.value).toHaveLength(1)
     expect(edit.checkDraft.value[0]).toMatchObject({
@@ -899,7 +899,7 @@ describe('useStructureEdit check staging', () => {
 })
 
 describe('useStructureEdit trigger staging', () => {
-  /** A harness with one live trigger on the wire. */
+  /** A harness with one existing trigger on the wire. */
   async function triggerHarness() {
     mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
@@ -920,7 +920,7 @@ describe('useStructureEdit trigger staging', () => {
     return edit
   }
 
-  it('stages the trigger draft from the live triggers', async () => {
+  it('stages the trigger draft from the current triggers', async () => {
     const edit = await triggerHarness()
     expect(edit.triggerDraft.value).toHaveLength(1)
     expect(edit.triggerDraft.value[0]).toMatchObject({
@@ -983,7 +983,7 @@ describe('useStructureEdit trigger staging', () => {
     expect(edit.triggerDraft.value).toHaveLength(1) // a brand-new row leaves outright
   })
 
-  it('unstaging each field returns the live text', async () => {
+  it('unstaging each field returns the current text', async () => {
     const edit = await triggerHarness()
     const row = edit.triggerDraft.value[0]
     edit.stageTriggerField(row.id, 'name', 'renamed')

@@ -110,7 +110,7 @@ const notes = [
     <!-- shortcut legends rendered inline as documentation -->
     <p class="mt-6 max-w-2xl text-3xs leading-4 text-muted-foreground/70">
       Shortcuts (Ctrl+T / Ctrl+W / Ctrl+, / Ctrl+K) render right-aligned in the real menu
-      rows, as the live top bar already does.
+      rows, as the real top bar already does.
     </p>
   </section>
 </template>

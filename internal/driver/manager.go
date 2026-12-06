@@ -29,7 +29,7 @@ type managedEntry struct {
 type Tracker func(ctx context.Context) (map[string]struct{}, error)
 
 // Manager pools connections by connection ID: repeated metadata and
-// query calls reuse one live connection instead of re-dialing. A config
+// query calls reuse one open connection instead of re-dialing. A config
 // change invalidates the pool; the reaper closes idle pools and — when
 // a tracker is set — pools whose ID no longer exists in storage.
 type Manager struct {

@@ -28,18 +28,18 @@ describe('rectangle shortcut vs the set walk', () => {
   const slotOfData = new Map(order.map((index, slot) => [index, slot]))
   const rows = 4
 
-  it('agrees with the walk across rectangles, bands and occlusion', () => {
+  it('agrees with the walk across rectangles, ranges and occlusion', () => {
     const visibilities: Array<[name: string, slotVisible: (slot: number) => boolean]> = [
       ['all visible', () => true],
       ['slots 1-2 occluded', (slot) => slot !== 1 && slot !== 2],
     ]
-    const bands: Array<[name: string, slotIn: (slot: number) => boolean]> = [
-      ['scrolled band', (slot) => slot >= 2],
-      ['pane band', (slot) => slot < 2],
+    const groups: Array<[name: string, slotIn: (slot: number) => boolean]> = [
+      ['scrolled range', (slot) => slot >= 2],
+      ['pane range', (slot) => slot < 2],
       ['every slot', () => true],
     ]
     for (const [, slotVisible] of visibilities) {
-      for (const [, slotIn] of bands) {
+      for (const [, slotIn] of groups) {
         const slotJoins = (slot: number) => slotVisible(slot) && slotIn(slot)
         for (let anchorColumn = 0; anchorColumn < order.length; anchorColumn++) {
           for (let extentColumn = 0; extentColumn < order.length; extentColumn++) {
@@ -83,7 +83,7 @@ describe('rectangle shortcut vs the set walk', () => {
     ).toBeNull()
   })
 
-  it('declines when no slot of the span joins the band', () => {
+  it('declines when no slot of the span joins the range', () => {
     expect(
       rectangleSelectionBounds({ row: 0, column: 0 }, { row: 2, column: 1 }, slotOfData, () => false),
     ).toBeNull()

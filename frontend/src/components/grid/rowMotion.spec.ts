@@ -5,7 +5,7 @@ import { parseTransformY, slotInView, slotMoves, targetSlotAt, slideFromOffset }
 describe('targetSlotAt', () => {
   const ROW = 28
 
-  it('lands the pointer on the row band it rides', () => {
+  it('lands the pointer on the row stripe it rides', () => {
     // pointer 3.2 rows below the viewport's top edge
     expect(targetSlotAt(3 * ROW + 5, 0, 0, 100, ROW)).toBe(3)
   })
@@ -15,7 +15,7 @@ describe('targetSlotAt', () => {
     expect(targetSlotAt(4, 0, 2 * ROW, 100, ROW)).toBe(2)
   })
 
-  it('drops a boundary pointer into the lower band', () => {
+  it('drops a boundary pointer into the lower stripe', () => {
     expect(targetSlotAt(ROW, 0, 0, 100, ROW)).toBe(1)
   })
 
@@ -30,7 +30,7 @@ describe('targetSlotAt', () => {
 })
 
 describe('slotMoves', () => {
-  it('maps each moved row to its pre-move index and skips seated rows', () => {
+  it('maps each moved row to its pre-move index and skips rows that kept their slot', () => {
     // A B C D E → D A B C E (D jumps to the front, the rest each shift one slot)
     const moves = slotMoves(['a', 'b', 'c', 'd', 'e'], ['d', 'a', 'b', 'c', 'e'])
     expect(moves).toEqual(
@@ -55,15 +55,15 @@ describe('slotMoves', () => {
 describe('slotInView', () => {
   const ROW = 28
 
-  it('accepts seats inside the viewport and one row of grace at each edge', () => {
+  it('accepts slots inside the viewport and one row of grace at each edge', () => {
     // viewport shows rows 0..9 (scrollTop 0, height 280): row 10 is inside
-    // the grace band, row 11 is not; row slots are never negative
+    // the grace range, row 11 is not; row slots are never negative
     expect(slotInView(10, 0, 280, ROW)).toBe(true)
     expect(slotInView(11, 0, 280, ROW)).toBe(false)
     expect(slotInView(0, 0, 280, ROW)).toBe(true)
   })
 
-  it('accepts the row above scrollTop through the grace band only', () => {
+  it('accepts the row above scrollTop through the grace range only', () => {
     // scrolled one row down: row 0 is fully out but within grace
     expect(slotInView(0, 28, 280, ROW)).toBe(true)
     // scrolled three rows: row 0 is beyond grace
@@ -72,7 +72,7 @@ describe('slotInView', () => {
 })
 
 describe('slideFromOffset', () => {
-  it('is the pre-move seat distance', () => {
+  it('is the pre-move slot distance', () => {
     expect(slideFromOffset(5, 3, 0, 28)).toBe(56)
     expect(slideFromOffset(2, 4, 0, 28)).toBe(-56)
   })

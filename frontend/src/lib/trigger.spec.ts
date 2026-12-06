@@ -26,7 +26,7 @@ function currentRow(overrides: Partial<TriggerMeta> = {}): TriggerMeta {
 }
 
 describe('diffTriggers', () => {
-  it('an untouched row renders nothing; a dropped live name is a drop', () => {
+  it('an untouched row renders nothing; a dropped current name is a drop', () => {
     expect(diffTriggers([currentRow()], [draftRow()])).toEqual([])
     expect(diffTriggers([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'orders_trg_1' }])
   })

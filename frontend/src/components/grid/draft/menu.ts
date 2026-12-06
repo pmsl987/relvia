@@ -34,8 +34,8 @@ export interface MenuScope<Id = number> {
    *  batch verbs act on each bucket; null keeps the single-row verbs. */
   removeBatchIds: Id[] | null
   restoreBatchIds: Id[] | null
-  /** The focused cell's field staged away from live; null keeps the
-   *  single revert off the menu. */
+  /** The focused cell's field staged away from the current value; null
+   *  keeps the single revert off the menu. */
   unstageCell: MenuCellTarget<Id> | null
   /** Every selected cell's staged-away field — the batch revert. */
   unstageCellBatch: MenuCellTarget<Id>[] | null
@@ -86,7 +86,7 @@ export interface MenuIO<Id = number> {
   locked?: () => boolean
   rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
   /** The revert capability — the column's draft field plus the row's
-   *  fields currently staged away from their live values. Absent: the
+   *  fields currently staged away from their current values. Absent: the
    *  revert entries never appear (the grid stages no diff to revert). */
   revert?: {
     fieldOf: (column: string) => string | null
@@ -128,8 +128,8 @@ export function useDraftMenu<Id = number>(
     }
     // The cell-level revert: the focused cell's field, or every
     // selected cell's field — each included only when the diff says
-    // that field is currently staged away from its live value (new
-    // rows have no live value to return to; the row revert is their
+    // that field is currently staged away from its current value (new
+    // rows have no current value to return to; the row revert is their
     // undo).
     const unstageCell: MenuCellTarget<Id> | null = (() => {
       const revert = io.revert

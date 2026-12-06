@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { resolveRowTone, type RowTone } from './contract'
 
-describe('the row band ladder', () => {
+describe('the row tone priority', () => {
   const facts = (overrides: Partial<Parameters<typeof resolveRowTone>[1]> = {}) => ({
     deleted: undefined,
     moved: undefined,
@@ -30,7 +30,7 @@ describe('the row band ladder', () => {
     expect(tone).toBe<RowTone>('row-focused')
   })
 
-  it('hovered alone is the hover band', () => {
+  it('hovered alone is the hover stripe', () => {
     const tone = resolveRowTone(1, facts({ hoveredRow: 1 }))
     expect(tone).toBe<RowTone>('row-hovered')
   })

@@ -1,5 +1,5 @@
 /** The staged-state ledger: each user gesture appends one action, and
- *  the grid's draft view is the actions applied over its live
+ *  the grid's draft view is the actions applied over its current
  *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Undo is
  *  the log minus its tail. Grids own eligibility and the merged values
  *  (a cell op's `after` is the grid-merged value); the reducer knows
@@ -15,7 +15,7 @@ export interface DraftAction<R extends RowRef = RowRef> {
 export type DraftOp<R extends RowRef = RowRef> =
   /** A field write on the addressed row (null = an explicit NULL). */
   | { kind: 'cell'; row: R; field: string; after: unknown }
-  /** A live row takes the staged-delete flag; a brand-new row (an
+  /** A current row takes the staged-delete flag; a brand-new row (an
    *  empty origin) leaves the view outright. */
   | { kind: 'rowDelete'; row: R }
   | { kind: 'rowRestore'; row: R }
@@ -34,7 +34,7 @@ export type DraftOp<R extends RowRef = RowRef> =
 /** The table options the options form stages, beside the rows. */
 export type TableOptionField = 'engine' | 'charset' | 'collation' | 'rowFormat' | 'autoIncrement'
 
-/** The draft row's shared identity: the stable id, the live origin (null
+/** The draft row's shared identity: the stable id, the current origin (null
  *  = born in this draft), the staged-delete flag. */
 export interface DraftRowIdentity {
   id: number | string

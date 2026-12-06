@@ -20,6 +20,6 @@ func TestRegisterRefusesDuplicate(t *testing.T) {
 	}
 	registry.Unregister("id")
 	if !registry.Register("id", context.CancelFunc(func() {})) {
-		t.Fatal("a finished id's seat must be reusable")
+		t.Fatal("a finished id's slot must be reusable")
 	}
 }

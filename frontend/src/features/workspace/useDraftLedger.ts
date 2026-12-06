@@ -28,7 +28,7 @@ export interface StructureRowIdentity {
 }
 
 export function useDraftLedger<Row extends StructureRowIdentity>() {
-  /** The live snapshot the draft stages from; the rebuild verb
+  /** The current snapshot the draft stages from; the rebuild verb
    *  replaces it whole. Shallow: the fold clones rows per read, the
    *  snapshot swaps wholesale. */
   const base = shallowRef<Row[]>([])
@@ -107,7 +107,7 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     }
   }
 
-  /** The grip drag brackets its pointermoves: open at the press,
+  /** The handle drag brackets its pointermoves: open at the press,
    *  close at the release — the whole drag is one action. Idempotent. */
   function beginGesture(): void {
     if (gesture.value === null) gesture.value = []
@@ -154,7 +154,7 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     return { kind: 'identity', rowId }
   }
 
-  /** Live rows dim reversibly; brand-new rows leave the view. A
+  /** Current rows dim reversibly; brand-new rows leave the view. A
    *  removal reshapes the view — the epoch bumps, and the selection
    *  moves to where a removed row sat. The gesture's rows share one
    *  action (one undo step). */
@@ -162,14 +162,14 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     const draft = rows.value
     const ops: LedgerOp[] = []
     let reshaped = false
-    let removedSelectedSeat: number | null = null
+    let removedSelectedSlot: number | null = null
     for (const rowId of ids) {
       const row = draft.find((candidate) => candidate.id === rowId)
       if (!row || row.deleted) continue
       if (row.origin === null) {
         reshaped = true
         if (selectedRowId.value === rowId) {
-          removedSelectedSeat = draft.findIndex((candidate) => candidate.id === rowId)
+          removedSelectedSlot = draft.findIndex((candidate) => candidate.id === rowId)
         }
       }
       ops.push({ kind: 'rowDelete', row: rowRef(rowId) })
@@ -178,9 +178,9 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     append(ops)
     if (!reshaped) return
     epoch.value++
-    if (removedSelectedSeat === null) return
+    if (removedSelectedSlot === null) return
     const remaining = rows.value
-    selectedRowId.value = remaining[Math.min(removedSelectedSeat, remaining.length - 1)]?.id ?? null
+    selectedRowId.value = remaining[Math.min(removedSelectedSlot, remaining.length - 1)]?.id ?? null
   }
 
   function restoreRows(ids: number[]): void {
@@ -204,7 +204,7 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     epoch.value++
   }
 
-  /** Place one row at an arbitrary index — the drag grip's landing
+  /** Place one row at an arbitrary index — the drag handle's landing
    *  spot. Clamped; a no-op when the row already sits there. */
   function moveRowTo(rowId: number, targetIndex: number): void {
     const draft = rows.value

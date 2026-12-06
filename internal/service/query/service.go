@@ -243,7 +243,7 @@ type ExportRequest struct {
 }
 
 // UnmarshalJSON overrides the embedded QuerySpec's decoder, which
-// would otherwise swallow the request itself and drop Format/Path.
+// would otherwise consume the request itself and drop Format/Path.
 func (request *ExportRequest) UnmarshalJSON(data []byte) error {
 	if err := request.QuerySpec.UnmarshalJSON(data); err != nil {
 		return err

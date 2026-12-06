@@ -31,21 +31,21 @@ function draftRow(overrides: Partial<StructureDraftIndex>): StructureDraftIndex 
 
 describe('diffIndexes', () => {
   it('an untouched set yields no changes', () => {
-    const live = [currentIndex({}), currentIndex({ name: 'k_b', columns: ['b'], parts: [{ column: 'b', prefix: 0, desc: false, expression: '' }] })]
+    const current = [currentIndex({}), currentIndex({ name: 'k_b', columns: ['b'], parts: [{ column: 'b', prefix: 0, desc: false, expression: '' }] })]
     const draft = [draftRow({}), draftRow({ id: 2, origin: 'k_b', name: 'k_b', partsText: 'b' })]
-    expect(diffIndexes(live, draft)).toEqual([])
+    expect(diffIndexes(current, draft)).toEqual([])
   })
 
   it('the wire\'s omitted zero fields (desc/prefix/expression) fold to the echo', () => {
-    // omitempty drops the zero fields on the wire — the live part row
+    // omitempty drops the zero fields on the wire — the current part row
     // carries only the column name.
-    const live = [currentIndex({ parts: [{ column: 'a' }] })]
-    expect(diffIndexes(live, [draftRow({ partsText: '`a`' })])).toEqual([])
+    const current = [currentIndex({ parts: [{ column: 'a' }] })]
+    expect(diffIndexes(current, [draftRow({ partsText: '`a`' })])).toEqual([])
   })
 
-  it('an unclaimed live index drops (whole-grid semantics)', () => {
-    const live = [currentIndex({}), currentIndex({ name: 'k_b', columns: ['b'], parts: [{ column: 'b', prefix: 0, desc: false, expression: '' }] })]
-    expect(diffIndexes(live, [draftRow({})])).toEqual([
+  it('an unclaimed current index drops (whole-grid semantics)', () => {
+    const current = [currentIndex({}), currentIndex({ name: 'k_b', columns: ['b'], parts: [{ column: 'b', prefix: 0, desc: false, expression: '' }] })]
+    expect(diffIndexes(current, [draftRow({})])).toEqual([
       { kind: 'drop', origin: 'k_b' },
     ])
   })
@@ -74,14 +74,14 @@ describe('diffIndexes', () => {
   })
 
   it('an expression edit compares through the quote-aware fold', () => {
-    const live = [
+    const current = [
       currentIndex({
         columns: [],
         parts: [{ column: '', prefix: 0, desc: false, expression: '`a` + 1' }],
       }),
     ]
-    expect(diffIndexes(live, [draftRow({ partsText: '(`A`+1)' })])).toEqual([])
-    expect(diffIndexes(live, [draftRow({ partsText: '(`a` + 2)' })])).toEqual([
+    expect(diffIndexes(current, [draftRow({ partsText: '(`A`+1)' })])).toEqual([])
+    expect(diffIndexes(current, [draftRow({ partsText: '(`a` + 2)' })])).toEqual([
       { kind: 'redefine', origin: 'k_a', index: expect.anything(), fields: ['parts'] },
     ])
   })

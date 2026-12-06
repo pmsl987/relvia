@@ -1,8 +1,8 @@
 /** The insert block's display-row addressing. The block sits after
- *  the live page rows; its rows resolve by insert id, never by page
+ *  the current page rows; its rows resolve by insert id, never by page
  *  coordinate. These are the seam's only rules — every display-row
  *  consumer routes through them, no second comparison against the
- *  live row count. */
+ *  current row count. */
 
 import { identityRowAt, type CoordinateRowRef, type IdentityRowRef } from '@/components/grid/draft/refs'
 
@@ -36,7 +36,7 @@ export function insertBlockPasteRow(
   return grown === '' ? null : { kind: 'identity', rowId: grown }
 }
 
-/** A row batch split by kind: live rows keep their page coordinates,
+/** A row batch split by kind: current rows keep their page coordinates,
  *  insert rows their ids. */
 export function partitionRowRefs(
   refs: readonly (CoordinateRowRef | IdentityRowRef<string>)[],

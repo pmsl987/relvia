@@ -181,7 +181,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 }
 
 // The slot-restore driver: orderTriggerCreates is pure, so the ordering
-// semantics run without a connection — synthetic live sets carry the
+// semantics run without a connection — synthetic current sets carry the
 // catalog's ACTION_ORDER and the inputs are hand-built from the draft
 // the classifier would produce.
 func TestTriggerSlotRestoreOrder(t *testing.T) {
@@ -325,7 +325,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 		}
 	})
 
-	t.Run("a group mover and draft adds seat after the stayers in name order", func(t *testing.T) {
+	t.Run("a group mover and draft adds follow the stayers in name order", func(t *testing.T) {
 		current := []triggerDefinition{
 			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
 			currentTrigger("orders_trg_x", "BEFORE", "UPDATE", "SET NEW.x = 9", 1),
@@ -350,8 +350,8 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 				t.Fatalf("statement %d: want %s, got %s (%v)", index, name, statements[index].name, statements)
 			}
 		}
-		// The stayer seats before the draft adds inside its group — by
-		// creation order, not a clause: a pin only names a live
+		// The stayer orders before the draft adds inside its group — by
+		// creation order, not a clause: a pin only names a current
 		// claimed survivor, never a brand-new trigger. The mover's own
 		// create rides its new group's tail, unpinned.
 		if strings.Contains(statements[0].sql, "PRECEDES") {
@@ -379,7 +379,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 		draft := []domain.StructureTrigger{
 			{Origin: "", Name: "orders_trg_2", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
-		// Both live names claimed: nothing releases, the gate refuses.
+		// Both current names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_trg_1": true, "orders_trg_2": true}
 		err := refuseTriggerNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTriggerNameExists {

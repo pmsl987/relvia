@@ -14,7 +14,7 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// columnDefinition is one live column read whole: every attribute a
+// columnDefinition is one current column read whole: every attribute a
 // full-definition ALTER must re-name to survive. MODIFY drops what it
 // does not carry — auto_increment, collation, on-update clauses — so
 // the plan reads them all and re-emits them.
@@ -52,7 +52,7 @@ func (definition *columnDefinition) generated() bool {
 		definition.GenerationExpression != ""
 }
 
-// columnDefinitions reads the table's live columns with every
+// columnDefinitions reads the table's current columns with every
 // definition attribute, in ordinal order. All structure reads and
 // writes go through one pinned pool connection: session state (the
 // sql_mode the quoting dialect probes) stays consistent from probe to
@@ -160,8 +160,8 @@ func (conn *Conn) currentPrimaryKey(ctx context.Context, pooled *sql.Conn, schem
 }
 
 // pkPlan is the primary-key change the draft asks for, resolved
-// against the live key. The draft's marked rows are the intended key
-// in draft order; the live key's surviving members — a claimed member
+// against the current key. The draft's marked rows are the intended key
+// in draft order; the current key's surviving members — a claimed member
 // carries its final name, a dropped member leaves with its column —
 // are the key it would replace. Equal member lists need no clause;
 // one ALTER carries the key clauses and the column clauses together,
@@ -169,12 +169,12 @@ func (conn *Conn) currentPrimaryKey(ctx context.Context, pooled *sql.Conn, schem
 // final membership either way (the auto_increment membership union
 // reads it whether or not the key itself changes).
 type pkPlan struct {
-	drop  bool     // a DROP PRIMARY KEY clause is part of the ALTER
-	add   []string // the new key's member columns, draft order; nil = no clause
+	drop    bool     // a DROP PRIMARY KEY clause is part of the ALTER
+	add     []string // the new key's member columns, draft order; nil = no clause
 	members []string // the key's final members (the draft's intended key)
 }
 
-// primaryKeyChange resolves the draft's key intent against the live
+// primaryKeyChange resolves the draft's key intent against the current
 // key. An auto_increment column must be a key member in the target
 // definition for as long as it exists — the server refuses the whole
 // ALTER otherwise (the 1075 refusal), a locally provable failure.
@@ -271,8 +271,8 @@ func sameStrings(one, other []string) bool {
 }
 
 // structureStep is one planned change before rendering: the draft row
-// paired with the live column it edits (nil for an add), plus a
-// placement intent when the draft's order differs from the live
+// paired with the current column it edits (nil for an add), plus a
+// placement intent when the draft's order differs from the current
 // order — FIRST, or AFTER the named column (final names: renames
 // apply first).
 type structureStep struct {
@@ -303,7 +303,7 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 	return domain.NewError(domain.ErrCodeStructurePlanFailed, params, detail)
 }
 
-// PlanStructureChange diffs the draft against the table's live state
+// PlanStructureChange diffs the draft against the table's current state
 // and renders the ALTER statements it would run. The plan is pure
 // review: nothing executes here. The reads run on one pinned pool
 // connection so the session state they see is one session's.
@@ -412,7 +412,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := autoIncrementSeatCheck(current, pk, indexes, draft.Indexes, steps); err != nil {
+	if err := autoIncrementKeyCheck(current, pk, indexes, draft.Indexes, steps); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
@@ -502,7 +502,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		kind = domain.StructureKindDrop
 	}
 	// Table options: engine, counter, charset, collation, row format,
-	// comment — a fixed internal order, seated where the table comment
+	// comment — a fixed internal order, placed where the table comment
 	// always sat (before the check clauses). An engine or row-format
 	// clause rebuilds the table; the rest are metadata edits.
 	if len(optionClauses) > 0 {
@@ -587,9 +587,9 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	}, nil
 }
 
-// structureSteps matches draft rows to live columns and emits the
+// structureSteps matches draft rows to current columns and emits the
 // steps in execution order: modifies and renames in ordinal order,
-// then adds, then drops. A live column no draft row claims is dropped.
+// then adds, then drops. A current column no draft row claims is dropped.
 func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
 	currentByName := make(map[string]*columnDefinition, len(current))
 	claimed := make(map[string]bool, len(draft.Columns))
@@ -602,7 +602,7 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 	}
 
 	// Placement intents: the draft's order is the intended column
-	// order. Over the claimed rows' live indices in draft order, the
+	// order. Over the claimed rows' current indices in draft order, the
 	// longest already-sorted subsequence stays put (the fewest
 	// statements); every other row gets an explicit placement — FIRST,
 	// or AFTER the previous claimed row's final name (renames apply
@@ -663,7 +663,7 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 			return nil, planConflict(domain.StructureReasonOriginDuplicate,
 				"duplicate draft row: "+column.Origin, map[string]any{"column": column.Origin})
 		}
-		seatMoved := !stay[stayPos]
+		slotMoved := !stay[stayPos]
 		stayPos++
 		// Generated columns edit like any other: their expression is
 		// server-owned text the renderer carries verbatim, the plan
@@ -672,7 +672,7 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 		prevAnyName = name
 
 		fields := changedFields(definition, column)
-		if fields.none() && column.Name == definition.Name && !seatMoved {
+		if fields.none() && column.Name == definition.Name && !slotMoved {
 			prevOriginName = name
 			continue
 		}
@@ -681,7 +681,7 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 			kind = domain.StructureKindRename
 		}
 		positionFirst, positionAfter := false, ""
-		if seatMoved {
+		if slotMoved {
 			if prevOriginName == "" {
 				positionFirst = true
 			} else {
@@ -710,7 +710,7 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 	return steps, nil
 }
 
-// lisStay marks, over a sequence of live indices, the longest strictly
+// lisStay marks, over a sequence of current indices, the longest strictly
 // increasing subsequence — those rows already sit in a mutual order
 // the server keeps, so a reorder plan leaves them put (fewest
 // statements).
@@ -750,7 +750,7 @@ func lisStay(indices []int) []bool {
 }
 
 // changedFields reports which of the edited attributes differ between
-// the live column and the draft row. The type comparison normalizes
+// the current column and the draft row. The type comparison normalizes
 // spelling (case, inner whitespace) — the rendered statement keeps the
 // draft's own text; the default comparison applies the nullable-column
 // rule (an explicit "NULL" is the same clause as none).
@@ -785,8 +785,8 @@ func stageState(word string) (untouched, on, off bool) {
 	return true, false, false
 }
 
-// changedFields compares one claimed draft row against its live
-// column. live is non-nil: only rows claiming a live column reach the
+// changedFields compares one claimed draft row against its current
+// column. current is non-nil: only rows claiming a current column reach the
 // comparison — adds plan without it.
 func changedFields(current *columnDefinition, draft domain.StructureColumn) structureFields {
 	currentAuto := strings.Contains(current.Extra, "auto_increment")
@@ -802,7 +802,7 @@ func changedFields(current *columnDefinition, draft domain.StructureColumn) stru
 	}
 	return structureFields{
 		name: strings.TrimSpace(draft.Name) != current.Name,
-		// An empty type text on a claimed row carries the live type
+		// An empty type text on a claimed row carries the current type
 		// (renderColumnDefinition's own rule) — it is not an edit.
 		typ: strings.TrimSpace(draft.Type) != "" &&
 			normalizeTypeText(draft.Type) != normalizeTypeText(current.Type),
@@ -814,14 +814,14 @@ func changedFields(current *columnDefinition, draft domain.StructureColumn) stru
 		// expression.
 		onUpdate: (onUpdateNone && currentOnUpdate != "") ||
 			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != currentOnUpdate),
-		// "" charset = carry the live pair; comparison in the wire's
+		// "" charset = carry the current pair; comparison in the wire's
 		// own empty-when-absent shape.
 		charset:   draft.Charset != currentCharset(current) || draft.Collation != currentCollation(current),
 		invisible: (invisibleOn && !currentInvisible) || (invisibleOff && currentInvisible),
 	}
 }
 
-// The live charset/collation in the wire's own shape: empty when the
+// The current charset/collation in the wire's own shape: empty when the
 // column has none (binary kinds, non-strings).
 func currentCharset(current *columnDefinition) string {
 	if current == nil || !current.Charset.Valid {
@@ -838,8 +838,8 @@ func currentCollation(current *columnDefinition) string {
 }
 
 // simulateNameEvolution walks the steps in execution order against the
-// live name set, catching collisions the server would reject mid-run
-// (a rename onto a live name, an add onto a name a drop has not
+// current name set, catching collisions the server would reject mid-run
+// (a rename onto a current name, an add onto a name a drop has not
 // reached yet — the honest answer there is a two-step edit).
 func simulateNameEvolution(steps []structureStep, current []columnDefinition) error {
 	names := make(map[string]bool, len(current))
@@ -879,7 +879,7 @@ func simulateNameEvolution(steps []structureStep, current []columnDefinition) er
 // the draft row, in the attribute order SHOW CREATE TABLE uses (the
 // server's own spelling of a column: SRID hugs the type, charset and
 // collation follow, comment comes last). Attributes the draft does not
-// edit carry over from the live column (nil on an add): auto_increment,
+// edit carry over from the current column (nil on an add): auto_increment,
 // the on-update clause, the character set and collation, the spatial
 // SRID binding. That carry-over is the point of full-definition
 // rendering — a MODIFY naming only the edited fields silently resets
@@ -891,12 +891,12 @@ func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinit
 	}
 	parts := []string{typeText}
 	// SRID: the draft does not edit the binding, and a MODIFY without
-	// the attribute silently drops it — carry the live one whenever
+	// the attribute silently drops it — carry the current one whenever
 	// the column has one.
 	if current != nil && current.Srid > 0 {
 		parts = append(parts, fmt.Sprintf("SRID %d", current.Srid))
 	}
-	// Charset: the draft's staged pair when it stages one, the live
+	// Charset: the draft's staged pair when it stages one, the current
 	// pair carried whole when it stages none — a partial pair renders
 	// as staged (collation binds to its charset server-side).
 	if isStringTypeName(typeText) {
@@ -933,7 +933,7 @@ func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinit
 	defaultValue := draft.Default
 	generated := false
 	if current != nil && defaultEqual(current.Default, current.Nullable, draft.Default, draft.Nullable) {
-		// Unchanged: carry the live clause verbatim — an expression
+		// Unchanged: carry the current clause verbatim — an expression
 		// default must not re-render as a quoted literal.
 		defaultValue = current.Default
 		generated = strings.Contains(current.Extra, "DEFAULT_GENERATED")
@@ -949,17 +949,17 @@ func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinit
 		parts = append(parts, clause)
 	}
 
-	// AUTO_INCREMENT: staged on renders it; untouched carries the live
+	// AUTO_INCREMENT: staged on renders it; untouched carries the current
 	// attribute (an unrelated edit must not silently drop it — the
 	// whole point of full-definition rendering); staged off drops it.
-	// An untouched-with-live modify step is the one case changedFields
+	// An untouched-with-current modify step is the one case changedFields
 	// does NOT flag, so the carry here is load-bearing.
 	untouchedAuto, autoOn, _ := stageState(draft.AutoIncrement)
 	if autoOn || (untouchedAuto && current != nil && strings.Contains(current.Extra, "auto_increment")) {
 		parts = append(parts, "AUTO_INCREMENT")
 	}
 	// ON UPDATE: staged text renders the clause; staged "none" drops
-	// it (renders nothing); empty carries the live clause (absent on a
+	// it (renders nothing); empty carries the current clause (absent on a
 	// column that never had one).
 	onUpdateNone := draft.OnUpdate == "none"
 	if onUpdateNone {
@@ -973,7 +973,7 @@ func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinit
 	}
 	// INVISIBLE goes after the comment, the SHOW CREATE TABLE order —
 	// a plain MODIFY without it would flip the column visible. Staged
-	// on renders it; staged off drops it; untouched carries the live
+	// on renders it; staged off drops it; untouched carries the current
 	// attribute (same load-bearing carry as auto_increment).
 	untouchedInvisible, invisibleOn, _ := stageState(draft.Invisible)
 	currentInvisible := current != nil && strings.Contains(current.Extra, "INVISIBLE")
@@ -1013,7 +1013,7 @@ var (
 	numericPattern     = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 )
 
-// defaultEqual compares a live clause with the draft's three-state
+// defaultEqual compares a current clause with the draft's three-state
 // value under the nullable-column rule: an explicit "NULL" and no
 // clause at all are the same default on a nullable column (servers
 // report both spellings).
@@ -1035,7 +1035,7 @@ func defaultEqual(current *string, currentNullable bool, draftValue *string, dra
 // normalizeTypeText normalizes a type's spelling for comparison:
 // lowercase with whitespace dropped outside quoted values ("VARCHAR
 // ( 20 )" equals "varchar(20)"; enum('a b') and enum('ab') stay
-// different — dropping an inner space would silently swallow the
+// different — dropping an inner space would silently discard the
 // edit). The draft's own text still renders.
 func normalizeTypeText(text string) string {
 	var folded strings.Builder
@@ -1374,7 +1374,7 @@ func confirmHashOf(statements []domain.StructureStatement) string {
 
 // --- applying ---------------------------------------------------------
 
-// ApplyStructureChange replans the draft against the live table,
+// ApplyStructureChange replans the draft against the current table,
 // refuses a hash that no longer matches the reviewed plan, then runs
 // the statements one by one — replan and execution on one pinned pool
 // connection. A read-only connection refuses up front: the server-side
@@ -1408,7 +1408,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 	for index, statement := range plan.Statements {
 		if _, err := pooled.ExecContext(ctx, statement.Sql); err != nil {
 			if errors.Is(err, context.Canceled) {
-				// The transport maps this to query.cancelled; the live
+				// The transport maps this to query.cancelled; the current
 				// table is the record of how far the run reached.
 				return domain.StructureApplyResult{}, err
 			}

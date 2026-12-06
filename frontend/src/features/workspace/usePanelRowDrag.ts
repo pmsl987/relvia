@@ -186,7 +186,7 @@ export function usePanelRowDrag(
     document.removeEventListener('keydown', onKeyDown)
     if (draggingName.value) {
       // The row's click (locate) must not fire after a real drag —
-      // swallow the synthesized click before it reaches the row.
+      // consume the synthesized click before it reaches the row.
       document.addEventListener(
         'click',
         (click) => click.stopPropagation(),

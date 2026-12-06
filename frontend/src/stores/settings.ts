@@ -15,7 +15,7 @@ interface PersistedState {
   /** Rows per load; the server clamps at MaxPageLimit (1000). */
   pageSize: number
   nullStyle: NullStyle
-  /** Zebra stripe on the grid's odd rows (a view wash, under the
+  /** Zebra stripe on the grid's odd rows (a view-only pass, under the
    *  deleted/focused row states in rank). */
   rowStripe: boolean
   /** Row numbers in the grid's gutter. The gutter itself stays — it
