@@ -94,6 +94,10 @@ export interface StructureDraftInput {
   /** Additive in the same shape: absent = no check edits; a constraint
    *  the draft never claims is dropped. */
   checks?: StructureCheckInput[]
+  /** Additive in the same shape: absent = no trigger edits; a trigger
+   *  the draft never claims is dropped. Trigger edits render standalone
+   *  DROP / CREATE statements after the ALTER, not ALTER clauses. */
+  triggers?: StructureTriggerInput[]
 }
 
 /** One row of the draft's foreign keys section, the constraint-level
@@ -124,6 +128,24 @@ export interface StructureCheckInput {
   /** Pointer because both values are real edits: absent = untouched
    *  (carry the live flag). */
   enforced?: boolean
+}
+
+/** One row of the draft's triggers section. MySQL has no ALTER or
+ *  RENAME TRIGGER — the server renders any change as a standalone
+ *  DROP+CREATE pair, pinning the recreated trigger back into its
+ *  original execution slot with PRECEDES. */
+export interface StructureTriggerInput {
+  /** The live trigger name this row edits; '' = a new trigger; a
+   *  rename is name differing from a non-empty origin. */
+  origin: string
+  name: string
+  /** BEFORE / AFTER; the server renders the canonical upper-case word
+   *  whatever the spelling, and refuses anything else. */
+  timing: string
+  /** INSERT / UPDATE / DELETE; same canonical-word rule. */
+  event: string
+  /** The trigger body verbatim — opaque text, no column gate. */
+  body: string
 }
 
 export interface StructureStatement {

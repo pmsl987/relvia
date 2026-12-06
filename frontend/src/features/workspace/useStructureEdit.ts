@@ -5,10 +5,10 @@
  * the apply flow's lifecycle. The host component owns the surface;
  * this owns the buffer, mirroring useTableEdit's lifecycle shape.
  *
- * The four ledgers (fields / indexes / foreign keys / checks) each
- * hold one useDraftLedger session — the log mechanics, the epoch, and
- * the tab's own row selection live in the session, one set per grid
- * instance.
+ * The five ledgers (fields / indexes / foreign keys / checks /
+ * triggers) each hold one useDraftLedger session — the log mechanics,
+ * the epoch, and the tab's own row selection live in the session, one
+ * set per grid instance.
  */
 
 import { computed, onScopeDispose, ref, watch } from 'vue'
@@ -21,6 +21,7 @@ import {
   type ColumnMeta,
   type ForeignKeyMeta,
   type IndexMeta,
+  type TriggerMeta,
 } from '@/api/metadata'
 import {
   applyStructure,
@@ -34,6 +35,7 @@ import { uuid } from '@/lib/id'
 import { parseReferenceText } from '@/lib/parseReference'
 import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKeyDiff'
 import { diffChecks, type StructureDraftCheck } from '@/lib/checkDiff'
+import { diffTriggers, type StructureDraftTrigger } from '@/lib/triggerDiff'
 import { FK_ACTION_STAGED_WORDS, sameActionWords } from '@/lib/foreignKeyActions'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
@@ -77,6 +79,9 @@ export function useStructureEdit(tab: {
   /** The live check constraints; the checks section's read baseline
    *  (its edits stage as their own batch). */
   const originalChecks = ref<CheckMeta[]>([])
+  /** The live triggers; the triggers section's read baseline (its
+   *  edits stage as their own batch). */
+  const originalTriggers = ref<TriggerMeta[]>([])
 
   // --- the three ledger sessions ---------------------------------------
   // New index rows whose name still shows the derived suggestion —
@@ -87,17 +92,20 @@ export function useStructureEdit(tab: {
   const indexLedger = useDraftLedger<StructureDraftIndex>()
   const fkLedger = useDraftLedger<StructureDraftForeignKey>()
   const checksLedger = useDraftLedger<StructureDraftCheck>()
+  const triggersLedger = useDraftLedger<StructureDraftTrigger>()
   const derivedIndexNames = new Set<number>()
 
   const draft = fieldsLedger.rows
   const indexDraft = indexLedger.rows
   const fkDraft = fkLedger.rows
   const checkDraft = checksLedger.rows
+  const triggerDraft = triggersLedger.rows
 
   const nextRowId = ref(1)
   const nextIndexRowId = ref(1)
   const nextFkRowId = ref(1)
   const nextCheckRowId = ref(1)
+  const nextTriggerRowId = ref(1)
 
   const loading = ref(true)
   const error = ref('')
@@ -249,6 +257,36 @@ export function useStructureEdit(tab: {
     checksLedger.reset(base)
   }
 
+  /** The triggers section's draft staged from the live triggers. The
+   *  body stages verbatim (the server's own spelling); the words
+   *  stage as the live words. */
+  function draftFromTriggers(triggers: TriggerMeta[]): StructureDraftTrigger[] {
+    return triggers.map((trigger) => ({
+      id: nextIdForTrigger(trigger.name),
+      origin: trigger.name,
+      name: trigger.name,
+      timing: trigger.timing,
+      event: trigger.event,
+      body: trigger.body,
+    }))
+  }
+
+  const triggerRowIdByName = new Map<string, number>()
+  function nextIdForTrigger(name: string): number {
+    const known = triggerRowIdByName.get(name)
+    if (known !== undefined) return known
+    const id = nextTriggerRowId.value++
+    triggerRowIdByName.set(name, id)
+    return id
+  }
+
+  function rebuildTriggerDraft(): void {
+    const base = draftFromTriggers(originalTriggers.value)
+    triggerRowIdByName.clear()
+    for (const row of base) triggerRowIdByName.set(row.name, row.id)
+    triggersLedger.reset(base)
+  }
+
   async function load(): Promise<void> {
     loading.value = true
     error.value = ''
@@ -267,10 +305,12 @@ export function useStructureEdit(tab: {
       originalIndexes.value = info.indexes
       originalForeignKeys.value = info.foreign_key_constraints ?? []
       originalChecks.value = info.check_constraints ?? []
+      originalTriggers.value = info.triggers ?? []
       rebuildDraft()
       rebuildIndexDraft()
       rebuildFkDraft()
       rebuildCheckDraft()
+      rebuildTriggerDraft()
     } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -482,6 +522,7 @@ export function useStructureEdit(tab: {
     rebuildIndexDraft()
     rebuildFkDraft()
     rebuildCheckDraft()
+    rebuildTriggerDraft()
   }
 
   // --- the foreign keys section's staging verbs -------------------------
@@ -656,6 +697,82 @@ export function useStructureEdit(tab: {
     return true
   }
 
+  // --- the triggers section's staging verbs ------------------------------
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture costs no undo step). */
+  function stageTriggerWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
+    const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row) return
+    const record = row as unknown as Record<string, unknown>
+    const ops = writes
+      .filter((write) => record[write.field] !== write.after)
+      .map((write) => ({
+        kind: 'cell' as const,
+        row: { kind: 'identity' as const, rowId },
+        field: write.field,
+        after: write.after,
+      }))
+    if (ops.length > 0) triggersLedger.append(ops)
+  }
+
+  /** Stage one trigger field. Name stages trimmed text; timing and
+   *  event stage the canonical upper-case words (the cell shows the
+   *  SQL word form, the server still validates); the body stages as
+   *  typed — opaque text, trimmed at the payload. */
+  function stageTriggerField(rowId: number, field: string, value: string): void {
+    const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted) return
+    if (field === 'name') {
+      stageTriggerWrites(rowId, [{ field, after: String(value).trim() }])
+    } else if (field === 'timing' || field === 'event') {
+      stageTriggerWrites(rowId, [{ field, after: String(value).trim().toUpperCase() }])
+    } else if (field === 'body') {
+      stageTriggerWrites(rowId, [{ field, after: String(value) }])
+    }
+  }
+
+  function newTriggerRow(): StructureDraftTrigger {
+    return {
+      id: nextTriggerRowId.value++,
+      origin: null,
+      name: '',
+      timing: '',
+      event: '',
+      body: '',
+    }
+  }
+
+  /** The tail add — the new row appends (the selection does not
+   *  follow: the triggers grid names its rows through the paste
+   *  path). */
+  function addTrigger(): StructureDraftTrigger {
+    return triggersLedger.appendRow(newTriggerRow(), false)
+  }
+
+  /** The insert-before add: the row is placed at the anchor's
+   *  position; the reshape bumps the epoch. */
+  function insertTriggerBefore(rowId: number): void {
+    const seat = triggerDraft.value.findIndex((candidate) => candidate.id === rowId)
+    if (seat < 0) return
+    triggersLedger.insertRowAt(newTriggerRow(), seat, false)
+  }
+
+  /** One field's unstage — the staged value returns to the live
+   *  trigger's. False when there is nothing to return to. */
+  function unstageTriggerField(rowId: number, field: string): boolean {
+    const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
+    if (!row || row.deleted || row.origin === null) return false
+    const live = originalTriggers.value.find((trigger) => trigger.name === row.origin)
+    if (!live) return false
+    if (field === 'name') stageTriggerWrites(rowId, [{ field, after: live.name }])
+    else if (field === 'timing') stageTriggerWrites(rowId, [{ field, after: live.timing }])
+    else if (field === 'event') stageTriggerWrites(rowId, [{ field, after: live.event }])
+    else if (field === 'body') stageTriggerWrites(rowId, [{ field, after: live.body }])
+    else return false
+    return true
+  }
+
   // --- index-grid staging verbs -----------------------------------------
 
   /** The name suggestion: the key list's column names joined under the
@@ -772,12 +889,20 @@ export function useStructureEdit(tab: {
   // The assembly and the verb bar address a ledger by its tab; the
   // log keys are the tabs' own names.
 
-  type LedgerLogKey = 'draft' | 'index' | 'fk' | 'check'
+  type LedgerLogKey = 'draft' | 'index' | 'fk' | 'check' | 'trigger'
 
   function ledgerOf(
     log: LedgerLogKey,
-  ): typeof fieldsLedger | typeof indexLedger | typeof fkLedger | typeof checksLedger {
-    return log === 'draft' ? fieldsLedger : log === 'index' ? indexLedger : log === 'fk' ? fkLedger : checksLedger
+  ): typeof fieldsLedger | typeof indexLedger | typeof fkLedger | typeof checksLedger | typeof triggersLedger {
+    return log === 'draft'
+      ? fieldsLedger
+      : log === 'index'
+        ? indexLedger
+        : log === 'fk'
+          ? fkLedger
+          : log === 'check'
+            ? checksLedger
+            : triggersLedger
   }
 
   function runGesture<T>(log: LedgerLogKey, body: () => T): T {
@@ -824,6 +949,14 @@ export function useStructureEdit(tab: {
     checksLedger.redoOne()
   }
 
+  function undoTriggers(): void {
+    triggersLedger.undo()
+  }
+
+  function redoTriggers(): void {
+    triggersLedger.redoOne()
+  }
+
   // --- the local diff (editing marks) ----------------------------------
 
   /** The payload and the diff both address the target shape — rows
@@ -846,6 +979,10 @@ export function useStructureEdit(tab: {
   const checkChanges = computed(() =>
     diffChecks(originalChecks.value, liveCheckDraft.value),
   )
+  const liveTriggerDraft = computed(() => triggerDraft.value.filter((row) => !row.deleted))
+  const triggerChanges = computed(() =>
+    diffTriggers(originalTriggers.value, liveTriggerDraft.value),
+  )
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
   const dirtyCount = computed(
     () =>
@@ -853,6 +990,7 @@ export function useStructureEdit(tab: {
       indexChanges.value.length +
       fkChanges.value.length +
       checkChanges.value.length +
+      triggerChanges.value.length +
       (tableCommentChanged.value ? 1 : 0),
   )
 
@@ -964,6 +1102,13 @@ export function useStructureEdit(tab: {
       // flag); false must survive the omitted-key step.
       enforced: row.enforced ?? undefined,
     })),
+    triggers: liveTriggerDraft.value.map((row) => ({
+      origin: row.origin ?? '',
+      name: row.name,
+      timing: row.timing,
+      event: row.event,
+      body: row.body.trim(),
+    })),
   }))
 
   // --- the server plan (the real statements) --------------------------
@@ -1036,7 +1181,7 @@ export function useStructureEdit(tab: {
     planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
   }
 
-  watch([draft, indexDraft, fkDraft, checkDraft, tableComment], () => {
+  watch([draft, indexDraft, fkDraft, checkDraft, triggerDraft, tableComment], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
       planError.value = null
@@ -1100,6 +1245,7 @@ export function useStructureEdit(tab: {
     indexLedger,
     fkLedger,
     checksLedger,
+    triggersLedger,
     draft,
     original,
     tableComment,
@@ -1109,6 +1255,8 @@ export function useStructureEdit(tab: {
     fkDraft,
     originalChecks,
     checkDraft,
+    originalTriggers,
+    triggerDraft,
     selectedRowId: fieldsLedger.selectedRowId,
     selectedRow: fieldsLedger.selectedRow,
     stageField,
@@ -1116,6 +1264,7 @@ export function useStructureEdit(tab: {
     stageIndexField,
     stageForeignKeyField,
     stageCheckField,
+    stageTriggerField,
     addColumn,
     insertColumnBefore,
     addIndex,
@@ -1139,6 +1288,13 @@ export function useStructureEdit(tab: {
     unstageCheckDelete: (rowId: number) => checksLedger.restoreRows([rowId]),
     unstageCheckDeletes: (ids: number[]) => checksLedger.restoreRows(ids),
     unstageCheckField,
+    addTrigger,
+    insertTriggerBefore,
+    stageTriggerDelete: (rowId: number) => triggersLedger.deleteRows([rowId]),
+    stageTriggerDeletes: (ids: number[]) => triggersLedger.deleteRows(ids),
+    unstageTriggerDelete: (rowId: number) => triggersLedger.restoreRows([rowId]),
+    unstageTriggerDeletes: (ids: number[]) => triggersLedger.restoreRows(ids),
+    unstageTriggerField,
     stageDelete: (rowId: number) => fieldsLedger.deleteRows([rowId]),
     stageDeletes: (ids: number[]) => fieldsLedger.deleteRows(ids),
     unstageDelete: (rowId: number) => fieldsLedger.restoreRows([rowId]),
@@ -1151,6 +1307,7 @@ export function useStructureEdit(tab: {
     indexChanges,
     fkChanges,
     checkChanges,
+    triggerChanges,
     dirtyCount,
     primaryColumns,
     changedFieldsByRow,
@@ -1160,6 +1317,7 @@ export function useStructureEdit(tab: {
     indexEpoch: indexLedger.epoch,
     fkEpoch: fkLedger.epoch,
     checkEpoch: checksLedger.epoch,
+    triggerEpoch: triggersLedger.epoch,
     runGesture,
     beginGesture,
     endGesture,
@@ -1167,18 +1325,22 @@ export function useStructureEdit(tab: {
     undoIndexes,
     undoForeignKeys,
     undoChecks,
+    undoTriggers,
     redoFields,
     redoIndexes,
     redoForeignKeys,
     redoChecks,
+    redoTriggers,
     canUndoFields: fieldsLedger.canUndo,
     canUndoIndexes: indexLedger.canUndo,
     canUndoForeignKeys: fkLedger.canUndo,
     canUndoChecks: checksLedger.canUndo,
+    canUndoTriggers: triggersLedger.canUndo,
     canRedoFields: fieldsLedger.canRedo,
     canRedoIndexes: indexLedger.canRedo,
     canRedoForeignKeys: fkLedger.canRedo,
     canRedoChecks: checksLedger.canRedo,
+    canRedoTriggers: triggersLedger.canRedo,
     plan,
     planError,
     planning,

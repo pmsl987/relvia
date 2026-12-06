@@ -98,6 +98,7 @@ export interface TableInfo {
    *  renames nothing. */
   foreign_key_constraints?: ForeignKeyMeta[]
   check_constraints?: CheckMeta[]
+  triggers?: TriggerMeta[]
 }
 
 /** One foreign key constraint of a table, the constraint-level
@@ -118,6 +119,15 @@ export interface CheckMeta {
   name: string
   expression: string
   enforced: boolean
+}
+
+/** One trigger of a table: the timing and event words in the server's
+ *  own spelling and the body verbatim. */
+export interface TriggerMeta {
+  name: string
+  timing: string
+  event: string
+  body: string
 }
 
 export function fetchSchemas(connectionId: string): Promise<Schema[]> {

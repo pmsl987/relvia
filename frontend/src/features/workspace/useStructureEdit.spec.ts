@@ -791,3 +791,107 @@ describe('useStructureEdit check staging', () => {
     expect(edit.checkDraft.value[0].enforced).toBeNull()
   })
 })
+
+describe('useStructureEdit trigger staging', () => {
+  /** A harness with one live trigger on the wire. */
+  async function triggerHarness() {
+    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [],
+      indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+      triggers: [
+        {
+          name: 'orders_trg_1',
+          timing: 'BEFORE',
+          event: 'INSERT',
+          body: 'SET NEW.total = 0',
+        },
+      ],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    return edit
+  }
+
+  it('stages the trigger draft from the live triggers', async () => {
+    const edit = await triggerHarness()
+    expect(edit.triggerDraft.value).toHaveLength(1)
+    expect(edit.triggerDraft.value[0]).toMatchObject({
+      origin: 'orders_trg_1',
+      name: 'orders_trg_1',
+      timing: 'BEFORE',
+      event: 'INSERT',
+      body: 'SET NEW.total = 0',
+    })
+    expect(edit.dirtyCount.value).toBe(0) // a clean draft, triggers section included
+  })
+
+  it('plans a trigger edit: the body and the rename ride the payload trimmed', async () => {
+    vi.useFakeTimers()
+    const edit = await triggerHarness()
+    edit.stageTriggerField(edit.triggerDraft.value[0].id, 'body', '  SET NEW.total = 1  ')
+    edit.stageTriggerField(edit.triggerDraft.value[0].id, 'name', 'orders_trg_2')
+    await vi.advanceTimersByTimeAsync(500)
+
+    expect(mockedPlan.mock.calls.length).toBeGreaterThan(0)
+    expect(edit.triggerChanges.value.length).toBeGreaterThan(0) // the diff saw the edit
+    const payload = draftPayloadOf()
+    expect(payload?.triggers).toHaveLength(1)
+    expect(payload?.triggers?.[0]).toMatchObject({
+      origin: 'orders_trg_1',
+      name: 'orders_trg_2',
+      timing: 'BEFORE',
+      event: 'INSERT',
+      body: 'SET NEW.total = 1', // the payload trims, the mark diff compares trimmed
+    })
+    vi.useRealTimers()
+  })
+
+  it('timing and event stage the canonical upper words', async () => {
+    const edit = await triggerHarness()
+    edit.stageTriggerField(edit.triggerDraft.value[0].id, 'timing', '  after  ')
+    expect(edit.triggerDraft.value[0].timing).toBe('AFTER')
+    edit.stageTriggerField(edit.triggerDraft.value[0].id, 'event', 'update')
+    expect(edit.triggerDraft.value[0].event).toBe('UPDATE')
+  })
+
+  it('counts trigger edits dirty; undo pops the gesture; a delete is reversible', async () => {
+    const edit = await triggerHarness()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageTriggerField(edit.triggerDraft.value[0].id, 'body', 'SET NEW.total = 9')
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.undoTriggers()
+    expect(edit.triggerDraft.value[0].body).toBe('SET NEW.total = 0')
+    expect(edit.canUndoTriggers.value).toBe(false)
+
+    edit.stageTriggerDelete(edit.triggerDraft.value[0].id)
+    expect(edit.triggerDraft.value[0].deleted).toBe(true)
+    expect(edit.dirtyCount.value).toBe(1)
+    edit.unstageTriggerDelete(edit.triggerDraft.value[0].id)
+    expect(edit.dirtyCount.value).toBe(0)
+
+    const added = edit.addTrigger()
+    expect(edit.triggerDraft.value).toHaveLength(2)
+    edit.stageTriggerDelete(added.id)
+    expect(edit.triggerDraft.value).toHaveLength(1) // a brand-new row leaves outright
+  })
+
+  it('unstaging each field returns the live text', async () => {
+    const edit = await triggerHarness()
+    const row = edit.triggerDraft.value[0]
+    edit.stageTriggerField(row.id, 'name', 'renamed')
+    edit.stageTriggerField(row.id, 'timing', 'AFTER')
+    edit.stageTriggerField(row.id, 'event', 'UPDATE')
+    edit.stageTriggerField(row.id, 'body', 'SET NEW.total = 9')
+    for (const field of ['name', 'timing', 'event', 'body'] as const) {
+      expect(edit.unstageTriggerField(row.id, field)).toBe(true)
+    }
+    expect(edit.triggerDraft.value[0]).toMatchObject({
+      name: 'orders_trg_1',
+      timing: 'BEFORE',
+      event: 'INSERT',
+      body: 'SET NEW.total = 0',
+    })
+  })
+})

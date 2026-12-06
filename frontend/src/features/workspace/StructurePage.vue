@@ -74,6 +74,13 @@ import {
   CHECK_TEXT_COLUMNS,
   checkRowValues,
 } from '@/lib/checkGridColumns'
+import {
+  TRIGGER_COLUMN_SPEC,
+  TRIGGER_FIELD_COLUMNS,
+  TRIGGER_SELECTION_CLEAR_TEXT,
+  TRIGGER_TEXT_COLUMNS,
+  triggerRowValues,
+} from '@/lib/triggerGridColumns'
 import { FK_ACTION_DDL_WORDS } from '@/lib/foreignKeyActions'
 import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
 import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
@@ -746,6 +753,14 @@ const checksContract: EditSessionContract = {
   redo: () => edit.redoChecks(),
 }
 
+const triggersContract: EditSessionContract = {
+  ...fieldsContract,
+  canUndo: computed(() => !editLocked.value && edit.canUndoTriggers.value),
+  canRedo: computed(() => !editLocked.value && edit.canRedoTriggers.value),
+  undo: () => edit.undoTriggers(),
+  redo: () => edit.redoTriggers(),
+}
+
 const editContract = computed(() =>
   activeTab.value === 'fields'
     ? fieldsContract
@@ -753,14 +768,17 @@ const editContract = computed(() =>
       ? indexesContract
       : activeTab.value === 'foreignKeys'
         ? foreignKeysContract
-        : checksContract,
+        : activeTab.value === 'checks'
+          ? checksContract
+          : triggersContract,
 )
 const onGridTab = computed(
   () =>
     activeTab.value === 'fields' ||
     activeTab.value === 'indexes' ||
     activeTab.value === 'foreignKeys' ||
-    activeTab.value === 'checks',
+    activeTab.value === 'checks' ||
+    activeTab.value === 'triggers',
 )
 
 useUndoKeys(
@@ -1386,6 +1404,145 @@ function onAddCheck(): void {
   addCheckWithReveal(() => edit.addCheck())
 }
 
+// --- the triggers tab: the triggers as an editable grid ----------------
+// The checks grid's verbs with trigger words — MySQL renders any
+// change as a standalone DROP+CREATE pair of statements (the slot
+// restore pins the recreated trigger's execution order, the plan
+// band's business). The grid's columns and mappings derive from the
+// spec in lib/triggerGridColumns — one entry per column.
+
+const triggerColumns: GridColumn[] = TRIGGER_COLUMN_SPEC.map(
+  ({ name }): GridColumn => ({ name, type: 'text' }),
+)
+
+/** Header labels — the triggers grid's own terms. */
+const triggerHeaderLabels = computed<Record<string, string>>(() => ({
+  Name: t('structure.triggers.name'),
+  Timing: t('structure.triggers.timing'),
+  Event: t('structure.triggers.event'),
+  Definition: t('structure.triggers.definition'),
+}))
+
+/** The draft row's cell values via the column spec's single
+ *  projection — every field stages what it shows (no untouched
+ *  stand-in, unlike the checks grid's enforced). */
+function triggerRowOf(row: typeof edit.triggerDraft.value[number]): unknown[] {
+  return triggerRowValues(row)
+}
+
+const triggerCellEditor: CellEditorFn = () => {
+  // All four columns edit as plain text — the body is opaque, no
+  // popover (the plan and the database judge it).
+  return null
+}
+
+/** The spanning-selection's text verbs stage by row id. */
+function stageTriggerCell(rowId: number, column: string, text: string): void {
+  const field = TRIGGER_TEXT_COLUMNS[column]
+  const row = edit.triggerDraft.value.find((candidate) => candidate.id === rowId)
+  if (!field || !row || row.deleted) return
+  edit.stageTriggerField(row.id, field, text)
+}
+
+/** The staged-away trigger fields, from the trigger diff. */
+function stagedTriggerFields(rowId: number): Set<string> {
+  for (const change of edit.triggerChanges.value) {
+    if (change.kind === 'redefine' && change.trigger.id === rowId) {
+      return new Set(change.fields)
+    }
+  }
+  return new Set()
+}
+
+const triggerMenu = structureCellMenu({
+  t,
+  locked: () => surfaceLocked.value,
+  stageable: () => !editLocked.value,
+  rowAt: (rowIndex) => {
+    const row = edit.triggerDraft.value[rowIndex]
+    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
+  },
+  fieldOf: (column) => TRIGGER_TEXT_COLUMNS[column] ?? null,
+  stagedFieldsOf: stagedTriggerFields,
+  add: () => {
+    edit.addTrigger()
+  },
+  insertBefore: (rowId) => edit.insertTriggerBefore(rowId),
+  removeOne: (rowId) => edit.stageTriggerDelete(rowId),
+  removeMany: (ids) => edit.stageTriggerDeletes(ids),
+  restoreOne: (rowId) => edit.unstageTriggerDelete(rowId),
+  restoreMany: (ids) => edit.unstageTriggerDeletes(ids),
+  unstageCell: (rowId, field) => edit.unstageTriggerField(rowId, field),
+  unstageCells: (cells) => {
+    edit.runGesture('trigger', () => {
+      for (const cell of cells) edit.unstageTriggerField(cell.rowId, cell.field)
+    })
+  },
+  pasteIntoCell: (scope) => triggerPasteIntoCell(scope),
+  removeEntry: 'split',
+  words: {
+    add: 'structure.menu.addTrigger',
+    insert: 'structure.menu.insertTrigger',
+    remove: 'structure.menu.removeTrigger',
+    removeMany: 'structure.menu.removeTriggers',
+    restoreMany: 'structure.menu.restoreTriggers',
+    undelete: 'structure.undeleteTrigger',
+  },
+})
+const { scope: triggerMenuScope, open: openTriggerMenu, items: triggerMenuItems } = triggerMenu
+
+/** The triggers grid's assembly (the engine ref comes from the tab's
+ *  template binding). */
+const triggerGridEl = ref<InstanceType<typeof Grid> | null>(null)
+const {
+  grid: triggerGrid,
+  rows: triggerRows,
+  deletedRows: triggerDeletedRows,
+  changedCells: triggerChangedCells,
+  widthOverrides: triggerWidthOverrides,
+  addWithReveal: addTriggerWithReveal,
+  hasSelectedRows: hasSelectedTriggerRows,
+  deleteSelected: deleteSelectedTriggerRows,
+  pasteIntoCell: triggerPasteIntoCell,
+  onPaste: onTriggerGridPaste,
+} = useStructureGrid({
+  ledger: edit.triggersLedger,
+  gridEl: triggerGridEl,
+  columns: triggerColumns,
+  rowsOf: triggerRowOf,
+  changedSlotsOf: (row) => {
+    const change = edit.triggerChanges.value.find(
+      (candidate) =>
+        (candidate.kind === 'add' && candidate.trigger.id === row.id) ||
+        (candidate.kind === 'redefine' && candidate.trigger.id === row.id),
+    )
+    if (!change || change.kind === 'drop') return []
+    if (change.kind === 'add') return 'all'
+    return change.fields
+      .map((field) => TRIGGER_FIELD_COLUMNS[field])
+      .filter((column): column is number => column !== undefined)
+  },
+  editor: triggerCellEditor,
+  headerLabels: triggerHeaderLabels,
+  widthOverrides: { Definition: 320 },
+  pasteAdd: () => edit.addTrigger(),
+  textColumns: TRIGGER_TEXT_COLUMNS,
+  clearText: TRIGGER_SELECTION_CLEAR_TEXT,
+  editable: () => !surfaceLocked.value,
+  busy: () => edit.applying.value,
+  editLocked: () => editLocked.value,
+  events: {
+    cellMenu: (payload) => openTriggerMenu(payload),
+  },
+  stageCell: stageTriggerCell,
+})
+
+/** The verb bar's row add — the same gate as every staging entry; the
+ *  new tail row reveals into view. */
+function onAddTrigger(): void {
+  addTriggerWithReveal(() => edit.addTrigger())
+}
+
 // --- the staged plan and its dock mirror -----------------------------
 
 /** The whole plan as one runnable script — the dock's plan-view
@@ -1602,6 +1759,29 @@ const planErrorMessage = computed(() =>
             @paste="onCheckGridPaste"
           />
         </div>
+        <!-- the triggers tab: the triggers as an editable grid — the
+             checks grid's verbs with trigger words; every cell edits
+             as plain text (the body is opaque, no popover) -->
+        <div v-else-if="activeTab === 'triggers'" class="relative flex min-h-0 flex-1 flex-col">
+          <Grid
+            ref="triggerGridEl"
+            :instance="triggerGrid"
+            :columns="triggerColumns"
+            :rows="triggerRows"
+            :cell-editor="triggerCellEditor"
+            :header-labels="triggerHeaderLabels"
+            :corner-menu="false"
+            :row-numbers="false"
+            :header-types="false"
+            :header-comments="false"
+            :changed-cells="triggerChangedCells"
+            :deleted-rows="triggerDeletedRows"
+            :data-epoch="edit.triggerEpoch.value"
+            :width-overrides="triggerWidthOverrides"
+            @update-width-overrides="triggerWidthOverrides = $event"
+            @paste="onTriggerGridPaste"
+          />
+        </div>
         <!-- the other tabs are placeholders until their batches arrive -->
         <div v-else class="flex flex-1 items-center justify-center">
           <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
@@ -1649,7 +1829,7 @@ const planErrorMessage = computed(() =>
             {{ t('structure.addForeignKey') }}
           </UiButton>
           <UiButton
-            v-else
+            v-else-if="activeTab === 'checks'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -1658,6 +1838,17 @@ const planErrorMessage = computed(() =>
           >
             <Plus class="size-3" />
             {{ t('structure.addCheck') }}
+          </UiButton>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :disabled="editLocked"
+            @click="onAddTrigger"
+          >
+            <Plus class="size-3" />
+            {{ t('structure.addTrigger') }}
           </UiButton>
           <UiButton
             v-if="activeTab === 'fields'"
@@ -1696,7 +1887,7 @@ const planErrorMessage = computed(() =>
             {{ t('structure.menu.removeForeignKey') }}
           </UiButton>
           <UiButton
-            v-else
+            v-else-if="activeTab === 'checks'"
             variant="ghost"
             size="sm"
             class="h-6"
@@ -1706,6 +1897,18 @@ const planErrorMessage = computed(() =>
           >
             <Trash2 class="size-3" />
             {{ t('structure.menu.removeCheck') }}
+          </UiButton>
+          <UiButton
+            v-else
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :title="t('edit.deleteSelected')"
+            :disabled="editLocked || !hasSelectedTriggerRows"
+            @click="deleteSelectedTriggerRows"
+          >
+            <Trash2 class="size-3" />
+            {{ t('structure.menu.removeTrigger') }}
           </UiButton>
         </template>
         <template #counts>
@@ -1749,6 +1952,14 @@ const planErrorMessage = computed(() =>
     <!-- the checks grid's cell verbs: the shared actions with check
          words -->
     <DraftCellMenu :entries="checkMenuItems" :scope="checkMenuScope" @close="checkMenuScope = null" />
+
+    <!-- the triggers grid's cell verbs: the shared actions with
+         trigger words -->
+    <DraftCellMenu
+      :entries="triggerMenuItems"
+      :scope="triggerMenuScope"
+      @close="triggerMenuScope = null"
+    />
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->

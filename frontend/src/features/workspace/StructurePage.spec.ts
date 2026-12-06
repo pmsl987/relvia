@@ -1092,3 +1092,117 @@ describe('the checks grid write verbs', () => {
     expect(staged(wrapper)).toBe(false) // back at the live value, the diff reads clean — no plan
   })
 })
+
+describe('the triggers grid write verbs', () => {
+  /** The triggers grid's fixture: one live trigger; installed per test. */
+  function withTrigger(): number {
+    const marker = captured.plans.length
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({
+            properties: [],
+            indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+            triggers: [
+              {
+                name: 'orders_trg_1',
+                timing: 'BEFORE',
+                event: 'INSERT',
+                body: 'SET NEW.total = 0',
+              },
+            ],
+          })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(emptyPlan)
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    return marker
+  }
+
+  async function openTriggersTab(wrapper: VueWrapper): Promise<void> {
+    const pill = wrapper.findAll('button').find((button) => button.text() === '触发器')
+    if (!pill) throw new Error('the triggers pill not found')
+    await pill.trigger('click')
+    await flushPromises()
+  }
+
+  function triggerMachineOf(wrapper: VueWrapper): Machine {
+    return (wrapper.vm.$ as unknown as { setupState: { triggerGrid: { handlers: Machine } } })
+      .setupState.triggerGrid.handlers
+  }
+
+  function triggerColumnSlot(wrapper: VueWrapper, name: string): number {
+    const columns = (wrapper.vm.$ as unknown as {
+      setupState: { triggerColumns: Array<{ name: string }> }
+    }).setupState.triggerColumns
+    const index = columns.findIndex((column) => column.name === name)
+    if (index === -1) throw new Error(`column ${name} not found`)
+    return index
+  }
+
+  /** The block's own last plan's final trigger row — the marker keeps
+   *  a stray plan from a previous test out of the read. */
+  async function lastTriggerRow(marker: number): Promise<Record<string, unknown> | undefined> {
+    await settlePlan()
+    const own = captured.plans.slice(marker)
+    return (own.at(-1)?.triggers as Array<Record<string, unknown>> | undefined)?.at(-1)
+  }
+
+  it('the tab renders the grid, not the placeholder; the add verb stages a fresh row', async () => {
+    const marker = withTrigger()
+    const wrapper = await mountPage()
+    await openTriggersTab(wrapper)
+    expect(wrapper.text()).not.toContain('建设中。')
+    await verbButton(wrapper, '添加触发器')!.trigger('click')
+    const row = await lastTriggerRow(marker)
+    expect(staged(wrapper)).toBe(true)
+    expect(row?.origin).toBe('')
+    expect(row?.timing).toBe('')
+    expect(row?.event).toBe('')
+    expect(row?.body).toBe('')
+  })
+
+  it('the word cells stage the canonical words; the definition cell stages its text', async () => {
+    const marker = withTrigger()
+    const wrapper = await mountPage()
+    await openTriggersTab(wrapper)
+    const machine = triggerMachineOf(wrapper)
+    machine.clickCell(mouse(), 0, triggerColumnSlot(wrapper, 'Timing'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('  after  '))
+    machine.clickCell(mouse(), 0, triggerColumnSlot(wrapper, 'Definition'))
+    machine.cellKeydown(key('F2'))
+    machine.editInput(textInput('  SET NEW.total = 1  '))
+    const row = await lastTriggerRow(marker)
+    expect(row?.timing).toBe('AFTER') // the word stages canonical upper-case
+    expect(row?.body).toBe('SET NEW.total = 1') // the payload trims at the boundary
+    expect(row?.origin).toBe('orders_trg_1')
+  })
+
+  it('delete selected starts disabled; a selection stages the whole-grid drop', async () => {
+    const marker = withTrigger()
+    const wrapper = await mountPage()
+    await openTriggersTab(wrapper)
+    const remove = verbButton(wrapper, '删除触发器')
+    expect(remove).toBeDefined()
+    expect(remove!.attributes('disabled')).toBeDefined()
+
+    stubSelection.value = { row: 0, column: 0 }
+    await flushPromises()
+    expect(remove!.attributes('disabled')).toBeUndefined()
+    await remove!.trigger('click')
+    await settlePlan()
+    expect(staged(wrapper)).toBe(true)
+    expect(captured.plans.slice(marker).at(-1)?.triggers).toEqual([]) // the target set empties
+  })
+})
