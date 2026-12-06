@@ -23,8 +23,8 @@ const PRIMARY_BUDGET = 53
 // buttons) are whitelisted with their reason.
 const SPACING_STEPS = new Set(['0', '0.5', '1', '1.5', '2', '3', '4', '6'])
 const SPACING_WHITELIST = new Set(['pr-12']) // FilterBar: run/clear overlay reserve
-// Radius tiers: rounded (4px, controls/rows/inset cards), rounded-md
-// (8px, L1 popovers), rounded-lg (16px, L2 dialogs), rounded-full
+// Radius tiers: rounded (2px, controls/rows/inset cards), rounded-md
+// (4px, L1 popovers), rounded-lg (4px, L2 dialogs), rounded-full
 // (circular markers). A direction qualifier (rounded-t, rounded-t-md)
 // narrows where the radius applies, not which tier it is — normalized
 // away before the check. Anything else — including rounded-sm/xl and

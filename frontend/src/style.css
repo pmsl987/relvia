@@ -115,9 +115,13 @@
   --color-error-text: var(--error-text);
   --color-info-text: var(--info-text);
 
-  --radius-sm: 0.25rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 1rem;
+  /* Radius ladder: 0 paper (grid, docks, panes), 2 controls (rounded),
+     4 floats (rounded-md cards and rounded-lg dialogs share the step —
+     elevation speaks through shadow and backdrop, not wider gaps).
+     Steps stay tight on purpose: dense surfaces read square-cut. */
+  --radius: 0.125rem;
+  --radius-md: 0.25rem;
+  --radius-lg: 0.25rem;
 
   /* The one named easing: an entrance overshoot — an error lands with
      a tap, not a float. Ambient/attention loops stay as keyframes
@@ -223,8 +227,8 @@ html,
    surface, the strip's surface rises to meet the side wall. The arc
    is a crescent (disc cut out of the corner square), which a border
    radius cannot express; a hard-stop radial gradient can, exactly.
-   Sized to the base radius tier (4px) so the tab speaks the system's
-   square-cut language — 8px is the popover tier. The feet sit outside
+   Sized to the base radius tier (2px) so the tab speaks the system's
+   square-cut language — 4px is the popover tier. The feet sit outside
    the tab's own box, so the tab must raise above its siblings and
    the strip's padding must be at least a foot wide. */
 .tab-feet::before,
@@ -232,19 +236,19 @@ html,
   content: '';
   position: absolute;
   bottom: 0;
-  width: 4px;
-  height: 4px;
+  width: 2px;
+  height: 2px;
   pointer-events: none;
 }
 
 .tab-feet::before {
-  left: -4px;
-  background: radial-gradient(circle 4px at 0 0, transparent 100%, var(--card) 100%);
+  left: -2px;
+  background: radial-gradient(circle 2px at 0 0, transparent 100%, var(--card) 100%);
 }
 
 .tab-feet::after {
-  right: -4px;
-  background: radial-gradient(circle 4px at 100% 0, transparent 100%, var(--card) 100%);
+  right: -2px;
+  background: radial-gradient(circle 2px at 100% 0, transparent 100%, var(--card) 100%);
 }
 
 .tab-busy {
