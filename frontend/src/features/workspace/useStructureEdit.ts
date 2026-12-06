@@ -1109,16 +1109,29 @@ export function useStructureEdit(tab: {
       (tableCommentChanged.value ? 1 : 0),
   )
 
-  /** The intended primary key's member order: the base's claimed rows
-   *  first (their order mirrors the live key's — the rows mirror the
-   *  table's column order), then the ledger's primary writes in
-   *  staging order — a claim moves the member to the tail, a release
-   *  removes it. The checkbox marks alone cannot carry order; the
-   *  order travels in the wire's primary_columns. */
+  /** The intended primary key's member order: seeded by the live key's
+   *  own order — the rows mirror the table's column order, which a
+   *  key's member order need not follow, and seeding by row order
+   *  would stage a DROP+ADD primary key on an untouched draft — then
+   *  the ledger's primary writes replay in staging order — a claim
+   *  moves the member to the tail, a release removes it. The checkbox
+   *  marks alone cannot carry order; the order travels in the wire's
+   *  primary_columns. */
   const primaryColumns = computed<string[]>(() => {
-    const order: number[] = fieldsLedger.base.value
-      .filter((row) => row.primary && row.origin)
-      .map((row) => row.id)
+    const idByOrigin = new Map<string, number>()
+    for (const row of fieldsLedger.base.value) {
+      if (row.origin) idByOrigin.set(row.origin, row.id)
+    }
+    const order: number[] = []
+    for (const name of livePrimaryKey.value) {
+      const id = idByOrigin.get(name)
+      if (id !== undefined && !order.includes(id)) order.push(id)
+    }
+    // A live key member the seeding above did not place keeps its row
+    // order — totality before order.
+    for (const row of fieldsLedger.base.value) {
+      if (row.primary && row.origin && !order.includes(row.id)) order.push(row.id)
+    }
     for (const action of fieldsLedger.effectiveActions.value) {
       for (const op of action.ops) {
         if (op.kind !== 'cell' || op.field !== 'primary') continue

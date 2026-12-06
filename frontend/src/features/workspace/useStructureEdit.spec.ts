@@ -263,6 +263,28 @@ describe('useStructureEdit staging', () => {
     // A re-claim takes the tail again.
     expect(edit.primaryColumns.value).toEqual(['id', 'alpha', 'beta'])
   })
+
+  it('seeds the member order by the live key order, not the row order', async () => {
+    mockedFetchColumns.mockResolvedValue([
+      { name: 'a', type: 'int', nullable: false, is_primary: true, comment: '' },
+      { name: 'b', type: 'int', nullable: false, is_primary: true, comment: '' },
+    ] as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [],
+      indexes: [{ name: 'PRIMARY', columns: ['b', 'a'], unique: true, kind: 'BTREE' }],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    // An untouched draft keeps the live key's order — no DROP+ADD
+    // primary key rides an unrelated edit on such a table.
+    expect(edit.primaryColumns.value).toEqual(['b', 'a'])
+    // A claim still takes the tail.
+    const extra = edit.addColumn()
+    edit.stageField(extra.id, 'name', 'c')
+    edit.stageField(extra.id, 'primary', true)
+    expect(edit.primaryColumns.value).toEqual(['b', 'a', 'c'])
+  })
 })
 
 describe('useStructureEdit table options staging', () => {
