@@ -56,6 +56,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if limit > domain.MaxPageLimit {
 		limit = domain.MaxPageLimit
 	}
+	spec.Page.Limit = limit // echo the resolved window back (spec-api §3)
 	offset := spec.Page.Offset
 	if offset < 0 {
 		offset = 0
