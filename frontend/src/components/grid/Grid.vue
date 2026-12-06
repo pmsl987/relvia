@@ -1546,7 +1546,7 @@ function revealColumn(name: string): void {
   else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
   // The flash starts when the travel ends — starting it with the
   // chase would spend it mid-flight, before the eye arrives.
-  if (target !== element.scrollLeft) chaseScroll(element, target, () => flashColumn(name))
+  if (target !== element.scrollLeft) animateScroll(element, target, () => flashColumn(name))
   else flashColumn(name)
 }
 
@@ -1558,13 +1558,13 @@ function flashColumn(name: string): void {
 
 let revealRaf = 0
 
-/** The reveal jump becomes a short exponential chase (the selection
+/** The reveal jump becomes a short exponential follow (the selection
  *  box's own language): the eye keeps the travel's direction and
  *  distance instead of teleporting. User input cancels — their scroll
  *  wins, and a cancelled chase flashes nothing. */
 let revealAbort: AbortController | null = null
 
-function chaseScroll(element: HTMLElement, target: number, onArrive: () => void): void {
+function animateScroll(element: HTMLElement, target: number, onArrive: () => void): void {
   cancelAnimationFrame(revealRaf)
   revealAbort?.abort()
   const abort = new AbortController()
@@ -1883,7 +1883,7 @@ function selectionBounds(
   )
 }
 
-/** The selection's scrolled band as one box — the chase's home turf.
+/** The selection's scrolled band as one box — the follow's home turf.
  *  Derived from the set (occluded slots never joined, so the band is
  *  contiguous by construction); the full-rectangle guard falls back to
  *  per-cell painting for the shapes a box cannot be (the
@@ -1987,7 +1987,7 @@ const BOX_QUIET_MS = 100 // hop silence that switches the regime
 /** One chased rectangle. The scrolled band's box and the pane's twin
  *  are two instances sharing one rAF and one regime clock — the two
  *  segments of a single selection move as one body. */
-interface BoxChase {
+interface BoxFollow {
   anim: { left: number; top: number; width: number; height: number }
   target: () => { left: number; top: number; width: number; height: number } | null
   el: () => HTMLElement | null
@@ -1996,7 +1996,7 @@ interface BoxChase {
 const boxEl = ref<HTMLElement | null>(null)
 const paneBoxEl = ref<HTMLElement | null>(null)
 const gutterBoxEl = ref<HTMLElement | null>(null)
-const boxChases: BoxChase[] = [
+const boxFollows: BoxFollow[] = [
   {
     anim: { left: 0, top: 0, width: 0, height: 0 },
     target: () => selectionBox.value,
@@ -2017,13 +2017,13 @@ let boxRaf = 0
 let boxLast = 0
 let boxTargetAt = 0
 
-function writeBox(chase: BoxChase): void {
-  const el = chase.el()
+function writeBox(follow: BoxFollow): void {
+  const el = follow.el()
   if (!el) return
-  el.style.left = `${chase.anim.left}px`
-  el.style.top = `${chase.anim.top}px`
-  el.style.width = `${chase.anim.width}px`
-  el.style.height = `${chase.anim.height}px`
+  el.style.left = `${follow.anim.left}px`
+  el.style.top = `${follow.anim.top}px`
+  el.style.width = `${follow.anim.width}px`
+  el.style.height = `${follow.anim.height}px`
 }
 
 /** The pane twin's horizontal counter-shift: its coordinates are pane
@@ -2047,26 +2047,26 @@ function boxStep(now: number): void {
   const tau = now - boxTargetAt > BOX_QUIET_MS ? BOX_SETTLE_TAU : BOX_TRACK_TAU
   const k = 1 - Math.exp(-dt / tau)
   let moving = false
-  let live = false
-  for (const chase of boxChases) {
-    const target = chase.target()
+  let active = false
+  for (const follow of boxFollows) {
+    const target = follow.target()
     if (!target) continue
-    live = true
+    active = true
     let settled = true
     for (const key of ['left', 'top', 'width', 'height'] as const) {
-      const delta = target[key] - chase.anim[key]
+      const delta = target[key] - follow.anim[key]
       if (Math.abs(delta) > 0.5) settled = false
-      chase.anim[key] += delta * k
+      follow.anim[key] += delta * k
     }
     if (settled) {
       // τ never reaches the target exactly — snap the last half-pixel
-      Object.assign(chase.anim, target)
+      Object.assign(follow.anim, target)
     }
-    writeBox(chase)
+    writeBox(follow)
     if (!settled) moving = true
   }
   stickPaneBox()
-  if (!live) {
+  if (!active) {
     boxRaf = 0
     boxLast = 0
     return
@@ -2083,14 +2083,14 @@ watch(
     // A fresh box starts ON its target (no fly-in from a stale spot);
     // later hops always glide from wherever the box stands — even
     // after the chase had fully settled in between.
-    for (const [chase, target, prev] of [
-      [boxChases[0], band, prevBand],
-      [boxChases[1], pane, prevPane],
-      [boxChases[2], gutter, prevGutter],
+    for (const [follow, target, prev] of [
+      [boxFollows[0], band, prevBand],
+      [boxFollows[1], pane, prevPane],
+      [boxFollows[2], gutter, prevGutter],
     ] as const) {
       if (target && !prev) {
-        Object.assign(chase.anim, target)
-        writeBox(chase)
+        Object.assign(follow.anim, target)
+        writeBox(follow)
       }
     }
     stickPaneBox()
@@ -2419,7 +2419,7 @@ defineExpose({
               <span v-else-if="showRowNumbers">{{ virtualRow.index + 1 }}</span>
             </button>
           </template>
-          <!-- the row selection's gutter segment — the chase's third
+          <!-- the row selection's gutter segment — the follow's third
                projection, above the row-number tints like its siblings
                sit above the cells -->
           <div
@@ -2786,7 +2786,7 @@ defineExpose({
         <!-- The scrolled band's selection: ONE box object (fill and
              border live on the same div, so they cannot desync), chased
              per frame; its left sliver slides under the pane's opaque
-             pinned cells. The pane's twin below is the same chase's
+             pinned cells. The pane's twin below is the same follow's
              second projection — one selection, one motion, on both
              sides of the pane edge. -->
         <div

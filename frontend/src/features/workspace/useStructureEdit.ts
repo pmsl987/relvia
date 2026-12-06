@@ -76,7 +76,7 @@ export function useStructureEdit(tab: {
   })
   /** The live primary key's member columns in key order, resolved
    *  from the table's indexes; empty when the table has none. */
-  const livePrimaryKey = ref<string[]>([])
+  const currentPrimaryKey = ref<string[]>([])
   /** The live secondary indexes (PRIMARY excluded — the columns grid's
    *  key marks carry it); the index grid's diff baseline. */
   const originalIndexes = ref<IndexMeta[]>([])
@@ -126,7 +126,7 @@ export function useStructureEdit(tab: {
       nullable: column.nullable,
       default: column.default ?? null,
       comment: column.comment,
-      primary: livePrimaryKey.value.includes(column.name),
+      primary: currentPrimaryKey.value.includes(column.name),
       // The rare attributes stage as undefined = untouched: the form's
       // first paint reads the live column (through the host's stand-in
       // readers), and the draft only learns a field when the user
@@ -316,7 +316,7 @@ export function useStructureEdit(tab: {
         autoIncrement: property('Auto increment'),
       }
       const pkIndex = info.indexes.find((index) => index.name === 'PRIMARY')
-      livePrimaryKey.value = pkIndex ? pkIndex.columns : []
+      currentPrimaryKey.value = pkIndex ? pkIndex.columns : []
       originalIndexes.value = info.indexes
       originalForeignKeys.value = info.foreign_key_constraints ?? []
       originalChecks.value = info.check_constraints ?? []
@@ -475,8 +475,8 @@ export function useStructureEdit(tab: {
     }
     if (field === 'autoIncrement' && staged !== '' && live !== '') {
       const stagedCounter = Number.parseInt(staged, 10)
-      const liveCounter = Number.parseInt(live, 10)
-      if (stagedCounter > 0 && liveCounter > 0) return stagedCounter !== liveCounter
+      const currentCounter = Number.parseInt(live, 10)
+      if (stagedCounter > 0 && currentCounter > 0) return stagedCounter !== currentCounter
     }
     return staged !== live
   }
@@ -687,9 +687,9 @@ export function useStructureEdit(tab: {
         return
       }
       const live = originalForeignKeys.value.find((constraint) => constraint.name === row.origin)
-      const liveWord = field === 'on_update' ? live?.on_update : live?.on_delete
+      const currentWord = field === 'on_update' ? live?.on_update : live?.on_delete
       stageFkWrites(rowId, [
-        { field: property, after: liveWord !== undefined && sameActionWords(liveWord, word) ? '' : word },
+        { field: property, after: currentWord !== undefined && sameActionWords(currentWord, word) ? '' : word },
       ])
     }
   }
@@ -1076,26 +1076,26 @@ export function useStructureEdit(tab: {
   /** The payload and the diff both address the target shape — rows
    *  staged for delete leave it (as drops), their draft rows stay for
    *  the eye only. */
-  const liveDraft = computed(() => draft.value.filter((row) => !row.deleted))
-  const liveIndexDraft = computed(() => indexDraft.value.filter((row) => !row.deleted))
+  const currentDraft = computed(() => draft.value.filter((row) => !row.deleted))
+  const currentIndexDraft = computed(() => indexDraft.value.filter((row) => !row.deleted))
 
   const changes = computed(() =>
-  diffStructure(original.value, liveDraft.value, livePrimaryKey.value),
+  diffStructure(original.value, currentDraft.value, currentPrimaryKey.value),
   )
   const indexChanges = computed(() =>
-    diffIndexes(originalIndexes.value, liveIndexDraft.value),
+    diffIndexes(originalIndexes.value, currentIndexDraft.value),
   )
-  const liveFkDraft = computed(() => fkDraft.value.filter((row) => !row.deleted))
+  const currentFkDraft = computed(() => fkDraft.value.filter((row) => !row.deleted))
   const fkChanges = computed(() =>
-    diffForeignKeys(originalForeignKeys.value, liveFkDraft.value),
+    diffForeignKeys(originalForeignKeys.value, currentFkDraft.value),
   )
-  const liveCheckDraft = computed(() => checkDraft.value.filter((row) => !row.deleted))
+  const currentCheckDraft = computed(() => checkDraft.value.filter((row) => !row.deleted))
   const checkChanges = computed(() =>
-    diffChecks(originalChecks.value, liveCheckDraft.value),
+    diffChecks(originalChecks.value, currentCheckDraft.value),
   )
-  const liveTriggerDraft = computed(() => triggerDraft.value.filter((row) => !row.deleted))
+  const currentTriggerDraft = computed(() => triggerDraft.value.filter((row) => !row.deleted))
   const triggerChanges = computed(() =>
-    diffTriggers(originalTriggers.value, liveTriggerDraft.value),
+    diffTriggers(originalTriggers.value, currentTriggerDraft.value),
   )
   const tableCommentChanged = computed(() => tableComment.value !== originalTableComment.value)
   const dirtyCount = computed(
@@ -1123,7 +1123,7 @@ export function useStructureEdit(tab: {
       if (row.origin) idByOrigin.set(row.origin, row.id)
     }
     const order: number[] = []
-    for (const name of livePrimaryKey.value) {
+    for (const name of currentPrimaryKey.value) {
       const id = idByOrigin.get(name)
       if (id !== undefined && !order.includes(id)) order.push(id)
     }
@@ -1189,7 +1189,7 @@ export function useStructureEdit(tab: {
     row_format: tableOptionPayload('rowFormat'),
     auto_increment: tableOptionPayload('autoIncrement'),
     primary_columns: primaryColumns.value,
-    columns: liveDraft.value.map((row) => ({
+    columns: currentDraft.value.map((row) => ({
       origin: row.origin ?? '',
       name: row.name,
       type: row.type,
@@ -1203,7 +1203,7 @@ export function useStructureEdit(tab: {
       collation: row.collation,
       invisible: row.invisible === 'on' ? 'on' : 'off',
     })),
-    indexes: liveIndexDraft.value.map((row) => ({
+    indexes: currentIndexDraft.value.map((row) => ({
       origin: row.origin ?? '',
       name: row.name,
       kind: row.kind,
@@ -1215,7 +1215,7 @@ export function useStructureEdit(tab: {
       invisible: row.invisible === '' ? undefined : row.invisible,
       comment: row.comment ?? undefined,
     })),
-    foreign_keys: liveFkDraft.value.map((row) => {
+    foreign_keys: currentFkDraft.value.map((row) => {
       // The reference text parses at the boundary; an unparsable text
       // keeps its raw shape so the plan's reference_invalid names it.
       const reference = parseReferenceText(row.referenceText)
@@ -1229,7 +1229,7 @@ export function useStructureEdit(tab: {
         on_delete: row.onDelete,
       }
     }),
-    checks: liveCheckDraft.value.map((row) => ({
+    checks: currentCheckDraft.value.map((row) => ({
       origin: row.origin ?? '',
       name: row.name,
       expression: row.expression.trim(),
@@ -1237,7 +1237,7 @@ export function useStructureEdit(tab: {
       // flag); false must survive the omitted-key step.
       enforced: row.enforced ?? undefined,
     })),
-    triggers: liveTriggerDraft.value.map((row) => ({
+    triggers: currentTriggerDraft.value.map((row) => ({
       origin: row.origin ?? '',
       name: row.name,
       timing: row.timing,
@@ -1456,7 +1456,7 @@ export function useStructureEdit(tab: {
     primaryColumns,
     changedFieldsByRow,
     keyMarkByRow,
-    livePrimaryKey,
+    currentPrimaryKey,
     fieldsEpoch: fieldsLedger.epoch,
     indexEpoch: indexLedger.epoch,
     fkEpoch: fkLedger.epoch,

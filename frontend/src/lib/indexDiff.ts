@@ -145,7 +145,7 @@ export function diffIndexes(
   original: IndexMeta[],
   draft: StructureDraftIndex[],
 ): IndexChange[] {
-  const liveByName = new Map(original.map((index) => [index.name, index]))
+  const currentByName = new Map(original.map((index) => [index.name, index]))
   const changes: IndexChange[] = []
   const claimed = new Set<string>()
 
@@ -154,7 +154,7 @@ export function diffIndexes(
       changes.push({ kind: 'add', index: row })
       continue
     }
-    const live = liveByName.get(row.origin)
+    const live = currentByName.get(row.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     if (row.name.trim() !== row.origin) {

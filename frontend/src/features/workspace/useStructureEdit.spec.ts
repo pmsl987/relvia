@@ -41,7 +41,7 @@ beforeEach(() => {
   )
 })
 
-const liveColumns = [
+const currentColumns = [
   { name: 'id', type: 'int', nullable: false, is_primary: true, comment: '' },
   { name: 'label', type: 'varchar(50)', nullable: true, is_primary: false, comment: '' },
   { name: 'gen', type: 'int', nullable: true, is_primary: false, comment: '', extra: 'VIRTUAL GENERATED' },
@@ -62,7 +62,7 @@ afterEach(() => {
 /** The composable plus a loaded live snapshot; the harness awaits the
  *  initial load so each test starts from a staged draft. */
 async function harness() {
-  mockedFetchColumns.mockResolvedValue(liveColumns as never)
+  mockedFetchColumns.mockResolvedValue(currentColumns as never)
   mockedFetchTableInfo.mockResolvedValue({
     properties: [{ name: 'Comment', value: 'the table' }],
     indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
@@ -203,7 +203,7 @@ describe('useStructureEdit staging', () => {
     scope = effectScope()
     const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
     await edit.load()
-    expect(edit.livePrimaryKey.value).toEqual(['a', 'b'])
+    expect(edit.currentPrimaryKey.value).toEqual(['a', 'b'])
     expect(edit.draft.value.map((row) => row.primary)).toEqual([true, true, false])
     expect(edit.dirtyCount.value).toBe(0)
 
@@ -291,7 +291,7 @@ describe('useStructureEdit table options staging', () => {
   /** The options harness: the table info carries the option baseline
    *  beside the comment. */
   async function optionsHarness() {
-    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
       properties: [
         { name: 'Engine', value: 'InnoDB' },
@@ -506,7 +506,7 @@ describe('useStructureEdit apply', () => {
     const edit = await harness()
     edit.addColumn()
     mockedFetchColumns.mockResolvedValue([
-      ...liveColumns,
+      ...currentColumns,
       { name: 'fresh', type: 'int', nullable: true, is_primary: false, comment: '' },
     ] as never)
     await edit.reload()
@@ -547,7 +547,7 @@ describe('useStructureEdit apply', () => {
 describe('useStructureEdit index staging', () => {
   /** A harness with a secondary index on the wire. */
   async function indexHarness() {
-    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
       properties: [{ name: 'Comment', value: 'the table' }],
       indexes: [
@@ -706,7 +706,7 @@ describe('useStructureEdit index staging', () => {
 describe('useStructureEdit foreign key staging', () => {
   /** A harness with one live foreign key constraint on the wire. */
   async function fkHarness() {
-    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
       properties: [],
       indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
@@ -809,7 +809,7 @@ describe('useStructureEdit foreign key staging', () => {
 describe('useStructureEdit check staging', () => {
   /** A harness with one live check constraint on the wire. */
   async function checkHarness() {
-    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
       properties: [],
       indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
@@ -901,7 +901,7 @@ describe('useStructureEdit check staging', () => {
 describe('useStructureEdit trigger staging', () => {
   /** A harness with one live trigger on the wire. */
   async function triggerHarness() {
-    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchColumns.mockResolvedValue(currentColumns as never)
     mockedFetchTableInfo.mockResolvedValue({
       properties: [],
       indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],

@@ -123,7 +123,7 @@ func (conn *Conn) triggerChanges(
 	ctx context.Context,
 	pooled *sql.Conn,
 	schema, table string,
-	live []triggerDefinition,
+	current []triggerDefinition,
 	draft []domain.StructureTrigger,
 ) (triggerPlan, error) {
 	// A nil draft carries no trigger edits at all (the field's absent
@@ -133,13 +133,13 @@ func (conn *Conn) triggerChanges(
 	if draft == nil {
 		return triggerPlan{}, nil
 	}
-	if len(draft) == 0 && len(live) == 0 {
+	if len(draft) == 0 && len(current) == 0 {
 		return triggerPlan{}, nil
 	}
 
-	liveByName := make(map[string]*triggerDefinition, len(live))
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	currentByName := make(map[string]*triggerDefinition, len(current))
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 	claimed := make(map[string]bool, len(draft))
 	for _, row := range draft {
@@ -156,7 +156,7 @@ func (conn *Conn) triggerChanges(
 	plan := triggerPlan{}
 	// Whole-grid drops: a live trigger no draft row claims. A claimed-
 	// and-changed trigger drops with its pair below.
-	for _, trigger := range live {
+	for _, trigger := range current {
 		if !claimed[trigger.Name] {
 			plan.drop = append(plan.drop, triggerStatement{
 				name: trigger.Name,
@@ -183,12 +183,12 @@ func (conn *Conn) triggerChanges(
 		// A stale origin — the live trigger the row claims to edit is
 		// gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new trigger.
-		if row.Origin != "" && liveByName[row.Origin] == nil {
+		if row.Origin != "" && currentByName[row.Origin] == nil {
 			return triggerPlan{}, planConflict(domain.StructureReasonTriggerOriginMissing,
 				"the trigger "+row.Origin+" no longer exists: the table may have been altered by another session; refresh and retry",
 				map[string]any{"name": row.Origin})
 		}
-		liveRow := liveByName[row.Origin]
+		currentRow := currentByName[row.Origin]
 
 		// The unchanged trigger runs first: a row the server already
 		// holds renders no statements — and no validation either, the
@@ -198,9 +198,9 @@ func (conn *Conn) triggerChanges(
 		// whitespace never stages a pair.
 		timing := strings.ToUpper(strings.TrimSpace(row.Timing))
 		event := strings.ToUpper(strings.TrimSpace(row.Event))
-		if liveRow != nil && name == row.Origin &&
-			timing == liveRow.Timing && event == liveRow.Event &&
-			strings.TrimSpace(row.Body) == strings.TrimSpace(liveRow.Body) {
+		if currentRow != nil && name == row.Origin &&
+			timing == currentRow.Timing && event == currentRow.Event &&
+			strings.TrimSpace(row.Body) == strings.TrimSpace(currentRow.Body) {
 			claimRow[row.Origin] = claimedTrigger{name: name, timing: timing, event: event}
 			continue
 		}
@@ -236,7 +236,7 @@ func (conn *Conn) triggerChanges(
 			body:       body,
 			originSlot: -1,
 		}
-		if liveRow != nil {
+		if currentRow != nil {
 			// The definition change drops the trigger it edits — the
 			// same name (the drop precedes the create) or the rename's
 			// origin name.
@@ -245,8 +245,8 @@ func (conn *Conn) triggerChanges(
 				sql:  triggerDropClause(schema, row.Origin),
 			})
 			next.originName = row.Origin
-			next.originSlot = liveRow.Order
-			next.stayGroup = timing == liveRow.Timing && event == liveRow.Event
+			next.originSlot = currentRow.Order
+			next.stayGroup = timing == currentRow.Timing && event == currentRow.Event
 		}
 		creates = append(creates, next)
 	}
@@ -265,12 +265,12 @@ func (conn *Conn) triggerChanges(
 		if err != nil {
 			return triggerPlan{}, err
 		}
-		if err := refuseTriggerNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
 			return triggerPlan{}, err
 		}
 	}
 
-	plan.create = orderTriggerCreates(schema, table, creates, live, claimRow)
+	plan.create = orderTriggerCreates(schema, table, creates, current, claimRow)
 
 	// Drops emit in name order: the block reads as one sorted list,
 	// and a row reorder does not move the statements, so the confirm
@@ -293,13 +293,13 @@ func (conn *Conn) triggerChanges(
 func orderTriggerCreates(
 	schema, table string,
 	creates []triggerCreate,
-	live []triggerDefinition,
+	current []triggerDefinition,
 	claimRow map[string]claimedTrigger,
 ) []triggerStatement {
 	// The live groups in slot order: the successor scan walks a group
 	// ascending, and the first candidate past the slot is the nearest.
 	groups := make(map[triggerGroupKey][]triggerDefinition)
-	for _, trigger := range live {
+	for _, trigger := range current {
 		key := triggerGroupKey{trigger.Timing, trigger.Event}
 		groups[key] = append(groups[key], trigger)
 	}
@@ -401,11 +401,11 @@ func orderTriggerCreates(
 func refuseTriggerNameCollisions(
 	owners map[string]string,
 	draft []domain.StructureTrigger,
-	live []triggerDefinition,
+	current []triggerDefinition,
 	claimed map[string]bool,
 ) error {
-	released := make(map[string]bool, len(live))
-	for _, trigger := range live {
+	released := make(map[string]bool, len(current))
+	for _, trigger := range current {
 		if !claimed[trigger.Name] {
 			released[trigger.Name] = true
 		}

@@ -52,7 +52,7 @@ export function diffForeignKeys(
   original: ForeignKeyMeta[],
   draft: StructureDraftForeignKey[],
 ): ForeignKeyChange[] {
-  const liveByName = new Map(original.map((constraint) => [constraint.name, constraint]))
+  const currentByName = new Map(original.map((constraint) => [constraint.name, constraint]))
   const changes: ForeignKeyChange[] = []
   const claimed = new Set<string>()
 
@@ -61,7 +61,7 @@ export function diffForeignKeys(
       changes.push({ kind: 'add', fk: row })
       continue
     }
-    const live = liveByName.get(row.origin)
+    const live = currentByName.get(row.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: ForeignKeyField[] = []

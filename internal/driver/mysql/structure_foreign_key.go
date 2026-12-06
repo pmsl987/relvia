@@ -41,12 +41,12 @@ var actionValues = map[string]string{
 // sameAction treats the server's synonym pair as one: NO ACTION and
 // RESTRICT are one InnoDB behavior spelled two ways. Comparison only
 // — the rendered clause and the display keep the server's own word.
-func sameAction(live, staged string) bool {
-	if live == staged {
+func sameAction(current, staged string) bool {
+	if current == staged {
 		return true
 	}
-	return (live == "NO ACTION" && staged == "RESTRICT") ||
-		(live == "RESTRICT" && staged == "NO ACTION")
+	return (current == "NO ACTION" && staged == "RESTRICT") ||
+		(current == "RESTRICT" && staged == "NO ACTION")
 }
 
 // foreignKeyEngines are the engines that actually store foreign keys;
@@ -112,8 +112,8 @@ func (conn *Conn) foreignKeyChanges(
 	ctx context.Context,
 	pooled *sql.Conn,
 	schema, table, engine string,
-	live []domain.ForeignKeyMeta,
-	liveColumns []columnDefinition,
+	current []domain.ForeignKeyMeta,
+	currentColumns []columnDefinition,
 	draft []domain.StructureForeignKey,
 	steps []structureStep,
 ) (foreignKeyPlan, error) {
@@ -127,7 +127,7 @@ func (conn *Conn) foreignKeyChanges(
 	if draft == nil {
 		return foreignKeyPlan{}, nil
 	}
-	if len(draft) == 0 && len(live) == 0 {
+	if len(draft) == 0 && len(current) == 0 {
 		return foreignKeyPlan{}, nil
 	}
 
@@ -143,16 +143,16 @@ func (conn *Conn) foreignKeyChanges(
 			dropped[step.column] = true
 		}
 	}
-	liveColumnNames := make(map[string]bool, len(liveColumns))
-	for _, column := range liveColumns {
-		liveColumnNames[column.Name] = true
+	currentColumnNames := make(map[string]bool, len(currentColumns))
+	for _, column := range currentColumns {
+		currentColumnNames[column.Name] = true
 	}
 	for _, final := range renameMap {
-		liveColumnNames[final] = true
+		currentColumnNames[final] = true
 	}
 	for _, step := range steps {
 		if step.kind == domain.StructureKindDrop {
-			delete(liveColumnNames, step.column)
+			delete(currentColumnNames, step.column)
 		}
 	}
 
@@ -166,9 +166,9 @@ func (conn *Conn) foreignKeyChanges(
 		}
 	}
 
-	liveByName := make(map[string]*domain.ForeignKeyMeta, len(live))
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	currentByName := make(map[string]*domain.ForeignKeyMeta, len(current))
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 	claimed := make(map[string]bool, len(draft))
 	for _, row := range draft {
@@ -182,7 +182,7 @@ func (conn *Conn) foreignKeyChanges(
 	// claimed-and-changed constraint drops further down, with its
 	// redefinition — MySQL has no ALTER FOREIGN KEY, so every change
 	// is a DROP+ADD pair.
-	for _, constraint := range live {
+	for _, constraint := range current {
 		if !claimed[constraint.Name] {
 			plan.drop = append(plan.drop, "DROP FOREIGN KEY "+quoteIdent(constraint.Name))
 		}
@@ -209,12 +209,12 @@ func (conn *Conn) foreignKeyChanges(
 		// A stale origin — the live constraint the row claims to edit
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
-		if row.Origin != "" && liveByName[row.Origin] == nil {
+		if row.Origin != "" && currentByName[row.Origin] == nil {
 			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintOriginMissing,
 				"the constraint "+row.Origin+" no longer exists: the table may have been altered by another session; refresh and retry",
 				map[string]any{"name": row.Origin})
 		}
-		liveRow := liveByName[row.Origin]
+		currentRow := currentByName[row.Origin]
 
 		// The unchanged check runs first, on the raw spellings
 		// projected (the server matches pre-rename names and rewrites):
@@ -223,12 +223,12 @@ func (conn *Conn) foreignKeyChanges(
 		// A column a surviving unchanged constraint holds, dropped by
 		// the columns grid in this same run, reports through the
 		// claimed-column gate below.
-		if liveRow != nil && name == row.Origin &&
-			sameStrings(effectiveColumns(row.Columns, renameMap), effectiveColumns(liveRow.Columns, renameMap)) &&
-			strings.TrimSpace(row.RefTable) == liveRow.RefTable &&
-			sameStrings(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(liveRow.RefColumns, renameMap)) &&
-			sameActionStrings(row.OnUpdate, liveRow.OnUpdate) &&
-			sameActionStrings(row.OnDelete, liveRow.OnDelete) {
+		if currentRow != nil && name == row.Origin &&
+			sameStrings(effectiveColumns(row.Columns, renameMap), effectiveColumns(currentRow.Columns, renameMap)) &&
+			strings.TrimSpace(row.RefTable) == currentRow.RefTable &&
+			sameStrings(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(currentRow.RefColumns, renameMap)) &&
+			sameActionStrings(row.OnUpdate, currentRow.OnUpdate) &&
+			sameActionStrings(row.OnDelete, currentRow.OnDelete) {
 			continue
 		}
 
@@ -248,7 +248,7 @@ func (conn *Conn) foreignKeyChanges(
 			}
 			if renamed, ok := renameMap[column]; ok {
 				column = renamed
-			} else if !liveColumnNames[column] {
+			} else if !currentColumnNames[column] {
 				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnMissing,
 					"the constraint "+name+" names column "+column+", which does not exist",
 					map[string]any{"name": name, "column": column})
@@ -304,15 +304,15 @@ func (conn *Conn) foreignKeyChanges(
 		// spells NO ACTION — the catalog's word for an undeclared
 		// action, the same word the grid shows), a staged word maps to
 		// its DDL form; anything else refuses.
-		liveUpdate, liveDelete := "NO ACTION", "NO ACTION"
-		if liveRow != nil {
-			liveUpdate, liveDelete = liveRow.OnUpdate, liveRow.OnDelete
+		currentUpdate, currentDelete := "NO ACTION", "NO ACTION"
+		if currentRow != nil {
+			currentUpdate, currentDelete = currentRow.OnUpdate, currentRow.OnDelete
 		}
-		onUpdate, err := stagedAction(row.OnUpdate, liveUpdate, name)
+		onUpdate, err := stagedAction(row.OnUpdate, currentUpdate, name)
 		if err != nil {
 			return foreignKeyPlan{}, err
 		}
-		onDelete, err := stagedAction(row.OnDelete, liveDelete, name)
+		onDelete, err := stagedAction(row.OnDelete, currentDelete, name)
 		if err != nil {
 			return foreignKeyPlan{}, err
 		}
@@ -322,7 +322,7 @@ func (conn *Conn) foreignKeyChanges(
 		// self-reference reads this table's own final names.
 		refColumnNames := make(map[string]bool)
 		if refTable == table {
-			for columnName := range liveColumnNames {
+			for columnName := range currentColumnNames {
 				refColumnNames[columnName] = true
 			}
 		} else {
@@ -354,7 +354,7 @@ func (conn *Conn) foreignKeyChanges(
 		// A redefinition drops the constraint it edits — the same name
 		// (the drop clause precedes the add) or the rename's origin
 		// name.
-		if liveRow != nil {
+		if currentRow != nil {
 			changedOrigins[row.Origin] = true
 			plan.drop = append(plan.drop, "DROP FOREIGN KEY "+quoteIdent(row.Origin))
 		}
@@ -366,7 +366,7 @@ func (conn *Conn) foreignKeyChanges(
 	// the clause order drops foreign keys first, so a constraint the
 	// run also drops (a whole-grid drop or a redefinition pair)
 	// releases its columns — only the run's survivors gate.
-	for _, constraint := range live {
+	for _, constraint := range current {
 		if !claimed[constraint.Name] || changedOrigins[constraint.Name] {
 			continue
 		}
@@ -418,7 +418,7 @@ func (conn *Conn) foreignKeyChanges(
 // sameActionStrings compares a staged action word against the live
 // one through the synonym equivalence (an empty stage carries the
 // live value). The unchanged pre-check's raw-spelling comparison.
-func sameActionStrings(staged, live string) bool {
+func sameActionStrings(staged, current string) bool {
 	if staged == "" {
 		return true
 	}
@@ -426,14 +426,14 @@ func sameActionStrings(staged, live string) bool {
 	if !ok {
 		return false
 	}
-	return sameAction(live, word)
+	return sameAction(current, word)
 }
 
 // stagedAction resolves one action side: "" carries the live value, a
 // staged word maps through actionValues, anything else refuses.
-func stagedAction(staged, live, name string) (string, error) {
+func stagedAction(staged, current, name string) (string, error) {
 	if staged == "" {
-		return live, nil
+		return current, nil
 	}
 	word, ok := actionValues[strings.ToLower(strings.TrimSpace(staged))]
 	if !ok {

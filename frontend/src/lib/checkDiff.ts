@@ -32,7 +32,7 @@ export type CheckChange =
   | { kind: 'redefine'; origin: string; check: StructureDraftCheck; fields: CheckField[] }
 
 export function diffChecks(original: CheckMeta[], draft: StructureDraftCheck[]): CheckChange[] {
-  const liveByName = new Map(original.map((constraint) => [constraint.name, constraint]))
+  const currentByName = new Map(original.map((constraint) => [constraint.name, constraint]))
   const changes: CheckChange[] = []
   const claimed = new Set<string>()
 
@@ -41,7 +41,7 @@ export function diffChecks(original: CheckMeta[], draft: StructureDraftCheck[]):
       changes.push({ kind: 'add', check: row })
       continue
     }
-    const live = liveByName.get(row.origin)
+    const live = currentByName.get(row.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: CheckField[] = []

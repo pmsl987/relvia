@@ -32,7 +32,7 @@ export type TriggerChange =
   | { kind: 'redefine'; origin: string; trigger: StructureDraftTrigger; fields: TriggerField[] }
 
 export function diffTriggers(original: TriggerMeta[], draft: StructureDraftTrigger[]): TriggerChange[] {
-  const liveByName = new Map(original.map((trigger) => [trigger.name, trigger]))
+  const currentByName = new Map(original.map((trigger) => [trigger.name, trigger]))
   const changes: TriggerChange[] = []
   const claimed = new Set<string>()
 
@@ -41,7 +41,7 @@ export function diffTriggers(original: TriggerMeta[], draft: StructureDraftTrigg
       changes.push({ kind: 'add', trigger: row })
       continue
     }
-    const live = liveByName.get(row.origin)
+    const live = currentByName.get(row.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(row.origin)
     const fields: TriggerField[] = []

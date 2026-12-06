@@ -100,7 +100,7 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 		}
 	}
 	if spatial {
-		srids, err := conn.liveSrids(ctx, pooled, schema, table)
+		srids, err := conn.currentSrids(ctx, pooled, schema, table)
 		if err != nil {
 			return nil, err
 		}
@@ -111,9 +111,9 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 	return definitions, nil
 }
 
-// liveSrids reads the SRID attributes of the table's spatial columns
+// currentSrids reads the SRID attributes of the table's spatial columns
 // from SHOW CREATE TABLE.
-func (conn *Conn) liveSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
+func (conn *Conn) currentSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
 	row := pooled.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
 	var name, ddl string
 	if err := row.Scan(&name, &ddl); err != nil {
@@ -134,10 +134,10 @@ func (conn *Conn) liveSrids(ctx context.Context, pooled *sql.Conn, schema, table
 
 // --- planning ---------------------------------------------------------
 
-// livePrimaryKey reads the PRIMARY index's member columns in order
+// currentPrimaryKey reads the PRIMARY index's member columns in order
 // (the index list is the authoritative spelling; column_key marks
 // only speak membership). Empty = no primary key.
-func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, table string) ([]string, error) {
+func (conn *Conn) currentPrimaryKey(ctx context.Context, pooled *sql.Conn, schema, table string) ([]string, error) {
 	rows, err := pooled.QueryContext(ctx, `
 		SELECT column_name
 		FROM information_schema.statistics
@@ -178,15 +178,15 @@ type pkPlan struct {
 // key. An auto_increment column must be a key member in the target
 // definition for as long as it exists — the server refuses the whole
 // ALTER otherwise (the 1075 refusal), a locally provable failure.
-func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.StructureDraft) (pkPlan, error) {
+func primaryKeyChange(current []columnDefinition, currentPK []string, draft domain.StructureDraft) (pkPlan, error) {
 	claimed := make(map[string]domain.StructureColumn, len(draft.Columns))
 	for _, column := range draft.Columns {
 		if column.Origin != "" {
 			claimed[column.Origin] = column
 		}
 	}
-	surviving := make([]string, 0, len(livePK))
-	for _, member := range livePK {
+	surviving := make([]string, 0, len(currentPK))
+	for _, member := range currentPK {
 		if row, ok := claimed[member]; ok {
 			surviving = append(surviving, strings.TrimSpace(row.Name))
 		}
@@ -196,15 +196,15 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		return pkPlan{members: add}, nil
 	}
 
-	member := make(map[string]bool, len(livePK))
-	for _, name := range livePK {
+	member := make(map[string]bool, len(currentPK))
+	for _, name := range currentPK {
 		member[name] = true
 	}
-	for index := range live {
-		if !member[live[index].Name] || !strings.Contains(live[index].Extra, "auto_increment") {
+	for index := range current {
+		if !member[current[index].Name] || !strings.Contains(current[index].Extra, "auto_increment") {
 			continue
 		}
-		row, ok := claimed[live[index].Name]
+		row, ok := claimed[current[index].Name]
 		if !ok {
 			continue // the column drops with its key membership
 		}
@@ -213,12 +213,12 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		// nothing refuses.
 		if !row.Primary && row.AutoIncrement != "off" {
 			return pkPlan{}, planConflict(domain.StructureReasonPkAutoIncrement,
-				"the auto_increment column must stay a primary-key column: "+live[index].Name,
-				map[string]any{"column": live[index].Name})
+				"the auto_increment column must stay a primary-key column: "+current[index].Name,
+				map[string]any{"column": current[index].Name})
 		}
 	}
 
-	drop := len(livePK) > 0 && len(surviving) > 0
+	drop := len(currentPK) > 0 && len(surviving) > 0
 	return pkPlan{drop: drop, add: add, members: add}, nil
 }
 
@@ -278,7 +278,7 @@ func sameStrings(one, other []string) bool {
 type structureStep struct {
 	kind          string // domain statement kind
 	column        string // display name
-	live          *columnDefinition
+	current       *columnDefinition
 	draft         domain.StructureColumn
 	positionFirst bool
 	positionAfter string
@@ -352,11 +352,11 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		autoIncrement: autoIncrement.String,
 	}
 
-	live, err := conn.columnDefinitions(ctx, pooled, schema, table)
+	current, err := conn.columnDefinitions(ctx, pooled, schema, table)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	primaryKey, err := conn.livePrimaryKey(ctx, pooled, schema, table)
+	primaryKey, err := conn.currentPrimaryKey(ctx, pooled, schema, table)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -377,23 +377,23 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		return domain.StructurePlan{}, err
 	}
 
-	steps, err := structureSteps(live, draft)
+	steps, err := structureSteps(current, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := simulateNameEvolution(steps, live); err != nil {
+	if err := simulateNameEvolution(steps, current); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
-	pk, err := primaryKeyChange(live, primaryKey, draft)
+	pk, err := primaryKeyChange(current, primaryKey, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	indexChangePlan, err := indexChanges(indexes, draft.Indexes, engine.String, live, steps, backslashEscapes)
+	indexChangePlan, err := indexChanges(indexes, draft.Indexes, engine.String, current, steps, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, engine.String, foreignKeys, live, draft.ForeignKeys, steps)
+	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, engine.String, foreignKeys, current, draft.ForeignKeys, steps)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -412,7 +412,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := autoIncrementSeatCheck(live, pk, indexes, draft.Indexes, steps); err != nil {
+	if err := autoIncrementSeatCheck(current, pk, indexes, draft.Indexes, steps); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
@@ -449,10 +449,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		switch step.kind {
 		case domain.StructureKindRename:
 			clauses = append(clauses, "CHANGE COLUMN "+quoteIdent(step.draft.Origin)+" "+
-				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.live, backslashEscapes)+placement)
+				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.current, backslashEscapes)+placement)
 		case domain.StructureKindModify:
 			clauses = append(clauses, "MODIFY COLUMN "+quoteIdent(step.draft.Name)+" "+
-				renderColumnDefinition(step.draft, step.live, backslashEscapes)+placement)
+				renderColumnDefinition(step.draft, step.current, backslashEscapes)+placement)
 		case domain.StructureKindAdd:
 			clauses = append(clauses, "ADD COLUMN "+quoteIdent(step.draft.Name)+" "+
 				renderColumnDefinition(step.draft, nil, backslashEscapes)+placement)
@@ -590,15 +590,15 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 // structureSteps matches draft rows to live columns and emits the
 // steps in execution order: modifies and renames in ordinal order,
 // then adds, then drops. A live column no draft row claims is dropped.
-func structureSteps(live []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
-	liveByName := make(map[string]*columnDefinition, len(live))
+func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
+	currentByName := make(map[string]*columnDefinition, len(current))
 	claimed := make(map[string]bool, len(draft.Columns))
-	modifySteps := make([]structureStep, 0, len(live))
+	modifySteps := make([]structureStep, 0, len(current))
 	addSteps := make([]structureStep, 0)
 	dropSteps := make([]structureStep, 0)
 
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 
 	// Placement intents: the draft's order is the intended column
@@ -610,16 +610,16 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft) ([]str
 	// in the same ALTER). An add anchors after the row above it, add
 	// or claimed alike — prior adds have already run by then. Dropped
 	// columns close ranks without dragging their neighbors.
-	liveIndex := make(map[string]int, len(live))
-	for index, definition := range live {
-		liveIndex[definition.Name] = index
+	currentIndex := make(map[string]int, len(current))
+	for index, definition := range current {
+		currentIndex[definition.Name] = index
 	}
 	claimedIndices := make([]int, 0, len(draft.Columns))
 	for _, column := range draft.Columns {
 		if column.Origin == "" {
 			continue
 		}
-		if index, exists := liveIndex[column.Origin]; exists {
+		if index, exists := currentIndex[column.Origin]; exists {
 			claimedIndices = append(claimedIndices, index)
 		}
 	}
@@ -654,7 +654,7 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft) ([]str
 			prevAnyName = name
 			continue
 		}
-		definition := liveByName[column.Origin]
+		definition := currentByName[column.Origin]
 		if definition == nil {
 			return nil, planConflict(domain.StructureReasonOriginMissing,
 				"column no longer exists: "+column.Origin, map[string]any{"column": column.Origin})
@@ -689,12 +689,12 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft) ([]str
 			}
 		}
 		modifySteps = append(modifySteps, structureStep{
-			kind: kind, column: column.Name, live: definition, draft: column,
+			kind: kind, column: column.Name, current: definition, draft: column,
 			positionFirst: positionFirst, positionAfter: positionAfter,
 		})
 		prevOriginName = name
 	}
-	for _, definition := range live {
+	for _, definition := range current {
 		if claimed[definition.Name] {
 			continue
 		}
@@ -788,62 +788,62 @@ func stageState(word string) (untouched, on, off bool) {
 // changedFields compares one claimed draft row against its live
 // column. live is non-nil: only rows claiming a live column reach the
 // comparison — adds plan without it.
-func changedFields(live *columnDefinition, draft domain.StructureColumn) structureFields {
-	liveAuto := strings.Contains(live.Extra, "auto_increment")
+func changedFields(current *columnDefinition, draft domain.StructureColumn) structureFields {
+	currentAuto := strings.Contains(current.Extra, "auto_increment")
 	_, autoOn, autoOff := stageState(draft.AutoIncrement)
-	liveInvisible := strings.Contains(live.Extra, "INVISIBLE")
+	currentInvisible := strings.Contains(current.Extra, "INVISIBLE")
 	_, invisibleOn, invisibleOff := stageState(draft.Invisible)
 	// OnUpdate's stage words differ from the on/off fields: "none"
 	// stages the clause off, anything else non-empty is the expression.
 	onUpdateNone := draft.OnUpdate == "none"
-	liveOnUpdate := ""
-	if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
-		liveOnUpdate = strings.TrimSpace(live.Extra[marker+len("on update"):])
+	currentOnUpdate := ""
+	if marker := strings.Index(current.Extra, "on update"); marker >= 0 {
+		currentOnUpdate = strings.TrimSpace(current.Extra[marker+len("on update"):])
 	}
 	return structureFields{
-		name: strings.TrimSpace(draft.Name) != live.Name,
+		name: strings.TrimSpace(draft.Name) != current.Name,
 		// An empty type text on a claimed row carries the live type
 		// (renderColumnDefinition's own rule) — it is not an edit.
 		typ: strings.TrimSpace(draft.Type) != "" &&
-			normalizeTypeText(draft.Type) != normalizeTypeText(live.Type),
-		nullable:      effectiveNullable(draft) != live.Nullable,
-		defaultClause: !defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable),
-		comment:       draft.Comment != live.Comment,
-		autoIncrement: (autoOn && !liveAuto) || (autoOff && liveAuto),
+			normalizeTypeText(draft.Type) != normalizeTypeText(current.Type),
+		nullable:      effectiveNullable(draft) != current.Nullable,
+		defaultClause: !defaultEqual(current.Default, current.Nullable, draft.Default, draft.Nullable),
+		comment:       draft.Comment != current.Comment,
+		autoIncrement: (autoOn && !currentAuto) || (autoOff && currentAuto),
 		// "" = untouched; "none" stages the clause off; text stages the
 		// expression.
-		onUpdate: (onUpdateNone && liveOnUpdate != "") ||
-			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != liveOnUpdate),
+		onUpdate: (onUpdateNone && currentOnUpdate != "") ||
+			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != currentOnUpdate),
 		// "" charset = carry the live pair; comparison in the wire's
 		// own empty-when-absent shape.
-		charset:   draft.Charset != liveCharset(live) || draft.Collation != liveCollation(live),
-		invisible: (invisibleOn && !liveInvisible) || (invisibleOff && liveInvisible),
+		charset:   draft.Charset != currentCharset(current) || draft.Collation != currentCollation(current),
+		invisible: (invisibleOn && !currentInvisible) || (invisibleOff && currentInvisible),
 	}
 }
 
 // The live charset/collation in the wire's own shape: empty when the
 // column has none (binary kinds, non-strings).
-func liveCharset(live *columnDefinition) string {
-	if live == nil || !live.Charset.Valid {
+func currentCharset(current *columnDefinition) string {
+	if current == nil || !current.Charset.Valid {
 		return ""
 	}
-	return live.Charset.String
+	return current.Charset.String
 }
 
-func liveCollation(live *columnDefinition) string {
-	if live == nil || !live.Collation.Valid {
+func currentCollation(current *columnDefinition) string {
+	if current == nil || !current.Collation.Valid {
 		return ""
 	}
-	return live.Collation.String
+	return current.Collation.String
 }
 
 // simulateNameEvolution walks the steps in execution order against the
 // live name set, catching collisions the server would reject mid-run
 // (a rename onto a live name, an add onto a name a drop has not
 // reached yet — the honest answer there is a two-step edit).
-func simulateNameEvolution(steps []structureStep, live []columnDefinition) error {
-	names := make(map[string]bool, len(live))
-	for _, definition := range live {
+func simulateNameEvolution(steps []structureStep, current []columnDefinition) error {
+	names := make(map[string]bool, len(current))
+	for _, definition := range current {
 		names[definition.Name] = true
 	}
 	for _, step := range steps {
@@ -884,17 +884,17 @@ func simulateNameEvolution(steps []structureStep, live []columnDefinition) error
 // SRID binding. That carry-over is the point of full-definition
 // rendering — a MODIFY naming only the edited fields silently resets
 // the rest.
-func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition, backslashEscapes bool) string {
+func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinition, backslashEscapes bool) string {
 	typeText := strings.TrimSpace(draft.Type)
-	if typeText == "" && live != nil {
-		typeText = live.Type
+	if typeText == "" && current != nil {
+		typeText = current.Type
 	}
 	parts := []string{typeText}
 	// SRID: the draft does not edit the binding, and a MODIFY without
 	// the attribute silently drops it — carry the live one whenever
 	// the column has one.
-	if live != nil && live.Srid > 0 {
-		parts = append(parts, fmt.Sprintf("SRID %d", live.Srid))
+	if current != nil && current.Srid > 0 {
+		parts = append(parts, fmt.Sprintf("SRID %d", current.Srid))
 	}
 	// Charset: the draft's staged pair when it stages one, the live
 	// pair carried whole when it stages none — a partial pair renders
@@ -906,19 +906,19 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 			} else {
 				parts = append(parts, "CHARACTER SET "+draft.Charset)
 			}
-		} else if live != nil && live.Collation.Valid {
-			parts = append(parts, "CHARACTER SET "+live.Charset.String,
-				"COLLATE "+live.Collation.String)
+		} else if current != nil && current.Collation.Valid {
+			parts = append(parts, "CHARACTER SET "+current.Charset.String,
+				"COLLATE "+current.Collation.String)
 		}
 	}
-	if live != nil && live.generated() {
+	if current != nil && current.generated() {
 		// A generated column's expression is server-owned text; carry
 		// it verbatim (the server's own spelling, backticks and all) —
 		// a MODIFY without the AS clause silently turns the column
 		// plain. NOT NULL follows the storage keyword (SHOW CREATE's
 		// own order).
-		parts = append(parts, "GENERATED ALWAYS AS "+live.GenerationExpression)
-		if strings.Contains(live.Extra, "STORED") {
+		parts = append(parts, "GENERATED ALWAYS AS "+current.GenerationExpression)
+		if strings.Contains(current.Extra, "STORED") {
 			parts = append(parts, "STORED")
 		} else {
 			parts = append(parts, "VIRTUAL")
@@ -932,11 +932,11 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 
 	defaultValue := draft.Default
 	generated := false
-	if live != nil && defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable) {
+	if current != nil && defaultEqual(current.Default, current.Nullable, draft.Default, draft.Nullable) {
 		// Unchanged: carry the live clause verbatim — an expression
 		// default must not re-render as a quoted literal.
-		defaultValue = live.Default
-		generated = strings.Contains(live.Extra, "DEFAULT_GENERATED")
+		defaultValue = current.Default
+		generated = strings.Contains(current.Extra, "DEFAULT_GENERATED")
 	}
 	// A NOT NULL render (including the NOT NULL a primary member
 	// gets by the server's own rule) cannot carry a NULL default — the
@@ -955,7 +955,7 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 	// An untouched-with-live modify step is the one case changedFields
 	// does NOT flag, so the carry here is load-bearing.
 	untouchedAuto, autoOn, _ := stageState(draft.AutoIncrement)
-	if autoOn || (untouchedAuto && live != nil && strings.Contains(live.Extra, "auto_increment")) {
+	if autoOn || (untouchedAuto && current != nil && strings.Contains(current.Extra, "auto_increment")) {
 		parts = append(parts, "AUTO_INCREMENT")
 	}
 	// ON UPDATE: staged text renders the clause; staged "none" drops
@@ -966,9 +966,9 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 		// the clause drops
 	} else if draft.OnUpdate != "" {
 		parts = append(parts, "ON UPDATE "+draft.OnUpdate)
-	} else if live != nil {
-		if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
-			parts = append(parts, live.Extra[marker:])
+	} else if current != nil {
+		if marker := strings.Index(current.Extra, "on update"); marker >= 0 {
+			parts = append(parts, current.Extra[marker:])
 		}
 	}
 	// INVISIBLE goes after the comment, the SHOW CREATE TABLE order —
@@ -976,8 +976,8 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 	// on renders it; staged off drops it; untouched carries the live
 	// attribute (same load-bearing carry as auto_increment).
 	untouchedInvisible, invisibleOn, _ := stageState(draft.Invisible)
-	liveInvisible := live != nil && strings.Contains(live.Extra, "INVISIBLE")
-	if invisibleOn || (untouchedInvisible && liveInvisible) {
+	currentInvisible := current != nil && strings.Contains(current.Extra, "INVISIBLE")
+	if invisibleOn || (untouchedInvisible && currentInvisible) {
 		parts = append(parts, "INVISIBLE")
 	}
 	if draft.Comment != "" {
@@ -1017,19 +1017,19 @@ var (
 // value under the nullable-column rule: an explicit "NULL" and no
 // clause at all are the same default on a nullable column (servers
 // report both spellings).
-func defaultEqual(live *string, liveNullable bool, draftValue *string, draftNullable bool) bool {
-	liveNorm := live
-	if liveNullable && live != nil && *live == "NULL" {
-		liveNorm = nil
+func defaultEqual(current *string, currentNullable bool, draftValue *string, draftNullable bool) bool {
+	currentNorm := current
+	if currentNullable && current != nil && *current == "NULL" {
+		currentNorm = nil
 	}
 	draftNorm := draftValue
 	if draftNullable && draftValue != nil && *draftValue == "NULL" {
 		draftNorm = nil
 	}
-	if liveNorm == nil || draftNorm == nil {
-		return liveNorm == nil && draftNorm == nil
+	if currentNorm == nil || draftNorm == nil {
+		return currentNorm == nil && draftNorm == nil
 	}
-	return *liveNorm == *draftNorm
+	return *currentNorm == *draftNorm
 }
 
 // normalizeTypeText normalizes a type's spelling for comparison:
@@ -1250,8 +1250,8 @@ func stepTier(step structureStep) string {
 		return domain.StructureTierDataLoss
 	}
 
-	live := step.live
-	fields := changedFields(live, step.draft)
+	current := step.current
+	fields := changedFields(current, step.draft)
 	if fields.none() {
 		// A pure placement move: same definition at a new position —
 		// the server rebuilds the table to reorder columns.
@@ -1263,7 +1263,7 @@ func stepTier(step structureStep) string {
 
 	tier := domain.StructureTierInstant
 	if fields.typ {
-		if narrowing(live.Type, step.draft.Type) {
+		if narrowing(current.Type, step.draft.Type) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 		} else {
 			tier = maxTier(tier, domain.StructureTierRebuild)
@@ -1273,9 +1273,9 @@ func stepTier(step structureStep) string {
 		// The render's nullability (a primary member renders NOT NULL)
 		// is what tightens — the raw flag would miss the tightening a
 		// primary mark adds.
-		if !live.Nullable && effectiveNullable(step.draft) {
+		if !current.Nullable && effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierRebuild)
-		} else if live.Nullable && !effectiveNullable(step.draft) {
+		} else if current.Nullable && !effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 		}
 	}

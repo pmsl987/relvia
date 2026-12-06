@@ -52,10 +52,10 @@ function refIndexOf(rows: Array<{ id: number | string }>, ref: RowRef): number {
  *  the view no longer holds no-op. The snapshot and the log stay
  *  untouched. */
 export function fold<E extends DraftRowIdentity>(
-  live: readonly E[],
+  base: readonly E[],
   actions: readonly DraftAction[],
 ): E[] {
-  const rows: E[] = live.map((row) => ({ ...row }))
+  const rows: E[] = base.map((row) => ({ ...row }))
   for (const action of actions) {
     for (const op of action.ops) {
       if (op.kind === 'cell') {

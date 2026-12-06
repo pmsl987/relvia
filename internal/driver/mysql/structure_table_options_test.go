@@ -7,7 +7,7 @@ import (
 )
 
 func TestTableOptionClausesSpellingAndOrder(t *testing.T) {
-	live := tableOptionsDefinition{
+	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci",
 		rowFormat: "Dynamic", comment: "old", autoIncrement: "100",
 	}
@@ -19,7 +19,7 @@ func TestTableOptionClausesSpellingAndOrder(t *testing.T) {
 		RowFormat:     ptrString("compact"),
 		AutoIncrement: ptrString("2500"),
 	}
-	clauses, tier, pair, err := tableOptionClauses(live, draft, true)
+	clauses, tier, pair, err := tableOptionClauses(current, draft, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestTableOptionClausesSpellingAndOrder(t *testing.T) {
 }
 
 func TestTableOptionClausesEchoSkips(t *testing.T) {
-	live := tableOptionsDefinition{
+	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci",
 		rowFormat: "Dynamic", comment: "old", autoIncrement: "100",
 	}
@@ -56,9 +56,9 @@ func TestTableOptionClausesEchoSkips(t *testing.T) {
 		TableComment:  ptrString("old"),
 		Engine:        ptrString("innodb"),  // the catalog's CamelCase word, case-insensitive
 		RowFormat:     ptrString("dynamic"), // same, and rendered uppercase when it differs
-		AutoIncrement: ptrString("0100"),    // parses back to the live counter
+		AutoIncrement: ptrString("0100"),    // parses back to the current counter
 	}
-	clauses, tier, pair, err := tableOptionClauses(live, echo, true)
+	clauses, tier, pair, err := tableOptionClauses(current, echo, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,14 +73,14 @@ func TestTableOptionClausesEchoSkips(t *testing.T) {
 	}
 
 	// A nil-everything draft is the absent form: no clauses, no pair.
-	clauses, tier, pair, err = tableOptionClauses(live, domain.StructureDraft{}, true)
+	clauses, tier, pair, err = tableOptionClauses(current, domain.StructureDraft{}, true)
 	if err != nil || len(clauses) != 0 || tier != domain.StructureTierInstant || pair != (optionPair{}) {
 		t.Fatalf("nil draft: %v %s %+v %v", clauses, tier, pair, err)
 	}
 
 	// The counter normalizes on render: leading zeros render as the
 	// bare decimal, and an empty string stages nothing.
-	clauses, _, _, err = tableOptionClauses(live, domain.StructureDraft{AutoIncrement: ptrString("0200")}, true)
+	clauses, _, _, err = tableOptionClauses(current, domain.StructureDraft{AutoIncrement: ptrString("0200")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTableOptionClausesEchoSkips(t *testing.T) {
 }
 
 func TestTableOptionClausesTierGrading(t *testing.T) {
-	live := tableOptionsDefinition{
+	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci", rowFormat: "Dynamic",
 	}
 	cases := []struct {
@@ -106,7 +106,7 @@ func TestTableOptionClausesTierGrading(t *testing.T) {
 		{"comment", domain.StructureDraft{TableComment: ptrString("touched")}, 1, domain.StructureTierInstant},
 	}
 	for _, testCase := range cases {
-		clauses, tier, _, err := tableOptionClauses(live, testCase.draft, true)
+		clauses, tier, _, err := tableOptionClauses(current, testCase.draft, true)
 		if err != nil {
 			t.Fatalf("%s: %v", testCase.name, err)
 		}
@@ -120,9 +120,9 @@ func TestTableOptionClausesTierGrading(t *testing.T) {
 }
 
 func TestTableOptionClausesAutoIncrementRefusals(t *testing.T) {
-	live := tableOptionsDefinition{engine: "InnoDB", autoIncrement: "100"}
+	current := tableOptionsDefinition{engine: "InnoDB", autoIncrement: "100"}
 	for _, staged := range []string{"abc", "0", "-5", "12.5", " 1e3 ", "99999999999999999999999"} {
-		_, _, _, err := tableOptionClauses(live, domain.StructureDraft{AutoIncrement: ptrString(staged)}, true)
+		_, _, _, err := tableOptionClauses(current, domain.StructureDraft{AutoIncrement: ptrString(staged)}, true)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTableAutoIncrementInvalid {
 			t.Fatalf("counter %q must refuse with table_auto_increment_invalid, got %v", staged, err)
 		}
@@ -130,12 +130,12 @@ func TestTableOptionClausesAutoIncrementRefusals(t *testing.T) {
 }
 
 func TestTableOptionClausesPairProjections(t *testing.T) {
-	live := tableOptionsDefinition{
+	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci",
 	}
 	// A charset alone renders one clause and validates nothing: MySQL
 	// fills the missing COLLATE with the new charset's own default.
-	clauses, _, pair, err := tableOptionClauses(live, domain.StructureDraft{Charset: ptrString("latin1")}, true)
+	clauses, _, pair, err := tableOptionClauses(current, domain.StructureDraft{Charset: ptrString("latin1")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestTableOptionClausesPairProjections(t *testing.T) {
 	}
 	// A collation alone crossing charsets is legal the same way: MySQL
 	// implies the charset from the collation.
-	clauses, _, pair, err = tableOptionClauses(live, domain.StructureDraft{Collation: ptrString("latin1_swedish_ci")}, true)
+	clauses, _, pair, err = tableOptionClauses(current, domain.StructureDraft{Collation: ptrString("latin1_swedish_ci")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestTableOptionClausesPairProjections(t *testing.T) {
 	}
 	// Both clauses rendering is the one judgeable pair — MySQL refuses
 	// exactly this shape (error 1253) when the two cross-match.
-	_, _, pair, err = tableOptionClauses(live, domain.StructureDraft{
+	_, _, pair, err = tableOptionClauses(current, domain.StructureDraft{
 		Charset: ptrString("latin1"), Collation: ptrString("utf8mb4_bin"),
 	}, true)
 	if err != nil {
@@ -170,7 +170,7 @@ func TestTableOptionClausesPairProjections(t *testing.T) {
 	}
 	// Charset and collation compare case-insensitively, like the
 	// engine and row format: a differently-cased echo stages nothing.
-	clauses, _, pair, err = tableOptionClauses(live, domain.StructureDraft{
+	clauses, _, pair, err = tableOptionClauses(current, domain.StructureDraft{
 		Charset: ptrString("UTF8MB4"), Collation: ptrString("UTF8MB4_0900_AI_CI"),
 	}, true)
 	if err != nil || len(clauses) != 0 || pair != (optionPair{}) {
@@ -179,36 +179,36 @@ func TestTableOptionClausesPairProjections(t *testing.T) {
 }
 
 func TestTableOptionClausesWordGate(t *testing.T) {
-	live := tableOptionsDefinition{engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci"}
+	current := tableOptionsDefinition{engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci"}
 	for field, draft := range map[string]domain.StructureDraft{
 		"engine":     {Engine: ptrString("InnoDB, DROP COLUMN secret")},
 		"charset":    {Charset: ptrString("utf8mb4 DEFAULT CHARSET=latin1")},
 		"collation":  {Collation: ptrString("utf8mb4_bin'; ")},
 		"row_format": {RowFormat: ptrString("DYNAMIC, ADD COLUMN backdoor INT")},
 	} {
-		_, _, _, err := tableOptionClauses(live, draft, true)
+		_, _, _, err := tableOptionClauses(current, draft, true)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTableOptionWordInvalid {
 			t.Fatalf("%s with a clause separator must refuse with table_option_word_invalid, got %v", field, err)
 		}
 	}
 	// A bare word of unknown vocabulary stays pass-through — the
 	// server judges it at execution with its own error text.
-	clauses, _, _, err := tableOptionClauses(live, domain.StructureDraft{RowFormat: ptrString("SPATIAL")}, true)
+	clauses, _, _, err := tableOptionClauses(current, domain.StructureDraft{RowFormat: ptrString("SPATIAL")}, true)
 	if err != nil || len(clauses) != 1 || clauses[0] != "ROW_FORMAT=SPATIAL" {
 		t.Fatalf("an unknown bare word renders for the server to judge, got %v (%v)", clauses, err)
 	}
 }
 
 func TestTableOptionClausesCommentQuoting(t *testing.T) {
-	live := tableOptionsDefinition{engine: "InnoDB", comment: `it's "fine"`}
-	clauses, _, _, err := tableOptionClauses(live, domain.StructureDraft{TableComment: ptrString(`path c:\old`)}, true)
+	current := tableOptionsDefinition{engine: "InnoDB", comment: `it's "fine"`}
+	clauses, _, _, err := tableOptionClauses(current, domain.StructureDraft{TableComment: ptrString(`path c:\old`)}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(clauses) != 1 || clauses[0] != `COMMENT='path c:\\old'` {
 		t.Fatalf("backslash dialect on: %v", clauses)
 	}
-	clauses, _, _, err = tableOptionClauses(live, domain.StructureDraft{TableComment: ptrString(`path c:\old`)}, false)
+	clauses, _, _, err = tableOptionClauses(current, domain.StructureDraft{TableComment: ptrString(`path c:\old`)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestTableOptionClausesCommentQuoting(t *testing.T) {
 	}
 	// An equal comment stages nothing (a nil comment is the echo
 	// suite's nil-everything case).
-	clauses, _, _, err = tableOptionClauses(live, domain.StructureDraft{TableComment: ptrString(`it's "fine"`)}, true)
+	clauses, _, _, err = tableOptionClauses(current, domain.StructureDraft{TableComment: ptrString(`it's "fine"`)}, true)
 	if err != nil || len(clauses) != 0 {
 		t.Fatalf("an equal comment stages nothing, got %v (%v)", clauses, err)
 	}

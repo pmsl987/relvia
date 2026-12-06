@@ -14,7 +14,7 @@ function draftRow(overrides: Partial<StructureDraftCheck> = {}): StructureDraftC
   }
 }
 
-function liveRow(overrides: Partial<CheckMeta> = {}): CheckMeta {
+function currentRow(overrides: Partial<CheckMeta> = {}): CheckMeta {
   return {
     name: 'orders_chk_1',
     expression: '`total` >= 0',
@@ -25,8 +25,8 @@ function liveRow(overrides: Partial<CheckMeta> = {}): CheckMeta {
 
 describe('diffChecks', () => {
   it('an untouched row renders nothing; a dropped live name is a drop', () => {
-    expect(diffChecks([liveRow()], [draftRow()])).toEqual([])
-    expect(diffChecks([liveRow()], [])).toEqual([{ kind: 'drop', origin: 'orders_chk_1' }])
+    expect(diffChecks([currentRow()], [draftRow()])).toEqual([])
+    expect(diffChecks([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'orders_chk_1' }])
   })
 
   it('a new row is an add; any definition change is a redefine naming the fields', () => {
@@ -34,7 +34,7 @@ describe('diffChecks', () => {
       { kind: 'add', check: expect.objectContaining({ name: 'orders_chk_1' }) },
     ])
     const changes = diffChecks(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ expression: '`total` > 0' })],
     )
     expect(changes).toHaveLength(1)
@@ -42,19 +42,19 @@ describe('diffChecks', () => {
   })
 
   it('an enforced flip names the enforced field; a nil stage never reads as one', () => {
-    expect(diffChecks([liveRow()], [draftRow({ enforced: false })])).toHaveLength(1)
-    expect(diffChecks([liveRow({ enforced: false })], [draftRow()])).toEqual([])
-    expect(diffChecks([liveRow()], [draftRow({ enforced: true })])).toEqual([])
+    expect(diffChecks([currentRow()], [draftRow({ enforced: false })])).toHaveLength(1)
+    expect(diffChecks([currentRow({ enforced: false })], [draftRow()])).toEqual([])
+    expect(diffChecks([currentRow()], [draftRow({ enforced: true })])).toEqual([])
   })
 
   it('the condition compares by its trimmed text', () => {
-    expect(diffChecks([liveRow()], [draftRow({ expression: '  `total` >= 0  ' })])).toEqual([])
-    expect(diffChecks([liveRow()], [draftRow({ expression: '`total` >= 1' })])).toHaveLength(1)
+    expect(diffChecks([currentRow()], [draftRow({ expression: '  `total` >= 0  ' })])).toEqual([])
+    expect(diffChecks([currentRow()], [draftRow({ expression: '`total` >= 1' })])).toHaveLength(1)
   })
 
   it('a rename and a condition change land as one redefine naming both fields', () => {
     const changes = diffChecks(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ name: 'orders_chk_2', expression: '`total` > 0' })],
     )
     expect(changes).toHaveLength(1)

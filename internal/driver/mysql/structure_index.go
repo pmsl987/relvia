@@ -236,10 +236,10 @@ var hashKindEngines = map[string]bool{"MEMORY": true, "NDB": true}
 // server would, and an explicitly edited part naming a missing column
 // is refused.
 func indexChanges(
-	live []indexDefinition,
+	current []indexDefinition,
 	draft []domain.StructureIndex,
 	engine string,
-	liveColumns []columnDefinition,
+	currentColumns []columnDefinition,
 	steps []structureStep,
 	backslashEscapes bool,
 ) (indexPlan, error) {
@@ -248,7 +248,7 @@ func indexChanges(
 	if draft == nil {
 		return indexPlan{}, nil
 	}
-	if len(draft) == 0 && len(live) == 0 {
+	if len(draft) == 0 && len(current) == 0 {
 		return indexPlan{}, nil
 	}
 
@@ -264,24 +264,24 @@ func indexChanges(
 			dropped[step.column] = true
 		}
 	}
-	liveColumnNames := make(map[string]bool, len(liveColumns))
-	for _, column := range liveColumns {
-		liveColumnNames[column.Name] = true
+	currentColumnNames := make(map[string]bool, len(currentColumns))
+	for _, column := range currentColumns {
+		currentColumnNames[column.Name] = true
 	}
 	// The columns grid's final state: a renamed member's final name is
 	// also a valid key-part target, a dropped member is not.
 	for _, final := range renameMap {
-		liveColumnNames[final] = true
+		currentColumnNames[final] = true
 	}
 	for _, step := range steps {
 		if step.kind == domain.StructureKindDrop {
-			delete(liveColumnNames, step.column)
+			delete(currentColumnNames, step.column)
 		}
 	}
 
-	liveByName := make(map[string]*indexDefinition, len(live))
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	currentByName := make(map[string]*indexDefinition, len(current))
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 	claimed := make(map[string]bool, len(draft))
 	for _, row := range draft {
@@ -309,7 +309,7 @@ func indexChanges(
 				map[string]any{"index": name})
 		}
 		seen[name] = true
-		liveRow := liveByName[row.Origin]
+		currentRow := currentByName[row.Origin]
 
 		// --- validation gates ---------------------------------------
 
@@ -330,7 +330,7 @@ func indexChanges(
 				map[string]any{"index": name})
 		}
 		if stagedKind == "HASH" && engine != "" && !hashKindEngines[engine] &&
-			(liveRow == nil || liveRow.Kind != "HASH") {
+			(currentRow == nil || currentRow.Kind != "HASH") {
 			return indexPlan{}, planConflict(domain.StructureReasonIndexKindUnsupported,
 				"HASH indexes store only on MEMORY/NDB: "+name,
 				map[string]any{"index": name, "engine": engine})
@@ -366,7 +366,7 @@ func indexChanges(
 				if resolved := renameMap[column]; resolved != "" {
 					column = resolved
 				}
-				if !liveColumnNames[column] {
+				if !currentColumnNames[column] {
 					return indexPlan{}, planConflict(domain.StructureReasonIndexColumnMissing,
 						"index part names a missing column: "+wire.Column,
 						map[string]any{"index": name, "column": wire.Column})
@@ -395,7 +395,7 @@ func indexChanges(
 				nil, parts, backslashEscapes))
 			continue
 		}
-		if liveRow == nil {
+		if currentRow == nil {
 			return indexPlan{}, planConflict(domain.StructureReasonIndexOriginMissing,
 				"index no longer exists: "+row.Origin,
 				map[string]any{"index": row.Origin})
@@ -405,10 +405,10 @@ func indexChanges(
 		// the comparison baseline is the live parts after the
 		// column-side projection (a renamed member or a shrunk list is
 		// not the draft's edit — MySQL rewrites those parts itself).
-		kind := effectiveKind(row.Kind, liveRow.Kind)
-		unique := effectiveUnique(row.Unique, liveRow.Unique)
+		kind := effectiveKind(row.Kind, currentRow.Kind)
+		unique := effectiveUnique(row.Unique, currentRow.Unique)
 		if len(parts) == 0 {
-			parts = shrinkParts(liveRow.Parts, dropped, renameMap)
+			parts = shrinkParts(currentRow.Parts, dropped, renameMap)
 			if len(parts) == 0 {
 				// Every part left with its column: the server would
 				// drop the index implicitly — spell the drop in the
@@ -418,10 +418,10 @@ func indexChanges(
 			}
 		}
 
-		definitionSame := kind == liveRow.Kind && unique == liveRow.Unique &&
-			sameParts(shrinkParts(liveRow.Parts, dropped, renameMap), parts)
+		definitionSame := kind == currentRow.Kind && unique == currentRow.Unique &&
+			sameParts(shrinkParts(currentRow.Parts, dropped, renameMap), parts)
 		nameChanged := name != row.Origin
-		decorationsChanged := commentChanged(row, liveRow) || invisibleChanged(row, liveRow)
+		decorationsChanged := commentChanged(row, currentRow) || invisibleChanged(row, currentRow)
 		switch {
 		case definitionSame && !decorationsChanged && !nameChanged:
 			// untouched
@@ -438,13 +438,13 @@ func indexChanges(
 			// included, live ones carried).
 			plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
 			plan.add = append(plan.add,
-				renderAddIndexClause(row, name, kind, unique, liveRow, parts, backslashEscapes))
+				renderAddIndexClause(row, name, kind, unique, currentRow, parts, backslashEscapes))
 		}
 	}
 
 	// Whole-grid semantics: a live secondary index no draft row claims
 	// is dropped (the plan review is the guard).
-	for _, definition := range live {
+	for _, definition := range current {
 		if definition.Primary || claimed[definition.Name] {
 			continue
 		}
@@ -461,24 +461,24 @@ func indexChanges(
 // the live kind (or BTREE on an add — the server default). The staged
 // text maps through indexKindValues; the unknown-word case was
 // already refused in the validation gates.
-func effectiveKind(staged, live string) string {
+func effectiveKind(staged, current string) string {
 	if staged != "" {
 		if folded := indexKindValues[strings.ToLower(strings.TrimSpace(staged))]; folded != "" {
 			return folded
 		}
 	}
-	if live != "" {
-		return live
+	if current != "" {
+		return current
 	}
 	return "BTREE"
 }
 
 // effectiveUnique merges the staged unique onto the live one.
-func effectiveUnique(staged *bool, live bool) bool {
+func effectiveUnique(staged *bool, current bool) bool {
 	if staged != nil {
 		return *staged
 	}
-	return live
+	return current
 }
 
 // uniqueStaged reports a staged unique flip (nil = untouched).
@@ -510,31 +510,31 @@ func shrinkParts(parts []indexPart, dropped map[string]bool, renameMap map[strin
 // sameParts compares two part lists under the plan's normalization
 // rules: prefix nil≡0, and expression text through the quote-aware
 // type normalization.
-func sameParts(live []indexPart, draft []indexPart) bool {
-	if len(live) != len(draft) {
+func sameParts(current []indexPart, draft []indexPart) bool {
+	if len(current) != len(draft) {
 		return false
 	}
-	for index := range live {
-		if live[index].Desc != draft[index].Desc {
+	for index := range current {
+		if current[index].Desc != draft[index].Desc {
 			return false
 		}
-		if live[index].Expression != "" || draft[index].Expression != "" {
-			if normalizeTypeText(live[index].Expression) != normalizeTypeText(draft[index].Expression) {
+		if current[index].Expression != "" || draft[index].Expression != "" {
+			if normalizeTypeText(current[index].Expression) != normalizeTypeText(draft[index].Expression) {
 				return false
 			}
 			continue
 		}
-		if live[index].Column != draft[index].Column {
+		if current[index].Column != draft[index].Column {
 			return false
 		}
-		livePrefix, draftPrefix := 0, 0
-		if live[index].Prefix != nil {
-			livePrefix = *live[index].Prefix
+		currentPrefix, draftPrefix := 0, 0
+		if current[index].Prefix != nil {
+			currentPrefix = *current[index].Prefix
 		}
 		if draft[index].Prefix != nil {
 			draftPrefix = *draft[index].Prefix
 		}
-		if livePrefix != draftPrefix {
+		if currentPrefix != draftPrefix {
 			return false
 		}
 	}
@@ -542,20 +542,20 @@ func sameParts(live []indexPart, draft []indexPart) bool {
 }
 
 // commentChanged/invisibleChanged report staged decoration edits.
-func commentChanged(row domain.StructureIndex, live *indexDefinition) bool {
+func commentChanged(row domain.StructureIndex, current *indexDefinition) bool {
 	if row.Comment == nil {
 		return false
 	}
-	return *row.Comment != live.Comment
+	return *row.Comment != current.Comment
 }
 
-func invisibleChanged(row domain.StructureIndex, live *indexDefinition) bool {
+func invisibleChanged(row domain.StructureIndex, current *indexDefinition) bool {
 	_, on, off := stageState(row.Invisible)
 	if on {
-		return !live.Invisible
+		return !current.Invisible
 	}
 	if off {
-		return live.Invisible
+		return current.Invisible
 	}
 	return false
 }
@@ -572,7 +572,7 @@ func renderAddIndexClause(
 	row domain.StructureIndex,
 	name, kind string,
 	unique bool,
-	live *indexDefinition,
+	current *indexDefinition,
 	parts []indexPart,
 	backslashEscapes bool,
 ) string {
@@ -598,8 +598,8 @@ func renderAddIndexClause(
 	comment := ""
 	if row.Comment != nil {
 		comment = *row.Comment
-	} else if live != nil {
-		comment = live.Comment
+	} else if current != nil {
+		comment = current.Comment
 	}
 	if comment != "" {
 		clause += " COMMENT " + quoteString(comment, backslashEscapes)
@@ -607,8 +607,8 @@ func renderAddIndexClause(
 	on, _, off := false, false, false
 	if row.Invisible != "" {
 		_, on, off = stageState(row.Invisible)
-	} else if live != nil {
-		on = live.Invisible
+	} else if current != nil {
+		on = current.Invisible
 	}
 	if on && !off {
 		clause += " INVISIBLE"
@@ -644,7 +644,7 @@ func renderIndexPart(part indexPart) string {
 // the union guard — primaryKeyChange's own check only sees PK
 // membership.
 func autoIncrementSeatCheck(
-	live []columnDefinition,
+	current []columnDefinition,
 	pk pkPlan,
 	indexes []indexDefinition,
 	draft []domain.StructureIndex,
@@ -702,15 +702,15 @@ func autoIncrementSeatCheck(
 		}
 	}
 
-	for index := range live {
-		if !strings.Contains(live[index].Extra, "auto_increment") {
+	for index := range current {
+		if !strings.Contains(current[index].Extra, "auto_increment") {
 			continue
 		}
-		name := live[index].Name
+		name := current[index].Name
 		if resolved := renameMap[name]; resolved != "" {
 			name = resolved
 		}
-		if dropped[name] || dropped[live[index].Name] {
+		if dropped[name] || dropped[current[index].Name] {
 			continue // the column drops with its membership
 		}
 		if pkMembers[name] || indexSeats[name] {
@@ -742,9 +742,9 @@ func indexSurvives(definition indexDefinition, draft []domain.StructureIndex) bo
 // refuses name collisions the run would hit. A DROP+ADD of one name in
 // one ALTER is legal (the redefine's own shape); a rename or add onto
 // a still-living other index is not.
-func simulateIndexNameEvolution(live []indexDefinition, draft []domain.StructureIndex) error {
-	names := make(map[string]bool, len(live))
-	for _, definition := range live {
+func simulateIndexNameEvolution(current []indexDefinition, draft []domain.StructureIndex) error {
+	names := make(map[string]bool, len(current))
+	for _, definition := range current {
 		if !definition.Primary {
 			names[definition.Name] = true
 		}

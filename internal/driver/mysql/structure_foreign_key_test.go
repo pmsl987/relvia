@@ -9,7 +9,7 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-func liveForeignKey(name string, columns []string, refTable string, refColumns []string, onUpdate, onDelete string) domain.ForeignKeyMeta {
+func currentForeignKey(name string, columns []string, refTable string, refColumns []string, onUpdate, onDelete string) domain.ForeignKeyMeta {
 	return domain.ForeignKeyMeta{
 		Name: name, Columns: columns, RefTable: refTable, RefColumns: refColumns,
 		OnUpdate: onUpdate, OnDelete: onDelete,
@@ -30,7 +30,7 @@ func TestSameActionFoldsSynonymPair(t *testing.T) {
 
 func TestStagedAction(t *testing.T) {
 	if word, err := stagedAction("", "SET NULL", "fk"); err != nil || word != "SET NULL" {
-		t.Fatalf("empty stages the live value, got %v %v", word, err)
+		t.Fatalf("empty stages the current value, got %v %v", word, err)
 	}
 	if word, err := stagedAction(" set null ", "NO ACTION", "fk"); err != nil || word != "SET NULL" {
 		t.Fatalf("case and spacing fold through the vocabulary, got %v %v", word, err)
@@ -73,37 +73,37 @@ func reasonCodeOf(t *testing.T, err error) string {
 // The classification driver: a self-referencing constraint keeps every
 // path off the catalog reads, so the plan classifies without a pooled
 // connection (nil is safe).
-func classifyFk(t *testing.T, live []domain.ForeignKeyMeta, draft []domain.StructureForeignKey, steps []structureStep) (foreignKeyPlan, error) {
+func classifyFk(t *testing.T, current []domain.ForeignKeyMeta, draft []domain.StructureForeignKey, steps []structureStep) (foreignKeyPlan, error) {
 	t.Helper()
 	conn := &Conn{}
-	liveColumns := []columnDefinition{{Name: "a"}, {Name: "b"}}
-	return conn.foreignKeyChanges(context.Background(), nil, "s", "t", "InnoDB", live, liveColumns, draft, steps)
+	currentColumns := []columnDefinition{{Name: "a"}, {Name: "b"}}
+	return conn.foreignKeyChanges(context.Background(), nil, "s", "t", "InnoDB", current, currentColumns, draft, steps)
 }
 
 func TestForeignKeyChangesClassification(t *testing.T) {
-	live := []domain.ForeignKeyMeta{
-		liveForeignKey("fk_self", []string{"a"}, "t", []string{"a"}, "NO ACTION", "NO ACTION"),
-		liveForeignKey("fk_other", []string{"b"}, "other", []string{"id"}, "NO ACTION", "NO ACTION"),
+	current := []domain.ForeignKeyMeta{
+		currentForeignKey("fk_self", []string{"a"}, "t", []string{"a"}, "NO ACTION", "NO ACTION"),
+		currentForeignKey("fk_other", []string{"b"}, "other", []string{"id"}, "NO ACTION", "NO ACTION"),
 	}
 
-	t.Run("echo renders nothing - renames project the live side", func(t *testing.T) {
+	t.Run("echo renders nothing - renames project the current side", func(t *testing.T) {
 		draft := []domain.StructureForeignKey{
 			{Origin: "fk_self", Name: "fk_self", Columns: []string{"b"}, RefTable: "t", RefColumns: []string{"b"}},
 			{Origin: "fk_other", Name: "fk_other", Columns: []string{"b"}, RefTable: "other", RefColumns: []string{"id"}},
 		}
 		steps := []structureStep{{kind: domain.StructureKindRename, draft: domain.StructureColumn{Origin: "a", Name: "b"}}}
-		plan, err := classifyFk(t, live, draft, steps)
+		plan, err := classifyFk(t, current, draft, steps)
 		if err != nil || !plan.empty() {
 			t.Fatalf("renamed-through constraints are unchanged, got %v %v", plan, err)
 		}
 	})
 
 	t.Run("an action change renders the drop+add pair on the same name", func(t *testing.T) {
-		live := []domain.ForeignKeyMeta{liveForeignKey("fk_self", []string{"a"}, "t", []string{"a"}, "NO ACTION", "NO ACTION")}
+		current := []domain.ForeignKeyMeta{currentForeignKey("fk_self", []string{"a"}, "t", []string{"a"}, "NO ACTION", "NO ACTION")}
 		draft := []domain.StructureForeignKey{
 			{Origin: "fk_self", Name: "fk_self", Columns: []string{"a"}, RefTable: "t", RefColumns: []string{"a"}, OnDelete: "cascade"},
 		}
-		plan, err := classifyFk(t, live, draft, nil)
+		plan, err := classifyFk(t, current, draft, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,8 +118,8 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 	// The rename path (origin != name) runs the schema-scope name gate,
 	// a catalog read — its assertion lives in the integration suite.
 
-	t.Run("an unclaimed live constraint is the whole-grid drop", func(t *testing.T) {
-		plan, err := classifyFk(t, live, []domain.StructureForeignKey{
+	t.Run("an unclaimed current constraint is the whole-grid drop", func(t *testing.T) {
+		plan, err := classifyFk(t, current, []domain.StructureForeignKey{
 			{Origin: "fk_other", Name: "fk_other", Columns: []string{"b"}, RefTable: "other", RefColumns: []string{"id"}},
 		}, nil)
 		if err != nil {
@@ -134,19 +134,19 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 	// too (new names run the schema-scope gate, a catalog read).
 
 	t.Run("a dropped column claimed by a survivor refuses", func(t *testing.T) {
-		live := []domain.ForeignKeyMeta{liveForeignKey("fk_other", []string{"b"}, "other", []string{"id"}, "NO ACTION", "NO ACTION")}
+		current := []domain.ForeignKeyMeta{currentForeignKey("fk_other", []string{"b"}, "other", []string{"id"}, "NO ACTION", "NO ACTION")}
 		steps := []structureStep{{kind: domain.StructureKindDrop, column: "b"}}
 		// fk_other survives the run (claimed, unchanged) and holds b.
 		draft := []domain.StructureForeignKey{
 			{Origin: "fk_other", Name: "fk_other", Columns: []string{"b"}, RefTable: "other", RefColumns: []string{"id"}},
 		}
-		_, err := classifyFk(t, live, draft, steps)
+		_, err := classifyFk(t, current, draft, steps)
 		if err == nil || reasonCodeOf(t, err) != "constraint_column_claimed" {
 			t.Fatalf("a surviving constraint must gate the drop, got %v", err)
 		}
 		// The run dropping that constraint (the row leaves the target
 		// set) releases the column.
-		if _, err := classifyFk(t, live, nil, steps); err != nil {
+		if _, err := classifyFk(t, current, nil, steps); err != nil {
 			t.Fatalf("a constraint the run drops must release its columns, got %v", err)
 		}
 	})
@@ -155,7 +155,7 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 		draft := []domain.StructureForeignKey{
 			{Origin: "fk_gone", Name: "fk_gone", Columns: []string{"a"}, RefTable: "t", RefColumns: []string{"a"}},
 		}
-		_, err := classifyFk(t, live, draft, nil)
+		_, err := classifyFk(t, current, draft, nil)
 		if err == nil || reasonCodeOf(t, err) != "constraint_origin_missing" {
 			t.Fatalf("a stale origin must refuse, got %v", err)
 		}
@@ -189,11 +189,11 @@ func TestForeignKeyChangesClassification(t *testing.T) {
 	})
 
 	t.Run("the nil draft edits nothing; the empty slice drops the grid", func(t *testing.T) {
-		plan, err := classifyFk(t, live, nil, nil)
+		plan, err := classifyFk(t, current, nil, nil)
 		if err != nil || !plan.empty() {
 			t.Fatalf("nil is no edits, got %v %v", plan, err)
 		}
-		plan, err = classifyFk(t, live, []domain.StructureForeignKey{}, nil)
+		plan, err = classifyFk(t, current, []domain.StructureForeignKey{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

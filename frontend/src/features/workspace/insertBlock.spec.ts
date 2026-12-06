@@ -48,6 +48,6 @@ describe('partitionRowRefs', () => {
       { kind: 'coordinate' as const, index: 0, pageEpoch: 7 },
       { kind: 'identity' as const, rowId: 'b' },
     ]
-    expect(partitionRowRefs(refs)).toEqual({ liveRows: [3, 0], insertIds: ['a', 'b'] })
+    expect(partitionRowRefs(refs)).toEqual({ currentRows: [3, 0], insertIds: ['a', 'b'] })
   })
 })

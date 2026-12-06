@@ -73,7 +73,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 		}
 		return create
 	}
-	liveIndexes := func() []domain.IndexMeta {
+	currentIndexes := func() []domain.IndexMeta {
 		t.Helper()
 		info, err := conn.TableInfo(ctx, schema, "sink")
 		if err != nil {
@@ -114,7 +114,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 	// invisible, nil comment — each spells "carry the live value".
 	indexEcho := func() []domain.StructureIndex {
 		t.Helper()
-		metas := liveIndexes()
+		metas := currentIndexes()
 		rows := make([]domain.StructureIndex, 0, len(metas))
 		for _, meta := range metas {
 			if meta.Name == "PRIMARY" {
@@ -126,11 +126,11 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 	}
 
 	t.Run("echo_plans_zero_statements_across_index_families", func(t *testing.T) {
-		metas := liveIndexes()
+		metas := currentIndexes()
 		for _, family := range []string{"ft_doc", "sp_loc", "k_mem", "k_label", "k_expr"} {
 			meta, ok := indexByName(metas, family)
 			if !ok {
-				t.Fatalf("live read lost the %s index: %+v", family, metas)
+				t.Fatalf("current read lost the %s index: %+v", family, metas)
 			}
 			_ = meta
 		}
@@ -291,18 +291,18 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(info.ForeignKeys) != 1 {
-			t.Fatalf("live fk read: %+v", info.ForeignKeys)
+			t.Fatalf("current fk read: %+v", info.ForeignKeys)
 		}
-		live := info.ForeignKeys[0]
-		if live.Name != "fk_customer" || live.OnUpdate != "CASCADE" || live.OnDelete != "SET NULL" {
-			t.Fatalf("the constraint landed wrong: %+v", live)
+		current := info.ForeignKeys[0]
+		if current.Name != "fk_customer" || current.OnUpdate != "CASCADE" || current.OnDelete != "SET NULL" {
+			t.Fatalf("the constraint landed wrong: %+v", current)
 		}
 
 		// The untouched echo of the applied constraint must plan zero.
 		echo := domain.StructureForeignKey{
-			Origin: live.Name, Name: live.Name,
-			Columns: live.Columns, RefTable: live.RefTable, RefColumns: live.RefColumns,
-			OnUpdate: wireActionWord(live.OnUpdate), OnDelete: wireActionWord(live.OnDelete),
+			Origin: current.Name, Name: current.Name,
+			Columns: current.Columns, RefTable: current.RefTable, RefColumns: current.RefColumns,
+			OnUpdate: wireActionWord(current.OnUpdate), OnDelete: wireActionWord(current.OnDelete),
 		}
 		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: []domain.StructureForeignKey{echo}})
@@ -455,7 +455,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		}
 		return rows
 	}
-	liveChecks := func() []domain.CheckMeta {
+	currentChecks := func() []domain.CheckMeta {
 		t.Helper()
 		info, err := conn.TableInfo(ctx, schema, "orders")
 		if err != nil {
@@ -485,15 +485,15 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 
 		// The live read round-trips the bare condition and the default
 		// enforced state.
-		live := liveChecks()
-		if len(live) != 1 || live[0].Name != "orders_chk_1" || live[0].Expression != "`total` >= 0" || !live[0].Enforced {
-			t.Fatalf("the check landed wrong: %+v", live)
+		current := currentChecks()
+		if len(current) != 1 || current[0].Name != "orders_chk_1" || current[0].Expression != "`total` >= 0" || !current[0].Enforced {
+			t.Fatalf("the check landed wrong: %+v", current)
 		}
 
 		// The untouched echo of the applied constraint must plan zero —
 		// the loaded spelling stages back byte-stable.
 		echo := domain.StructureCheck{
-			Origin: live[0].Name, Name: live[0].Name, Expression: live[0].Expression,
+			Origin: current[0].Name, Name: current[0].Name, Expression: current[0].Expression,
 		}
 		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: []domain.StructureCheck{echo}})
@@ -524,8 +524,8 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
-		if live := liveChecks(); len(live) != 1 || live[0].Expression != "`total` > 0" {
-			t.Fatalf("the condition did not land: %+v", live)
+		if current := currentChecks(); len(current) != 1 || current[0].Expression != "`total` > 0" {
+			t.Fatalf("the condition did not land: %+v", current)
 		}
 	})
 
@@ -550,8 +550,8 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		}
 		// The flag reads back through the version conditional comment
 		// the create statement wraps it in.
-		if live := liveChecks(); len(live) != 1 || live[0].Enforced {
-			t.Fatalf("the flip did not land: %+v", live)
+		if current := currentChecks(); len(current) != 1 || current[0].Enforced {
+			t.Fatalf("the flip did not land: %+v", current)
 		}
 
 		restored := true
@@ -565,8 +565,8 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash); err != nil {
 			t.Fatalf("the flip back: %v", err)
 		}
-		if live := liveChecks(); len(live) != 1 || !live[0].Enforced {
-			t.Fatalf("the restore did not land: %+v", live)
+		if current := currentChecks(); len(current) != 1 || !current[0].Enforced {
+			t.Fatalf("the restore did not land: %+v", current)
 		}
 	})
 
@@ -651,7 +651,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		}
 		return rows
 	}
-	liveTriggers := func() []domain.TriggerMeta {
+	currentTriggers := func() []domain.TriggerMeta {
 		t.Helper()
 		info, err := conn.TableInfo(ctx, schema, "orders")
 		if err != nil {
@@ -664,7 +664,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 	// (a missing row would be a whole-grid drop).
 	triggerEcho := func() []domain.StructureTrigger {
 		rows := make([]domain.StructureTrigger, 0, 2)
-		for _, trigger := range liveTriggers() {
+		for _, trigger := range currentTriggers() {
 			rows = append(rows, domain.StructureTrigger{
 				Origin: trigger.Name, Name: trigger.Name, Timing: trigger.Timing,
 				Event: trigger.Event, Body: trigger.Body,
@@ -672,9 +672,9 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		}
 		return rows
 	}
-	// liveGroupOrder reads one group's execution order straight off
+	// currentGroupOrder reads one group's execution order straight off
 	// the catalog's ACTION_ORDER.
-	liveGroupOrder := func(timing, event string) []string {
+	currentGroupOrder := func(timing, event string) []string {
 		t.Helper()
 		rows, err := control.QueryContext(ctx, `
 			SELECT trigger_name FROM information_schema.triggers
@@ -724,10 +724,10 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
 
-		live := liveTriggers()
-		if len(live) != 1 || live[0].Name != "orders_trg_a" || live[0].Timing != "BEFORE" ||
-			live[0].Event != "INSERT" || live[0].Body != "SET NEW.total = COALESCE(NEW.total, 0)" {
-			t.Fatalf("the trigger landed wrong: %+v", live)
+		current := currentTriggers()
+		if len(current) != 1 || current[0].Name != "orders_trg_a" || current[0].Timing != "BEFORE" ||
+			current[0].Event != "INSERT" || current[0].Body != "SET NEW.total = COALESCE(NEW.total, 0)" {
+			t.Fatalf("the trigger landed wrong: %+v", current)
 		}
 
 		// The untouched echo of the applied trigger must plan zero —
@@ -761,8 +761,8 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		if err != nil || result.Applied != 2 || len(result.Statuses) != 2 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
-		if live := liveTriggers(); len(live) != 1 || live[0].Body != "SET NEW.total = IFNULL(NEW.total, 0)" {
-			t.Fatalf("the body did not land: %+v", live)
+		if current := currentTriggers(); len(current) != 1 || current[0].Body != "SET NEW.total = IFNULL(NEW.total, 0)" {
+			t.Fatalf("the body did not land: %+v", current)
 		}
 	})
 
@@ -786,7 +786,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		}
 		// The slot survives the drop+create: a stays ahead of b instead
 		// of silently falling to the group's tail.
-		if order := liveGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
+		if order := currentGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
 			order[0] != "orders_trg_a" || order[1] != "orders_trg_b" {
 			t.Fatalf("the execution order drifted: %v", order)
 		}
@@ -815,7 +815,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
-		if order := liveGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
+		if order := currentGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
 			order[0] != "orders_trg_a" || order[1] != "orders_trg_c" {
 			t.Fatalf("the execution order drifted: %v", order)
 		}
@@ -843,7 +843,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		if err != nil || result.Applied != 2 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
-		if order := liveGroupOrder("AFTER", "UPDATE"); len(order) != 1 || order[0] != "orders_trg_c" {
+		if order := currentGroupOrder("AFTER", "UPDATE"); len(order) != 1 || order[0] != "orders_trg_c" {
 			t.Fatalf("the mover did not land in its new group: %v", order)
 		}
 	})
@@ -928,7 +928,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	// The catalog's counter value, whatever its caching state: staging
 	// exactly it back must plan nothing (the same-source comparison the
 	// always-sending client relies on).
-	liveCounter := func() string {
+	currentCounter := func() string {
 		t.Helper()
 		var counter sql.NullString
 		if err := control.QueryRowContext(ctx, `
@@ -945,7 +945,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	// The live charset and collation read the same way: a server whose
 	// utf8mb4 default collation differs from the 8.0 one still echoes
 	// clean.
-	liveCharsetAndCollation := func() (string, string) {
+	currentCharsetAndCollation := func() (string, string) {
 		t.Helper()
 		var charset, collation sql.NullString
 		if err := control.QueryRowContext(ctx, `
@@ -960,14 +960,14 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	}
 
 	t.Run("echo_with_live_words_plans_nothing", func(t *testing.T) {
-		liveCharset, liveCollation := liveCharsetAndCollation()
+		currentCharset, currentCollation := currentCharsetAndCollation()
 		draft := domain.StructureDraft{
 			Columns:       columnEcho(),
 			Engine:        ptrString("innodb"),    // the catalog's CamelCase, case-insensitive
-			Charset:       ptrString(liveCharset), // derived from the collation
-			Collation:     ptrString(liveCollation),
+			Charset:       ptrString(currentCharset), // derived from the collation
+			Collation:     ptrString(currentCollation),
 			RowFormat:     ptrString("compact"), // same, and uppercased only when it renders
-			AutoIncrement: ptrString(liveCounter()),
+			AutoIncrement: ptrString(currentCounter()),
 			TableComment:  ptrString("seed"),
 		}
 		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
@@ -975,7 +975,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(plan.Statements) != 0 {
-			t.Fatalf("a live echo must plan nothing, got %+v", plan.Statements)
+			t.Fatalf("a current echo must plan nothing, got %+v", plan.Statements)
 		}
 	})
 

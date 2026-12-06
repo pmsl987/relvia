@@ -116,13 +116,13 @@ function renderedNullable(draft: StructureDraftColumn): boolean {
 
 /** The live column's rare attributes in the wire's own states — the
  *  comparison baseline for the fields the draft stages over them. */
-function liveAutoIncrement(live: ColumnMeta): boolean {
+function currentAutoIncrement(live: ColumnMeta): boolean {
   return (live.extra ?? '').includes('auto_increment')
 }
-function liveInvisible(live: ColumnMeta): boolean {
+function currentInvisible(live: ColumnMeta): boolean {
   return (live.extra ?? '').includes('INVISIBLE')
 }
-function liveOnUpdate(live: ColumnMeta): string {
+function currentOnUpdate(live: ColumnMeta): string {
   const marker = (live.extra ?? '').indexOf('on update ')
   return marker >= 0 ? (live.extra as string).slice(marker + 'on update '.length).trim() : ''
 }
@@ -153,14 +153,14 @@ export function changedFields(
   // wire's own states from the live column at load); a field fires
   // when its staged state diverges from the live one.
   const onAuto = draft.autoIncrement === 'on'
-  if (onAuto !== liveAutoIncrement(live)) fields.push('auto_increment')
-  if (draft.onUpdate !== liveOnUpdate(live)) fields.push('on_update')
+  if (onAuto !== currentAutoIncrement(live)) fields.push('auto_increment')
+  if (draft.onUpdate !== currentOnUpdate(live)) fields.push('on_update')
   if (draft.charset !== (live.charset ?? '') ||
       draft.collation !== (live.collation ?? '')) {
     fields.push('charset')
   }
   const onInvisible = draft.invisible === 'on'
-  if (onInvisible !== liveInvisible(live)) fields.push('invisible')
+  if (onInvisible !== currentInvisible(live)) fields.push('invisible')
   return fields
 }
 
@@ -203,21 +203,21 @@ export function diffStructure(
   draft: StructureDraftColumn[],
   primaryKeys: readonly string[] = [],
 ): StructureChange[] {
-  const liveByName = new Map(original.map((column) => [column.name, column]))
+  const currentByName = new Map(original.map((column) => [column.name, column]))
   const changes: StructureChange[] = []
   const claimed = new Set<string>()
 
   // Moves: of the claimed rows' live indices in draft order, the
   // longest already-sorted subsequence stays put and the rest count
   // as moved.
-  const claimedOrder: Array<{ id: number; origin: string; liveIndex: number }> = []
+  const claimedOrder: Array<{ id: number; origin: string; currentIndex: number }> = []
   for (const row of draft) {
     if (row.origin === null) continue
-    const liveIndex = original.findIndex((column) => column.name === row.origin)
-    if (liveIndex >= 0) claimedOrder.push({ id: row.id, origin: row.origin, liveIndex })
+    const currentIndex = original.findIndex((column) => column.name === row.origin)
+    if (currentIndex >= 0) claimedOrder.push({ id: row.id, origin: row.origin, currentIndex })
   }
   const movedRowIds = new Set<number>()
-  const stays = seatStays(claimedOrder.map((entry) => entry.liveIndex))
+  const stays = seatStays(claimedOrder.map((entry) => entry.currentIndex))
   claimedOrder.forEach((entry, position) => {
     if (!stays.has(position)) movedRowIds.add(entry.id)
   })
@@ -227,7 +227,7 @@ export function diffStructure(
       changes.push({ kind: 'add', column })
       continue
     }
-    const live = liveByName.get(column.origin)
+    const live = currentByName.get(column.origin)
     if (!live) continue // a vanished origin is the plan channel's error to raise
     claimed.add(column.origin)
     const fields = changedFields(live, column, primaryKeys)

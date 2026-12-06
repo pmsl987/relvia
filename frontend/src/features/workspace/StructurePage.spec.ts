@@ -72,7 +72,7 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * shared ref the tests drive.
  */
 
-const liveColumns: ColumnMeta[] = [
+const currentColumns: ColumnMeta[] = [
   { name: 'id', type: 'int', nullable: false, is_primary: true, comment: '' },
   { name: 'label', type: 'varchar(50)', nullable: true, is_primary: false, comment: '' },
   { name: 'gen', type: 'int', nullable: true, is_primary: false, comment: '' },
@@ -96,7 +96,7 @@ const server = setupServer(
   http.post('*/rpc', async ({ request }) => {
     const body = await rpcBody(request)
     if (body.method === 'metadata.columns') {
-      return ok(liveColumns)
+      return ok(currentColumns)
     }
     if (body.method === 'metadata.table_info') {
       return ok({
@@ -308,7 +308,7 @@ function withSecondaryIndex(): void {
   server.use(
     http.post('*/rpc', async ({ request }) => {
       const body = await rpcBody(request)
-      if (body.method === 'metadata.columns') return ok(liveColumns)
+      if (body.method === 'metadata.columns') return ok(currentColumns)
       if (body.method === 'metadata.table_info') {
         return ok({
           properties: [],
@@ -498,7 +498,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'structure.plan') {
           return HttpResponse.json({ ok: false, error: { code: 'structure.plan_failed' } })
         }
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -544,7 +544,7 @@ describe('the fields grid write verbs', () => {
           captured.plans.push(body.params)
           return ok(emptyPlan)
         }
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -586,7 +586,7 @@ describe('the fields grid write verbs', () => {
           captured.plans.push(body.params)
           return ok(emptyPlan)
         }
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -613,7 +613,7 @@ describe('the fields grid write verbs', () => {
           })
         }
         if (body.method === 'structure.plan') return ok(emptyPlan)
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -636,7 +636,7 @@ describe('the fields grid write verbs', () => {
           await new Promise((resolve) => setTimeout(resolve, 300))
           return ok(emptyApply)
         }
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -673,7 +673,7 @@ describe('the fields grid write verbs', () => {
           await new Promise((resolve) => setTimeout(resolve, 300))
           return ok(emptyApply)
         }
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
@@ -834,7 +834,7 @@ describe('the foreign keys grid write verbs', () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
         const body = await rpcBody(request)
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({
             properties: [],
@@ -980,7 +980,7 @@ describe('the checks grid write verbs', () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
         const body = await rpcBody(request)
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({
             properties: [],
@@ -1107,7 +1107,7 @@ describe('the triggers grid write verbs', () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
         const body = await rpcBody(request)
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return ok({
             properties: [],
@@ -1272,7 +1272,7 @@ describe('the options form tab', () => {
     server.use(
       http.post('*/rpc', async ({ request }) => {
         const body = await rpcBody(request)
-        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
         if (body.method === 'metadata.table_info') {
           return HttpResponse.json({ ok: false, error: { code: 'driver.query_failed' } })
         }

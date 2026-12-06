@@ -17,7 +17,7 @@ function draftRow(overrides: Partial<StructureDraftForeignKey> = {}): StructureD
   }
 }
 
-function liveRow(overrides: Partial<ForeignKeyMeta> = {}): ForeignKeyMeta {
+function currentRow(overrides: Partial<ForeignKeyMeta> = {}): ForeignKeyMeta {
   return {
     name: 'fk_a',
     columns: ['a'],
@@ -60,8 +60,8 @@ describe('parseReferenceText', () => {
 
 describe('diffForeignKeys', () => {
   it('an untouched row renders nothing; a dropped live name is a drop', () => {
-    expect(diffForeignKeys([liveRow()], [draftRow()])).toEqual([])
-    expect(diffForeignKeys([liveRow()], [])).toEqual([{ kind: 'drop', origin: 'fk_a' }])
+    expect(diffForeignKeys([currentRow()], [draftRow()])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'fk_a' }])
   })
 
   it('a new row is an add; any definition change is a redefine naming the fields', () => {
@@ -69,7 +69,7 @@ describe('diffForeignKeys', () => {
       { kind: 'add', fk: expect.objectContaining({ name: 'fk_a' }) },
     ])
     const changes = diffForeignKeys(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ onDelete: 'cascade' })],
     )
     expect(changes).toHaveLength(1)
@@ -77,24 +77,24 @@ describe('diffForeignKeys', () => {
   })
 
   it('the NO ACTION / RESTRICT synonym folds in the comparison only', () => {
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'cascade' })])).toHaveLength(1)
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'cascade' })])).toHaveLength(1)
   })
 
   it('the comparison is case-insensitive across the server spellings', () => {
     // the staged word is lowercase; the live side keeps the server's
     // own spelling
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
-    expect(diffForeignKeys([liveRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
+    expect(diffForeignKeys([currentRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
   })
 
   it('an untouched action never reads as a change (the live value carries)', () => {
-    expect(diffForeignKeys([liveRow({ on_update: 'CASCADE', on_delete: 'SET NULL' })], [draftRow()])).toEqual([])
+    expect(diffForeignKeys([currentRow({ on_update: 'CASCADE', on_delete: 'SET NULL' })], [draftRow()])).toEqual([])
   })
 
   it('column order is part of the definition', () => {
     const changes = diffForeignKeys(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ columns: ['b', 'a'], referenceText: 'other(id)' })],
     )
     expect(changes).toHaveLength(1)

@@ -97,7 +97,7 @@ const hasOnUpdate = computed(() => {
 /** The live column's own clause — the switching-on checkbox restores
  *  a precision variant verbatim (the draft's 'none' waystation does
  *  not keep it; the live column is its source). */
-const liveOnUpdateClause = computed(() => {
+const currentOnUpdateClause = computed(() => {
   const live = props.live?.extra ?? ''
   const marker = live.indexOf('on update ')
   return marker >= 0 ? live.slice(marker + 'on update '.length).trim() : ''
@@ -108,7 +108,7 @@ const liveOnUpdateClause = computed(() => {
  *  word. */
 function stageOnUpdate(): string {
   if (hasOnUpdate.value) return onUpdate.value
-  return liveOnUpdateClause.value !== '' ? liveOnUpdateClause.value : 'CURRENT_TIMESTAMP'
+  return currentOnUpdateClause.value !== '' ? currentOnUpdateClause.value : 'CURRENT_TIMESTAMP'
 }
 
 const charsetOptions = computed(() =>
@@ -137,7 +137,7 @@ function stageCharset(nextCharset: string): void {
 const stagedAutoIncrement = computed(
   () => (props.row?.autoIncrement === 'on') !== (props.live?.extra ?? '').includes('auto_increment'),
 )
-const stagedOnUpdate = computed(() => (props.row?.onUpdate ?? '') !== liveOnUpdateClause.value)
+const stagedOnUpdate = computed(() => (props.row?.onUpdate ?? '') !== currentOnUpdateClause.value)
 const stagedCharset = computed(
   () => (props.row?.charset ?? props.live?.charset ?? '') !== (props.live?.charset ?? ''),
 )

@@ -446,9 +446,9 @@ const widthOverrides = ref<Record<string, number>>({})
  *  one gesture covers a mixed batch. */
 function removeRowsByRefs(refs: DataRowRef[]): void {
   edit.runGesture(() => {
-    const { liveRows, insertIds } = partitionRowRefs(refs)
+    const { currentRows, insertIds } = partitionRowRefs(refs)
     for (const id of insertIds) edit.removeInsert(id)
-    if (liveRows.length > 0) edit.stageDeletes(liveRows)
+    if (currentRows.length > 0) edit.stageDeletes(currentRows)
   })
 }
 
@@ -1099,7 +1099,7 @@ function nullEligibleCells(
 
 /** The live coordinate of a revert target — insert rows never carry
  * one (the menu suppresses their revert targets). */
-function liveIndexOf(ref: DataRowRef): number | null {
+function currentIndexOf(ref: DataRowRef): number | null {
   return ref.kind === 'coordinate' ? ref.index : null
 }
 
@@ -1164,7 +1164,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
     label: () => t('cellMenu.undo'),
     run: (scope) => {
       const target = scope.unstageCell
-      const row = target ? liveIndexOf(target.rowId) : null
+      const row = target ? currentIndexOf(target.rowId) : null
       if (row !== null && target) edit.unstageCell(row, target.field)
     },
   },
@@ -1182,7 +1182,7 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
       // the insert channel — one gesture covers a mixed selection.
       edit.runGesture(() => {
         const live = targets
-          .map((target) => ({ row: liveIndexOf(target.rowId), column: target.field }))
+          .map((target) => ({ row: currentIndexOf(target.rowId), column: target.field }))
           .filter((target): target is { row: number; column: string } => target.row !== null)
         if (live.length > 0) edit.unstageCells(live)
         for (const target of targets) {
@@ -1218,11 +1218,11 @@ const dataMenuEntries: MenuEntry<DataRowRef>[] = [
         : t('cellMenu.undeleteRow'),
     run: (scope) => {
       const rows = (scope.restoreBatchIds ?? [])
-        .map((ref) => liveIndexOf(ref))
+        .map((ref) => currentIndexOf(ref))
         .filter((row): row is number => row !== null)
       if (rows.length > 0) edit.unstageDeletes(rows)
       else {
-        const row = liveIndexOf(scope.rowId)
+        const row = currentIndexOf(scope.rowId)
         if (row !== null) edit.unstageDelete(row)
       }
     },
@@ -1302,11 +1302,11 @@ const runRowDelete = useDraftRowDelete<DataRowRef>(() => ({
   rowIdAt: (rowIndex) => resolveDisplayRow(rowIndex),
   deleteOne: (ref) => removeRowsByRefs([ref]),
   restoreOne: (ref) => {
-    const row = liveIndexOf(ref)
+    const row = currentIndexOf(ref)
     if (row !== null) edit.unstageDelete(row)
   },
   deletedOf: (ref) => {
-    const row = liveIndexOf(ref)
+    const row = currentIndexOf(ref)
     return row !== null && edit.deletedRows.value.has(row)
   },
   deleteMany: (refs) => removeRowsByRefs(refs),

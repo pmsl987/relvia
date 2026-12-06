@@ -13,21 +13,21 @@ func boolPointer(value bool) *bool { return &value }
 func intPointer(value int) *int { return &value }
 
 func TestIndexChangesRefusesExplicitlyClearedParts(t *testing.T) {
-	live := []indexDefinition{liveIndex("k_a", "BTREE", colPart("a"))}
-	liveColumns := []columnDefinition{{Name: "a"}}
+	current := []indexDefinition{currentIndex("k_a", "BTREE", colPart("a"))}
+	currentColumns := []columnDefinition{{Name: "a"}}
 	// Present-but-empty parts: an explicit clear, refused.
 	draft := []domain.StructureIndex{
 		{Origin: "k_a", Name: "k_a", Parts: []domain.StructureIndexPart{}},
 	}
-	_, err := indexChanges(live, draft, "", liveColumns, nil, false)
+	_, err := indexChanges(current, draft, "", currentColumns, nil, false)
 	if err == nil || !strings.Contains(err.Error(), "at least one key part") {
 		t.Fatalf("cleared parts must refuse, got %v", err)
 	}
 	// Absent parts carry the live list — the echo stays clause-free.
 	draft = []domain.StructureIndex{{Origin: "k_a", Name: "k_a"}}
-	plan, err := indexChanges(live, draft, "", liveColumns, nil, false)
+	plan, err := indexChanges(current, draft, "", currentColumns, nil, false)
 	if err != nil || !plan.empty() {
-		t.Fatalf("absent parts must carry live, got plan %v err %v", plan, err)
+		t.Fatalf("absent parts must carry current, got plan %v err %v", plan, err)
 	}
 }
 
@@ -75,7 +75,7 @@ func TestModernStatisticsBanner(t *testing.T) {
 	}
 }
 
-func liveIndex(name, kind string, parts ...indexPart) indexDefinition {
+func currentIndex(name, kind string, parts ...indexPart) indexDefinition {
 	return indexDefinition{Name: name, Kind: kind, Parts: parts}
 }
 
@@ -106,19 +106,19 @@ func TestIndexKindWord(t *testing.T) {
 }
 
 func TestIndexChangesClassification(t *testing.T) {
-	liveColumns := []columnDefinition{
-		liveColumn("id", "int"),
-		liveColumn("a", "int"),
-		liveColumn("b", "varchar(50)"),
-		liveColumn("c", "int"),
+	currentColumns := []columnDefinition{
+		currentColumn("id", "int"),
+		currentColumn("a", "int"),
+		currentColumn("b", "varchar(50)"),
+		currentColumn("c", "int"),
 	}
-	live := []indexDefinition{
-		liveIndex("k_a", "BTREE", colPart("a")),
-		liveIndex("k_b", "BTREE", colPart("b"), colPart("c")),
-		liveIndex("k_u", "BTREE", colPart("b")),
+	current := []indexDefinition{
+		currentIndex("k_a", "BTREE", colPart("a")),
+		currentIndex("k_b", "BTREE", colPart("b"), colPart("c")),
+		currentIndex("k_u", "BTREE", colPart("b")),
 	}
-	live[2].Unique = true
-	live[2].Comment = "lookup"
+	current[2].Unique = true
+	current[2].Comment = "lookup"
 	steps := []structureStep{}
 	// The untouched companions every case claims so the plan isolates
 	// the row under test (whole-grid semantics drops the unclaimed).
@@ -149,7 +149,7 @@ func TestIndexChangesClassification(t *testing.T) {
 			want:  nil,
 		},
 		{
-			name: "unclaimed live index drops (whole-grid semantics)",
+			name: "unclaimed current index drops (whole-grid semantics)",
 			draft: []domain.StructureIndex{
 				draftIndex("k_a", "k_a", wirePart("a")),
 			},
@@ -172,7 +172,7 @@ func TestIndexChangesClassification(t *testing.T) {
 			want: []string{"DROP INDEX `k_u`", "ADD INDEX `k_u` (`b`) COMMENT 'lookup'"},
 		},
 		{
-			name: "a definition edit on a live unique index carries UNIQUE and the live comment",
+			name: "a definition edit on a current unique index carries UNIQUE and the current comment",
 			draft: append(without("k_u"),
 				domain.StructureIndex{
 					Origin: "k_u", Name: "k_u",
@@ -221,7 +221,7 @@ func TestIndexChangesClassification(t *testing.T) {
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			plan, err := indexChanges(live, testCase.draft, "InnoDB", liveColumns, steps, true)
+			plan, err := indexChanges(current, testCase.draft, "InnoDB", currentColumns, steps, true)
 			if testCase.errCode != "" {
 				if testCase.want != nil {
 					t.Skipf("table misuse: want with errCode")
@@ -260,23 +260,23 @@ func conflictReasonCode(err error) string {
 }
 
 func TestIndexChangesColumnInteraction(t *testing.T) {
-	liveColumns := []columnDefinition{
-		liveColumn("id", "int"),
-		liveColumn("a", "int"),
-		liveColumn("b", "varchar(50)"),
+	currentColumns := []columnDefinition{
+		currentColumn("id", "int"),
+		currentColumn("a", "int"),
+		currentColumn("b", "varchar(50)"),
 	}
-	live := []indexDefinition{
-		liveIndex("k_a", "BTREE", colPart("a")),
-		liveIndex("k_ab", "BTREE", colPart("a"), colPart("b")),
+	current := []indexDefinition{
+		currentIndex("k_a", "BTREE", colPart("a")),
+		currentIndex("k_ab", "BTREE", colPart("a"), colPart("b")),
 	}
 
 	t.Run("a renamed column passes through an untouched index", func(t *testing.T) {
 		steps := []structureStep{{kind: domain.StructureKindRename, column: "a",
 			draft: domain.StructureColumn{Origin: "a", Name: "a2"}}}
-		plan, err := indexChanges(live, []domain.StructureIndex{
+		plan, err := indexChanges(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_a", wirePart("a")),
 			draftIndex("k_ab", "k_ab", wirePart("a"), wirePart("b")),
-		}, "InnoDB", liveColumns, steps, true)
+		}, "InnoDB", currentColumns, steps, true)
 		if err != nil {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
@@ -287,10 +287,10 @@ func TestIndexChangesColumnInteraction(t *testing.T) {
 
 	t.Run("a dropped column shrinks an untouched index silently", func(t *testing.T) {
 		steps := []structureStep{{kind: domain.StructureKindDrop, column: "b"}}
-		plan, err := indexChanges(live, []domain.StructureIndex{
+		plan, err := indexChanges(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_a", wirePart("a")),
 			draftIndex("k_ab", "k_ab", wirePart("a"), wirePart("b")),
-		}, "InnoDB", liveColumns, steps, true)
+		}, "InnoDB", currentColumns, steps, true)
 		if err != nil {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
@@ -307,10 +307,10 @@ func TestIndexChangesColumnInteraction(t *testing.T) {
 			{kind: domain.StructureKindDrop, column: "a"},
 			{kind: domain.StructureKindDrop, column: "b"},
 		}
-		plan, err := indexChanges(live, []domain.StructureIndex{
+		plan, err := indexChanges(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_a", wirePart("a")),
 			draftIndex("k_ab", "k_ab", wirePart("a"), wirePart("b")),
-		}, "InnoDB", liveColumns, steps, true)
+		}, "InnoDB", currentColumns, steps, true)
 		if err != nil {
 			t.Fatalf("indexChanges() error: %v", err)
 		}
@@ -396,13 +396,13 @@ func TestRenderAddIndexClause(t *testing.T) {
 }
 
 func TestSimulateIndexNameEvolution(t *testing.T) {
-	live := []indexDefinition{
-		liveIndex("k_a", "BTREE", colPart("a")),
-		liveIndex("k_b", "BTREE", colPart("b")),
+	current := []indexDefinition{
+		currentIndex("k_a", "BTREE", colPart("a")),
+		currentIndex("k_b", "BTREE", colPart("b")),
 	}
 
 	t.Run("rename onto a living other index refuses", func(t *testing.T) {
-		err := simulateIndexNameEvolution(live, []domain.StructureIndex{
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_b", wirePart("a")),
 		})
 		if conflictReasonCode(err) != "index_rename_collision" {
@@ -411,7 +411,7 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 	})
 
 	t.Run("add onto a living name refuses", func(t *testing.T) {
-		err := simulateIndexNameEvolution(live, []domain.StructureIndex{
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
 			draftIndex("", "k_b", wirePart("a")),
 		})
 		if conflictReasonCode(err) != "index_name_exists" {
@@ -422,7 +422,7 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 	t.Run("rename onto a name the same draft frees passes", func(t *testing.T) {
 		// k_b is being renamed away in the same draft, so k_a may take
 		// its name.
-		err := simulateIndexNameEvolution(live, []domain.StructureIndex{
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_b", wirePart("a")),
 			draftIndex("k_b", "k_c", wirePart("b")),
 		})
@@ -432,7 +432,7 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 	})
 
 	t.Run("untouched draft passes", func(t *testing.T) {
-		err := simulateIndexNameEvolution(live, []domain.StructureIndex{
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_a", wirePart("a")),
 			draftIndex("k_b", "k_b", wirePart("b")),
 		})
@@ -443,19 +443,19 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 }
 
 func TestAutoIncrementSeatCheck(t *testing.T) {
-	liveColumns := []columnDefinition{
+	currentColumns := []columnDefinition{
 		{Name: "id", Type: "int", Extra: "auto_increment"},
-		liveColumn("a", "int"),
-		liveColumn("b", "int"),
+		currentColumn("a", "int"),
+		currentColumn("b", "int"),
 	}
-	liveIndexes := []indexDefinition{
-		liveIndex("k_a", "BTREE", colPart("a")),
+	currentIndexes := []indexDefinition{
+		currentIndex("k_a", "BTREE", colPart("a")),
 	}
 
 	t.Run("no key anywhere refuses", func(t *testing.T) {
-		err := autoIncrementSeatCheck(liveColumns,
+		err := autoIncrementSeatCheck(currentColumns,
 			pkPlan{drop: true, members: []string{"a"}},
-			liveIndexes,
+			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
 			nil)
 		if conflictReasonCode(err) != "pk_auto_increment" {
@@ -465,9 +465,9 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 
 	t.Run("a secondary key covers it", func(t *testing.T) {
 		// k_a staged with the auto_increment column as a part.
-		err := autoIncrementSeatCheck(liveColumns,
+		err := autoIncrementSeatCheck(currentColumns,
 			pkPlan{drop: true, members: []string{"a"}},
-			liveIndexes,
+			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("id"))},
 			nil)
 		if err != nil {
@@ -476,9 +476,9 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 	})
 
 	t.Run("staying in the PK passes", func(t *testing.T) {
-		err := autoIncrementSeatCheck(liveColumns,
+		err := autoIncrementSeatCheck(currentColumns,
 			pkPlan{members: []string{"id"}},
-			liveIndexes,
+			currentIndexes,
 			[]domain.StructureIndex{draftIndex("k_a", "k_a", wirePart("a"))},
 			nil)
 		if err != nil {
@@ -490,9 +490,9 @@ func TestAutoIncrementSeatCheck(t *testing.T) {
 		// The regression: a key the draft leaves alone plans no key
 		// clauses, and its members must still count — the standard
 		// auto_increment primary-key table plans clean.
-		err := autoIncrementSeatCheck(liveColumns,
+		err := autoIncrementSeatCheck(currentColumns,
 			pkPlan{members: []string{"id"}},
-			liveIndexes,
+			currentIndexes,
 			nil, // no index edits
 			nil)
 		if err != nil {

@@ -8,17 +8,17 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-func liveTrigger(name, timing, event, body string, order int64) triggerDefinition {
+func currentTrigger(name, timing, event, body string, order int64) triggerDefinition {
 	return triggerDefinition{Name: name, Timing: timing, Event: event, Body: body, Order: order}
 }
 
 // The classification driver: rows that keep name == origin stay off the
 // schema-scope name gate (the one catalog read), so the plan
 // classifies without a pooled connection (nil is safe).
-func classifyTrigger(t *testing.T, live []triggerDefinition, draft []domain.StructureTrigger) (triggerPlan, error) {
+func classifyTrigger(t *testing.T, current []triggerDefinition, draft []domain.StructureTrigger) (triggerPlan, error) {
 	t.Helper()
 	conn := &Conn{}
-	return conn.triggerChanges(context.Background(), nil, "s", "t", live, draft)
+	return conn.triggerChanges(context.Background(), nil, "s", "t", current, draft)
 }
 
 func TestTriggerCreateClauseSpellsTheWords(t *testing.T) {
@@ -50,8 +50,8 @@ func TestTriggerCreateClauseSpellsTheWords(t *testing.T) {
 }
 
 func TestTriggerChangesClassification(t *testing.T) {
-	live := []triggerDefinition{
-		liveTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.updated_at = CURRENT_TIMESTAMP", 1),
+	current := []triggerDefinition{
+		currentTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.updated_at = CURRENT_TIMESTAMP", 1),
 	}
 
 	t.Run("an echo renders nothing", func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 			{Origin: "orders_trg_1", Name: "orders_trg_1", Timing: "BEFORE", Event: "INSERT",
 				Body: "SET NEW.updated_at = CURRENT_TIMESTAMP"},
 		}
-		plan, err := classifyTrigger(t, live, draft)
+		plan, err := classifyTrigger(t, current, draft)
 		if err != nil || !plan.empty() {
 			t.Fatalf("the unchanged row renders no statements, got %v %v", plan, err)
 		}
@@ -70,7 +70,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 			{Origin: "orders_trg_1", Name: "orders_trg_1", Timing: "before", Event: "insert",
 				Body: "SET NEW.updated_at = CURRENT_TIMESTAMP"},
 		}
-		plan, err := classifyTrigger(t, live, draft)
+		plan, err := classifyTrigger(t, current, draft)
 		if err != nil || !plan.empty() {
 			t.Fatalf("a re-spelled word is not an edit, got %v %v", plan, err)
 		}
@@ -81,7 +81,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 			{Origin: "orders_trg_1", Name: "orders_trg_1", Timing: "BEFORE", Event: "INSERT",
 				Body: "SET NEW.updated_at = NOW()"},
 		}
-		plan, err := classifyTrigger(t, live, draft)
+		plan, err := classifyTrigger(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -100,9 +100,9 @@ func TestTriggerChangesClassification(t *testing.T) {
 	})
 
 	t.Run("a timing edit leaves its group and pins no slot", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
 		}
 		// Both rows claimed: the echo holds orders_trg_1's slot, the
 		// mover leaves for the AFTER group.
@@ -112,7 +112,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 			{Origin: "orders_trg_2", Name: "orders_trg_2", Timing: "AFTER", Event: "INSERT",
 				Body: "SET NEW.b = 2"},
 		}
-		plan, err := classifyTrigger(t, live, draft)
+		plan, err := classifyTrigger(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,16 +124,16 @@ func TestTriggerChangesClassification(t *testing.T) {
 		}
 	})
 
-	t.Run("an unclaimed live trigger is the whole-grid drop", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+	t.Run("an unclaimed current trigger is the whole-grid drop", func(t *testing.T) {
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
 		}
 		draft := []domain.StructureTrigger{
 			{Origin: "orders_trg_1", Name: "orders_trg_1", Timing: "BEFORE", Event: "INSERT",
 				Body: "SET NEW.a = 1"},
 		}
-		plan, err := classifyTrigger(t, live, draft)
+		plan, err := classifyTrigger(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestTriggerChangesClassification(t *testing.T) {
 			}, "trigger_event_invalid"},
 		}
 		for _, testCase := range cases {
-			_, err := classifyTrigger(t, live, testCase.draft)
+			_, err := classifyTrigger(t, current, testCase.draft)
 			if err == nil || reasonCodeOf(t, err) != testCase.want {
 				t.Fatalf("%s: want reason %s, got %v", testCase.name, testCase.want, err)
 			}
@@ -186,9 +186,9 @@ func TestTriggerChangesClassification(t *testing.T) {
 // the classifier would produce.
 func TestTriggerSlotRestoreOrder(t *testing.T) {
 	t.Run("the recreated first trigger pins its renamed successor's post-draft name", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
 		}
 		creates := []triggerCreate{
 			{name: "orders_trg_a", timing: "BEFORE", event: "INSERT", body: "SET NEW.a = 9",
@@ -200,7 +200,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_b": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		if len(statements) != 2 {
 			t.Fatalf("want two creates, got %v", statements)
 		}
@@ -217,10 +217,10 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 	})
 
 	t.Run("a dropped successor is skipped for the next survivor", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
-			liveTrigger("orders_trg_c", "BEFORE", "INSERT", "SET NEW.c = 3", 3),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+			currentTrigger("orders_trg_c", "BEFORE", "INSERT", "SET NEW.c = 3", 3),
 		}
 		// orders_trg_b appears in no claim: the run drops it, so the
 		// scan skips straight to the echo sibling past it.
@@ -232,16 +232,16 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_c": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		if len(statements) != 1 || !strings.Contains(statements[0].sql, "PRECEDES `orders_trg_c`") {
 			t.Fatalf("the create must skip past the dropped successor, got %v", statements)
 		}
 	})
 
 	t.Run("a successor that left the group is skipped", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
 		}
 		creates := []triggerCreate{
 			{name: "orders_trg_a", timing: "BEFORE", event: "INSERT", body: "SET NEW.a = 9",
@@ -253,7 +253,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_b": {name: "orders_trg_b", timing: "BEFORE", event: "UPDATE"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		if len(statements) != 2 {
 			t.Fatalf("want two creates, got %v", statements)
 		}
@@ -270,10 +270,10 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			return triggerCreate{name: name, timing: "BEFORE", event: "INSERT", body: body,
 				originName: name, originSlot: slot, stayGroup: true}
 		}
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
-			liveTrigger("orders_trg_c", "BEFORE", "INSERT", "SET NEW.c = 3", 3),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_b", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+			currentTrigger("orders_trg_c", "BEFORE", "INSERT", "SET NEW.c = 3", 3),
 		}
 		creates := []triggerCreate{
 			stayer("orders_trg_a", "SET NEW.a = 9", 1),
@@ -285,7 +285,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_b": {name: "orders_trg_b", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_c": {name: "orders_trg_c", timing: "BEFORE", event: "INSERT"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		if len(statements) != 3 {
 			t.Fatalf("want three creates, got %v", statements)
 		}
@@ -307,9 +307,9 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 	})
 
 	t.Run("a BEFORE create never references across its group", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_x", "AFTER", "DELETE", "SET NEW.x = 9", 1),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_x", "AFTER", "DELETE", "SET NEW.x = 9", 1),
 		}
 		creates := []triggerCreate{
 			{name: "orders_trg_a", timing: "BEFORE", event: "INSERT", body: "SET NEW.a = 2",
@@ -319,16 +319,16 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_x": {name: "orders_trg_x", timing: "AFTER", event: "DELETE"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		if len(statements) != 1 || strings.Contains(statements[0].sql, "PRECEDES") {
 			t.Fatalf("another group's trigger is no successor, got %v", statements)
 		}
 	})
 
 	t.Run("a group mover and draft adds seat after the stayers in name order", func(t *testing.T) {
-		live := []triggerDefinition{
-			liveTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-			liveTrigger("orders_trg_x", "BEFORE", "UPDATE", "SET NEW.x = 9", 1),
+		current := []triggerDefinition{
+			currentTrigger("orders_trg_a", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+			currentTrigger("orders_trg_x", "BEFORE", "UPDATE", "SET NEW.x = 9", 1),
 		}
 		creates := []triggerCreate{
 			{name: "orders_trg_z", timing: "BEFORE", event: "INSERT", body: "SET NEW.z = 1"},
@@ -340,7 +340,7 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 			"orders_trg_a": {name: "orders_trg_a", timing: "BEFORE", event: "INSERT"},
 			"orders_trg_x": {name: "orders_trg_m", timing: "BEFORE", event: "UPDATE"},
 		}
-		statements := orderTriggerCreates("s", "t", creates, live, claimRow)
+		statements := orderTriggerCreates("s", "t", creates, current, claimRow)
 		wantName := []string{"orders_trg_a", "orders_trg_b", "orders_trg_z", "orders_trg_m"}
 		if len(statements) != len(wantName) {
 			t.Fatalf("want %d statements, got %v", len(wantName), statements)
@@ -367,9 +367,9 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 // catalog's owner map verbatim, so the released-name cases need no
 // connection.
 func TestRefuseTriggerNameCollisions(t *testing.T) {
-	live := []triggerDefinition{
-		liveTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
-		liveTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
+	current := []triggerDefinition{
+		currentTrigger("orders_trg_1", "BEFORE", "INSERT", "SET NEW.a = 1", 1),
+		currentTrigger("orders_trg_2", "BEFORE", "INSERT", "SET NEW.b = 2", 2),
 	}
 	// Both names live on this very table — the gate's catalog read is
 	// schema-wide, the owner map does not care which table holds them.
@@ -381,7 +381,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 		}
 		// Both live names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_trg_1": true, "orders_trg_2": true}
-		err := refuseTriggerNameCollisions(owners, draft, live, claimed)
+		err := refuseTriggerNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTriggerNameExists {
 			t.Fatalf("want trigger_name_exists, got %v", err)
 		}
@@ -392,7 +392,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_2", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true}
-		if err := refuseTriggerNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the released name must pass, got %v", err)
 		}
 	})
@@ -403,7 +403,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_2", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true, "orders_trg_2": true}
-		if err := refuseTriggerNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the renamed-away origin must free its name, got %v", err)
 		}
 	})
@@ -417,7 +417,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_1", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true}
-		err := refuseTriggerNameCollisions(owners, draft, live, claimed)
+		err := refuseTriggerNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTriggerNameExists {
 			t.Fatalf("want trigger_name_exists (duplicate in draft reaches the gate's owner map), got %v", err)
 		}

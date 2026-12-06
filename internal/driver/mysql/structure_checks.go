@@ -148,7 +148,7 @@ func (conn *Conn) checkChanges(
 	ctx context.Context,
 	pooled *sql.Conn,
 	schema string,
-	live []domain.CheckMeta,
+	current []domain.CheckMeta,
 	draft []domain.StructureCheck,
 ) (checkPlan, error) {
 	// A nil draft carries no check edits at all (the field's absent
@@ -158,13 +158,13 @@ func (conn *Conn) checkChanges(
 	if draft == nil {
 		return checkPlan{}, nil
 	}
-	if len(draft) == 0 && len(live) == 0 {
+	if len(draft) == 0 && len(current) == 0 {
 		return checkPlan{}, nil
 	}
 
-	liveByName := make(map[string]*domain.CheckMeta, len(live))
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	currentByName := make(map[string]*domain.CheckMeta, len(current))
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 	claimed := make(map[string]bool, len(draft))
 	for _, row := range draft {
@@ -176,7 +176,7 @@ func (conn *Conn) checkChanges(
 	plan := checkPlan{}
 	// Whole-grid drops: a live constraint no draft row claims. A
 	// claimed-and-changed constraint drops with its pair below.
-	for _, check := range live {
+	for _, check := range current {
 		if !claimed[check.Name] {
 			plan.drop = append(plan.drop, "DROP CHECK "+quoteIdent(check.Name))
 		}
@@ -199,19 +199,19 @@ func (conn *Conn) checkChanges(
 		// A stale origin — the live constraint the row claims to edit
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
-		if row.Origin != "" && liveByName[row.Origin] == nil {
+		if row.Origin != "" && currentByName[row.Origin] == nil {
 			return checkPlan{}, planConflict(domain.StructureReasonCheckOriginMissing,
 				"the check "+row.Origin+" no longer exists: the table may have been altered by another session; refresh and retry",
 				map[string]any{"name": row.Origin})
 		}
-		liveRow := liveByName[row.Origin]
+		currentRow := currentByName[row.Origin]
 
 		// The unchanged check runs first: a row the server already
 		// holds renders no clauses — and no validation either, the live
 		// constraint is its own proof.
-		if liveRow != nil && name == row.Origin &&
-			strings.TrimSpace(row.Expression) == liveRow.Expression &&
-			sameEnforced(row.Enforced, liveRow.Enforced) {
+		if currentRow != nil && name == row.Origin &&
+			strings.TrimSpace(row.Expression) == currentRow.Expression &&
+			sameEnforced(row.Enforced, currentRow.Enforced) {
 			continue
 		}
 
@@ -227,13 +227,13 @@ func (conn *Conn) checkChanges(
 		// The enforced flag: nil carries the live value; a new
 		// constraint without a stage reads ENFORCED — the server's
 		// default.
-		enforced := liveRow == nil || liveRow.Enforced
+		enforced := currentRow == nil || currentRow.Enforced
 		if row.Enforced != nil {
 			enforced = *row.Enforced
 		}
 
-		if liveRow != nil {
-			if name == row.Origin && expression == liveRow.Expression {
+		if currentRow != nil {
+			if name == row.Origin && expression == currentRow.Expression {
 				// The isolated enforced flip: the definition carries
 				// through unchanged, so the narrow form runs instead
 				// of a drop-and-re-add.
@@ -269,7 +269,7 @@ func (conn *Conn) checkChanges(
 		if err != nil {
 			return checkPlan{}, err
 		}
-		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
 			return checkPlan{}, err
 		}
 	}
@@ -286,11 +286,11 @@ func (conn *Conn) checkChanges(
 func refuseCheckNameCollisions(
 	owners map[string]string,
 	draft []domain.StructureCheck,
-	live []domain.CheckMeta,
+	current []domain.CheckMeta,
 	claimed map[string]bool,
 ) error {
-	released := make(map[string]bool, len(live))
-	for _, check := range live {
+	released := make(map[string]bool, len(current))
+	for _, check := range current {
 		if !claimed[check.Name] {
 			released[check.Name] = true
 		}
@@ -317,8 +317,8 @@ func refuseCheckNameCollisions(
 // sameEnforced compares a staged enforced flag against the live one
 // (a nil stage carries the live value). The unchanged pre-check's
 // three-state comparison.
-func sameEnforced(staged *bool, live bool) bool {
-	return staged == nil || *staged == live
+func sameEnforced(staged *bool, current bool) bool {
+	return staged == nil || *staged == current
 }
 
 // enforcedWord spells the enforced state the DDL way.

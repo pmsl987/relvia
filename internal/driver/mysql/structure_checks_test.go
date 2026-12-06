@@ -8,7 +8,7 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-func liveCheck(name, expression string, enforced bool) domain.CheckMeta {
+func currentCheck(name, expression string, enforced bool) domain.CheckMeta {
 	return domain.CheckMeta{Name: name, Expression: expression, Enforced: enforced}
 }
 
@@ -79,9 +79,9 @@ func TestCheckAddClauseSpellsTheEnforcedState(t *testing.T) {
 // catalog's owner map verbatim, so the released-name cases need no
 // connection.
 func TestRefuseCheckNameCollisions(t *testing.T) {
-	live := []domain.CheckMeta{
-		liveCheck("orders_chk_1", "`total` >= 0", true),
-		liveCheck("orders_chk_2", "`count` > 0", true),
+	current := []domain.CheckMeta{
+		currentCheck("orders_chk_1", "`total` >= 0", true),
+		currentCheck("orders_chk_2", "`count` > 0", true),
 	}
 	// Both names live on this very table — the gate's catalog read is
 	// schema-wide, the owner map does not care which table holds them.
@@ -91,7 +91,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
 		// Both live names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
-		err := refuseCheckNameCollisions(owners, draft, live, claimed)
+		err := refuseCheckNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
 			t.Fatalf("want check_name_exists, got %v", err)
 		}
@@ -102,7 +102,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 		// new constraint may re-take the name.
 		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
 		claimed := map[string]bool{"orders_chk_1": true}
-		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the released name must pass, got %v", err)
 		}
 	})
@@ -113,7 +113,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_chk_2", Expression: "a > 0"},
 		}
 		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
-		if err := refuseCheckNameCollisions(owners, draft, live, claimed); err != nil {
+		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the renamed-away origin must free its name, got %v", err)
 		}
 	})
@@ -127,7 +127,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_chk_1", Expression: "b > 0"},
 		}
 		claimed := map[string]bool{"orders_chk_1": true}
-		err := refuseCheckNameCollisions(owners, draft, live, claimed)
+		err := refuseCheckNameCollisions(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
 			t.Fatalf("want check_name_exists (duplicate in draft reaches the gate's owner map), got %v", err)
 		}
@@ -137,20 +137,20 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 // The classification driver: rows that keep name == origin stay off the
 // schema-scope name gate (the one catalog read), so the plan
 // classifies without a pooled connection (nil is safe).
-func classifyCheck(t *testing.T, live []domain.CheckMeta, draft []domain.StructureCheck) (checkPlan, error) {
+func classifyCheck(t *testing.T, current []domain.CheckMeta, draft []domain.StructureCheck) (checkPlan, error) {
 	t.Helper()
 	conn := &Conn{}
-	return conn.checkChanges(context.Background(), nil, "s", live, draft)
+	return conn.checkChanges(context.Background(), nil, "s", current, draft)
 }
 
 func TestCheckChangesClassification(t *testing.T) {
-	live := []domain.CheckMeta{liveCheck("orders_chk_1", "`total` >= 0", true)}
+	current := []domain.CheckMeta{currentCheck("orders_chk_1", "`total` >= 0", true)}
 
 	t.Run("an echo renders nothing", func(t *testing.T) {
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` >= 0"},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil || !plan.empty() {
 			t.Fatalf("the unchanged row renders no clauses, got %v %v", plan, err)
 		}
@@ -160,7 +160,7 @@ func TestCheckChangesClassification(t *testing.T) {
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0"},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestCheckChangesClassification(t *testing.T) {
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` >= 0", Enforced: &flipped},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -194,11 +194,11 @@ func TestCheckChangesClassification(t *testing.T) {
 
 	t.Run("an isolated flip back to enforced spells the narrow alter's ENFORCED", func(t *testing.T) {
 		restored := true
-		live := []domain.CheckMeta{liveCheck("orders_chk_1", "`total` >= 0", false)}
+		current := []domain.CheckMeta{currentCheck("orders_chk_1", "`total` >= 0", false)}
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` >= 0", Enforced: &restored},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -211,12 +211,12 @@ func TestCheckChangesClassification(t *testing.T) {
 		}
 	})
 
-	t.Run("a not-enforced live constraint carries the flag through a condition pair", func(t *testing.T) {
-		live := []domain.CheckMeta{liveCheck("orders_chk_1", "`total` >= 0", false)}
+	t.Run("a not-enforced current constraint carries the flag through a condition pair", func(t *testing.T) {
+		current := []domain.CheckMeta{currentCheck("orders_chk_1", "`total` >= 0", false)}
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0"},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,19 +224,19 @@ func TestCheckChangesClassification(t *testing.T) {
 			t.Fatalf("want the pair, got %v / %v / %v", plan.drop, plan.alter, plan.add)
 		}
 		if !strings.Contains(plan.add[0], "NOT ENFORCED") {
-			t.Fatalf("the re-add must carry the live not-enforced state: %q", plan.add[0])
+			t.Fatalf("the re-add must carry the current not-enforced state: %q", plan.add[0])
 		}
 	})
 
-	t.Run("an unclaimed live constraint is the whole-grid drop", func(t *testing.T) {
-		live := []domain.CheckMeta{
-			liveCheck("orders_chk_1", "`total` >= 0", true),
-			liveCheck("orders_chk_2", "`count` > 0", true),
+	t.Run("an unclaimed current constraint is the whole-grid drop", func(t *testing.T) {
+		current := []domain.CheckMeta{
+			currentCheck("orders_chk_1", "`total` >= 0", true),
+			currentCheck("orders_chk_2", "`count` > 0", true),
 		}
 		draft := []domain.StructureCheck{
 			{Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` >= 0"},
 		}
-		plan, err := classifyCheck(t, live, draft)
+		plan, err := classifyCheck(t, current, draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -260,7 +260,7 @@ func TestCheckChangesClassification(t *testing.T) {
 			{"empty expression", []domain.StructureCheck{{Origin: "", Name: "orders_chk_9", Expression: "   "}}, "check_expression_empty"},
 		}
 		for _, testCase := range cases {
-			_, err := classifyCheck(t, live, testCase.draft)
+			_, err := classifyCheck(t, current, testCase.draft)
 			if err == nil || reasonCodeOf(t, err) != testCase.want {
 				t.Fatalf("%s: want reason %s, got %v", testCase.name, testCase.want, err)
 			}

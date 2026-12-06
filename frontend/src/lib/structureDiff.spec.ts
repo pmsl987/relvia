@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ColumnMeta } from '@/api/metadata'
 import { changedFields, diffStructure, type StructureDraftColumn } from './structureDiff'
 
-function liveColumn(overrides: Partial<ColumnMeta> = {}): ColumnMeta {
+function currentColumn(overrides: Partial<ColumnMeta> = {}): ColumnMeta {
   return {
     name: 'label',
     type: 'varchar(50)',
@@ -34,20 +34,20 @@ function draftRow(overrides: Partial<StructureDraftColumn> = {}): StructureDraft
 
 describe('changedFields', () => {
   it('reports no fields on an unchanged row', () => {
-    expect(changedFields(liveColumn(), draftRow())).toEqual([])
+    expect(changedFields(currentColumn(), draftRow())).toEqual([])
   })
 
   it('folds type spelling (case, whitespace) — no phantom change', () => {
-    expect(changedFields(liveColumn(), draftRow({ type: 'VARCHAR ( 50 )' }))).toEqual([])
-    expect(changedFields(liveColumn(), draftRow({ type: 'varchar(80)' }))).toEqual(['type'])
+    expect(changedFields(currentColumn(), draftRow({ type: 'VARCHAR ( 50 )' }))).toEqual([])
+    expect(changedFields(currentColumn(), draftRow({ type: 'varchar(80)' }))).toEqual(['type'])
   })
 
   it('carries an empty type text — a cleared Type cell is not an edit', () => {
-    expect(changedFields(liveColumn(), draftRow({ type: '' }))).toEqual([])
+    expect(changedFields(currentColumn(), draftRow({ type: '' }))).toEqual([])
   })
 
   it('keeps whitespace inside quoted type values — an edited enum space is a real change', () => {
-    const live = liveColumn({ type: "enum('a b','c')" })
+    const live = currentColumn({ type: "enum('a b','c')" })
     // Deleting the value's inner space is an edit, not a respelling.
     expect(changedFields(live, draftRow({ type: "enum('ab','c')" }))).toEqual(['type'])
     expect(changedFields(live, draftRow({ type: "ENUM('a b','c')" }))).toEqual([])
@@ -56,34 +56,34 @@ describe('changedFields', () => {
   it('treats an explicit NULL and no clause as the same default on a nullable column', () => {
     // Both server spellings, one clause — without this every 8.0
     // table would flag a phantom default change.
-    expect(changedFields(liveColumn(), draftRow({ default: 'NULL' }))).toEqual([])
+    expect(changedFields(currentColumn(), draftRow({ default: 'NULL' }))).toEqual([])
     expect(changedFields(
-      liveColumn({ default: 'NULL' }),
+      currentColumn({ default: 'NULL' }),
       draftRow({ default: null }),
     )).toEqual([])
     // On a NOT NULL column the two states stay distinct.
     expect(changedFields(
-      liveColumn({ nullable: false, default: null }),
+      currentColumn({ nullable: false, default: null }),
       draftRow({ nullable: false, default: 'NULL' }),
     )).toEqual(['default'])
   })
 
   it('distinguishes all three default states on the same column', () => {
-    const fromNone = liveColumn({ nullable: false, default: null })
+    const fromNone = currentColumn({ nullable: false, default: null })
     expect(changedFields(fromNone, draftRow({ nullable: false, default: null }))).toEqual([])
     expect(changedFields(fromNone, draftRow({ nullable: false, default: '' }))).toEqual(['default'])
     expect(changedFields(fromNone, draftRow({ nullable: false, default: 'user' }))).toEqual(['default'])
   })
 
   it('trims the name before comparing', () => {
-    expect(changedFields(liveColumn(), draftRow({ name: ' label ' }))).toEqual([])
-    expect(changedFields(liveColumn(), draftRow({ name: 'title' }))).toEqual(['name'])
+    expect(changedFields(currentColumn(), draftRow({ name: ' label ' }))).toEqual([])
+    expect(changedFields(currentColumn(), draftRow({ name: 'title' }))).toEqual(['name'])
   })
 })
 
 describe('diffStructure', () => {
   it('returns nothing for a no-op draft', () => {
-    const original = [liveColumn(), liveColumn({ name: 'id', type: 'int', nullable: false })]
+    const original = [currentColumn(), currentColumn({ name: 'id', type: 'int', nullable: false })]
     const draft = [
       draftRow(),
       draftRow({ id: 2, origin: 'id', name: 'id', type: 'int', nullable: false }),
@@ -92,7 +92,7 @@ describe('diffStructure', () => {
   })
 
   it('reports a rename as one modify carrying only the name field — never add+drop', () => {
-    const original = [liveColumn()]
+    const original = [currentColumn()]
     const draft = [draftRow({ name: 'title' })]
     const changes = diffStructure(original, draft)
     expect(changes).toHaveLength(1)
@@ -100,7 +100,7 @@ describe('diffStructure', () => {
   })
 
   it('reports new rows as adds and unclaimed live columns as drops', () => {
-    const original = [liveColumn(), liveColumn({ name: 'legacy' })]
+    const original = [currentColumn(), currentColumn({ name: 'legacy' })]
     const draft = [
       draftRow(),
       draftRow({ id: 2, origin: null, name: 'fresh', type: 'int', default: null }),
@@ -112,7 +112,7 @@ describe('diffStructure', () => {
   })
 
   it('reports a position change as a modify carrying only the position field', () => {
-    const original = [liveColumn(), liveColumn({ name: 'id', type: 'int', nullable: false })]
+    const original = [currentColumn(), currentColumn({ name: 'id', type: 'int', nullable: false })]
     // Swap the two rows' order: the longest sorted subsequence keeps
     // one row put (the plan's own fewest-moves rule), the other moves.
     const draft = [
@@ -126,7 +126,7 @@ describe('diffStructure', () => {
 
   it('collects multiple changed fields on one row', () => {
     const changes = diffStructure(
-      [liveColumn()],
+      [currentColumn()],
       [draftRow({ type: 'varchar(10)', nullable: false, comment: 'wording' })],
     )
     expect(changes).toEqual([{

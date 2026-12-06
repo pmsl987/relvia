@@ -290,15 +290,15 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
 function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.value[number]): void {
   const live = edit.original.value.find((column) => column.name === row2.origin)
   if (!live) return
-  const liveParts = splitTypeText(live.type)
+  const currentParts = splitTypeText(live.type)
   const rowParts = splitTypeText(row2.type)
-  if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(liveParts.head, false)) {
+  if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(currentParts.head, false)) {
     cellSetAdd(changed, row, 1)
   }
   if (typeValueText(row2.type) !== typeValueText(live.type)) {
     cellSetAdd(changed, row, 2)
   }
-  if (unsignedInHead(rowParts.head) !== unsignedInHead(liveParts.head)) {
+  if (unsignedInHead(rowParts.head) !== unsignedInHead(currentParts.head)) {
     cellSetAdd(changed, row, 1)
   }
 }
@@ -843,7 +843,7 @@ function onAddColumn(): void {
 
 /** The selected row's live column — the attribute form's untouched
  *  baseline (fallback values and staged marks read it). */
-function liveColumnOf(row: { origin: string | null }): {
+function currentColumnOf(row: { origin: string | null }): {
   type?: string
   charset?: string
   collation?: string
@@ -1685,7 +1685,7 @@ const planErrorMessage = computed(() =>
               <StructureAttributeForm
                 v-if="edit.selectedRow.value"
                 :row="edit.selectedRow.value"
-                :live="liveColumnOf(edit.selectedRow.value)"
+                :live="currentColumnOf(edit.selectedRow.value)"
                 :disabled="editLocked"
                 @stage="onAttributeStage"
               />
