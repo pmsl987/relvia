@@ -240,6 +240,34 @@ MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DRO
 
 数据库可证会报错的场景（条件语法、条件引用不存在的列、强制校验撞存量数据报 3819）不预先拦截，执行期原文透传。`information_schema.check_constraints` 不存在的服务器（MySQL 8.0.16 之前 / MariaDB）读取按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
 
+### 触发器页签
+
+`triggers[]` 每行的字段：
+
+| 字段 | 含义 |
+|---|---|
+| `origin` / `name` | 按公共约定 |
+| `timing` | BEFORE / AFTER；渲染规范大写词，草稿拼写不影响 |
+| `event` | INSERT / UPDATE / DELETE；同上 |
+| `body` | 主体原文，渲染原样带入，不做转义 |
+
+MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGGER \`db\`.\`name\`` 与 `CREATE TRIGGER \`db\`.\`name\` {BEFORE\|AFTER} {INSERT\|UPDATE\|DELETE} ON \`db\`.\`table\` FOR EACH ROW <body>` 一对，不进 ALTER，`tier` 为 instant。触发器语句排在 ALTER 语句之后，先全部 DROP 再 CREATE，同名一对合法。重建的触发器的 CREATE 携带 `FOR EACH ROW PRECEDES \`<同组内最近一个本计划之后仍存活的触发器>\``，保持其原有执行位，引用用终名；离组的行（timing / event 被编辑）与新增行不带子句，无存活后继时无子句。重建的副作用如实发生：definer 变为执行连接的用户，`sql_mode` / 字符集 / 创建时间随重建会话刷新。
+
+与列编辑联动：body 是不透明文本，列改名不穿过 body；未编辑的触发器零语句；删列撞上触发器引用由服务器裁决，原文透传。
+
+触发器页签冲突 reason_code：
+
+| reason_code | 情形 |
+|---|---|
+| `trigger_name_empty` | 名称为空 |
+| `trigger_name_exists` | schema 作用域查重（草稿内重名同码）；被本计划释放的名字不拒——整网格删除或改名让位后，同名 CREATE 合法 |
+| `trigger_origin_missing` | origin 触发器已消失（并发修改） |
+| `trigger_body_empty` | 主体为空 |
+| `trigger_timing_invalid` | timing 不在词表 |
+| `trigger_event_invalid` | event 不在词表 |
+
+数据库可证会报错的场景（body 语法、body 引用不存在的列、TRIGGER 权限缺失）不预先拦截，执行期原文透传。`information_schema.triggers` 读取失败按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
+
 ## 8. 文件导出
 
 `query.export`（`{ conn_id, schema, table, where?, order?, format, path, options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written }`。
