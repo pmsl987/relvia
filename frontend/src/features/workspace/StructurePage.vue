@@ -52,6 +52,7 @@ import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
 import ForeignKeyPartsOverlay from './ForeignKeyPartsOverlay.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
+import StructureOptionsForm, { type TableOptionStageField } from './StructureOptionsForm.vue'
 import { ROW_HEIGHT } from '@/components/grid/columnSizing'
 import {
   INDEX_COLUMN_SPEC,
@@ -770,7 +771,9 @@ const editContract = computed(() =>
         ? foreignKeysContract
         : activeTab.value === 'checks'
           ? checksContract
-          : triggersContract,
+          : activeTab.value === 'options'
+            ? fieldsContract // options ride the fields ledger — one undo domain behind one ALTER
+            : triggersContract,
 )
 const onGridTab = computed(
   () =>
@@ -782,7 +785,7 @@ const onGridTab = computed(
 )
 
 useUndoKeys(
-  () => (onGridTab.value ? editContract.value : null),
+  () => editContract.value,
   () => props.tab.id === workspace.activeTabId,
 )
 
@@ -869,6 +872,31 @@ function onAttributeStage(
     return
   }
   edit.stageField(row.id, field, value)
+}
+
+// --- the options form: table-level attributes through the same buffer
+// the grids stage into (the comment's ledger path included) ---
+
+const optionValues = computed(() => ({
+  engine: edit.tableEngine.value,
+  charset: edit.tableCharset.value,
+  collation: edit.tableCollation.value,
+  rowFormat: edit.tableRowFormat.value,
+  autoIncrement: edit.tableAutoIncrement.value,
+  comment: edit.tableComment.value,
+}))
+const optionOriginals = computed(() => ({
+  ...edit.originalTableOptions.value,
+  comment: edit.originalTableComment.value,
+}))
+
+function onOptionStage(field: TableOptionStageField, value: string): void {
+  if (editLocked.value) return
+  if (field === 'tableComment') {
+    edit.tableComment.value = value
+    return
+  }
+  edit.stageTableOption(field, value)
 }
 
 // --- the indexes tab: the secondary indexes as an editable grid -----
@@ -1668,23 +1696,15 @@ const planErrorMessage = computed(() =>
           </aside>
         </div>
         <!-- the options form: table-level attributes as a vertical
-             form — the table comment's home (a low-frequency edit
-             that doesn't earn a permanent band); the remaining
-             attributes arrive with their batch -->
-        <div
-          v-else-if="activeTab === 'options'"
-          class="flex flex-1 flex-col gap-1.5 overflow-auto p-3"
-        >
-          <span class="text-2xs text-muted-foreground">
-            {{ t('structure.shared.tableComment') }}
-          </span>
-          <div class="flex max-w-lg items-center rounded border border-border bg-card px-2">
-            <input
-              v-model="edit.tableComment.value"
-              class="h-6 w-full bg-transparent font-mono text-data text-foreground outline-none"
-            />
-          </div>
-          <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
+             form (the attribute panel's row grammar); every value
+             stages through the one buffer the plan channel reads -->
+        <div v-else-if="activeTab === 'options'" class="flex flex-1 flex-col overflow-auto">
+          <StructureOptionsForm
+            :values="optionValues"
+            :originals="optionOriginals"
+            :disabled="editLocked"
+            @stage="onOptionStage"
+          />
         </div>
         <!-- the indexes tab: the secondary indexes as an editable
              grid — the fields grid's verbs with index words (the
@@ -1782,18 +1802,15 @@ const planErrorMessage = computed(() =>
             @paste="onTriggerGridPaste"
           />
         </div>
-        <!-- the other tabs are placeholders until their batches arrive -->
-        <div v-else class="flex flex-1 items-center justify-center">
-          <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
-        </div>
       </div>
 
       <!-- the write verb bar: the row verbs and the commit group at
            the grid's foot (the data tab's verb bar — one grammar); the
            row verbs use the active grid's words, the undo
            stack follows it, the staged count sits beside the commit
-           group. -->
-      <UiVerbBar :contract="editContract" :undoable="onGridTab">
+           group. The undo verb covers the form tab too — its edits
+           ride the fields ledger's undo domain. -->
+      <UiVerbBar :contract="editContract" :undoable="true">
         <template v-if="onGridTab" #row-verbs>
           <UiButton
             v-if="activeTab === 'fields'"

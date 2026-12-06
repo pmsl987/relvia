@@ -100,7 +100,14 @@ const server = setupServer(
     }
     if (body.method === 'metadata.table_info') {
       return ok({
-        properties: [],
+        properties: [
+          { name: 'Engine', value: 'InnoDB' },
+          { name: 'Row format', value: 'Dynamic' },
+          { name: 'Auto increment', value: '3' },
+          { name: 'Charset', value: 'utf8mb4' },
+          { name: 'Collation', value: 'utf8mb4_0900_ai_ci' },
+          { name: 'Comment', value: 'the fixture' },
+        ],
         indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
       })
     }
@@ -1033,7 +1040,7 @@ describe('the checks grid write verbs', () => {
     const marker = withCheck()
     const wrapper = await mountPage()
     await openChecksTab(wrapper)
-    expect(wrapper.text()).not.toContain('建设中。')
+    expect(wrapper.text()).not.toContain('structure.comingSoon')
     await verbButton(wrapper, '添加检查')!.trigger('click')
     const row = await lastCheckRow(marker)
     expect(staged(wrapper)).toBe(true)
@@ -1162,7 +1169,7 @@ describe('the triggers grid write verbs', () => {
     const marker = withTrigger()
     const wrapper = await mountPage()
     await openTriggersTab(wrapper)
-    expect(wrapper.text()).not.toContain('建设中。')
+    expect(wrapper.text()).not.toContain('structure.comingSoon')
     await verbButton(wrapper, '添加触发器')!.trigger('click')
     const row = await lastTriggerRow(marker)
     expect(staged(wrapper)).toBe(true)
@@ -1204,5 +1211,80 @@ describe('the triggers grid write verbs', () => {
     await settlePlan()
     expect(staged(wrapper)).toBe(true)
     expect(captured.plans.slice(marker).at(-1)?.triggers).toEqual([]) // the target set empties
+  })
+})
+
+describe('the options form tab', () => {
+  async function openOptionsTab(wrapper: VueWrapper): Promise<void> {
+    const pill = wrapper.findAll('button').find((button) => button.text() === '选项')
+    if (!pill) throw new Error('the options pill not found')
+    await pill.trigger('click')
+    await flushPromises()
+  }
+
+  /** The page's own state handle — the form's rows and staging funnel
+   *  through the page's bindings (the form component itself renders
+   *  for real; only the Grid is stubbed). */
+  function optionsState(wrapper: VueWrapper): {
+    onOptionStage: (field: string, value: string) => void
+    optionValues: { engine: string; rowFormat: string; autoIncrement: string; comment: string }
+  } {
+    return (wrapper.vm.$ as unknown as {
+      setupState: {
+        onOptionStage: (field: string, value: string) => void
+        optionValues: { engine: string; rowFormat: string; autoIncrement: string; comment: string }
+      }
+    }).setupState
+  }
+
+  it('renders the form, not the placeholder; a staged option reaches the plan payload', async () => {
+    const marker = captured.plans.length
+    const wrapper = await mountPage()
+    await openOptionsTab(wrapper)
+    expect(wrapper.text()).not.toContain('structure.comingSoon')
+    expect(wrapper.text()).toContain('引擎')
+    expect(wrapper.text()).toContain('自增计数')
+
+    optionsState(wrapper).onOptionStage('rowFormat', 'compact')
+    await settlePlan()
+    const payload = captured.plans.slice(marker).at(-1)
+    expect(payload?.row_format).toBe('COMPACT') // the word stages canonical upper-case
+    expect(payload?.engine).toBeUndefined() // untouched fields stay in the wire's absent form
+  })
+
+  it('the undo verb works on the options tab — one domain with the fields ledger', async () => {
+    const wrapper = await mountPage()
+    await openOptionsTab(wrapper)
+    const undo = verbButton(wrapper, '撤销')
+    expect(undo).toBeDefined()
+    expect(undo!.attributes('disabled')).toBeDefined()
+
+    const state = optionsState(wrapper)
+    state.onOptionStage('tableComment', 'reworded')
+    await flushPromises()
+    expect(undo!.attributes('disabled')).toBeUndefined()
+    await undo!.trigger('click')
+    await flushPromises()
+    expect(state.optionValues.comment).toBe('the fixture') // the log's tail leaves; the baseline stands
+  })
+
+  it('a locked surface swallows the staging funnel', async () => {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(liveColumns)
+        if (body.method === 'metadata.table_info') {
+          return HttpResponse.json({ ok: false, error: { code: 'driver.query_failed' } })
+        }
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    await openOptionsTab(wrapper)
+    const marker = captured.plans.length
+    optionsState(wrapper).onOptionStage('engine', 'MyISAM')
+    await settlePlan()
+    expect(captured.plans.length).toBe(marker) // a failed load holds the verbs
+    expect(optionsState(wrapper).optionValues.engine).toBe('') // the baseline stands
   })
 })

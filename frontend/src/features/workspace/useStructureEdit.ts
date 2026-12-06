@@ -32,6 +32,7 @@ import {
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
 import { uuid } from '@/lib/id'
+import type { TableOptionField } from '@/components/grid/draft/ledger'
 import { parseReferenceText } from '@/lib/parseReference'
 import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKeyDiff'
 import { diffChecks, type StructureDraftCheck } from '@/lib/checkDiff'
@@ -67,6 +68,12 @@ export function useStructureEdit(tab: {
 
   const original = ref<ColumnMeta[]>([])
   const originalTableComment = ref('')
+  /** The live table options (the options form's baseline); the comment
+   *  rides its own ref — its shape shipped first. Row format keeps the
+   *  catalog's own casing ("Dynamic"); comparisons fold case. */
+  const originalTableOptions = ref<Record<TableOptionField, string>>({
+    engine: '', charset: '', collation: '', rowFormat: '', autoIncrement: '',
+  })
   /** The live primary key's member columns in key order, resolved
    *  from the table's indexes; empty when the table has none. */
   const livePrimaryKey = ref<string[]>([])
@@ -298,8 +305,16 @@ export function useStructureEdit(tab: {
         fetchTableInfo(tab.connectionId, tab.schema, tab.table),
       ])
       original.value = columns
-      originalTableComment.value =
-        info.properties.find((property) => property.name === 'Comment')?.value ?? ''
+      const property = (name: string): string =>
+        info.properties.find((candidate) => candidate.name === name)?.value ?? ''
+      originalTableComment.value = property('Comment')
+      originalTableOptions.value = {
+        engine: property('Engine'),
+        charset: property('Charset'),
+        collation: property('Collation'),
+        rowFormat: property('Row format'),
+        autoIncrement: property('Auto increment'),
+      }
       const pkIndex = info.indexes.find((index) => index.name === 'PRIMARY')
       livePrimaryKey.value = pkIndex ? pkIndex.columns : []
       originalIndexes.value = info.indexes
@@ -383,6 +398,105 @@ export function useStructureEdit(tab: {
     },
     set: (text: string) => stageTableComment(text),
   })
+
+  /** One table option's ledger entry, the comment's own shape: writes
+   *  of the same field merge into the tail action (one editing run is
+   *  one undo step). The value stages as typed — trimming at the
+   *  keystroke would eat a space mid-word in the free-text rows —
+   *  except row format, whose closed list always stages the canonical
+   *  upper-case word. A charset may carry its collation as
+   *  "charset:collation" (the column charset's pair-split precedent)
+   *  so one gesture stages the pair. */
+  function stageTableOption(field: TableOptionField, text: string): void {
+    const writes: Array<{ kind: 'tableOption'; field: TableOptionField; after: string }> = []
+    if (field === 'charset' && text.includes(':')) {
+      const [charset, collation] = text.split(':', 2)
+      writes.push({ kind: 'tableOption', field: 'charset', after: charset.trim() })
+      if (collation.trim() !== '') {
+        writes.push({ kind: 'tableOption', field: 'collation', after: collation.trim() })
+      }
+    } else {
+      writes.push({
+        kind: 'tableOption',
+        field,
+        after: field === 'rowFormat' ? text.trim().toUpperCase() : text,
+      })
+    }
+    const log = fieldsLedger.actions.value
+    const tail = log[log.length - 1]
+    if (tail && tail.ops.length === 1 && tail.ops[0].kind === 'tableOption' &&
+      tail.ops[0].field === writes[0].field && writes.length === 1) {
+      fieldsLedger.replaceTail({ ops: writes })
+      return
+    }
+    fieldsLedger.append(writes)
+  }
+
+  /** One option's draft view: the log's last write for the field over
+   *  the live baseline (an untouched field reads its live value). */
+  function tableOptionOf(field: TableOptionField) {
+    return computed({
+      get: () => {
+        let value = originalTableOptions.value[field]
+        for (const action of fieldsLedger.actions.value) {
+          for (const op of action.ops) {
+            if (op.kind === 'tableOption' && op.field === field) value = op.after
+          }
+        }
+        return value
+      },
+      set: (text: string) => stageTableOption(field, text),
+    })
+  }
+  const tableEngine = tableOptionOf('engine')
+  const tableCharset = tableOptionOf('charset')
+  const tableCollation = tableOptionOf('collation')
+  const tableRowFormat = tableOptionOf('rowFormat')
+  const tableAutoIncrement = tableOptionOf('autoIncrement')
+
+  /** The staged options' drift from the baseline — the dirty count's
+   *  options term and the payload's send rule share it. Engine and
+   *  row format fold case (the catalog's own casing drifts:
+   *  "InnoDB", "Dynamic"); the counter compares by value, so "003"
+   *  echoes "3". */
+  const tableOptionValues = computed<Record<TableOptionField, string>>(() => ({
+    engine: tableEngine.value,
+    charset: tableCharset.value,
+    collation: tableCollation.value,
+    rowFormat: tableRowFormat.value,
+    autoIncrement: tableAutoIncrement.value,
+  }))
+
+  function tableOptionDrifted(field: TableOptionField, value: string): boolean {
+    const staged = value.trim()
+    const live = originalTableOptions.value[field].trim()
+    if (field === 'engine' || field === 'rowFormat') {
+      return staged.toLowerCase() !== live.toLowerCase()
+    }
+    if (field === 'autoIncrement' && staged !== '' && live !== '') {
+      const stagedCounter = Number.parseInt(staged, 10)
+      const liveCounter = Number.parseInt(live, 10)
+      if (stagedCounter > 0 && liveCounter > 0) return stagedCounter !== liveCounter
+    }
+    return staged !== live
+  }
+
+  const tableOptionChangedCount = computed(() => {
+    let count = 0
+    for (const field of Object.keys(tableOptionValues.value) as TableOptionField[]) {
+      if (tableOptionDrifted(field, tableOptionValues.value[field])) count++
+    }
+    return count
+  })
+
+  /** One option's outbound value: absent when it still equals the
+   *  baseline (the wire's untouched form), else the trimmed word —
+   *  row format in its canonical upper case. */
+  function tableOptionPayload(field: TableOptionField): string | undefined {
+    const value = tableOptionValues.value[field]
+    if (!tableOptionDrifted(field, value)) return undefined
+    return field === 'rowFormat' ? value.trim().toUpperCase() : value.trim()
+  }
 
   function stageField(rowId: number, field: StructureField, value: string | boolean | null): void {
     const row = draft.value.find((candidate) => candidate.id === rowId)
@@ -991,6 +1105,7 @@ export function useStructureEdit(tab: {
       fkChanges.value.length +
       checkChanges.value.length +
       triggerChanges.value.length +
+      tableOptionChangedCount.value +
       (tableCommentChanged.value ? 1 : 0),
   )
 
@@ -1053,6 +1168,13 @@ export function useStructureEdit(tab: {
 
   const draftPayload = computed<StructureDraftInput>(() => ({
     table_comment: tableComment.value,
+    // Only drifted options travel: an untouched field's absence is the
+    // wire's "carry the live value", immune to a catalog that lags.
+    engine: tableOptionPayload('engine'),
+    charset: tableOptionPayload('charset'),
+    collation: tableOptionPayload('collation'),
+    row_format: tableOptionPayload('rowFormat'),
+    auto_increment: tableOptionPayload('autoIncrement'),
     primary_columns: primaryColumns.value,
     columns: liveDraft.value.map((row) => ({
       origin: row.origin ?? '',
@@ -1181,7 +1303,8 @@ export function useStructureEdit(tab: {
     planTimer = setTimeout(() => void requestPlan(), PLAN_DEBOUNCE_MS)
   }
 
-  watch([draft, indexDraft, fkDraft, checkDraft, triggerDraft, tableComment], () => {
+  watch([draft, indexDraft, fkDraft, checkDraft, triggerDraft, tableComment,
+    tableEngine, tableCharset, tableCollation, tableRowFormat, tableAutoIncrement], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
       planError.value = null
@@ -1249,6 +1372,14 @@ export function useStructureEdit(tab: {
     draft,
     original,
     tableComment,
+    originalTableComment,
+    originalTableOptions,
+    tableEngine,
+    tableCharset,
+    tableCollation,
+    tableRowFormat,
+    tableAutoIncrement,
+    stageTableOption,
     indexDraft,
     originalIndexes,
     originalForeignKeys,

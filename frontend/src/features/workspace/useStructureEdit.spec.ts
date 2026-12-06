@@ -265,6 +265,90 @@ describe('useStructureEdit staging', () => {
   })
 })
 
+describe('useStructureEdit table options staging', () => {
+  /** The options harness: the table info carries the option baseline
+   *  beside the comment. */
+  async function optionsHarness() {
+    mockedFetchColumns.mockResolvedValue(liveColumns as never)
+    mockedFetchTableInfo.mockResolvedValue({
+      properties: [
+        { name: 'Engine', value: 'InnoDB' },
+        { name: 'Row format', value: 'Dynamic' },
+        { name: 'Auto increment', value: '3' },
+        { name: 'Charset', value: 'utf8mb4' },
+        { name: 'Collation', value: 'utf8mb4_0900_ai_ci' },
+        { name: 'Comment', value: 'the table' },
+      ],
+      indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+    } as never)
+    scope = effectScope()
+    const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
+    await edit.load()
+    return edit
+  }
+
+  it('stages the word fields canonical, the free texts as typed', async () => {
+    const edit = await optionsHarness()
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageTableOption('rowFormat', '  compact ')
+    expect(edit.tableRowFormat.value).toBe('COMPACT')
+    edit.stageTableOption('autoIncrement', ' 5000 ')
+    expect(edit.tableAutoIncrement.value).toBe(' 5000 ') // trims at the payload, not the keystroke
+    expect(edit.dirtyCount.value).toBe(2)
+    edit.resetAll()
+    expect(edit.tableRowFormat.value).toBe('Dynamic')
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('an equal echo under a different case or spelling stays clean', async () => {
+    const edit = await optionsHarness()
+    edit.stageTableOption('engine', 'innodb') // the catalog's CamelCase folds
+    expect(edit.tableEngine.value).toBe('innodb')
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageTableOption('rowFormat', 'DYNAMIC')
+    expect(edit.dirtyCount.value).toBe(0)
+    edit.stageTableOption('autoIncrement', '003') // the counter compares by value
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('a charset pair stages both fields in one undo step', async () => {
+    const edit = await optionsHarness()
+    edit.stageTableOption('charset', 'latin1:latin1_swedish_ci')
+    expect(edit.tableCharset.value).toBe('latin1')
+    expect(edit.tableCollation.value).toBe('latin1_swedish_ci')
+    expect(edit.dirtyCount.value).toBe(2)
+    edit.undoFields()
+    expect(edit.tableCharset.value).toBe('utf8mb4') // one undo leaves the pair whole
+    expect(edit.tableCollation.value).toBe('utf8mb4_0900_ai_ci')
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
+  it('one option typing run merges into one undo step', async () => {
+    const edit = await optionsHarness()
+    edit.stageTableOption('autoIncrement', '50')
+    edit.stageTableOption('autoIncrement', '500')
+    expect(edit.tableAutoIncrement.value).toBe('500')
+    edit.undoFields()
+    expect(edit.tableAutoIncrement.value).toBe('3') // the run leaves whole
+  })
+
+  it('the payload travels only the drifted options, trimmed at the boundary', async () => {
+    vi.useFakeTimers()
+    const edit = await optionsHarness()
+    edit.stageTableOption('rowFormat', 'COMPACT')
+    edit.stageTableOption('autoIncrement', ' 5000 ')
+    await vi.advanceTimersByTimeAsync(500)
+    const payload = draftPayloadOf()
+    expect(payload?.row_format).toBe('COMPACT')
+    expect(payload?.auto_increment).toBe('5000')
+    expect(payload?.engine).toBeUndefined() // untouched fields stay in the wire's absent form
+    expect(payload?.charset).toBeUndefined()
+    expect(payload?.collation).toBeUndefined()
+    expect(payload?.table_comment).toBe('the table')
+    vi.useRealTimers()
+  })
+})
+
 describe('useStructureEdit plan', () => {
   it('plans a debounced draft payload with the live columns echoed', async () => {
     vi.useFakeTimers()

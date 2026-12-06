@@ -30,8 +30,11 @@ const props = withDefaults(
      *  tier, mono type at the content size with an h-6 trigger and a
      *  text-3xs list (the auxiliary tier). */
     size?: '2xs' | 'sm' | 'md'
+    /** A disabled select never opens: the trigger dims, the pointer
+     *  and the keyboard both refuse it. */
+    disabled?: boolean
   }>(),
-  { placeholder: '', compact: false, variant: 'field', fitContent: false, size: 'sm' },
+  { placeholder: '', compact: false, variant: 'field', fitContent: false, size: 'sm', disabled: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
@@ -69,6 +72,7 @@ const buttonStyle = computed(() =>
 )
 
 function toggle(): void {
+  if (props.disabled) return
   if (open.value) {
     close()
     return
@@ -133,8 +137,9 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick)
     </span>
     <button
       type="button"
-      class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none"
+      class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none disabled:cursor-not-allowed disabled:opacity-60"
       :style="buttonStyle"
+      :disabled="disabled"
       :class="[
         variant === 'ghost'
           ? size === '2xs'

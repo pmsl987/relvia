@@ -27,6 +27,12 @@ export type DraftOp<R extends RowRef = RowRef> =
   /** A surface-level field beside the rows (the table comment); not
    *  row-domain — the grid reads the log beside the fold. */
   | { kind: 'tableComment'; after: string }
+  /** A table option beside the rows (engine, charset, …); same
+   *  beside-the-fold reading as the comment, one field per op. */
+  | { kind: 'tableOption'; field: TableOptionField; after: string }
+
+/** The table options the options form stages, beside the rows. */
+export type TableOptionField = 'engine' | 'charset' | 'collation' | 'rowFormat' | 'autoIncrement'
 
 /** The draft row's shared spine: the stable id, the live origin (null
  *  = born in this draft), the staged-delete flag. */
@@ -77,8 +83,8 @@ export function fold<E extends DraftRowSpine>(
         const [row] = rows.splice(index, 1)
         rows.splice(to, 0, row as E)
       }
-      // tableComment: not row-domain — the grid reads the log beside
-      // the fold
+      // tableComment and tableOption: not row-domain — the host reads
+      // the log beside the fold
     }
   }
   return rows

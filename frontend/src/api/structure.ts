@@ -78,6 +78,15 @@ export interface StructureIndexInput {
 
 export interface StructureDraftInput {
   table_comment?: string
+  /** The table options: always-sent strings on this client (the server
+   *  skips a value equal to the live one); on the wire each is a
+   *  three-state pointer whose absence means untouched. The counter
+   *  rides a string — BIGINT UNSIGNED sits past JSON number precision. */
+  engine?: string
+  charset?: string
+  collation?: string
+  row_format?: string
+  auto_increment?: string
   columns: StructureColumnInput[]
   /** The intended primary key's member order (final names); the
    *  server renders the key in this order when it carries every

@@ -134,6 +134,13 @@ export default {
       tableComment: '表注释',
       sqlPreview: 'SQL 预览',
     },
+    options: {
+      engine: '引擎',
+      charset: '字符集',
+      collation: '排序规则',
+      rowFormat: '行格式',
+      autoIncrement: '自增计数',
+    },
     changes: '{count} 处变更',
     planning: '正在生成计划…',
     updating: '更新中…',
@@ -218,7 +225,6 @@ export default {
     dragRow: '拖动排序',
     applyCancelled: '已停止',
     applied: '已生效',
-    comingSoon: '建设中。',
   },
   export: {
     menuTitle: '导出',
@@ -543,6 +549,9 @@ export default {
         trigger_body_empty: '触发器「{name}」缺少主体',
         trigger_timing_invalid: '触发器「{name}」的时机无效：仅接受 BEFORE / AFTER',
         trigger_event_invalid: '触发器「{name}」的事件无效：仅接受 INSERT / UPDATE / DELETE',
+        table_auto_increment_invalid: '表的自增计数「{value}」不是正整数',
+        table_collation_mismatch: '排序规则「{collation}」不属于字符集「{charset}」',
+        table_option_word_invalid: '表选项 {field} 的值「{value}」不是纯词：仅接受字母、数字与下划线',
       },
       failure: {
         table_missing: '表「{table}」不存在：可能已被删除，请刷新后重试',

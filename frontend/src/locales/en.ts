@@ -135,6 +135,13 @@ export default {
       tableComment: 'Table Comment',
       sqlPreview: 'SQL Preview',
     },
+    options: {
+      engine: 'Engine',
+      charset: 'Charset',
+      collation: 'Collation',
+      rowFormat: 'Row Format',
+      autoIncrement: 'Auto Increment',
+    },
     changes: '{count} changes',
     planning: 'Planning…',
     updating: 'updating…',
@@ -219,7 +226,6 @@ export default {
     },
     applyCancelled: 'Stopped',
     applied: 'In effect',
-    comingSoon: 'Under construction.',
   },
   export: {
     menuTitle: 'Export',
@@ -546,6 +552,9 @@ export default {
         trigger_body_empty: 'The trigger "{name}" has no body',
         trigger_timing_invalid: 'The trigger "{name}" stages an invalid timing: only BEFORE / AFTER are accepted',
         trigger_event_invalid: 'The trigger "{name}" stages an invalid event: only INSERT / UPDATE / DELETE are accepted',
+        table_auto_increment_invalid: 'The staged auto-increment counter "{value}" is not a positive integer',
+        table_collation_mismatch: 'The collation "{collation}" does not belong to the charset "{charset}"',
+        table_option_word_invalid: 'The {field} value "{value}" is not a bare word: only letters, digits, and underscores are accepted',
       },
       failure: {
         table_missing: 'Table "{table}" does not exist: it may have been dropped; refresh and retry',
