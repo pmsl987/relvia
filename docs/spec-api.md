@@ -130,7 +130,7 @@
 
 ### 语句与执行
 
-一次变更渲染为一条 ALTER 语句，列与键子句、表注释全部合并。`structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据），取各子句的最坏值。
+一次变更渲染为一条 ALTER 语句，列与键子句、表级选项全部合并。`structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据），取各子句的最坏值。
 
 `structure.apply` 附带与所审计划相同的草稿和 `confirm_hash`。只读连接直接拒绝（`conn.read_only`，因为只读开关不约束 DDL）。服务端重新 plan，哈希不一致返回 `structure.drifted`。一致则按序执行，第一条失败即停；结果逐条上报为 `applied` / `failed` / `skipped`，失败条目带 `reason`、`err_code`、`where`（语句位次）。执行结果按数据返回，不按错误返回：DDL 隐式提交，已执行语句不可回滚。
 
@@ -267,6 +267,37 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 | `trigger_event_invalid` | event 不在词表 |
 
 数据库可证会报错的场景（body 语法、body 引用不存在的列、TRIGGER 权限缺失）不预先拦截，执行期原文透传。`information_schema.triggers` 读取失败按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
+
+### 表选项页签
+
+表级属性是单记录，不走 origin / 整网格语义；`table_comment` 与下列五个字段同为三态指针：缺省 = 带入现值，出现 = 生效值。
+
+| 字段 | 含义 |
+|---|---|
+| `table_comment` | 表注释；空串清除 |
+| `engine` | 存储引擎名 |
+| `charset` | 表默认字符集 |
+| `collation` | 表默认排序规则 |
+| `row_format` | 行格式；渲染大写规范词 |
+| `auto_increment` | 自增计数器下一个值，字符串承载（BIGINT UNSIGNED 超 JSON 数精度） |
+
+出现且与存活值相等的字段不渲染子句（engine / row_format / charset / collation 比对不区分大小写，auto_increment 按数值相等）；空串视同缺省（选项没有可清除的空态）。四个词字段（engine / charset / collation / row_format）须为纯词（仅字母、数字、下划线），否则拒绝——子句串以逗号分隔，别的内容可能夹带第二条子句。渲染并入唯一一条 ALTER：表选项子句位于列与键子句之后、检查的 ALTER / ADD 子句之前（检查的 DROP 子句按既定语序位于语句头部），组内固定次序 `ENGINE → AUTO_INCREMENT → DEFAULT CHARSET → COLLATE → ROW_FORMAT → COMMENT`。
+
+`tier`：`engine` 或 `row_format` 任一渲染即 rebuild（重建表）；计数器、表默认字符集/排序规则、表注释为 instant。仅表级选项渲染时语句 kind 为 modify。
+
+字符集语义：只写 `charset` 不写 `collation` 时，服务端落新字符集的默认排序规则；只写 `collation` 时字符集由排序规则隐含——两种单侧形态都不可能错配。`charset` 只改**表默认**（影响此后新增列的默认与表默认排序规则），不改存量列与数据；`CONVERT TO CHARACTER SET`（重写存量数据）不在本通道提供。
+
+配对校验：`DEFAULT CHARSET` 与 `COLLATE` 两个子句**同时渲染**时校验该显式对，不属于同一字符集即拒绝（`table_collation_mismatch`）——这正是 MySQL 执行期报 1253 的唯一形态。
+
+表选项冲突 reason_code：
+
+| reason_code | 情形 |
+|---|---|
+| `table_auto_increment_invalid` | 自增计数器非正整数，或超出 BIGINT UNSIGNED 表示范围 |
+| `table_collation_mismatch` | 同时渲染的排序规则不属于配对的字符集 |
+| `table_option_word_invalid` | 词字段不是纯词（字母 / 数字 / 下划线） |
+
+引擎不存在、行格式词不被当前引擎接受等由数据库裁决的场景不预先拦截，执行期原文透传。`information_schema.tables` 与排序规则目录读取失败按原样报错。
 
 ## 8. 文件导出
 
