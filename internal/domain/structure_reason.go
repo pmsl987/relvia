@@ -43,6 +43,13 @@ const (
 	StructureReasonCheckNameExists      = "check_name_exists"
 	StructureReasonCheckOriginMissing   = "check_origin_missing"
 	StructureReasonCheckExpressionEmpty = "check_expression_empty"
+	// Triggers (structure.plan_conflict).
+	StructureReasonTriggerNameEmpty     = "trigger_name_empty"
+	StructureReasonTriggerNameExists    = "trigger_name_exists"
+	StructureReasonTriggerOriginMissing = "trigger_origin_missing"
+	StructureReasonTriggerBodyEmpty     = "trigger_body_empty"
+	StructureReasonTriggerTimingInvalid = "trigger_timing_invalid"
+	StructureReasonTriggerEventInvalid  = "trigger_event_invalid"
 	// Plan failures (structure.plan_failed).
 	StructureReasonTableMissing = "table_missing"
 	StructureReasonNotBaseTable = "not_base_table"
@@ -84,6 +91,12 @@ var StructurePlanReasons = []string{
 	StructureReasonCheckNameExists,
 	StructureReasonCheckOriginMissing,
 	StructureReasonCheckExpressionEmpty,
+	StructureReasonTriggerNameEmpty,
+	StructureReasonTriggerNameExists,
+	StructureReasonTriggerOriginMissing,
+	StructureReasonTriggerBodyEmpty,
+	StructureReasonTriggerTimingInvalid,
+	StructureReasonTriggerEventInvalid,
 	StructureReasonTableMissing,
 	StructureReasonNotBaseTable,
 }

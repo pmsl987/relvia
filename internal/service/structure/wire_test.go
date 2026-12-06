@@ -77,6 +77,15 @@ const draftGolden = `{
 			"expression": "total >= 0",
 			"enforced": false
 		}
+	],
+	"triggers": [
+		{
+			"origin": "orders_trg_1",
+			"name": "orders_trg_1",
+			"timing": "BEFORE",
+			"event": "INSERT",
+			"body": "SET NEW.updated_at = CURRENT_TIMESTAMP"
+		}
 	]
 }`
 
@@ -161,6 +170,19 @@ func TestPlanRequestWireShape(t *testing.T) {
 	// into the untouched nil.
 	if check.Enforced == nil || *check.Enforced {
 		t.Errorf("the enforced pointer lost: %+v", check.Enforced)
+	}
+	if len(draft.Triggers) != 1 {
+		t.Fatalf("triggers lost: %d", len(draft.Triggers))
+	}
+	trigger := draft.Triggers[0]
+	if trigger.Origin != "orders_trg_1" || trigger.Name != "orders_trg_1" {
+		t.Errorf("trigger name fields drifted: %+v", trigger)
+	}
+	if trigger.Timing != "BEFORE" || trigger.Event != "INSERT" {
+		t.Errorf("trigger words drifted: %+v", trigger)
+	}
+	if trigger.Body != "SET NEW.updated_at = CURRENT_TIMESTAMP" {
+		t.Errorf("trigger body drifted: %+v", trigger)
 	}
 }
 

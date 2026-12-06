@@ -148,6 +148,22 @@ type StructureCheck struct {
 	Enforced *bool `json:"enforced,omitempty"`
 }
 
+// StructureTrigger is one row of the draft's triggers section. Origin
+// is the live trigger name this row edits ("" means a new trigger; a
+// rename is Name differing from a non-empty Origin — MySQL has no
+// rename or in-place rewrite, so the server renders a drop and a
+// re-create). Timing is BEFORE/AFTER, Event is INSERT/UPDATE/DELETE,
+// and Body is the trigger body verbatim.
+type StructureTrigger struct {
+	Origin string `json:"origin"`
+	Name   string `json:"name"`
+	Timing string `json:"timing"`
+	Event  string `json:"event"`
+	// Body is opaque text: the rendered CREATE carries it verbatim and
+	// no column gate looks inside it.
+	Body string `json:"body"`
+}
+
 // StructureDraft carries a whole-table draft against one live table:
 // the column rows, the index rows, plus the table comment when the
 // draft edits it (nil = untouched). The client never sends SQL; the
@@ -172,6 +188,11 @@ type StructureDraft struct {
 	// edits; a non-nil slice is the target set — a live constraint it
 	// never claims is dropped.
 	Checks []StructureCheck `json:"checks,omitempty"`
+	// Triggers is additive in the same shape: absent (nil) = no trigger
+	// edits; a non-nil slice is the target set — a live trigger it
+	// never claims is dropped. Trigger edits render standalone DROP /
+	// CREATE statements after the ALTER, not ALTER clauses.
+	Triggers []StructureTrigger `json:"triggers,omitempty"`
 }
 
 // StructureStatement is one ALTER of a plan: the rendered SQL, its

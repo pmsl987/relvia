@@ -597,6 +597,263 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 	})
 }
 
+// TestStructureTriggerApplyIntegration verifies the triggers grid's
+// apply channel against a real server: the standalone statement pair
+// (trigger DDL never rides the ALTER), the untouched echo's
+// byte-stability, the slot restore that pins a recreated trigger back
+// before its surviving successor, the dropped-successor skip, the
+// group mover's unpinned append, and the schema-scoped name refusal
+// the unit fixtures cannot prove against a live catalog.
+func TestStructureTriggerApplyIntegration(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+
+	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.orders (" +
+		"id INT PRIMARY KEY, total INT NULL)")
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	columnEcho := func(table string) []domain.StructureColumn {
+		columns, err := conn.Columns(ctx, schema, table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := make([]domain.StructureColumn, 0, len(columns))
+		for _, column := range columns {
+			rows = append(rows, domain.StructureColumn{
+				Origin: column.Name, Name: column.Name, Type: column.Type,
+				Nullable: column.Nullable, Default: column.Default, Comment: column.Comment,
+				Primary: column.IsPrimary,
+				Charset: column.Charset, Collation: column.Collation,
+			})
+		}
+		return rows
+	}
+	liveTriggers := func() []domain.TriggerMeta {
+		t.Helper()
+		info, err := conn.TableInfo(ctx, schema, "orders")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.Triggers
+	}
+	// triggerEcho carries every live trigger in the untouched wire
+	// form — the real client always carries the full triggers array
+	// (a missing row would be a whole-grid drop).
+	triggerEcho := func() []domain.StructureTrigger {
+		rows := make([]domain.StructureTrigger, 0, 2)
+		for _, trigger := range liveTriggers() {
+			rows = append(rows, domain.StructureTrigger{
+				Origin: trigger.Name, Name: trigger.Name, Timing: trigger.Timing,
+				Event: trigger.Event, Body: trigger.Body,
+			})
+		}
+		return rows
+	}
+	// liveGroupOrder reads one group's execution order straight off
+	// the catalog's ACTION_ORDER.
+	liveGroupOrder := func(timing, event string) []string {
+		t.Helper()
+		rows, err := control.QueryContext(ctx, `
+			SELECT trigger_name FROM information_schema.triggers
+			WHERE trigger_schema = ? AND event_object_table = 'orders'
+			  AND action_timing = ? AND event_manipulation = ?
+			ORDER BY action_order`, schema, timing, event)
+		if err != nil {
+			t.Fatalf("query trigger order: %v", err)
+		}
+		defer rows.Close()
+		var names []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				t.Fatal(err)
+			}
+			names = append(names, name)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+
+	t.Run("add_applies_as_one_standalone_statement", func(t *testing.T) {
+		rows := []domain.StructureTrigger{{
+			Name: "orders_trg_a", Timing: "BEFORE", Event: "INSERT",
+			Body: "SET NEW.total = COALESCE(NEW.total, 0)",
+		}}
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The columns echo clean, so the plan holds the trigger
+		// statement alone — no ALTER.
+		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierInstant {
+			t.Fatalf("a trigger add must plan one instant statement: %+v", plan.Statements)
+		}
+		if !strings.Contains(plan.Statements[0].Sql,
+			"CREATE TRIGGER `"+schema+"`.`orders_trg_a` BEFORE INSERT ON `"+schema+"`.`orders` FOR EACH ROW") {
+			t.Fatalf("the create drifted:\n%s", plan.Statements[0].Sql)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
+		if err != nil || result.Applied != 1 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+
+		live := liveTriggers()
+		if len(live) != 1 || live[0].Name != "orders_trg_a" || live[0].Timing != "BEFORE" ||
+			live[0].Event != "INSERT" || live[0].Body != "SET NEW.total = COALESCE(NEW.total, 0)" {
+			t.Fatalf("the trigger landed wrong: %+v", live)
+		}
+
+		// The untouched echo of the applied trigger must plan zero —
+		// the loaded spelling stages back byte-stable.
+		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: triggerEcho()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(echoPlan.Statements) != 0 {
+			t.Fatalf("an untouched trigger echo must plan zero statements: %+v", echoPlan.Statements)
+		}
+	})
+
+	t.Run("body_edit_applies_as_drop_create_pair", func(t *testing.T) {
+		rows := triggerEcho()
+		rows[0].Body = "SET NEW.total = IFNULL(NEW.total, 0)"
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 2 ||
+			plan.Statements[0].Sql != "DROP TRIGGER `"+schema+"`.`orders_trg_a`;" ||
+			!strings.Contains(plan.Statements[1].Sql, "FOR EACH ROW SET NEW.total = IFNULL(NEW.total, 0)") {
+			t.Fatalf("the pair drifted:\n%+v", plan.Statements)
+		}
+		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
+		// The first multi-statement plan: both statements report.
+		if err != nil || result.Applied != 2 || len(result.Statuses) != 2 {
+			t.Fatalf("apply: %v %+v", err, result)
+		}
+		if live := liveTriggers(); len(live) != 1 || live[0].Body != "SET NEW.total = IFNULL(NEW.total, 0)" {
+			t.Fatalf("the body did not land: %+v", live)
+		}
+	})
+
+	t.Run("slot_restore_pins_the_recreated_trigger_before_its_surviving_successor", func(t *testing.T) {
+		exec("CREATE TRIGGER `" + schema + "`.orders_trg_b BEFORE INSERT ON `" + schema + "`.orders " +
+			"FOR EACH ROW SET NEW.total = NEW.total")
+		rows := triggerEcho() // orders_trg_a, orders_trg_b
+		rows[0].Body = "SET NEW.total = COALESCE(NEW.total, 0)"
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 2 ||
+			!strings.Contains(plan.Statements[1].Sql, "PRECEDES `orders_trg_b`") {
+			t.Fatalf("the recreated trigger must pin before its successor:\n%+v", plan.Statements)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		// The slot survives the drop+create: a stays ahead of b instead
+		// of silently falling to the group's tail.
+		if order := liveGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
+			order[0] != "orders_trg_a" || order[1] != "orders_trg_b" {
+			t.Fatalf("the execution order drifted: %v", order)
+		}
+	})
+
+	t.Run("the_dropped_successor_is_skipped", func(t *testing.T) {
+		exec("CREATE TRIGGER `" + schema + "`.orders_trg_c BEFORE INSERT ON `" + schema + "`.orders " +
+			"FOR EACH ROW SET NEW.id = NEW.id")
+		rows := triggerEcho()                                 // orders_trg_a, orders_trg_b, orders_trg_c
+		rows[0].Body = "SET NEW.total = IFNULL(NEW.total, 0)" // edit a
+		rows = append(rows[:1], rows[2])                      // drop b: vanish from the draft
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 2 ||
+			!strings.Contains(plan.Statements[0].Sql, "DROP TRIGGER `"+schema+"`.`orders_trg_b`") ||
+			!strings.Contains(plan.Statements[1].Sql, "PRECEDES `orders_trg_c`") {
+			t.Fatalf("the pin must skip the dropped successor:\n%+v", plan.Statements)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if order := liveGroupOrder("BEFORE", "INSERT"); len(order) != 2 ||
+			order[0] != "orders_trg_a" || order[1] != "orders_trg_c" {
+			t.Fatalf("the execution order drifted: %v", order)
+		}
+	})
+
+	t.Run("a_timing_edit_appends_without_clause", func(t *testing.T) {
+		rows := triggerEcho() // orders_trg_a, orders_trg_c, both BEFORE INSERT
+		rows[1].Timing = "AFTER"
+		rows[1].Event = "UPDATE"
+		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 2 ||
+			!strings.Contains(plan.Statements[1].Sql, "AFTER UPDATE ON") ||
+			strings.Contains(plan.Statements[1].Sql, "PRECEDES") {
+			t.Fatalf("the mover must append unpinned:\n%+v", plan.Statements)
+		}
+		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
+			t.Fatalf("apply: %v", err)
+		}
+		if order := liveGroupOrder("AFTER", "UPDATE"); len(order) != 1 || order[0] != "orders_trg_c" {
+			t.Fatalf("the mover did not land in its new group: %v", order)
+		}
+	})
+
+	t.Run("refuses_schema_scoped_name_exists", func(t *testing.T) {
+		exec("CREATE TABLE `" + schema + "`.notes (id INT PRIMARY KEY)")
+		rows := []domain.StructureTrigger{{
+			Name: "orders_trg_a", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.id = NEW.id",
+		}}
+		_, err := conn.PlanStructureChange(ctx, schema, "notes",
+			domain.StructureDraft{Columns: columnEcho("notes"), Triggers: rows})
+		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTriggerNameExists) {
+			t.Fatalf("want trigger_name_exists, got %v", err)
+		}
+	})
+}
+
 // isReason reports whether the coded error carries the plan code and
 // the reason_code param the registry names.
 func isReason(err error, code, reason string) bool {

@@ -357,6 +357,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
+	triggers, err := conn.triggerDefinitions(ctx, pooled, schema, table)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 
 	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
 	if err != nil {
@@ -379,6 +383,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		return domain.StructurePlan{}, err
 	}
 	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, checks, draft.Checks)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	triggerChangePlan, err := conn.triggerChanges(ctx, pooled, schema, table, triggers, draft.Triggers)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -506,7 +514,8 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		}
 	}
 
-	statements := make([]domain.StructureStatement, 0, 1)
+	statements := make([]domain.StructureStatement, 0,
+		1+len(triggerChangePlan.drop)+len(triggerChangePlan.create))
 	if len(clauses) > 0 {
 		// The terminating semicolon ships in the statement text: what
 		// the plan shows is what the user copies away — runnable as-is.
@@ -524,6 +533,24 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		}
 		statements = append(statements, domain.StructureStatement{
 			Kind: kind, Column: column, Sql: head + body + ";", Tier: tier,
+		})
+	}
+	// The trigger statements follow the ALTER: a CREATE TRIGGER
+	// validates the column references in its body, so this run's
+	// column renames must land first. Drops run before creates (a
+	// released name is retaken, and a PRECEDES reference outlives the
+	// drop); each statement carries its own tier, instant throughout —
+	// trigger DDL touches metadata only.
+	for _, statement := range triggerChangePlan.drop {
+		statements = append(statements, domain.StructureStatement{
+			Kind: domain.StructureKindDrop, Column: statement.name,
+			Sql: statement.sql + ";", Tier: domain.StructureTierInstant,
+		})
+	}
+	for _, statement := range triggerChangePlan.create {
+		statements = append(statements, domain.StructureStatement{
+			Kind: domain.StructureKindAdd, Column: statement.name,
+			Sql: statement.sql + ";", Tier: domain.StructureTierInstant,
 		})
 	}
 

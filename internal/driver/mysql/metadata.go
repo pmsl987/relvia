@@ -332,13 +332,18 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	info.ForeignKeys = foreignKeys
 	// Checks read their enforcement off SHOW CREATE TABLE, whose view
 	// shape differs (the four-column view definition) — base tables
-	// only; a view holds no constraints anyway.
+	// only; a view holds no constraints or triggers anyway.
 	if info.Kind == domain.TableKindTable {
 		checks, err := conn.tableCheckConstraints(ctx, schema, table)
 		if err != nil {
 			return domain.TableInfo{}, err
 		}
 		info.Checks = checks
+		triggers, err := conn.tableTriggers(ctx, schema, table)
+		if err != nil {
+			return domain.TableInfo{}, err
+		}
+		info.Triggers = triggers
 	}
 	return info, nil
 }
@@ -437,6 +442,32 @@ func (conn *Conn) tableCheckConstraints(ctx context.Context, schema, table strin
 		checks[index].Enforced = enforcement[checks[index].Name]
 	}
 	return checks, nil
+}
+
+// tableTriggers reads the table's triggers: the timing and event words
+// in the server's own spelling and the body verbatim. A read failure
+// fails the whole TableInfo — an empty set must never read as "no
+// triggers" downstream.
+func (conn *Conn) tableTriggers(ctx context.Context, schema, table string) ([]domain.TriggerMeta, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT trigger_name, action_timing, event_manipulation, action_statement
+		FROM information_schema.triggers
+		WHERE trigger_schema = ? AND event_object_table = ?
+		ORDER BY trigger_name`, schema, table)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	triggers := make([]domain.TriggerMeta, 0, 2)
+	for rows.Next() {
+		var trigger domain.TriggerMeta
+		if err := rows.Scan(&trigger.Name, &trigger.Timing, &trigger.Event, &trigger.Body); err != nil {
+			return nil, fmt.Errorf("mysql: scan trigger: %w", err)
+		}
+		triggers = append(triggers, trigger)
+	}
+	return triggers, rows.Err()
 }
 
 // AllForeignKeys lists every foreign key of the instance (user schemas

@@ -218,6 +218,7 @@ type TableInfo struct {
 	Indexes     []IndexMeta      `json:"indexes"`
 	ForeignKeys []ForeignKeyMeta `json:"foreign_key_constraints,omitempty"`
 	Checks      []CheckMeta      `json:"check_constraints,omitempty"`
+	Triggers    []TriggerMeta    `json:"triggers,omitempty"`
 }
 
 // ForeignKeyMeta is one foreign key constraint of a table, the
@@ -241,6 +242,15 @@ type CheckMeta struct {
 	Name       string `json:"name"`
 	Expression string `json:"expression"`
 	Enforced   bool   `json:"enforced"`
+}
+
+// TriggerMeta is one trigger of a table: the timing and event words in
+// the server's own spelling and the body verbatim.
+type TriggerMeta struct {
+	Name   string `json:"name"`
+	Timing string `json:"timing"`
+	Event  string `json:"event"`
+	Body   string `json:"body"`
 }
 
 // FK describes a foreign key: Column in (Schema, Table) references RefColumn.
