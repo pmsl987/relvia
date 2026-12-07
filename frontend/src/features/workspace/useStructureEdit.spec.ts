@@ -536,7 +536,7 @@ describe('useStructureEdit apply', () => {
 
     edit.stageField(edit.draft.value[1].id, 'comment', 'second') // moved after the review
     await vi.advanceTimersByTimeAsync(0) // the watch's debounced replan schedules first — a real click lands later
-    await expect(edit.applyPlan(edit.plan.value!)).rejects.toThrow('structure.plan_stale')
+    await expect(edit.applyPlan(edit.plan.value!)).resolves.toBeNull() // the refusal answers null
     expect(mockedApply).not.toHaveBeenCalled() // nothing is sent
 
     await vi.advanceTimersByTimeAsync(500) // the refusal's immediate replan
