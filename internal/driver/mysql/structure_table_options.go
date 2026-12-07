@@ -9,18 +9,17 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
-// tableOptionsDefinition is the table's current option state, read in the
-// same information_schema row that gates the plan's table existence.
-// The charset has no column of its own: it derives from the collation
-// through the collations catalog. autoIncrement is "" when the catalog
-// reports no counter (a table no row has ever inserted into).
+// tableOptionsDefinition is the table's option state the diff renders
+// against — the snapshot's options. The charset has no column of its
+// own: it derives from the collation through the collations catalog.
+// No auto-increment counter: it moves with every insert, so the
+// snapshot omits it (domain.StructureSnapshot).
 type tableOptionsDefinition struct {
-	engine        string
-	charset       string
-	collation     string
-	rowFormat     string
-	comment       string
-	autoIncrement string
+	engine    string
+	charset   string
+	collation string
+	rowFormat string
+	comment   string
 }
 
 // optionPair is the effective charset/collation a rendered clause set
@@ -34,7 +33,7 @@ type optionPair struct {
 
 // tableOptionClauses renders the staged table options as ALTER
 // clauses: a nil pointer stages nothing, a staged value equal to the
-// live one stages nothing, and the rest render in a fixed order —
+// base's stages nothing, and the rest render in a fixed order —
 // engine, counter, charset, collation, row format, comment — so one
 // draft against one table state always renders the same statement.
 // An engine or row-format change rebuilds the table; the counter, the
@@ -74,9 +73,11 @@ func tableOptionClauses(
 				"the auto-increment counter is not a positive integer: "+counter,
 				map[string]any{"value": counter})
 		}
-		if counter, err := strconv.ParseUint(current.autoIncrement, 10, 64); err != nil || counter != next {
-			clauses = append(clauses, "AUTO_INCREMENT="+strconv.FormatUint(next, 10))
-		}
+		// No base carries the counter (it moves with every insert), so a
+		// staged value always renders: the server sets the counter to
+		// exactly what the review showed, clamping to the highest
+		// inserted id when rows outrank it.
+		clauses = append(clauses, "AUTO_INCREMENT="+strconv.FormatUint(next, 10))
 	}
 	charsetClause := ""
 	charset := staged(draft.Charset)

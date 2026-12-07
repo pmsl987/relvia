@@ -16,8 +16,7 @@ import (
 
 const draftGolden = `{
 	"connection_id": "c1",
-	"schema": "shop",
-	"table": "orders",
+	"snapshot": ` + snapshotGolden + `,
 	"table_comment": "the orders table",
 	"engine": "InnoDB",
 	"charset": "utf8mb4",
@@ -94,14 +93,176 @@ const draftGolden = `{
 	]
 }`
 
+// The snapshot's golden: every family in its richest shape — the
+// three-state default, the charset pair, a generated column, a
+// spatial SRID, both key-part spellings, the trigger's order slot.
+// Plan and apply embed it; a missing or renamed field decodes to a
+// zero value and the assertions go red.
+const snapshotGolden = `{
+	"schema": "shop",
+	"table": "orders",
+	"options": {
+		"engine": "InnoDB",
+		"charset": "utf8mb4",
+		"collation": "utf8mb4_0900_ai_ci",
+		"row_format": "Dynamic",
+		"comment": "the orders table"
+	},
+	"primary_key": ["id", "tenant_id"],
+	"columns": [
+		{
+			"name": "id",
+			"type": "int unsigned",
+			"nullable": false,
+			"comment": "key",
+			"extra": "auto_increment"
+		},		{
+			"name": "label",
+			"type": "varchar(200)",
+			"nullable": true,
+			"comment": "",
+			"default": "0",
+			"extra": "",
+			"charset": "utf8mb4",
+			"collation": "utf8mb4_0900_ai_ci"
+		},		{
+			"name": "shape",
+			"type": "point",
+			"nullable": true,
+			"comment": "",
+			"extra": "",
+			"srid": 4326
+		},		{
+			"name": "total",
+			"type": "int",
+			"nullable": false,
+			"comment": "",
+			"extra": "STORED GENERATED",
+			"generation_expression": "price * qty"
+		}
+	],
+	"indexes": [
+		{
+			"name": "idx_label",
+			"primary": false,
+			"unique": true,
+			"kind": "BTREE",
+			"parts": [
+				{"column": "label", "prefix": 10, "desc": true},
+				{"expression": "id + 1"}
+			],
+			"invisible": true,
+			"comment": "rebuilt"
+		}
+	],
+	"foreign_keys": [
+		{
+			"name": "fk_customer",
+			"columns": ["customer_id"],
+			"ref_table": "customers",
+			"ref_columns": ["id"],
+			"on_update": "CASCADE",
+			"on_delete": "SET NULL"
+		}
+	],
+	"checks": [
+		{
+			"name": "orders_chk_1",
+			"expression": "total >= 0",
+			"enforced": false
+		}
+	],
+	"triggers": [
+		{
+			"name": "orders_trg_1",
+			"timing": "BEFORE",
+			"event": "INSERT",
+			"body": "SET NEW.updated_at = CURRENT_TIMESTAMP",
+			"order": 1
+		}
+	]
+}`
+
+func assertSnapshotWireShape(t *testing.T, snapshot domain.StructureSnapshot) {
+	t.Helper()
+	if snapshot.Schema != "shop" || snapshot.Table != "orders" {
+		t.Errorf("snapshot identity drifted: %+v", snapshot)
+	}
+	options := snapshot.Options
+	if options.Engine != "InnoDB" || options.Charset != "utf8mb4" || options.Collation != "utf8mb4_0900_ai_ci" ||
+		options.RowFormat != "Dynamic" || options.Comment != "the orders table" {
+		t.Errorf("options lost: %+v", options)
+	}
+	if len(snapshot.PrimaryKey) != 2 || snapshot.PrimaryKey[0] != "id" || snapshot.PrimaryKey[1] != "tenant_id" {
+		t.Errorf("primary key order lost: %+v", snapshot.PrimaryKey)
+	}
+	if len(snapshot.Columns) != 4 {
+		t.Fatalf("columns lost: %d", len(snapshot.Columns))
+	}
+	if id := snapshot.Columns[0]; id.Name != "id" || id.Type != "int unsigned" || id.Nullable ||
+		id.Extra != "auto_increment" || id.Default != nil {
+		t.Errorf("column wire fields drifted: %+v", id)
+	}
+	if label := snapshot.Columns[1]; label.Default == nil || *label.Default != "0" ||
+		label.Charset != "utf8mb4" || label.Collation != "utf8mb4_0900_ai_ci" {
+		t.Errorf("the column's default and charset pair lost: %+v", label)
+	}
+	if shape := snapshot.Columns[2]; shape.Srid != 4326 {
+		t.Errorf("the spatial SRID lost: %+v", shape)
+	}
+	if total := snapshot.Columns[3]; total.GenerationExpression == "" {
+		t.Errorf("the generation expression lost: %+v", total)
+	}
+	if len(snapshot.Indexes) != 1 {
+		t.Fatalf("indexes lost: %d", len(snapshot.Indexes))
+	}
+	index := snapshot.Indexes[0]
+	if index.Name != "idx_label" || index.Primary || !index.Unique || index.Kind != "BTREE" ||
+		!index.Invisible || index.Comment != "rebuilt" {
+		t.Errorf("index wire fields drifted: %+v", index)
+	}
+	if len(index.Parts) != 2 {
+		t.Fatalf("index parts lost: %d", len(index.Parts))
+	}
+	if index.Parts[0].Column != "label" || index.Parts[0].Prefix == nil || *index.Parts[0].Prefix != 10 || !index.Parts[0].Desc {
+		t.Errorf("the column part drifted: %+v", index.Parts[0])
+	}
+	if index.Parts[1].Expression != "id + 1" || index.Parts[1].Column != "" {
+		t.Errorf("the expression part drifted: %+v", index.Parts[1])
+	}
+	if fk := snapshot.ForeignKeys[0]; fk.Name != "fk_customer" || fk.RefTable != "customers" ||
+		len(fk.Columns) != 1 || fk.Columns[0] != "customer_id" || len(fk.RefColumns) != 1 ||
+		fk.OnUpdate != "CASCADE" || fk.OnDelete != "SET NULL" {
+		t.Errorf("foreign key drifted: %+v", fk)
+	}
+	if check := snapshot.Checks[0]; check.Name != "orders_chk_1" || check.Expression != "total >= 0" || check.Enforced {
+		t.Errorf("check drifted: %+v", check)
+	}
+	if trigger := snapshot.Triggers[0]; trigger.Name != "orders_trg_1" || trigger.Order != 1 {
+		t.Errorf("trigger drifted: %+v", trigger)
+	}
+}
+
+func TestReadRequestWireShape(t *testing.T) {
+	const golden = `{"connection_id": "c1", "schema": "shop", "table": "orders"}`
+	var request ReadRequest
+	if err := json.Unmarshal([]byte(golden), &request); err != nil {
+		t.Fatalf("read request does not decode the frontend's payload: %v", err)
+	}
+	if request.ConnID != "c1" || request.Schema != "shop" || request.Table != "orders" {
+		t.Errorf("read routing fields drifted: %+v", request)
+	}
+}
+
 func TestPlanRequestWireShape(t *testing.T) {
 	var request PlanRequest
 	if err := json.Unmarshal([]byte(draftGolden), &request); err != nil {
 		t.Fatalf("plan request does not decode the frontend's payload: %v", err)
 	}
-	if request.ConnID != "c1" || request.Schema != "shop" || request.Table != "orders" {
+	if request.ConnID != "c1" {
 		t.Errorf("routing fields drifted: %+v", request.StructureDraft)
 	}
+	assertSnapshotWireShape(t, request.Snapshot)
 	draft := request.StructureDraft
 	if draft.TableComment == nil || *draft.TableComment != "the orders table" {
 		t.Errorf("table_comment lost: %+v", draft.TableComment)
@@ -209,10 +370,9 @@ func TestPlanRequestWireShape(t *testing.T) {
 func TestApplyRequestWireShape(t *testing.T) {
 	const golden = `{
 		"connection_id": "c1",
-		"schema": "shop",
-		"table": "orders",
 		"query_id": "q-9",
 		"confirm_hash": "ab12",
+		"snapshot": ` + snapshotGolden + `,
 		"columns": [{"origin": "id", "name": "id", "type": "int", "nullable": false, "comment": ""}]
 	}`
 	var request ApplyRequest
@@ -222,6 +382,7 @@ func TestApplyRequestWireShape(t *testing.T) {
 	if request.QueryID != "q-9" || request.ConfirmHash != "ab12" {
 		t.Errorf("apply routing fields drifted: %+v", request)
 	}
+	assertSnapshotWireShape(t, request.Snapshot)
 	if len(request.StructureDraft.Columns) != 1 {
 		t.Fatalf("apply draft columns lost: %d", len(request.StructureDraft.Columns))
 	}

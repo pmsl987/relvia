@@ -94,18 +94,19 @@
 | metadata | schemas / tables / columns / foreign_keys / table_info | 库、表、列与外键元数据；table_info 返回单表存储统计、索引清单与外键约束聚合（含列清单、被引用的表与列、两个动作，均用数据库原词） |
 | query | exec / exec_sql / apply_changes / cancel / renew / export | 结构化查询、自由语句执行、编辑缓冲单事务提交、取消、读查询租约续期、全量结果流式导出 |
 | relation | lookup / list / save / delete / layout | 关联编排与手工关系；layout 读写 ER 画布布局（带 `positions` 为写，不带为读） |
-| structure | plan / apply | 表结构变更：从草稿生成语句计划（分级），确认哈希校验通过后按序执行 |
+| structure | read / plan / apply | 表结构变更：读取结构快照；从快照与草稿生成语句计划（分级），确认哈希校验通过后按序执行 |
 
 ## 7. 表结构变更（structure）
 
-输入是结构化草稿，不是 SQL。客户端不拼接 DDL，语句由服务端基于表当前状态渲染；`structure.plan` 只读元数据，不执行语句、不读表数据。
+输入是结构化草稿，不是 SQL，客户端不拼接 DDL。`structure.read` 返回表全量结构**快照**（`schema` / `table`、表级选项、主键成员序、列、索引、外键、检查、触发器；不含 auto_increment 计数器）。`structure.plan` 与 `structure.apply` 携带快照与草稿：语句基于快照渲染，快照同时是这两个调用的目标表标识。`structure.plan` 不执行语句。表不存在与非基表由 `structure.read` 拒绝（`structure.plan_failed`）。
 
 ### 公共约定（四个页签共用）
 
 - **origin**：草稿行的 `origin` 是被编辑的现有行名。空 = 新增行；`name` 与 `origin` 不同 = 改名，`name` 是终名。
+- **基准**：本节所有「现值 / 当前」均指客户端快照所载的状态；「带入现值」即带入快照值。
 - **三态字段**：缺省（字段不出现）= 带入现值；出现 = 生效值。
-- **整网格语义**：`indexes[]` / `foreign_keys[]` / `checks[]` / `triggers[]` 出现时是目标全集，未被认领的现存行渲染 DROP。`columns[]` 必填且恒为全集：草稿未列出的现存列渲染 `DROP COLUMN`，不存在「缺席 = 不动」的形态。
-- **确定性**：同一草稿对同一表状态渲染出同一组语句与同一 `confirm_hash`；apply 以哈希校验审查与执行之间表未漂移。
+- **整网格语义**：`indexes[]` / `foreign_keys[]` / `checks[]` / `triggers[]` 出现时是目标全集，未被认领的快照行渲染 DROP。`columns[]` 必填且恒为全集：快照中未列出的列渲染 `DROP COLUMN`，不存在「缺席 = 不动」的形态。
+- **确定性**：同一（快照，草稿）渲染出同一组语句与同一 `confirm_hash`。
 
 ### 字段页签
 
@@ -132,9 +133,9 @@
 
 一次变更渲染为一条 ALTER 语句，列与键子句、表级选项全部合并。`structure.plan` 返回 `statements[]`（每条含 `kind`、`sql`、`tier`）、`worst_tier`、`confirm_hash`。`tier` ∈ instant（元数据级）/ rebuild（重建）/ data_loss（可能丢数据），取各子句的最坏值。
 
-`structure.apply` 附带与所审计划相同的草稿和 `confirm_hash`。只读连接直接拒绝（`conn.read_only`，因为只读开关不约束 DDL）。服务端重新 plan，哈希不一致返回 `structure.drifted`。一致则按序执行，第一条失败即停；结果逐条上报为 `applied` / `failed` / `skipped`，失败条目带 `reason`、`err_code`、`where`（语句位次）。执行结果按数据返回，不按错误返回：DDL 隐式提交，已执行语句不可回滚。
+`structure.apply` 附带与所审计划相同的快照、草稿和 `confirm_hash`。只读连接直接拒绝（`conn.read_only`，因为只读开关不约束 DDL）。服务端以同一快照重新 plan，哈希不一致返回 `structure.drifted`。一致则按序执行，第一条失败即停；结果逐条上报为 `applied` / `failed` / `skipped`，失败条目带 `reason`、`err_code`、`where`（语句位次）。执行结果按数据返回，不按错误返回：DDL 隐式提交，已执行语句不可回滚。
 
-错误码：`structure.plan_failed`（无法基于当前表状态生成计划：非基表、表不存在等）、`structure.plan_conflict`（草稿与当前表冲突，reason_code 见下）、`structure.drifted`（见上）。
+错误码：`structure.plan_failed`（无法基于快照生成计划；`structure.read` 对表不存在与非基表返回同一码）、`structure.plan_conflict`（草稿与快照冲突，reason_code 见下）、`structure.drifted`（见上）。
 
 字段页签冲突 reason_code：
 
@@ -281,7 +282,7 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 | `row_format` | 行格式；渲染大写规范词 |
 | `auto_increment` | 自增计数器下一个值，字符串承载（BIGINT UNSIGNED 超 JSON 数精度） |
 
-出现且与现值相等的字段不渲染子句（engine / row_format / charset / collation 比对不区分大小写，auto_increment 按数值相等）；空串视同缺省（选项没有可清除的空态）。四个词字段（engine / charset / collation / row_format）须为纯词（仅字母、数字、下划线），否则拒绝——子句串以逗号分隔，别的内容可能夹带第二条子句。渲染并入唯一一条 ALTER：表选项子句位于列与键子句之后、检查的 ALTER / ADD 子句之前（检查的 DROP 子句按既定语序位于语句头部），组内固定次序 `ENGINE → AUTO_INCREMENT → DEFAULT CHARSET → COLLATE → ROW_FORMAT → COMMENT`。
+出现且与快照值相等的字段不渲染子句（engine / row_format / charset / collation 比对不区分大小写）；空串视同缺省（选项没有可清除的空态）。`auto_increment` 不在快照内，出现即渲染子句。四个词字段（engine / charset / collation / row_format）须为纯词（仅字母、数字、下划线），否则拒绝——子句串以逗号分隔，别的内容可能夹带第二条子句。渲染并入唯一一条 ALTER：表选项子句位于列与键子句之后、检查的 ALTER / ADD 子句之前（检查的 DROP 子句按既定语序位于语句头部），组内固定次序 `ENGINE → AUTO_INCREMENT → DEFAULT CHARSET → COLLATE → ROW_FORMAT → COMMENT`。
 
 `tier`：`engine` 或 `row_format` 任一渲染即 rebuild（重建表）；计数器、表默认字符集/排序规则、表注释为 instant。仅表级选项渲染时语句 kind 为 modify。
 

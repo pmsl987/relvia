@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyStructure, planStructure } from '@/api/structure'
+import { applyStructure, planStructure, readStructure } from '@/api/structure'
 import { fetchColumns, fetchTableInfo } from '@/api/metadata'
 import { effectScope } from 'vue'
 import { RpcError } from '@/api/rpc'
@@ -19,6 +19,7 @@ vi.mock('@/api/rpc', () => ({
 vi.mock('@/api/structure', () => ({
   planStructure: vi.fn(() => Promise.resolve({})),
   applyStructure: vi.fn(() => Promise.resolve({})),
+  readStructure: vi.fn(() => Promise.resolve({})),
 }))
 vi.mock('@/api/metadata', () => ({
   fetchColumns: vi.fn(() => Promise.resolve([])),
@@ -31,6 +32,7 @@ vi.mock('@/api/query', () => ({
 
 const mockedPlan = vi.mocked(planStructure)
 const mockedApply = vi.mocked(applyStructure)
+const mockedRead = vi.mocked(readStructure)
 const mockedFetchColumns = vi.mocked(fetchColumns)
 const mockedFetchTableInfo = vi.mocked(fetchTableInfo)
 
@@ -60,12 +62,29 @@ afterEach(() => {
 })
 
 /** The composable plus a loaded current snapshot; the harness awaits the
- *  initial load so each test starts from a staged draft. */
+ *  initial load so each test starts from a staged draft. The snapshot
+ *  mirrors the current columns the metadata reads report, so the plan's
+ *  diff base and the staged grid agree. */
 async function harness() {
   mockedFetchColumns.mockResolvedValue(currentColumns as never)
   mockedFetchTableInfo.mockResolvedValue({
     properties: [{ name: 'Comment', value: 'the table' }],
     indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
+  } as never)
+  mockedRead.mockResolvedValue({
+    schema: 's',
+    table: 't',
+    options: { engine: 'InnoDB', charset: '', collation: '', row_format: '', comment: '' },
+    primary_key: ['id'],
+    columns: [
+      { name: 'id', type: 'int', nullable: false, comment: '', extra: '' },
+      { name: 'label', type: 'varchar(50)', nullable: true, comment: '', extra: '' },
+      { name: 'gen', type: 'int', nullable: true, comment: '', extra: 'VIRTUAL GENERATED' },
+    ],
+    indexes: [],
+    foreign_keys: [],
+    checks: [],
+    triggers: [],
   } as never)
   scope = effectScope()
   const edit = scope.run(() => useStructureEdit({ connectionId: 'c', schema: 's', table: 't' }))!
@@ -379,7 +398,11 @@ describe('useStructureEdit plan', () => {
     await vi.advanceTimersByTimeAsync(500)
 
     const payload = draftPayloadOf()
-    expect(payload).toMatchObject({ connection_id: 'c', schema: 's', table: 't' })
+    expect(payload).toMatchObject({
+      connection_id: 'c',
+      // the snapshot is the diff base and the table's identity on the wire
+      snapshot: { schema: 's', table: 't', primary_key: ['id'] },
+    })
     expect(payload?.columns).toHaveLength(3)
     expect(payload?.columns[1]).toMatchObject({ origin: 'label', name: 'label', type: 'varchar(80)' })
     expect(payload?.columns[0]).toMatchObject({ origin: 'id', primary: true })
@@ -481,6 +504,7 @@ describe('useStructureEdit apply', () => {
     expect(mockedApply.mock.calls.at(-1)?.[0]).toMatchObject({
       connection_id: 'c',
       confirm_hash: 'hash-1',
+      snapshot: { schema: 's', table: 't' }, // the base the review diffed against
     })
     // A reported run keeps the draft — the reload is the host's call.
     expect(edit.dirtyCount.value).toBe(1)
@@ -502,6 +526,25 @@ describe('useStructureEdit apply', () => {
     vi.useRealTimers()
   })
 
+  it('refuses a draft that moved after the review — replans instead of sending', async () => {
+    vi.useFakeTimers()
+    const edit = await harness()
+    edit.stageField(edit.draft.value[1].id, 'comment', 'first')
+    await vi.advanceTimersByTimeAsync(500) // the review's plan and its draft
+    expect(edit.plan.value).not.toBeNull()
+    expect(mockedPlan).toHaveBeenCalledTimes(1)
+
+    edit.stageField(edit.draft.value[1].id, 'comment', 'second') // moved after the review
+    await vi.advanceTimersByTimeAsync(0) // the watch's debounced replan schedules first — a real click lands later
+    await expect(edit.applyPlan(edit.plan.value!)).rejects.toThrow('structure.plan_stale')
+    expect(mockedApply).not.toHaveBeenCalled() // nothing is sent
+
+    await vi.advanceTimersByTimeAsync(500) // the refusal's immediate replan
+    expect(mockedPlan).toHaveBeenCalledTimes(2) // no debounced third call — the timer was cleared
+    expect(edit.planError.value).toBeNull()
+    vi.useRealTimers()
+  })
+
   it('reload refetches and rebuilds the draft after an apply', async () => {
     const edit = await harness()
     edit.addColumn()
@@ -514,7 +557,25 @@ describe('useStructureEdit apply', () => {
     expect(edit.dirtyCount.value).toBe(0)
   })
 
+  it('a failed snapshot read degrades to browsing: the surface loads, the plan refuses', async () => {
+    vi.useFakeTimers()
+    mockedRead.mockRejectedValueOnce(new RpcError('driver.query_failed') as never)
+    const edit = await harness()
+    // The display reads stood: the grids are usable for reading.
+    expect(edit.error.value).toBe('')
+    expect(edit.draft.value).toHaveLength(3)
+    expect(edit.snapshot.value).toBeNull()
+
+    edit.stageField(edit.draft.value[1].id, 'comment', 'wording')
+    await vi.advanceTimersByTimeAsync(500) // the debounced plan fires
+    expect(mockedPlan).not.toHaveBeenCalled() // no snapshot to plan against
+    expect(edit.planError.value?.code).toBe('structure.snapshot_missing')
+    expect(edit.plan.value).toBeNull()
+    vi.useRealTimers()
+  })
+
   it('cancelApply aborts the in-flight run by its query id', async () => {
+    vi.useFakeTimers()
     const { cancelQuery } = await import('@/api/query')
     const mockedCancel = vi.mocked(cancelQuery)
     let settleApply: ((value: never) => void) | undefined
@@ -526,11 +587,8 @@ describe('useStructureEdit apply', () => {
     )
     const edit = await harness()
     edit.stageField(edit.draft.value[1].id, 'comment', 'wording')
-    const pending = edit.applyPlan({
-      statements: [],
-      worst_tier: 'instant',
-      confirm_hash: 'hash-1',
-    } as never)
+    await vi.advanceTimersByTimeAsync(500) // the plan arrives; apply replays its draft
+    const pending = edit.applyPlan(edit.plan.value!)
     expect(edit.applying.value).toBe(true)
 
     await edit.cancelApply()
@@ -541,6 +599,7 @@ describe('useStructureEdit apply', () => {
     settleApply?.({ statuses: [], applied: 0 } as never)
     await pending
     expect(edit.applying.value).toBe(false)
+    vi.useRealTimers()
   })
 })
 

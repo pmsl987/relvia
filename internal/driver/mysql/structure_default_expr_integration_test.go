@@ -117,7 +117,7 @@ func TestStructureDefaultExpressionAdjudication(t *testing.T) {
 
 	// The untouched echo plans nothing: the read-back strings compare
 	// equal to themselves.
-	if plan, err := conn.PlanStructureChange(ctx, schema, "sink", echoDraft(nil)); err != nil {
+	if plan, err := planFromCurrent(ctx, conn, schema, "sink", echoDraft(nil)); err != nil {
 		t.Fatalf("plan the echo draft: %v", err)
 	} else if len(plan.Statements) != 0 {
 		for _, statement := range plan.Statements {
@@ -130,7 +130,7 @@ func TestStructureDefaultExpressionAdjudication(t *testing.T) {
 	// MODIFY clauses to render with the DEFAULT spelling they carry.
 	before := showCreate()
 	draft := echoDraft(map[string]string{"d": "edited", "e": "edited", "s": "edited"})
-	plan, err := conn.PlanStructureChange(ctx, schema, "sink", draft)
+	plan, err := planFromCurrent(ctx, conn, schema, "sink", draft)
 	if err != nil {
 		t.Fatalf("plan the edited draft: %v", err)
 	}
@@ -140,7 +140,7 @@ func TestStructureDefaultExpressionAdjudication(t *testing.T) {
 	for _, statement := range plan.Statements {
 		t.Logf("rendered: %s", statement.Sql)
 	}
-	if _, err := conn.ApplyStructureChange(ctx, schema, "sink", draft, plan.ConfirmHash); err != nil {
+	if _, err := applyFromCurrent(ctx, conn, schema, "sink", draft, plan.ConfirmHash); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	after := showCreate()

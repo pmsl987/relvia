@@ -9,7 +9,7 @@ import (
 func TestTableOptionClausesSpellingAndOrder(t *testing.T) {
 	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci",
-		rowFormat: "Dynamic", comment: "old", autoIncrement: "100",
+		rowFormat: "Dynamic", comment: "old",
 	}
 	draft := domain.StructureDraft{
 		TableComment:  ptrString("new words"),
@@ -50,13 +50,12 @@ func TestTableOptionClausesSpellingAndOrder(t *testing.T) {
 func TestTableOptionClausesEchoSkips(t *testing.T) {
 	current := tableOptionsDefinition{
 		engine: "InnoDB", charset: "utf8mb4", collation: "utf8mb4_0900_ai_ci",
-		rowFormat: "Dynamic", comment: "old", autoIncrement: "100",
+		rowFormat: "Dynamic", comment: "old",
 	}
 	echo := domain.StructureDraft{
-		TableComment:  ptrString("old"),
-		Engine:        ptrString("innodb"),  // the catalog's CamelCase word, case-insensitive
-		RowFormat:     ptrString("dynamic"), // same, and rendered uppercase when it differs
-		AutoIncrement: ptrString("0100"),    // parses back to the current counter
+		TableComment: ptrString("old"),
+		Engine:       ptrString("innodb"),  // the catalog's CamelCase word, case-insensitive
+		RowFormat:    ptrString("dynamic"), // same, and rendered uppercase when it differs
 	}
 	clauses, tier, pair, err := tableOptionClauses(current, echo, true)
 	if err != nil {
@@ -78,14 +77,15 @@ func TestTableOptionClausesEchoSkips(t *testing.T) {
 		t.Fatalf("nil draft: %v %s %+v %v", clauses, tier, pair, err)
 	}
 
-	// The counter normalizes on render: leading zeros render as the
-	// bare decimal, and an empty string stages nothing.
+	// The counter renders whenever it is staged — no base carries one
+	// (it moves with every insert) — and normalizes on render: leading
+	// zeros come out as the bare decimal.
 	clauses, _, _, err = tableOptionClauses(current, domain.StructureDraft{AutoIncrement: ptrString("0200")}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(clauses) != 1 || clauses[0] != "AUTO_INCREMENT=200" {
-		t.Fatalf("the counter renders normalized, got %v", clauses)
+		t.Fatalf("the staged counter renders normalized, got %v", clauses)
 	}
 }
 
@@ -120,7 +120,7 @@ func TestTableOptionClausesTierGrading(t *testing.T) {
 }
 
 func TestTableOptionClausesAutoIncrementRefusals(t *testing.T) {
-	current := tableOptionsDefinition{engine: "InnoDB", autoIncrement: "100"}
+	current := tableOptionsDefinition{engine: "InnoDB"}
 	for _, staged := range []string{"abc", "0", "-5", "12.5", " 1e3 ", "99999999999999999999999"} {
 		_, _, _, err := tableOptionClauses(current, domain.StructureDraft{AutoIncrement: ptrString(staged)}, true)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTableAutoIncrementInvalid {

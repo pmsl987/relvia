@@ -134,7 +134,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 			}
 			_ = meta
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "sink",
+		plan, err := planFromCurrent(ctx, conn, schema, "sink",
 			domain.StructureDraft{Columns: columnEcho(), Indexes: indexEcho()})
 		if err != nil {
 			t.Fatal(err)
@@ -160,7 +160,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 				rows[index].Name = "k_expr_v2" // a rename plans as RENAME INDEX
 			}
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "sink",
+		plan, err := planFromCurrent(ctx, conn, schema, "sink",
 			domain.StructureDraft{Columns: columnEcho(), Indexes: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -177,7 +177,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 			}
 		}
 
-		result, err := conn.ApplyStructureChange(ctx, schema, "sink",
+		result, err := applyFromCurrent(ctx, conn, schema, "sink",
 			domain.StructureDraft{Columns: columnEcho(), Indexes: rows}, plan.ConfirmHash)
 		if err != nil {
 			t.Fatal(err)
@@ -271,7 +271,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			RefTable: "customers", RefColumns: []string{"id"},
 			OnUpdate: "cascade", OnDelete: "set null",
 		}}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -279,7 +279,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 		if len(plan.Statements) != 1 || plan.Statements[0].Tier != domain.StructureTierRebuild {
 			t.Fatalf("an fk add must plan one rebuild statement: %+v", plan.Statements)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -304,7 +304,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			Columns: current.Columns, RefTable: current.RefTable, RefColumns: current.RefColumns,
 			OnUpdate: wireActionWord(current.OnUpdate), OnDelete: wireActionWord(current.OnDelete),
 		}
-		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		echoPlan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: []domain.StructureForeignKey{echo}})
 		if err != nil {
 			t.Fatal(err)
@@ -321,12 +321,12 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 		edited := echo
 		edited.OnUpdate = "restrict"
 		edited.Name = "fk_customer_v2"
-		editedPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		editedPlan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: []domain.StructureForeignKey{edited}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		editedResult, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		editedResult, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: []domain.StructureForeignKey{edited}}, editedPlan.ConfirmHash)
 		if err != nil || editedResult.Applied != len(editedPlan.Statements) {
 			for _, status := range editedResult.Statuses {
@@ -343,7 +343,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			Name: "fk_missing_table", Columns: []string{"customer_id"},
 			RefTable: "no_such_table", RefColumns: []string{"id"},
 		}}
-		_, err := conn.PlanStructureChange(ctx, schema, "orders",
+		_, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: rows})
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonReferenceTableMissing) {
 			t.Fatalf("want reference_table_missing, got %v", err)
@@ -355,7 +355,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			Name: "fk_missing_column", Columns: []string{"customer_id"},
 			RefTable: "customers", RefColumns: []string{"no_such_column"},
 		}}
-		_, err := conn.PlanStructureChange(ctx, schema, "orders",
+		_, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), ForeignKeys: rows})
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonReferenceColumnMissing) {
 			t.Fatalf("want reference_column_missing, got %v", err)
@@ -391,7 +391,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 			Name: "fk_collide", Columns: []string{"customer_id"},
 			RefTable: "customers", RefColumns: []string{"id"},
 		}}
-		_, err := conn.PlanStructureChange(ctx, schema, "notes",
+		_, err := planFromCurrent(ctx, conn, schema, "notes",
 			domain.StructureDraft{Columns: notesEcho(), ForeignKeys: rows})
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonConstraintNameExists) {
 			t.Fatalf("want constraint_name_exists, got %v", err)
@@ -466,7 +466,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 
 	t.Run("add_applies_and_echoes_zero", func(t *testing.T) {
 		rows := []domain.StructureCheck{{Name: "orders_chk_1", Expression: "`total` >= 0"}}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -477,7 +477,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		if !strings.Contains(plan.Statements[0].Sql, "ADD CONSTRAINT `orders_chk_1` CHECK (`total` >= 0)") {
 			t.Fatalf("the add clause drifted:\n%s", plan.Statements[0].Sql)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -495,7 +495,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		echo := domain.StructureCheck{
 			Origin: current[0].Name, Name: current[0].Name, Expression: current[0].Expression,
 		}
-		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		echoPlan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: []domain.StructureCheck{echo}})
 		if err != nil {
 			t.Fatal(err)
@@ -509,7 +509,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		rows := []domain.StructureCheck{{
 			Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0",
 		}}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -519,7 +519,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 			!strings.Contains(sqlText, "ADD CONSTRAINT `orders_chk_1` CHECK (`total` > 0)") {
 			t.Fatalf("the pair drifted:\n%s", sqlText)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -534,7 +534,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		rows := []domain.StructureCheck{{
 			Origin: "orders_chk_1", Name: "orders_chk_1", Expression: "`total` > 0", Enforced: &flipped,
 		}}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -543,7 +543,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 			!strings.Contains(plan.Statements[0].Sql, "ALTER CHECK `orders_chk_1` NOT ENFORCED") {
 			t.Fatalf("the flip must render the narrow alter:\n%+v", plan.Statements)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -556,12 +556,12 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 
 		restored := true
 		rows[0].Enforced = &restored
-		plan, err = conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err = planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		if _, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho(), Checks: rows}, plan.ConfirmHash); err != nil {
 			t.Fatalf("the flip back: %v", err)
 		}
@@ -574,7 +574,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 		exec("CREATE TABLE `" + schema + "`.notes (" +
 			"id INT PRIMARY KEY, total INT NULL)")
 		rows := []domain.StructureCheck{{Name: "orders_chk_1", Expression: "`total` >= 0"}}
-		_, err := conn.PlanStructureChange(ctx, schema, "notes",
+		_, err := planFromCurrent(ctx, conn, schema, "notes",
 			domain.StructureDraft{Columns: func() []domain.StructureColumn {
 				columns, err := conn.Columns(ctx, schema, "notes")
 				if err != nil {
@@ -704,7 +704,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			Name: "orders_trg_a", Timing: "BEFORE", Event: "INSERT",
 			Body: "SET NEW.total = COALESCE(NEW.total, 0)",
 		}}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -718,7 +718,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			"CREATE TRIGGER `"+schema+"`.`orders_trg_a` BEFORE INSERT ON `"+schema+"`.`orders` FOR EACH ROW") {
 			t.Fatalf("the create drifted:\n%s", plan.Statements[0].Sql)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -732,7 +732,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 
 		// The untouched echo of the applied trigger must plan zero —
 		// the loaded spelling stages back byte-stable.
-		echoPlan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		echoPlan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: triggerEcho()})
 		if err != nil {
 			t.Fatal(err)
@@ -745,7 +745,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 	t.Run("body_edit_applies_as_drop_create_pair", func(t *testing.T) {
 		rows := triggerEcho()
 		rows[0].Body = "SET NEW.total = IFNULL(NEW.total, 0)"
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -755,7 +755,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			!strings.Contains(plan.Statements[1].Sql, "FOR EACH ROW SET NEW.total = IFNULL(NEW.total, 0)") {
 			t.Fatalf("the pair drifted:\n%+v", plan.Statements)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
 		// The first multi-statement plan: both statements report.
 		if err != nil || result.Applied != 2 || len(result.Statuses) != 2 {
@@ -771,7 +771,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			"FOR EACH ROW SET NEW.total = NEW.total")
 		rows := triggerEcho() // orders_trg_a, orders_trg_b
 		rows[0].Body = "SET NEW.total = COALESCE(NEW.total, 0)"
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -780,7 +780,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			!strings.Contains(plan.Statements[1].Sql, "PRECEDES `orders_trg_b`") {
 			t.Fatalf("the recreated trigger must pin before its successor:\n%+v", plan.Statements)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		if _, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
@@ -798,7 +798,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		rows := triggerEcho()                                 // orders_trg_a, orders_trg_b, orders_trg_c
 		rows[0].Body = "SET NEW.total = IFNULL(NEW.total, 0)" // edit a
 		rows = append(rows[:1], rows[2])                      // drop b: vanish from the draft
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -811,7 +811,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 			!strings.Contains(plan.Statements[2].Sql, "PRECEDES `orders_trg_c`") {
 			t.Fatalf("the pin must skip the dropped successor:\n%+v", plan.Statements)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		if _, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash); err != nil {
 			t.Fatalf("apply: %v", err)
 		}
@@ -825,7 +825,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		rows := triggerEcho() // orders_trg_a, orders_trg_c, both BEFORE INSERT
 		rows[1].Timing = "AFTER"
 		rows[1].Event = "UPDATE"
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders",
+		plan, err := planFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows})
 		if err != nil {
 			t.Fatal(err)
@@ -838,7 +838,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		// The status check matters here: a create that MySQL refuses (a
 		// body illegal in the target timing, say) reports as failed
 		// data, not as an error.
-		result, err := conn.ApplyStructureChange(ctx, schema, "orders",
+		result, err := applyFromCurrent(ctx, conn, schema, "orders",
 			domain.StructureDraft{Columns: columnEcho("orders"), Triggers: rows}, plan.ConfirmHash)
 		if err != nil || result.Applied != 2 {
 			t.Fatalf("apply: %v %+v", err, result)
@@ -853,7 +853,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 		rows := []domain.StructureTrigger{{
 			Name: "orders_trg_a", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.id = NEW.id",
 		}}
-		_, err := conn.PlanStructureChange(ctx, schema, "notes",
+		_, err := planFromCurrent(ctx, conn, schema, "notes",
 			domain.StructureDraft{Columns: columnEcho("notes"), Triggers: rows})
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTriggerNameExists) {
 			t.Fatalf("want trigger_name_exists, got %v", err)
@@ -925,23 +925,6 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		}
 		return create
 	}
-	// The catalog's counter value, whatever its caching state: staging
-	// exactly it back must plan nothing (the same-source comparison the
-	// always-sending client relies on).
-	currentCounter := func() string {
-		t.Helper()
-		var counter sql.NullString
-		if err := control.QueryRowContext(ctx, `
-			SELECT CAST(auto_increment AS CHAR) FROM information_schema.tables
-			WHERE table_schema = ? AND table_name = 'opts'`, schema).
-			Scan(&counter); err != nil {
-			t.Fatalf("query counter: %v", err)
-		}
-		if !counter.Valid {
-			t.Fatal("the counter read invalid on a table with rows")
-		}
-		return counter.String
-	}
 	// The current charset and collation read the same way: a server whose
 	// utf8mb4 default collation differs from the 8.0 one still echoes
 	// clean.
@@ -962,15 +945,14 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	t.Run("echo_with_current_words_plans_nothing", func(t *testing.T) {
 		currentCharset, currentCollation := currentCharsetAndCollation()
 		draft := domain.StructureDraft{
-			Columns:       columnEcho(),
-			Engine:        ptrString("innodb"),    // the catalog's CamelCase, case-insensitive
-			Charset:       ptrString(currentCharset), // derived from the collation
-			Collation:     ptrString(currentCollation),
-			RowFormat:     ptrString("compact"), // same, and uppercased only when it renders
-			AutoIncrement: ptrString(currentCounter()),
-			TableComment:  ptrString("seed"),
+			Columns:      columnEcho(),
+			Engine:       ptrString("innodb"),       // the catalog's CamelCase, case-insensitive
+			Charset:      ptrString(currentCharset), // derived from the collation
+			Collation:    ptrString(currentCollation),
+			RowFormat:    ptrString("compact"), // same, and uppercased only when it renders
+			TableComment: ptrString("seed"),
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -985,7 +967,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			RowFormat:    ptrString("DYNAMIC"),
 			TableComment: ptrString("reworded"),
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -999,7 +981,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		if strings.Index(sqlText, "ROW_FORMAT=DYNAMIC") > strings.Index(sqlText, "COMMENT='reworded'") {
 			t.Fatalf("row format must precede comment in the options order:\n%s", sqlText)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "opts", draft, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
@@ -1014,7 +996,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			Columns:       columnEcho(),
 			AutoIncrement: ptrString("5000"),
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1024,7 +1006,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		if !strings.Contains(plan.Statements[0].Sql, "AUTO_INCREMENT=5000") {
 			t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "opts", draft, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
@@ -1040,7 +1022,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		// A charset without its collation is legal: the server fills
 		// the new charset's default collation, so no pair is judged.
 		draft := domain.StructureDraft{Columns: columnEcho(), Charset: ptrString("latin1")}
-		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1051,7 +1033,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			strings.Contains(plan.Statements[0].Sql, "COLLATE") {
 			t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash); err != nil {
+		if _, err := applyFromCurrent(ctx, conn, schema, "opts", draft, plan.ConfirmHash); err != nil {
 			t.Fatal(err)
 		}
 		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=latin1") {
@@ -1062,11 +1044,11 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			Charset:   ptrString("utf8mb4"),
 			Collation: ptrString("utf8mb4_0900_ai_ci"),
 		}
-		plan, err = conn.PlanStructureChange(ctx, schema, "opts", revert)
+		plan, err = planFromCurrent(ctx, conn, schema, "opts", revert)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", revert, plan.ConfirmHash); err != nil {
+		if _, err := applyFromCurrent(ctx, conn, schema, "opts", revert, plan.ConfirmHash); err != nil {
 			t.Fatal(err)
 		}
 		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=utf8mb4") {
@@ -1080,7 +1062,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			Charset:   ptrString("latin1"),
 			Collation: ptrString("latin1_swedish_ci"),
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1091,7 +1073,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		if !strings.Contains(sqlText, "DEFAULT CHARSET=latin1") || !strings.Contains(sqlText, "COLLATE=latin1_swedish_ci") {
 			t.Fatalf("the alter drifted:\n%s", sqlText)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash); err != nil {
+		if _, err := applyFromCurrent(ctx, conn, schema, "opts", draft, plan.ConfirmHash); err != nil {
 			t.Fatal(err)
 		}
 		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=latin1") {
@@ -1103,11 +1085,11 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			Charset:   ptrString("utf8mb4"),
 			Collation: ptrString("utf8mb4_0900_ai_ci"),
 		}
-		plan, err = conn.PlanStructureChange(ctx, schema, "opts", revert)
+		plan, err = planFromCurrent(ctx, conn, schema, "opts", revert)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := conn.ApplyStructureChange(ctx, schema, "opts", revert, plan.ConfirmHash); err != nil {
+		if _, err := applyFromCurrent(ctx, conn, schema, "opts", revert, plan.ConfirmHash); err != nil {
 			t.Fatal(err)
 		}
 		if create := showCreate(); !strings.Contains(create, "DEFAULT CHARSET=utf8mb4") {
@@ -1118,7 +1100,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	t.Run("engine_changes_rebuild_both_ways", func(t *testing.T) {
 		for _, engine := range []string{"MyISAM", "InnoDB"} {
 			draft := domain.StructureDraft{Columns: columnEcho(), Engine: ptrString(engine)}
-			plan, err := conn.PlanStructureChange(ctx, schema, "opts", draft)
+			plan, err := planFromCurrent(ctx, conn, schema, "opts", draft)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1128,7 +1110,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 			if !strings.Contains(plan.Statements[0].Sql, "ENGINE="+engine) {
 				t.Fatalf("the alter drifted:\n%s", plan.Statements[0].Sql)
 			}
-			result, err := conn.ApplyStructureChange(ctx, schema, "opts", draft, plan.ConfirmHash)
+			result, err := applyFromCurrent(ctx, conn, schema, "opts", draft, plan.ConfirmHash)
 			if err != nil || result.Applied != 1 {
 				t.Fatalf("apply %s: %v %+v", engine, err, result)
 			}
@@ -1139,14 +1121,14 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	})
 
 	t.Run("refusals", func(t *testing.T) {
-		_, err := conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+		_, err := planFromCurrent(ctx, conn, schema, "opts", domain.StructureDraft{
 			Columns:       columnEcho(),
 			AutoIncrement: ptrString("0"),
 		})
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTableAutoIncrementInvalid) {
 			t.Fatalf("want table_auto_increment_invalid, got %v", err)
 		}
-		_, err = conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+		_, err = planFromCurrent(ctx, conn, schema, "opts", domain.StructureDraft{
 			Columns:   columnEcho(),
 			Charset:   ptrString("latin1"),
 			Collation: ptrString("utf8mb4_bin"),
@@ -1154,7 +1136,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 		if !isReason(err, domain.ErrCodeStructurePlanConflict, domain.StructureReasonTableCollationMismatch) {
 			t.Fatalf("want table_collation_mismatch, got %v", err)
 		}
-		_, err = conn.PlanStructureChange(ctx, schema, "opts", domain.StructureDraft{
+		_, err = planFromCurrent(ctx, conn, schema, "opts", domain.StructureDraft{
 			Columns: columnEcho(),
 			Charset: ptrString("latin1, DROP COLUMN label"),
 		})

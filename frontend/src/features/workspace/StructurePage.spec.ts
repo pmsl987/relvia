@@ -81,6 +81,26 @@ const currentColumns: ColumnMeta[] = [
 const emptyPlan: StructurePlan = { statements: [], worst_tier: 'instant', confirm_hash: 'hash-1' }
 const emptyApply = { statuses: [], applied: 0 }
 
+/** The plan-grade base of the fixture table, mirroring what the
+ *  metadata reads report for the display grids. */
+const structureRead = {
+  schema: 's',
+  table: 't',
+  options: {
+    engine: 'InnoDB', charset: 'utf8mb4', collation: 'utf8mb4_0900_ai_ci',
+    row_format: 'Dynamic', comment: 'the fixture',
+  },
+  primary_key: ['id'],
+  columns: currentColumns.map((column) => ({
+    name: column.name, type: column.type, nullable: column.nullable,
+    comment: '', extra: (column as { extra?: string }).extra ?? '',
+  })),
+  indexes: [],
+  foreign_keys: [],
+  checks: [],
+  triggers: [],
+}
+
 const captured = {
   plans: [] as Record<string, unknown>[],
   applies: [] as Record<string, unknown>[],
@@ -111,6 +131,7 @@ const server = setupServer(
         indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }],
       })
     }
+    if (body.method === 'structure.read') return ok(structureRead)
     if (body.method === 'structure.plan') {
       captured.plans.push(body.params)
       return ok(emptyPlan)
@@ -326,6 +347,7 @@ function withSecondaryIndex(): void {
         captured.applies.push(body.params)
         return ok(emptyApply)
       }
+      if (body.method === 'structure.read') return ok(structureRead)
       return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
     }),
   )
@@ -502,6 +524,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -522,6 +545,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'metadata.columns') {
           return HttpResponse.json({ ok: false, error: { code: 'metadata.columns_failed' } })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -548,6 +572,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -590,6 +615,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -617,6 +643,7 @@ describe('the fields grid write verbs', () => {
         if (body.method === 'metadata.table_info') {
           return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -648,6 +675,7 @@ describe('the fields grid write verbs', () => {
           captured.cancels.push(body.params)
           return ok({})
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -685,6 +713,7 @@ describe('the fields grid write verbs', () => {
           captured.cancels.push(body.params)
           return ok({})
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -726,6 +755,7 @@ describe("the cell menu's visible wiring", () => {
         if (body.method === 'metadata.columns') {
           return HttpResponse.json({ ok: false, error: { code: 'metadata.columns_failed' } })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -859,6 +889,7 @@ describe('the foreign keys grid write verbs', () => {
           captured.applies.push(body.params)
           return ok(emptyApply)
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -1002,6 +1033,7 @@ describe('the checks grid write verbs', () => {
           captured.applies.push(body.params)
           return ok(emptyApply)
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -1130,6 +1162,7 @@ describe('the triggers grid write verbs', () => {
           captured.applies.push(body.params)
           return ok(emptyApply)
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )
@@ -1276,6 +1309,7 @@ describe('the options form tab', () => {
         if (body.method === 'metadata.table_info') {
           return HttpResponse.json({ ok: false, error: { code: 'driver.query_failed' } })
         }
+        if (body.method === 'structure.read') return ok(structureRead)
         return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
       }),
     )

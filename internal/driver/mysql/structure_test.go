@@ -813,7 +813,7 @@ func TestStepTierPrimaryKeyTightensNullability(t *testing.T) {
 // transaction_read_only switch does not cover DDL.
 func TestApplyRefusesReadOnlyConn(t *testing.T) {
 	conn := &Conn{readOnly: true}
-	_, err := conn.ApplyStructureChange(context.Background(), "s", "t", domain.StructureDraft{}, "")
+	_, err := conn.ApplyStructureChange(context.Background(), domain.StructureSnapshot{}, domain.StructureDraft{}, "")
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnReadOnly {
 		t.Fatalf("a read-only connection must refuse DDL with conn.read_only, got %v", err)

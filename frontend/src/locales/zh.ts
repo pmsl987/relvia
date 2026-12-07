@@ -225,6 +225,8 @@ export default {
     dragRow: '拖动排序',
     applyCancelled: '已停止',
     applied: '已生效',
+    planStale: '草稿在生成计划后又有改动，正在重新生成计划，完成后请复核再提交',
+    snapshotMissing: '无法读取结构快照，编辑功能不可用；请检查连接后刷新页面',
   },
   export: {
     menuTitle: '导出',
@@ -518,7 +520,7 @@ export default {
     structure: {
       plan_failed: '无法生成变更计划',
       plan_conflict: '无法生成变更：草稿与当前表结构存在冲突',
-      drifted: '表结构在审查后被外部修改，执行已中止；请核对重新生成的语句后再次提交',
+      drifted: '提交的草稿与审查时不再一致，执行已中止；请复核后重新提交',
       conflict: {
         name_empty: '存在未命名字段：请为每个字段指定名称',
         type_invalid: '类型「{type}」无效：仅接受类型名及长度/精度参数，如 varchar(50)、decimal(10,2)',

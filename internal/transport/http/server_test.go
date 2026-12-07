@@ -263,11 +263,15 @@ func TestQueryExecOverHTTP(t *testing.T) {
 	}
 }
 
-func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn fakeConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn fakeConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn fakeConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
 
@@ -281,7 +285,7 @@ type planRecordingConn struct {
 	fakeConn
 }
 
-func (conn planRecordingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn planRecordingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	conn.entered <- struct{}{}
 	<-conn.release
 	conn.seen <- ctx.Err()

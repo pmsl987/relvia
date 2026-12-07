@@ -135,7 +135,7 @@ func TestStructureIntegration(t *testing.T) {
 		columnByName(draft, "seq").Comment = "the counter"
 		columnByName(draft, "label").Type = "varchar(10)"
 
-		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "items", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,29 +159,39 @@ func TestStructureIntegration(t *testing.T) {
 		}
 	})
 
-	t.Run("plan_rejects_views", func(t *testing.T) {
-		_, err := conn.PlanStructureChange(ctx, schema, "v_items", domain.StructureDraft{})
+	t.Run("read_rejects_views", func(t *testing.T) {
+		_, err := conn.ReadStructureSnapshot(ctx, schema, "v_items")
 		if !isCode(err, domain.ErrCodeStructurePlanFailed) {
-			t.Fatalf("view plan must fail, got %v", err)
+			t.Fatalf("view read must fail, got %v", err)
+		}
+		if reasonCodeOf(t, err) != domain.StructureReasonNotBaseTable {
+			t.Fatalf("view read must name not_base_table, got %v", err)
 		}
 	})
 
 	t.Run("apply_refuses_a_stale_hash", func(t *testing.T) {
 		draft := draftOf()
 		columnByName(draft, "label").Comment = "first wording"
-		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
+		snapshot, err := conn.ReadStructureSnapshot(ctx, schema, "items")
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The table moves under the review; the old hash must refuse.
-		exec("ALTER TABLE `" + schema + "`.`items` MODIFY COLUMN code VARCHAR(20) NULL")
+		plan, err := conn.PlanStructureChange(ctx, snapshot, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The draft moves after the review: the edited draft replans to
+		// other statements, and the reviewed plan's hash must refuse.
+		edited := draftOf()
+		columnByName(edited, "label").Comment = "second wording"
 
-		_, err = conn.ApplyStructureChange(ctx, schema, "items", draft, plan.ConfirmHash)
+		_, err = conn.ApplyStructureChange(ctx, snapshot, edited, plan.ConfirmHash)
 		if !isCode(err, domain.ErrCodeStructureDrifted) {
-			t.Fatalf("stale hash must drift, got %v", err)
+			t.Fatalf("a hash from the reviewed draft must refuse the edited one, got %v", err)
 		}
 		// The refusal must not have applied anything.
-		if strings.Contains(showCreate(), "first wording") {
+		create := showCreate()
+		if strings.Contains(create, "first wording") || strings.Contains(create, "second wording") {
 			t.Fatal("drifted apply leaked a statement")
 		}
 	})
@@ -196,12 +206,12 @@ func TestStructureIntegration(t *testing.T) {
 		// bought on purpose).
 		columnByName(draft, "seq").Comment = "counter one"
 		columnByName(draft, "label").Type = "varchar(10)"
-		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "items", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		result, err := conn.ApplyStructureChange(ctx, schema, "items", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "items", draft, plan.ConfirmHash)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +223,7 @@ func TestStructureIntegration(t *testing.T) {
 			t.Fatalf("failed statement must carry the server code: %+v", failed)
 		}
 		create := showCreate()
-		if strings.Contains(create, "counter one") || strings.Contains(create, "varchar(10)") {
+		if strings.Contains(create, "counter one") || strings.Contains(create, "`label` varchar(10)") {
 			t.Fatal("a failed merged ALTER must land nothing")
 		}
 	})
@@ -231,11 +241,11 @@ func TestStructureIntegration(t *testing.T) {
 		tableComment := "the items table"
 		draft.TableComment = &tableComment
 
-		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "items", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "items", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "items", draft, plan.ConfirmHash)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -272,7 +282,7 @@ func TestStructureIntegration(t *testing.T) {
 		// the longest sorted subsequence stays put.
 		rows := draft.Columns
 		draft.Columns = append([]domain.StructureColumn{rows[len(rows)-1]}, rows[:len(rows)-1]...)
-		plan, err := conn.PlanStructureChange(ctx, schema, "items", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "items", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +292,7 @@ func TestStructureIntegration(t *testing.T) {
 			}
 			t.Fatalf("want one rebuild position move, got %d", len(plan.Statements))
 		}
-		result, err := conn.ApplyStructureChange(ctx, schema, "items", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "items", draft, plan.ConfirmHash)
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("apply: %v %+v", err, result)
 		}
@@ -290,6 +300,79 @@ func TestStructureIntegration(t *testing.T) {
 		noteAt, idAt := strings.Index(create, "`note`"), strings.Index(create, "`id`")
 		if noteAt < 0 || idAt < 0 || noteAt > idAt {
 			t.Fatalf("the moved column must lead:\n%s", create)
+		}
+	})
+
+	t.Run("plan_ignores_a_column_added_after_the_snapshot", func(t *testing.T) {
+		// A change another session made after the load must not appear
+		// in the plan: the whole-grid drop reaches only snapshot
+		// columns, and the snapshot holds what the client loaded.
+		snapshot, err := conn.ReadStructureSnapshot(ctx, schema, "items")
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft := draftOf() // the client's grid as it loaded
+		columnByName(draft, "label").Comment = "local edit"
+		exec("ALTER TABLE `" + schema + "`.`items` ADD COLUMN external_note VARCHAR(10) NULL")
+
+		plan, err := conn.PlanStructureChange(ctx, snapshot, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Statements) != 1 {
+			t.Fatalf("want one merged ALTER, got %d: %+v", len(plan.Statements), plan.Statements)
+		}
+		if strings.Contains(plan.Statements[0].Sql, "external_note") {
+			t.Fatalf("the plan must not touch the external column:\n%s", plan.Statements[0].Sql)
+		}
+		result, err := conn.ApplyStructureChange(ctx, snapshot, draft, plan.ConfirmHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Applied != len(plan.Statements) {
+			t.Fatalf("applied=%d of %d: %+v", result.Applied, len(plan.Statements), result.Statuses)
+		}
+		create := showCreate()
+		if !strings.Contains(create, "`external_note`") {
+			t.Fatal("the externally added column must survive the apply")
+		}
+		if !strings.Contains(create, "local edit") {
+			t.Fatal("the reviewed edit must land")
+		}
+		// Leave the shared table in the shape the earlier subtests knew.
+		exec("ALTER TABLE `" + schema + "`.`items` DROP COLUMN external_note")
+	})
+
+	t.Run("apply_reports_a_dropped_table_as_the_servers_error", func(t *testing.T) {
+		exec("CREATE TABLE `" + schema + "`.`vanish` (id INT PRIMARY KEY, note VARCHAR(10) NULL)")
+		snapshot, err := conn.ReadStructureSnapshot(ctx, schema, "vanish")
+		if err != nil {
+			t.Fatal(err)
+		}
+		draft := domain.StructureDraft{
+			Columns: []domain.StructureColumn{
+				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},
+				{Origin: "note", Name: "note", Type: "varchar(10)", Nullable: true, Comment: "gone table"},
+			},
+		}
+		plan, err := conn.PlanStructureChange(ctx, snapshot, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The plan no longer reads the table, so a table dropped after
+		// the load surfaces where the server raises it: the execution's
+		// own error, reported per statement.
+		exec("DROP TABLE `" + schema + "`.`vanish`")
+
+		result, err := conn.ApplyStructureChange(ctx, snapshot, draft, plan.ConfirmHash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Statuses) != 1 || result.Statuses[0].Status != domain.StructureStatusFailed {
+			t.Fatalf("the dropped table must fail its statement, got %+v", result.Statuses)
+		}
+		if failed := result.Statuses[0]; failed.Error == nil || failed.Error.Params["err_code"] == nil {
+			t.Fatalf("the failure must carry the server code: %+v", failed)
 		}
 	})
 }
@@ -347,7 +430,7 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 		{Origin: "a", Name: "a", Type: columns[0].Type, Nullable: true},
 		{Origin: "doubled", Name: "doubled", Type: columns[1].Type, Nullable: true, Comment: "edited"},
 	}}
-	plan, err := conn.PlanStructureChange(ctx, schema, "g", draft)
+	plan, err := planFromCurrent(ctx, conn, schema, "g", draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +441,7 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 		!strings.Contains(plan.Statements[0].Sql, "STORED") {
 		t.Fatalf("the edit must carry the expression and storage: %q", plan.Statements[0].Sql)
 	}
-	result, err := conn.ApplyStructureChange(ctx, schema, "g", draft, plan.ConfirmHash)
+	result, err := applyFromCurrent(ctx, conn, schema, "g", draft, plan.ConfirmHash)
 	if err != nil || result.Applied != 1 {
 		t.Fatalf("apply: %v %+v", err, result)
 	}
@@ -375,11 +458,11 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 	drop := domain.StructureDraft{Columns: []domain.StructureColumn{
 		{Origin: "a", Name: "a", Type: columns[0].Type, Nullable: true},
 	}}
-	plan, err = conn.PlanStructureChange(ctx, schema, "g", drop)
+	plan, err = planFromCurrent(ctx, conn, schema, "g", drop)
 	if err != nil || len(plan.Statements) != 1 || plan.Statements[0].Kind != domain.StructureKindDrop {
 		t.Fatalf("dropping the generated column: %v %+v", err, plan.Statements)
 	}
-	if _, err := conn.ApplyStructureChange(ctx, schema, "g", drop, plan.ConfirmHash); err != nil {
+	if _, err := applyFromCurrent(ctx, conn, schema, "g", drop, plan.ConfirmHash); err != nil {
 		t.Fatal(err)
 	}
 	if err := control.QueryRowContext(ctx,
@@ -431,7 +514,7 @@ func TestStructureSridCarry(t *testing.T) {
 		{Origin: "id", Name: "id", Type: columns[0].Type, Primary: true},
 		{Origin: "spot", Name: "spot", Type: columns[1].Type, Comment: "edited"},
 	}}
-	plan, err := conn.PlanStructureChange(ctx, schema, "s", draft)
+	plan, err := planFromCurrent(ctx, conn, schema, "s", draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +524,7 @@ func TestStructureSridCarry(t *testing.T) {
 	if !strings.Contains(plan.Statements[0].Sql, "SRID 4326") {
 		t.Fatalf("the MODIFY must carry the SRID binding: %q", plan.Statements[0].Sql)
 	}
-	result, err := conn.ApplyStructureChange(ctx, schema, "s", draft, plan.ConfirmHash)
+	result, err := applyFromCurrent(ctx, conn, schema, "s", draft, plan.ConfirmHash)
 	if err != nil || result.Applied != 1 {
 		t.Fatalf("apply: %v %+v", err, result)
 	}
@@ -517,7 +600,7 @@ func TestStructureCarryEdgeCases(t *testing.T) {
 		}
 	}
 
-	plan, err := conn.PlanStructureChange(ctx, schema, "carry", draft)
+	plan, err := planFromCurrent(ctx, conn, schema, "carry", draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,7 +620,7 @@ func TestStructureCarryEdgeCases(t *testing.T) {
 			}
 		}
 	}
-	result, err := conn.ApplyStructureChange(ctx, schema, "carry", draft, plan.ConfirmHash)
+	result, err := applyFromCurrent(ctx, conn, schema, "carry", draft, plan.ConfirmHash)
 	if err != nil || result.Applied != len(plan.Statements) {
 		for _, status := range result.Statuses {
 			if status.Error != nil {
@@ -714,7 +797,7 @@ func TestStructureAllTypes(t *testing.T) {
 	}
 
 	t.Run("echo_plans_nothing_across_all_types", func(t *testing.T) {
-		plan, err := conn.PlanStructureChange(ctx, schema, "all_types", echo())
+		plan, err := planFromCurrent(ctx, conn, schema, "all_types", echo())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -742,7 +825,7 @@ func TestStructureAllTypes(t *testing.T) {
 				draft.Columns[index].Comment = "touched"
 			}
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "all_types", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "all_types", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -759,7 +842,7 @@ func TestStructureAllTypes(t *testing.T) {
 			}
 		}
 
-		result, err := conn.ApplyStructureChange(ctx, schema, "all_types", draft, plan.ConfirmHash)
+		result, err := applyFromCurrent(ctx, conn, schema, "all_types", draft, plan.ConfirmHash)
 		if err != nil || result.Applied != len(plan.Statements) {
 			for _, status := range result.Statuses {
 				if status.Error != nil {

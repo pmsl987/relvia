@@ -303,116 +303,63 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 	return domain.NewError(domain.ErrCodeStructurePlanFailed, params, detail)
 }
 
-// PlanStructureChange diffs the draft against the table's current state
-// and renders the ALTER statements it would run. The plan is pure
-// review: nothing executes here. The reads run on one pinned pool
-// connection so the session state they see is one session's.
-func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+// PlanStructureChange diffs the draft against the snapshot the client
+// loaded — the table state the user saw — and renders the ALTER
+// statements it would run. The plan is pure review: nothing executes
+// here, and no table read happens (only session probes: the quoting
+// dialect, the catalog gates), so the same snapshot and draft always
+// render the same statements. The reads the plan no longer does run on
+// one pinned pool connection.
+func (conn *Conn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	pooled, err := conn.db.Conn(ctx)
 	if err != nil {
 		return domain.StructurePlan{}, conn.wrapQueryError(err)
 	}
 	defer pooled.Close()
-	return conn.planStructure(ctx, pooled, schema, table, draft)
+	return conn.planStructure(ctx, pooled, snapshot, draft)
 }
 
-func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	backslashEscapes := conn.backslashEscapes(ctx, pooled)
-	var tableType string
-	var tableComment, engine, collation, rowFormat, charset sql.NullString // NULL on a view row
-	// The counter is BIGINT UNSIGNED — as CHAR it scans whatever the
-	// driver hands back, past int64's ceiling (the exhaustion marker
-	// sits at 2^64-1).
-	var autoIncrement sql.NullString
-	err := pooled.QueryRowContext(ctx, `
-		SELECT t.table_type, t.table_comment, t.engine, t.table_collation, t.row_format,
-		       CAST(t.auto_increment AS CHAR), c.character_set_name
-		FROM information_schema.tables t
-		LEFT JOIN information_schema.collations c
-		  ON c.collation_name = t.table_collation
-		WHERE t.table_schema = ? AND t.table_name = ?`, schema, table).
-		Scan(&tableType, &tableComment, &engine, &collation, &rowFormat, &autoIncrement, &charset)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.StructurePlan{}, planFailed(domain.StructureReasonTableMissing,
-			"table not found: "+table, map[string]any{"table": table})
-	}
-	if err != nil {
-		return domain.StructurePlan{}, conn.wrapQueryError(err)
-	}
-	if tableType != "BASE TABLE" {
-		return domain.StructurePlan{}, planFailed(domain.StructureReasonNotBaseTable,
-			"not a base table: "+table, map[string]any{"table": table})
-	}
-	tableOptions := tableOptionsDefinition{
-		engine:        engine.String,
-		charset:       charset.String,
-		collation:     collation.String,
-		rowFormat:     rowFormat.String,
-		comment:       tableComment.String,
-		autoIncrement: autoIncrement.String,
-	}
+	base := snapshotToInputs(snapshot)
+	schema, table := snapshot.Schema, snapshot.Table
 
-	current, err := conn.columnDefinitions(ctx, pooled, schema, table)
+	steps, err := structureSteps(base.columns, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	primaryKey, err := conn.currentPrimaryKey(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	indexes, err := conn.indexDefinitions(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	foreignKeys, err := conn.foreignKeyDefinitions(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	checks, err := conn.checkDefinitions(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	triggers, err := conn.triggerDefinitions(ctx, pooled, schema, table)
-	if err != nil {
+	if err := simulateNameEvolution(steps, base.columns); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
-	steps, err := structureSteps(current, draft)
+	pk, err := primaryKeyChange(base.columns, base.primaryKey, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := simulateNameEvolution(steps, current); err != nil {
-		return domain.StructurePlan{}, err
-	}
-
-	pk, err := primaryKeyChange(current, primaryKey, draft)
+	indexChangePlan, err := indexChanges(base.indexes, draft.Indexes, base.tableOptions.engine, base.columns, steps, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	indexChangePlan, err := indexChanges(indexes, draft.Indexes, engine.String, current, steps, backslashEscapes)
+	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, base.tableOptions.engine, base.foreignKeys, base.columns, draft.ForeignKeys, steps)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, engine.String, foreignKeys, current, draft.ForeignKeys, steps)
+	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, base.checks, draft.Checks)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, checks, draft.Checks)
+	triggerChangePlan, err := conn.triggerChanges(ctx, pooled, schema, table, base.triggers, draft.Triggers)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	triggerChangePlan, err := conn.triggerChanges(ctx, pooled, schema, table, triggers, draft.Triggers)
+	optionClauses, optionTier, err := conn.tableOptionChanges(ctx, pooled, base.tableOptions, draft, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	optionClauses, optionTier, err := conn.tableOptionChanges(ctx, pooled, tableOptions, draft, backslashEscapes)
-	if err != nil {
+	if err := simulateIndexNameEvolution(base.indexes, draft.Indexes); err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
-		return domain.StructurePlan{}, err
-	}
-	if err := autoIncrementKeyCheck(current, pk, indexes, draft.Indexes, steps); err != nil {
+	if err := autoIncrementKeyCheck(base.columns, pk, base.indexes, draft.Indexes, steps); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
@@ -1374,16 +1321,18 @@ func confirmHashOf(statements []domain.StructureStatement) string {
 
 // --- applying ---------------------------------------------------------
 
-// ApplyStructureChange replans the draft against the current table,
-// refuses a hash that no longer matches the reviewed plan, then runs
-// the statements one by one — replan and execution on one pinned pool
-// connection. A read-only connection refuses up front: the server-side
+// ApplyStructureChange replans the draft against the snapshot the plan
+// came from, refuses a hash that no longer matches the reviewed plan
+// (the client's fingerprint check makes that unreachable in practice —
+// the check stays as the invariant's guard), then runs the statements
+// one by one — replan and execution on one pinned pool connection. A
+// read-only connection refuses up front: the server-side
 // transaction_read_only switch does not cover DDL (implicit commit
 // runs outside it), so the client gate is the only DDL line. The
 // first failure stops the run; applied statements stay applied — DDL
 // commits implicitly, there is no rollback to offer, and the report
 // says exactly how far it reached.
-func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *Conn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	if conn.readOnly {
 		return domain.StructureApplyResult{}, domain.NewError(domain.ErrCodeConnReadOnly,
 			map[string]any{"host": conn.host, "port": conn.port}, "")
@@ -1394,7 +1343,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 	}
 	defer pooled.Close()
 
-	plan, err := conn.planStructure(ctx, pooled, schema, table, draft)
+	plan, err := conn.planStructure(ctx, pooled, snapshot, draft)
 	if err != nil {
 		return domain.StructureApplyResult{}, err
 	}

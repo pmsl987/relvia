@@ -291,7 +291,7 @@ func TestMetadataIntegration(t *testing.T) {
 				{Origin: "fk_orders_user", Name: "fk_orders_member", Columns: []string{"user_id"}, RefTable: "users", RefColumns: []string{"id"}, OnDelete: "cascade"},
 			},
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "orders", draft)
 		if err != nil {
 			t.Fatal(err)
 		}

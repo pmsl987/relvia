@@ -187,14 +187,14 @@ func runBackslashCase(
 		rows = append(rows, row)
 	}
 
-	plan, err := conn.PlanStructureChange(ctx, schema, "sink", domain.StructureDraft{Columns: rows})
+	plan, err := planFromCurrent(ctx, conn, schema, "sink", domain.StructureDraft{Columns: rows})
 	if err != nil {
 		t.Logf("plan refused: %v", err)
 	} else {
 		for _, statement := range plan.Statements {
 			t.Logf("rendered: %s", statement.Sql)
 		}
-		result, applyErr := conn.ApplyStructureChange(ctx, schema, "sink", domain.StructureDraft{Columns: rows}, plan.ConfirmHash)
+		result, applyErr := applyFromCurrent(ctx, conn, schema, "sink", domain.StructureDraft{Columns: rows}, plan.ConfirmHash)
 		if applyErr != nil {
 			t.Logf("apply refused: %v", applyErr)
 		} else {

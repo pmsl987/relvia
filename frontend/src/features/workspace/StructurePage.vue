@@ -659,7 +659,9 @@ function bumpApplied(): void {
 /** Submit: apply the current plan (the server reconciles its hash). A
  *  clean run reloads silently (the footer keeps the applied count); a
  *  failed or stopped one announces through the toast — the reload
- *  then shows what actually took effect. */
+ *  then shows what actually took effect. A refused submit (the draft
+ *  moved after the plan) is not a failure: it replans and announces
+ *  through a neutral toast. */
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
@@ -674,6 +676,13 @@ async function applyDraft(): Promise<void> {
     // Drift, cancellation, transport — the run never reported.
     cancelled = cause instanceof RpcError && cause.code === 'query.cancelled'
     reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
+  }
+  if (result === null && reason === '') {
+    // The refusal replanned; the fresh plan answers for itself — no
+    // error readout, only the notice.
+    applyOutcome.value = { text: t('structure.planStale'), failed: false }
+    applyToast.value = true
+    return
   }
   // Reload only when the current shape moved: an applied step changed it,
   // and a stopped run's steps may have taken effect despite the kill.

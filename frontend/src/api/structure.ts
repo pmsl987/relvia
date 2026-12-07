@@ -1,10 +1,12 @@
 /** Table-structure edit API (mirror of the Go structure service).
  *
- *  The client never assembles DDL: it sends a structured draft and the
- *  server renders the statements against the table's live state. Plan
- *  is the review channel (the preview mirrors it while editing, the
- *  review document reviews it at apply time); apply replans, verifies
- *  the confirmation hash, and runs the statements in order. */
+ *  The client never assembles DDL: it loads a snapshot of the table's
+ *  whole state, sends the snapshot with every draft, and the server
+ *  renders the statements against that snapshot — the table the user
+ *  saw, never a fresh read. Plan is the review channel (the preview
+ *  mirrors it while editing, the review document reviews it at apply
+ *  time); apply replans, verifies the confirmation hash, and runs the
+ *  statements in order. */
 
 import { rpc } from '@/api/rpc'
 
@@ -172,14 +174,98 @@ export interface StructurePlan {
   confirm_hash: string
 }
 
-export interface PlanParams extends StructureDraftInput {
+/** The table state one load saw — the base every plan and apply diffs
+ *  against. Held verbatim and sent back with each draft, so a change
+ *  another session made in between can never enter a plan: it is not in
+ *  the snapshot, so the whole-grid drop cannot reach it. The
+ *  auto-increment counter is absent on purpose — it moves with every
+ *  insert; a staged counter renders from the draft alone. */
+export interface StructureSnapshotColumn {
+  name: string
+  type: string
+  nullable: boolean
+  comment: string
+  /** Absent = no default clause. */
+  default?: string
+  extra: string
+  /** '' serializes as absent: the empty string and the catalog's NULL
+   *  are one state on the wire. */
+  charset?: string
+  collation?: string
+  generation_expression?: string
+  /** 0 = none. */
+  srid?: number
+}
+
+export interface StructureSnapshotIndexPart {
+  /** '' for a functional part. */
+  column?: string
+  /** Absent = the whole column. */
+  prefix?: number
+  desc?: boolean
+  /** '' for a column part. */
+  expression?: string
+}
+
+export interface StructureSnapshotIndex {
+  name: string
+  primary: boolean
+  unique: boolean
+  kind: string
+  parts: StructureSnapshotIndexPart[]
+  invisible: boolean
+  comment: string
+}
+
+export interface StructureSnapshotTrigger {
+  name: string
+  timing: string
+  event: string
+  body: string
+  /** The trigger's slot in its execution-order group (ACTION_ORDER) —
+   *  planning input the display meta never carries. */
+  order: number
+}
+
+export interface StructureSnapshot {
+  schema: string
+  table: string
+  options: {
+    engine: string
+    charset: string
+    collation: string
+    row_format: string
+    comment: string
+  }
+  primary_key: string[]
+  columns: StructureSnapshotColumn[]
+  indexes: StructureSnapshotIndex[]
+  foreign_keys: { name: string; columns: string[]; ref_table: string; ref_columns: string[]; on_update: string; on_delete: string }[]
+  checks: { name: string; expression: string; enforced: boolean }[]
+  triggers: StructureSnapshotTrigger[]
+}
+
+export interface ReadParams {
   connection_id: string
   schema: string
   table: string
 }
 
-/** Plan a draft: render its statements against the live table. Pure
- *  review — nothing executes; the reads are metadata-only. */
+/** Read the table's whole current state as the snapshot the page holds
+ *  and sends back with every plan and apply. */
+export function readStructure(params: ReadParams): Promise<StructureSnapshot> {
+  return rpc<StructureSnapshot>('structure.read', params)
+}
+
+export interface PlanParams extends StructureDraftInput {
+  connection_id: string
+  /** The diff base — the snapshot the page loaded. Carries the table's
+   *  identity (schema and table). */
+  snapshot: StructureSnapshot
+}
+
+/** Plan a draft: render its statements against the page's snapshot. Pure
+ *  review — nothing executes. */
 export function planStructure(params: PlanParams): Promise<StructurePlan> {
   return rpc<StructurePlan>('structure.plan', params)
 }
@@ -199,19 +285,21 @@ export interface StructureApplyResult {
 
 export interface ApplyParams extends StructureDraftInput {
   connection_id: string
-  schema: string
-  table: string
+  /** The same snapshot the reviewed plan came from. */
+  snapshot: StructureSnapshot
   confirm_hash: string
   query_id?: string
 }
 
-/** Apply a reviewed plan: the server replans the same draft, refuses a
- *  hash that no longer matches (the table drifted), then executes the
- *  statements in order, stopping at the first failure. No client
- *  timeout: the run is user-cancellable (query.cancel) and the server
- *  keeps it alive past a disconnect — a timer here would orphan the
- *  still-running result. Execution outcomes arrive as data — DDL
- *  commits implicitly, there is no rollback to report, only how far
+/** Apply a reviewed plan: the server replans the draft against the same
+ *  snapshot, refuses a hash that no longer matches (the draft changed
+ *  after the review — the client's fingerprint check makes that
+ *  unreachable in practice, the check stays as the invariant's guard),
+ *  then executes the statements in order, stopping at the first
+ *  failure. No client timeout: the run is user-cancellable (query.cancel)
+ *  and the server keeps it alive past a disconnect — a timer here would
+ *  orphan the still-running result. Execution outcomes arrive as data —
+ *  DDL commits implicitly, there is no rollback to report, only how far
  *  the run reached. */
 export function applyStructure(params: ApplyParams): Promise<StructureApplyResult> {
   return rpc<StructureApplyResult>('structure.apply', params, { timeoutMs: null })

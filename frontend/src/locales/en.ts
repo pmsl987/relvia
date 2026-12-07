@@ -226,6 +226,8 @@ export default {
     },
     applyCancelled: 'Stopped',
     applied: 'In effect',
+    planStale: 'The draft changed after the plan; a fresh plan is being generated — review it before submitting again',
+    snapshotMissing: 'The structure snapshot could not be read; editing is unavailable. Check the connection and reload',
   },
   export: {
     menuTitle: 'Export',
@@ -521,7 +523,7 @@ export default {
     structure: {
       plan_failed: 'Could not plan the change',
       plan_conflict: 'The change cannot be planned: the draft conflicts with the current table structure',
-      drifted: 'The table was altered externally after the review; execution stopped. Check the regenerated statements and apply again',
+      drifted: 'The submitted draft no longer matches the reviewed one; execution stopped. Review and submit again',
       conflict: {
         name_empty: 'An unnamed field exists: give each field a name',
         type_invalid: 'Type "{type}" is invalid: only a type name with optional length/precision arguments is accepted, e.g. varchar(50), decimal(10,2)',

@@ -26,9 +26,11 @@ import {
 import {
   applyStructure,
   planStructure,
+  readStructure,
   type StructureApplyResult,
   type StructureDraftInput,
   type StructurePlan,
+  type StructureSnapshot,
 } from '@/api/structure'
 import { RpcError } from '@/api/rpc'
 import { uuid } from '@/lib/id'
@@ -89,6 +91,10 @@ export function useStructureEdit(tab: {
   /** The current triggers; the triggers section's read baseline (its
    *  edits stage as their own batch). */
   const originalTriggers = ref<TriggerMeta[]>([])
+  /** The plan-grade snapshot the page loaded, held verbatim: the diff
+   *  base of every plan and apply, and the table's identity on the
+   *  wire. A reload replaces it whole. */
+  const snapshot = ref<StructureSnapshot | null>(null)
 
   // --- the three ledger sessions ---------------------------------------
   // New index rows whose name still shows the derived suggestion —
@@ -299,12 +305,24 @@ export function useStructureEdit(tab: {
     error.value = ''
     try {
       // The comment comes from the table info (fetchColumns carries no
-      // table-level attributes).
-      const [columns, info] = await Promise.all([
+      // table-level attributes). The snapshot is a third read: the
+      // plan's base needs fields the display reads do not carry (the
+      // primary key's member order, spatial SRIDs), so it comes from
+      // the server's own read instead of a rebuild from the display
+      // shape.
+      const [columns, info, structure] = await Promise.all([
         fetchColumns(tab.connectionId, tab.schema, tab.table),
         fetchTableInfo(tab.connectionId, tab.schema, tab.table),
+        // A failed snapshot read degrades to browsing only: planning
+        // needs it, the display grids do not — a read-only visit must
+        // survive a plan-grade catalog read failing. The refusal
+        // surfaces at the first plan.
+        readStructure({ connection_id: tab.connectionId, schema: tab.schema, table: tab.table })
+          .catch(() => null),
       ])
       original.value = columns
+      snapshot.value = structure
+      planDraft.value = null // a fresh base invalidates any reviewed plan
       const property = (name: string): string =>
         info.properties.find((candidate) => candidate.name === name)?.value ?? ''
       originalTableComment.value = property('Comment')
@@ -1253,20 +1271,34 @@ export function useStructureEdit(tab: {
   const planning = ref(false)
   let planTimer: ReturnType<typeof setTimeout> | undefined
   let planSequence = 0
+  /** The draft payload the current plan rendered from, captured at plan
+   *  success. Apply replays exactly this payload, so the statements that
+   *  run are the statements the review showed — a draft that moved
+   *  after the review never reaches execution. */
+  const planDraft = ref<StructureDraftInput | null>(null)
 
   async function requestPlan(): Promise<void> {
+    if (snapshot.value === null) {
+      // The snapshot read failed while the display reads stood: the
+      // surface is browsable but not plannable — the refusal reads its
+      // own words instead of silence.
+      plan.value = null
+      planDraft.value = null
+      planError.value = new RpcError('structure.snapshot_missing')
+      return
+    }
     const payload = draftPayload.value
     const sequence = ++planSequence
     planning.value = true
     try {
       const result = await planStructure({
         connection_id: tab.connectionId,
-        schema: tab.schema,
-        table: tab.table,
+        snapshot: snapshot.value,
         ...payload,
       })
       if (sequence !== planSequence) return // a newer draft superseded this answer
       plan.value = result
+      planDraft.value = JSON.parse(JSON.stringify(payload)) as StructureDraftInput
       planError.value = null
     } catch (cause) {
       if (sequence !== planSequence) return
@@ -1320,6 +1352,7 @@ export function useStructureEdit(tab: {
     tableEngine, tableCharset, tableCollation, tableRowFormat, tableAutoIncrement], () => {
     if (dirtyCount.value === 0) {
       plan.value = null
+      planDraft.value = null
       planError.value = null
       planning.value = false
       planSequence++
@@ -1343,20 +1376,32 @@ export function useStructureEdit(tab: {
   const applying = ref(false)
   const applyQueryId = ref('')
 
-  /** Run the reviewed plan — the snapshot the review showed, so a
-   *  replan arriving mid-review cannot swap what runs. Errors (drift,
-   *  cancellation, transport) propagate to the caller. */
-  async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult> {
+  /** Run the reviewed plan. A draft that moved after the review, or a
+   *  missing base (no plan yet, a reload just replaced the snapshot),
+   *  refuses with null — the refusal replans, the caller announces it
+   *  with the structure.planStale notice, and nothing is sent. The
+   *  server's hash check stays behind the refusal as the last
+   *  invariant. Errors (cancellation, transport) propagate to the
+   *  caller. */
+  async function applyPlan(reviewed: StructurePlan): Promise<StructureApplyResult | null> {
+    if (planDraft.value === null || snapshot.value === null) {
+      void requestPlan()
+      return null
+    }
+    if (JSON.stringify(draftPayload.value) !== JSON.stringify(planDraft.value)) {
+      if (planTimer !== undefined) clearTimeout(planTimer)
+      void requestPlan()
+      return null
+    }
     applying.value = true
     applyQueryId.value = uuid()
     try {
       return await applyStructure({
         connection_id: tab.connectionId,
-        schema: tab.schema,
-        table: tab.table,
+        snapshot: snapshot.value,
         confirm_hash: reviewed.confirm_hash,
         query_id: applyQueryId.value,
-        ...draftPayload.value,
+        ...planDraft.value,
       })
     } finally {
       applying.value = false
@@ -1377,6 +1422,7 @@ export function useStructureEdit(tab: {
     error,
     load,
     reload,
+    snapshot,
     fieldsLedger,
     indexLedger,
     fkLedger,
