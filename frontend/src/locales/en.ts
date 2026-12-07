@@ -227,6 +227,11 @@ export default {
     applyCancelled: 'Stopped',
     applied: 'In effect',
     planStale: 'The draft changed after the plan; a fresh plan is being generated — review it before submitting again',
+    dataLossWarn: 'Contains operations that may lose data',
+    dataLossTitle: 'Confirm apply',
+    dataLossBody: 'This change contains operations that may lose data and cannot be undone. Review the SQL preview first.',
+    dataLossCancel: 'Cancel',
+    dataLossProceed: 'Apply',
     snapshotMissing: 'The structure snapshot could not be read; editing is unavailable. Check the connection and reload',
   },
   export: {

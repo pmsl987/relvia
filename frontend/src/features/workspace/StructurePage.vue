@@ -29,6 +29,7 @@ import {
   Plus,
   Quote,
   Trash2,
+  TriangleAlert,
 } from 'lucide-vue-next'
 import Grid from '@/components/grid/Grid.vue'
 import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
@@ -39,6 +40,7 @@ import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelecti
 import { slotMoves, targetSlotAt } from '@/components/grid/rowMotion'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import StructurePlanPanel from './StructurePlanPanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
@@ -626,6 +628,17 @@ const { scope: fieldsMenuScope, open: openFieldsMenu, items: fieldsMenuItems } =
 
 // --- apply: the standing preview is the review; submit runs it -----
 
+/** A data-loss plan holds the apply behind one confirm — the dialog
+ *  stays up until answered (a stray backdrop press must not dismiss
+ *  it). The confirm names the plan it answered: a draft that moved
+ *  while the dialog stood (the dialog locks the pointer, not the
+ *  keyboard — an undo shortcut still replans) is a new plan, so the
+ *  proceed verb checks the hash and refuses rather than running a
+ *  plan the user never saw. */
+const confirmLoss = ref(false)
+/** The hash of the plan the dialog answered to. */
+const confirmLossHash = ref('')
+
 /** The last apply run's outcome — the readout footer's resident line:
  *  a clean run reads the applied count, failure and stop read their
  *  own words; before the first run the line reads the not-yet word. */
@@ -655,14 +668,33 @@ function bumpApplied(): void {
 }
 
 /** Submit: apply the current plan (the server reconciles its hash). A
- *  clean run reloads silently (the footer keeps the applied count); a
- *  failed or stopped one announces through the toast — the reload
- *  then shows what actually took effect. A refused submit (the draft
- *  moved after the plan) is not a failure: it replans and announces
- *  through a neutral toast. */
+ *  data-loss plan stops here once behind the confirm dialog; the
+ *  confirm re-enters as the run itself. A clean run reloads silently
+ *  (the footer keeps the applied count); a failed or stopped one
+ *  announces through the toast — the reload then shows what actually
+ *  took effect. A refused submit (the draft moved after the plan) is
+ *  not a failure: it replans and announces through a neutral toast. */
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
+  if (edit.planHasDataLoss.value && !confirmLoss.value) {
+    confirmLossHash.value = plan.confirm_hash
+    confirmLoss.value = true
+    return
+  }
+  if (confirmLoss.value && plan.confirm_hash !== confirmLossHash.value) {
+    // The draft moved while the dialog stood (the dialog locks the
+    // pointer, not the keyboard — an undo shortcut still works), so
+    // the plan under the confirm is a new one. The user's answer
+    // names the old plan, so the run never happens; the draft's own
+    // watch already replanned, the notice says the same as any
+    // refused submit.
+    confirmLoss.value = false
+    applyOutcome.value = { text: t('structure.planStale'), failed: false }
+    applyToast.value = true
+    return
+  }
+  confirmLoss.value = false
   applyOutcome.value = { text: '', failed: false } // a stale outcome never outlives the retry
   applyToast.value = false
   let result: StructureApplyResult | null = null
@@ -1952,6 +1984,17 @@ const planErrorMessage = computed(() =>
           >
             {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
           </span>
+          <!-- the data-loss warn beside the commit verbs: the server's
+               own grading, not a promise the loss happens — the query
+               history's failure tone (icon + word), warning, not error:
+               the run has not failed, it needs a second thought -->
+          <span
+            v-if="edit.planHasDataLoss.value"
+            class="ml-1.5 flex items-center gap-0.5 text-2xs font-medium text-warning-text"
+          >
+            <TriangleAlert class="size-2.5" />
+            {{ t('structure.dataLossWarn') }}
+          </span>
         </template>
       </UiVerbBar>
 
@@ -2010,6 +2053,31 @@ const planErrorMessage = computed(() =>
       @compose="onFkCompose"
       @close="onFkPopoverClose"
     />
+
+    <!-- the data-loss confirm: up until answered (a stray backdrop
+         press must not run DDL), Esc cancels; the plan bar above
+         already shows every statement's SQL. The proceed verb reads
+         as the ordinary apply it is — the danger lives in the body's
+         words, not in a red button -->
+    <UiDialog
+      v-if="confirmLoss"
+      :title="t('structure.dataLossTitle')"
+      :dismissable="false"
+      @close="confirmLoss = false"
+    >
+      <p class="flex items-start gap-2 text-sm text-muted-foreground">
+        <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning-text" />
+        {{ t('structure.dataLossBody') }}
+      </p>
+      <div class="mt-4 flex justify-end gap-2">
+        <UiButton variant="ghost" size="sm" @click="confirmLoss = false">
+          {{ t('structure.dataLossCancel') }}
+        </UiButton>
+        <UiButton variant="primary" size="sm" @click="void applyDraft()">
+          {{ t('structure.dataLossProceed') }}
+        </UiButton>
+      </div>
+    </UiDialog>
 
     <!-- apply failure: transient announcement; the reload keeps the
          grid on what actually took effect -->

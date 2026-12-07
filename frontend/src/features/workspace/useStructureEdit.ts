@@ -1269,6 +1269,18 @@ export function useStructureEdit(tab: {
   const plan = ref<StructurePlan | null>(null)
   const planError = ref<RpcError | null>(null)
   const planning = ref(false)
+  /** The reviewed plan says some statement may lose data (the server's
+   *  own grading — a drop, a narrowing, a NOT NULL tightening). The
+   *  review surface reads this to warn beside the commit verbs and to
+   *  hold the apply behind one confirm. It only reports; it never
+   *  promises the loss will actually happen — the server's grading
+   *  treats unprovable-safety as data loss, so the warn errs toward
+   *  showing, never toward hiding. */
+  const planHasDataLoss = computed(
+    () =>
+      plan.value !== null &&
+      plan.value.statements.some((statement) => statement.tier === 'data_loss'),
+  )
   let planTimer: ReturnType<typeof setTimeout> | undefined
   let planSequence = 0
   /** The draft payload the current plan rendered from, captured at plan
@@ -1533,6 +1545,7 @@ export function useStructureEdit(tab: {
     canRedoTriggers: triggersLedger.canRedo,
     plan,
     planError,
+    planHasDataLoss,
     planning,
     holdPlan,
     releasePlan,

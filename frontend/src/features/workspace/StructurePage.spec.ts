@@ -1322,3 +1322,122 @@ describe('the options form tab', () => {
     expect(optionsState(wrapper).optionValues.engine).toBe('') // the baseline stands
   })
 })
+
+describe('the data-loss gate', () => {
+  /** The plan fixture with one data-loss statement — the server's
+   *  grading the warn and the confirm read. */
+  const lossPlan: StructurePlan = {
+    statements: [
+      { kind: 'drop', column: 'label', sql: 'ALTER TABLE `s`.`t` DROP COLUMN `label`;', tier: 'data_loss' },
+    ],
+    worst_tier: 'data_loss',
+    confirm_hash: 'hash-loss',
+  }
+
+  function withLossPlan(): void {
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok(lossPlan)
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        if (body.method === 'structure.read') return ok(structureRead)
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+  }
+
+  it('warns beside the commit verbs and holds apply behind the confirm', async () => {
+    withLossPlan()
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    expect(wrapper.text()).toContain('包含可能丢数据的操作') // the warn sits by the verbs
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(0) // the confirm holds the run
+    expect(wrapper.text()).toContain('确认执行') // the dialog reads its title
+    await verbButton(wrapper, '执行')!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(1) // the confirm's verb runs the same apply
+    expect(captured.applies.at(-1)?.confirm_hash).toBe('hash-loss')
+  })
+
+  it('an instant plan applies without the confirm — the gate opens only on data loss', async () => {
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    expect(wrapper.text()).not.toContain('包含可能丢数据的操作')
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(1)
+    expect(wrapper.text()).not.toContain('确认执行')
+  })
+
+  it('cancel closes the confirm and commits nothing; Esc does the same', async () => {
+    withLossPlan()
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    await verbButton(wrapper, '取消')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('确认执行')
+    expect(captured.applies.length).toBe(0)
+
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('确认执行')
+    expect(captured.applies.length).toBe(0)
+  })
+
+  it('a plan that moved while the dialog stood never runs — the confirm names the plan it answered', async () => {
+    // The plan the dialog answers to (hash A) is replaced by a fresh
+    // one (hash B) while the dialog stands: the user's yes named A,
+    // so the run refuses — the same notice as any refused submit.
+    let planHash = 'hash-loss'
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        if (body.method === 'structure.plan') {
+          captured.plans.push(body.params)
+          return ok({ ...lossPlan, confirm_hash: planHash })
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        if (body.method === 'structure.read') return ok(structureRead)
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    await verbButton(wrapper, '提交')!.trigger('click') // the dialog answers hash A
+    await flushPromises()
+    planHash = 'hash-moved' // the draft moved under the open dialog; the replan lands as B
+    machineOf(wrapper).clickCell(mouse(), 2, columnIndex(wrapper, 'Key')) // one more staged change
+    await settlePlan()
+    await verbButton(wrapper, '执行')!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(0) // the yes named A, B never ran
+    expect(wrapper.text()).toContain('草稿在生成计划后又有改动') // the refusal's own words
+  })
+})

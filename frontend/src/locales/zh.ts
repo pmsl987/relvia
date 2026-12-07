@@ -226,6 +226,11 @@ export default {
     applyCancelled: '已停止',
     applied: '已生效',
     planStale: '草稿在生成计划后又有改动，正在重新生成计划，完成后请复核再提交',
+    dataLossWarn: '包含可能丢数据的操作',
+    dataLossTitle: '确认执行',
+    dataLossBody: '本次变更包含可能丢失数据的操作，执行后无法恢复。请先复核 SQL 预览。',
+    dataLossCancel: '取消',
+    dataLossProceed: '执行',
     snapshotMissing: '无法读取结构快照，编辑功能不可用；请检查连接后刷新页面',
   },
   export: {
