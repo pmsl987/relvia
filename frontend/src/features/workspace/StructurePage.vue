@@ -41,7 +41,6 @@ import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import StructurePlanPanel from './StructurePlanPanel.vue'
-import { structurePlanPanelOpen } from './structurePlanPanel'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
@@ -130,7 +129,6 @@ watch(
 onBeforeUnmount(() => {
   workspace.clearTabStatus(props.tab.id)
   clearMirror()
-  structurePlanPanelOpen.value = false
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
 })
@@ -1813,6 +1811,16 @@ const planErrorMessage = computed(() =>
         </div>
       </div>
 
+      <!-- plan bar: the staged DDL's review surface, resident between
+           the grid and the verb bar — open whatever the draft holds
+           (an empty draft reads a blank card), a resize eats the
+           grid's space, never the buttons' -->
+      <StructurePlanPanel
+        :sql="previewSql"
+        :planning="edit.planning.value"
+        :error="planErrorMessage"
+      />
+
       <!-- the write verb bar: the row verbs and the commit group at
            the grid's foot (the data tab's verb bar — one grammar); the
            row verbs use the active grid's words, the undo
@@ -1946,16 +1954,6 @@ const planErrorMessage = computed(() =>
           </span>
         </template>
       </UiVerbBar>
-
-      <!-- plan bar: the staged DDL's review surface (commit region's
-           second piece), opened by the toolbar's plan button — the read
-           footer below stays last -->
-      <StructurePlanPanel
-        v-show="structurePlanPanelOpen"
-        :sql="previewSql"
-        :planning="edit.planning.value"
-        :error="planErrorMessage"
-      />
 
       <!-- readout footer: the last apply outcome, persistent until the
            next attempt — the plan's review surface reads in the bar,

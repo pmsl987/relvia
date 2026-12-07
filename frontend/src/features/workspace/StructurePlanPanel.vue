@@ -1,9 +1,12 @@
 <script setup lang="ts">
 /**
  * The structure page's plan bar: the staged DDL as one selectable
- * document (horizontal, resizable from its top edge), the plan error
- * in the reader's place, copy-all on the title row. Content comes
- * from the props; the owning page feeds its session state.
+ * document (horizontal, resized from its top edge — it sits
+ * between the grid and the verb bar, growth eats the grid above).
+ * Resident, never hidden: the reader's area is a flat card, an
+ * empty draft leaves it blank (no dedicated placeholder text), the
+ * plan error replaces the reader. Content comes from the props;
+ * the owning page feeds its session state.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,22 +14,30 @@ import { Copy } from 'lucide-vue-next'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import SqlTextView from '@/components/sql/SqlTextView.vue'
+import { persistPlanHeight, usePlanHeight } from './structurePlanPanel'
 
 const props = defineProps<{ sql: string; planning: boolean; error: string }>()
 
 const { t } = useI18n()
 
 const root = ref<HTMLElement | null>(null)
+const { planHeight } = usePlanHeight()
 const height = ref(96)
 let drag: { startY: number; startHeight: number } | null = null
 
-/** The opening height: a third of the card, clamped into the drag's
- *  own range — measured once at mount; a later window resize keeps
- *  the user's drag as the height's authority. */
+/** The opening height: the stored drag height if the user left one
+ *  (clamped to the current card — a stored height may outsize a
+ *  smaller window), else a third of the card. Measured once at
+ *  mount; a later window resize keeps the user's height as the
+ *  authority either way. */
 function initHeight(): void {
   const card = root.value?.parentElement
   if (!card) return
   const max = Math.max(96, card.clientHeight - 208)
+  if (planHeight.value >= 48) {
+    height.value = Math.min(planHeight.value, max)
+    return
+  }
   height.value = Math.max(48, Math.min(max, Math.floor(card.clientHeight / 3)))
 }
 
@@ -36,15 +47,20 @@ function onResizeStart(event: MouseEvent): void {
 
 function onResizeMove(event: MouseEvent): void {
   if (!drag || !root.value) return
-  // The ceiling is the card itself: leave the toolbar, the section
-  // strip, and a working minimum of the grid above; beyond that the
-  // root takes whatever the card has.
+  // The handle sits on the panel's top edge; the panel's bottom is
+  // pinned against the verb bar, its top follows the grid's bottom.
+  // Dragging up grows the panel into the grid (the flex-1 column
+  // absorbs), dragging down shrinks it — the handle tracks the
+  // cursor either way, the buttons below never move. The ceiling is
+  // the card itself: leave the verb bar and a working minimum of the
+  // grid.
   const card = root.value.parentElement
   const max = card ? Math.max(96, card.clientHeight - 208) : 320
   height.value = Math.max(48, Math.min(max, drag.startHeight + drag.startY - event.clientY))
 }
 
 function onResizeEnd(): void {
+  if (drag) persistPlanHeight(height.value) // the drag's height outlives the session
   drag = null
 }
 
