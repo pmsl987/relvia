@@ -48,7 +48,7 @@ import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
-import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
+import { rpcErrorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
 import ForeignKeyPartsOverlay from './ForeignKeyPartsOverlay.vue'
@@ -1621,6 +1621,11 @@ const previewSql = computed(() =>
 const planErrorMessage = computed(() =>
   edit.planError.value ? structurePlanErrorMessage(edit.planError.value) : '',
 )
+// The refused draft's home tab: the tab strip dots it, so a refusal
+// staged on a tab the reader has since left still names its owner.
+const planErrorTab = computed(() =>
+  edit.planError.value ? structurePlanErrorTab(edit.planError.value) : null,
+)
 </script>
 
 <template>
@@ -1642,7 +1647,7 @@ const planErrorMessage = computed(() =>
         <button
           v-for="tab in tabs"
           :key="tab"
-          class="flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
+          class="relative flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
           :class="
             activeTab === tab
               ? 'bg-accent text-foreground'
@@ -1650,6 +1655,10 @@ const planErrorMessage = computed(() =>
           "
           @click="activeTab = tab"
         >
+          <span
+            v-if="planErrorTab === tab"
+            class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-error"
+          />
           {{ t(`structure.tabs.${tab}`) }}
         </button>
       </div>
