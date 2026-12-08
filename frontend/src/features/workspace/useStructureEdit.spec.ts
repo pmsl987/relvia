@@ -115,6 +115,16 @@ describe('useStructureEdit staging', () => {
     expect(edit.draft.value[1].default).toBe("O'Brien")
   })
 
+  it('a blank Type text stages nothing — the wire reads it as carry-current', async () => {
+    const edit = await harness()
+    const row = edit.draft.value[1]
+    edit.stageField(row.id, 'type', '')
+    edit.stageField(row.id, 'type', '  ')
+    expect(row.type).toBe('varchar(50)')
+    expect(edit.fieldsLedger.actions.value).toHaveLength(0)
+    expect(edit.dirtyCount.value).toBe(0)
+  })
+
   it('counts edits, adds, drops, and the table comment as dirty', async () => {
     const edit = await harness()
     edit.stageField(edit.draft.value[1].id, 'comment', 'wording')

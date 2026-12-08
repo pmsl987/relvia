@@ -563,13 +563,21 @@ export function useStructureEdit(tab: {
       return
     }
     if (field === 'type') {
+      // Blank text is not an edit here: the wire reads an empty type
+      // on a claimed row as carry-current, and the Type cell has no
+      // clear verb for the same reason. Staging it would blank the
+      // cells over a draft the diff and the plan both call unchanged.
+      // The editor's empty commit and a paste's empty cell both land
+      // here.
+      const text = String(value ?? '')
+      if (text.trim() === '') return
       // A Type-cell commit: the incoming text (a bare family head, or
       // a whole type) composes against the row's stash — the outgoing
       // family's parameters park, the incoming family's restore or
       // fill. Both sides of the swap sync to the stash.
       const stash = stashOfRow(rowId)
       const before = splitTypeText(row.type)
-      const next = withTypeHeadStashed(String(value ?? ''), (family) => stash.get(family))
+      const next = withTypeHeadStashed(text, (family) => stash.get(family))
       const after = splitTypeText(next)
       stash.set(familyWordOf(before.head), before.params)
       stash.set(familyWordOf(after.head), after.params)
