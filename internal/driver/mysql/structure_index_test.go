@@ -447,6 +447,7 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 	t.Run("rename onto a living other index refuses", func(t *testing.T) {
 		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
 			draftIndex("k_a", "k_b", wirePart("a")),
+			draftIndex("k_b", "k_b", wirePart("b")),
 		})
 		if conflictReasonCode(err) != "index_rename_collision" {
 			t.Fatalf("err = %v, want index_rename_collision", err)
@@ -455,10 +456,33 @@ func TestSimulateIndexNameEvolution(t *testing.T) {
 
 	t.Run("add onto a living name refuses", func(t *testing.T) {
 		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
+			draftIndex("k_b", "k_b", wirePart("b")),
 			draftIndex("", "k_b", wirePart("a")),
 		})
 		if conflictReasonCode(err) != "index_name_exists" {
 			t.Fatalf("err = %v, want index_name_exists", err)
+		}
+	})
+
+	// A name the run frees is available again: the whole-grid drop
+	// precedes the take in the clause order, and a same-name DROP+ADD
+	// is legal for indexes.
+	t.Run("add onto a name the whole-grid drop frees passes", func(t *testing.T) {
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
+			draftIndex("k_b", "k_b", wirePart("b")),
+			draftIndex("", "k_a", wirePart("a")),
+		})
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("rename onto a name the whole-grid drop frees passes", func(t *testing.T) {
+		err := simulateIndexNameEvolution(current, []domain.StructureIndex{
+			draftIndex("k_a", "k_b", wirePart("a")),
+		})
+		if err != nil {
+			t.Fatalf("err = %v", err)
 		}
 	})
 

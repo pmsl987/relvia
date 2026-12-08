@@ -763,10 +763,13 @@ func indexSurvives(definition indexDefinition, draft []domain.StructureIndex) bo
 	return false
 }
 
-// simulateIndexNameEvolution walks the draft's index rows in order and
-// refuses name collisions the run would hit. A DROP+ADD of one name in
-// one ALTER is legal (the redefine's own shape); a rename or add onto
-// a still-living other index is not.
+// simulateIndexNameEvolution refuses a new (or renamed) index name a
+// surviving index still holds. A name this run frees is available
+// again — the whole-grid drop (a current index no draft row claims)
+// and a rename's origin drop both precede the takes in the clause
+// order (drops, then renames, then adds), and a same-name DROP+ADD is
+// legal for indexes (unlike foreign keys' 1826). The draft's names
+// are unique here: indexChanges refuses duplicates first.
 func simulateIndexNameEvolution(current []indexDefinition, draft []domain.StructureIndex) error {
 	names := make(map[string]bool, len(current))
 	for _, definition := range current {
@@ -774,23 +777,34 @@ func simulateIndexNameEvolution(current []indexDefinition, draft []domain.Struct
 			names[definition.Name] = true
 		}
 	}
-	claimedDrops := make(map[string]bool, len(draft))
+	claimed := make(map[string]bool, len(draft))
+	for _, row := range draft {
+		if row.Origin != "" {
+			claimed[row.Origin] = true
+		}
+	}
+	released := make(map[string]bool, len(current))
+	for _, definition := range current {
+		if !definition.Primary && !claimed[definition.Name] {
+			released[definition.Name] = true
+		}
+	}
 	for _, row := range draft {
 		if row.Origin != "" && strings.TrimSpace(row.Name) != row.Origin {
-			claimedDrops[row.Origin] = true
+			released[row.Origin] = true
 		}
 	}
 	for _, row := range draft {
 		name := strings.TrimSpace(row.Name)
 		switch {
 		case row.Origin == "":
-			if names[name] {
+			if names[name] && !released[name] {
 				return planConflict(domain.StructureReasonIndexNameExists,
 					"index already exists: "+name, map[string]any{"index": name})
 			}
 			names[name] = true
 		case name != row.Origin:
-			if names[name] && !claimedDrops[name] {
+			if names[name] && !released[name] {
 				return planConflict(domain.StructureReasonIndexRenameCollision,
 					"renamed index collides with an existing one: "+name,
 					map[string]any{"index": name})
