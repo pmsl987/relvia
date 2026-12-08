@@ -320,7 +320,10 @@ func (conn *Conn) PlanStructureChange(ctx context.Context, snapshot domain.Struc
 }
 
 func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
-	backslashEscapes := conn.backslashEscapes(ctx, pooled)
+	backslashEscapes, err := conn.backslashEscapes(ctx, pooled)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
 	base := snapshotToInputs(snapshot)
 	schema, table := snapshot.Schema, snapshot.Table
 
@@ -1075,13 +1078,14 @@ func quoteString(value string, backslashEscapes bool) string {
 // backslashEscapes reports whether the session's sql_mode treats a
 // backslash as an escape inside literals. The probe runs on the pinned
 // structure connection (its dialect is the statement's dialect); a
-// failed probe falls back to the default dialect.
-func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) bool {
+// failed probe fails the plan — quoting under the wrong dialect
+// silently corrupts string values, so no fallback guesses here.
+func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) (bool, error) {
 	var mode string
 	if err := pooled.QueryRowContext(ctx, "SELECT @@sql_mode").Scan(&mode); err != nil {
-		return true
+		return false, conn.wrapQueryError(err)
 	}
-	return !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES")
+	return !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES"), nil
 }
 
 // validTypeText accepts a plain type word: letters and spaces outside

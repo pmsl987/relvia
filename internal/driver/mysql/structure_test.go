@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"reflect"
 	"strconv"
@@ -933,6 +934,40 @@ func TestApplyRefusesReadOnlyConn(t *testing.T) {
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnReadOnly {
 		t.Fatalf("a read-only connection must refuse DDL with conn.read_only, got %v", err)
+	}
+}
+
+// A failed dialect probe refuses the plan instead of assuming the
+// default dialect: quoting under NO_BACKSLASH_ESCAPES with escape
+// dialect rules writes corrupted strings.
+type probeRefusedDriver struct{}
+
+func (probeRefusedDriver) Open(string) (driver.Conn, error) { return probeRefusedConn{}, nil }
+
+type probeRefusedConnector struct{}
+
+func (probeRefusedConnector) Connect(context.Context) (driver.Conn, error) {
+	return probeRefusedConn{}, nil
+}
+func (probeRefusedConnector) Driver() driver.Driver { return probeRefusedDriver{} }
+
+type probeRefusedConn struct{}
+
+func (probeRefusedConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("unused") }
+func (probeRefusedConn) Close() error                        { return nil }
+func (probeRefusedConn) Begin() (driver.Tx, error)           { return nil, errors.New("unused") }
+func (probeRefusedConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	return nil, errors.New("session read refused")
+}
+
+// A probe that cannot read @@sql_mode must fail the plan: the default
+// dialect fallback would quote statements the session misreads.
+func TestPlanRefusesWhenDialectProbeFails(t *testing.T) {
+	conn := &Conn{db: sql.OpenDB(probeRefusedConnector{})}
+	_, err := conn.PlanStructureChange(context.Background(), domain.StructureSnapshot{}, domain.StructureDraft{})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeDriverQuery {
+		t.Fatalf("a failed dialect probe must refuse the plan as a query error, got %v", err)
 	}
 }
 
