@@ -1963,7 +1963,7 @@ const planErrorTab = computed(() =>
             variant="ghost"
             size="sm"
             class="h-6"
-            :class="workspace.valueEditorOpen ? 'bg-accent text-foreground' : ''"
+            :pressed="workspace.valueEditorOpen"
             :disabled="editLocked"
             @click="workspace.pressValueEditor()"
           >
