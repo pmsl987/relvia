@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fold, undo, type DraftAction, type DraftRowIdentity } from './ledger'
+import { fold, type DraftAction, type DraftRowIdentity } from './ledger'
 import type { CoordinateRowRef, IdentityRowRef } from './refs'
 
 interface Row extends DraftRowIdentity {
@@ -81,18 +81,12 @@ describe('ledger fold', () => {
     expect(view[0]?.name).toBe('z')
   })
 
-  it('leaves the snapshot and the log untouched; undo pops the tail action', () => {
+  it('leaves the snapshot and the log untouched', () => {
     const log: DraftAction[] = [cell(1, 'name', 'x'), cell(2, 'parts', 'p')]
     const view = fold(base, log)
     expect(view[0]?.name).toBe('x')
     expect(base[0]?.name).toBe('a') // the snapshot keeps its values
     expect(log).toHaveLength(2) // the log keeps its actions
-
-    const undone = undo(log)
-    expect(undone).toHaveLength(1)
-    const earlier = fold(base, undone)
-    expect(earlier.map((row) => row.name)).toEqual(['x', 'b'])
-    expect(earlier[1]?.parts).toBe('')
   })
 
   it('clones rows per fold — prior views never share row objects', () => {

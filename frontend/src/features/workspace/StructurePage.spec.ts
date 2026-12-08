@@ -9,7 +9,6 @@ import type { StructureTab } from '@/stores/workspace'
 import type { ColumnMeta } from '@/api/metadata'
 import type { StructurePlan } from '@/api/structure'
 import { invalidateColumns } from '@/api/metadata'
-import { useWorkspaceStore } from '@/stores/workspace'
 import { PLAN_DEBOUNCE_MS } from './useStructureEdit'
 
 // happy-dom's localStorage clashes with the runner's file-backed one;
@@ -42,8 +41,8 @@ const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEdi
  * toggle, the type cell's immediate publish, add column, delete selected
  * (both gates and the enabled path), apply (anchor, empty-draft
  * guard, plan-missing guard, plan-error guard, in-apply lock, the
- * stop click, the failure-keeps-buffer contract), discard, undo
- * (discriminated from discard), redo, the unmount stop path. The
+ * stop click, the failure-keeps-buffer contract), discard, the unmount
+ * stop path. The
  * indexes grid's block adds: the unique toggle (the current flag's
  * opposite), the kind's lowercase staging, the rename's wire form, the
  * parts text's parse-through, add index, delete selected (the gate
@@ -472,33 +471,6 @@ describe('the fields grid write verbs', () => {
     await verbButton(wrapper, '全部还原')!.trigger('click')
     await flushPromises()
     expect(staged(wrapper)).toBe(false)
-  })
-
-  it('undo pops one gesture — two stagings survive one undo (not the discard wiring)', async () => {
-    const wrapper = await mountPage()
-    const machine = machineOf(wrapper)
-    machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
-    machine.clickCell(mouse(), 2, columnIndex(wrapper, 'Null'))
-    await flushPromises()
-    await verbButton(wrapper, '撤销')!.trigger('click')
-    await flushPromises()
-    expect(staged(wrapper)).toBe(true) // one gesture left
-    expect(changesSpan(wrapper)!.text()).toContain('1 处变更')
-  })
-
-  it('redo restores the undone gesture (the document keys ride the contract)', async () => {
-    const wrapper = await mountPage()
-    const workspace = useWorkspaceStore()
-    workspace.activeTabId = tab.id
-    const machine = machineOf(wrapper)
-    machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
-    await flushPromises()
-    await verbButton(wrapper, '撤销')!.trigger('click')
-    await flushPromises()
-    expect(staged(wrapper)).toBe(false)
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true, cancelable: true }))
-    await flushPromises()
-    expect(staged(wrapper)).toBe(true)
   })
 
   it('apply unlocks once the plan lands; the commit carries the plan hash', async () => {
@@ -1283,22 +1255,6 @@ describe('the options form tab', () => {
     const payload = captured.plans.slice(marker).at(-1)
     expect(payload?.row_format).toBe('COMPACT') // the word stages canonical upper-case
     expect(payload?.engine).toBeUndefined() // untouched fields stay in the wire's absent form
-  })
-
-  it('the undo verb works on the options tab — one domain with the fields ledger', async () => {
-    const wrapper = await mountPage()
-    await openOptionsTab(wrapper)
-    const undo = verbButton(wrapper, '撤销')
-    expect(undo).toBeDefined()
-    expect(undo!.attributes('disabled')).toBeDefined()
-
-    const state = optionsState(wrapper)
-    state.onOptionStage('tableComment', 'reworded')
-    await flushPromises()
-    expect(undo!.attributes('disabled')).toBeUndefined()
-    await undo!.trigger('click')
-    await flushPromises()
-    expect(state.optionValues.comment).toBe('the fixture') // the log's tail leaves; the baseline stands
   })
 
   it('a locked surface consumes the staging funnel', async () => {

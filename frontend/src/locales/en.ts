@@ -310,7 +310,6 @@ export default {
     hideConfirmDiscard: 'Discard and Hide',
     cancel: 'Cancel',
     discard: 'Revert all',
-    undo: 'Undo',
   },
   headerMenu: {
     sortAsc: 'ASC',

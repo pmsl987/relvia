@@ -73,7 +73,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
-import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
+import type { EditSessionContract } from '@/components/ui/verbBar'
 import { useTableQuery } from './useTableQuery'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
 import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
@@ -438,8 +438,8 @@ function showAppliedNotice(message: string): void {
 const widthOverrides = ref<Record<string, number>>({})
 
 /** Row removal by refs: current rows stage their delete (restorable),
- *  insert rows drop out of the block (undoable through the ledger);
- *  one gesture covers a mixed batch. */
+ *  insert rows drop out of the block outright; one gesture covers a
+ *  mixed batch. */
 function removeRowsByRefs(refs: DataRowRef[]): void {
   edit.runGesture(() => {
     const { currentRows, insertIds } = partitionRowRefs(refs)
@@ -548,21 +548,12 @@ const contract: EditSessionContract = {
   applying: edit.applying,
   canApply: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
   canDiscard: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
-  canUndo: computed(() => !loading.value && !applyBusy.value && edit.canUndo.value),
-  canRedo: computed(() => !loading.value && !applyBusy.value && edit.canRedo.value),
   apply: onApply,
   discard: onDiscard,
   stop: () => {
     void edit.cancelApply()
   },
-  undo: () => edit.undo(),
-  redo: () => edit.redo(),
 }
-
-useUndoKeys(
-  () => contract,
-  () => props.tab.id === workspace.activeTabId,
-)
 
 async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
@@ -1486,7 +1477,6 @@ onMounted(async () => {
     <UiVerbBar
       v-if="result"
       :contract="editable ? contract : undefined"
-      :undoable="editable"
       :class="loading ? 'relative z-30' : ''"
     >
       <template v-if="editable" #row-verbs>

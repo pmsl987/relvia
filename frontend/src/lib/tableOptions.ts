@@ -20,7 +20,7 @@ const DEFAULT_COLLATIONS: Record<string, string> = {
 /** The stage value for one charset pick: a collation the new charset
  *  can carry rides the same gesture, otherwise the charset's own
  *  default collation does — either way the pair form
- *  "charset:collation" lands as one undo step. */
+ *  "charset:collation" lands as one action. */
 export function charsetStageValue(nextCharset: string, currentCollation: string): string {
   const carried =
     currentCollation.startsWith(nextCharset + '_') || currentCollation === nextCharset

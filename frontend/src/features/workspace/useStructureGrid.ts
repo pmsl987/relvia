@@ -126,7 +126,7 @@ export function useStructureGrid<Row extends StructureRowIdentity>(io: Structure
 
   /** Ctrl/Cmd+Delete and the menu's delete share this — the keyboard
    *  batch-stages a spanning selection; on a single row it toggles
-   *  (the data grid's mind: the second press undoes). */
+   *  (the data grid's mind: the second press restores). */
   const runRowDelete = useDraftRowDelete(() => ({
     rowIdAt: (rowIndex) => identityRowAt(io.ledger.rows.value, rowIndex)?.rowId ?? null,
     deleteOne: (id) => io.ledger.deleteRows([id]),

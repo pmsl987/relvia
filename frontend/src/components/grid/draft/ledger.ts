@@ -1,13 +1,12 @@
 /** The staged-state ledger: each user gesture appends one action, and
  *  the grid's draft view is the actions applied over its current
- *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Undo is
- *  the log minus its tail. Grids own eligibility and the merged values
- *  (a cell op's `after` is the grid-merged value); the reducer knows
- *  none of the term lists. */
+ *  snapshot. Pure types plus the reducer — zero DOM, zero Vue. Grids
+ *  own eligibility and the merged values (a cell op's `after` is the
+ *  grid-merged value); the reducer knows none of the term lists. */
 
 import type { RowRef } from './refs'
 
-/** One user gesture — the undo unit. Its ops replay in order. */
+/** One user gesture — one action on the log. Its ops replay in order. */
 export interface DraftAction<R extends RowRef = RowRef> {
   ops: DraftOp<R>[]
 }
@@ -88,9 +87,4 @@ export function fold<E extends DraftRowIdentity>(
     }
   }
   return rows
-}
-
-/** Drop the tail action — the last gesture's ops leave the log. */
-export function undo<R extends RowRef>(actions: readonly DraftAction<R>[]): DraftAction<R>[] {
-  return actions.slice(0, -1)
 }

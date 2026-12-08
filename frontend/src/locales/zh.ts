@@ -307,7 +307,6 @@ export default {
     hideConfirmDiscard: '丢弃并隐藏',
     cancel: '取消',
     discard: '全部还原',
-    undo: '撤销',
   },
   headerMenu: {
     sortAsc: '升序',

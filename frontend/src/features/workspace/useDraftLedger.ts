@@ -1,16 +1,15 @@
 /**
  * The draft-ledger session: one generic factory, one instance per
  * grid tab (the fields / indexes / foreign keys ledgers each hold
- * one). The log mechanics (stage, gesture bracket, undo/redo) and the
+ * one). The log mechanics (stage, gesture bracket) and the
  * grid-instance session state (the epoch the state machine clears on,
  * the tab's own row selection) live here once — the edit session's
  * verbs consume a session instead of repeating the mechanics.
  */
 
-import { computed, shallowRef, ref, type ComputedRef, type Ref } from 'vue'
+import { computed, shallowRef, ref, type Ref } from 'vue'
 import {
   fold,
-  undo as popTail,
   type DraftAction,
   type DraftOp,
 } from '@/components/grid/draft/ledger'
@@ -33,7 +32,6 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
    *  snapshot swaps wholesale. */
   const base = shallowRef<Row[]>([])
   const actions = ref<LedgerAction[]>([])
-  const redo = ref<LedgerAction[]>([])
   /** A gesture in progress collects its ops beside the log; the fold
    *  reads the would-be state, so mid-gesture guards see it. */
   const gesture = ref<LedgerOp[] | null>(null)
@@ -64,15 +62,13 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
   function reset(nextBase: Row[]): void {
     base.value = nextBase
     actions.value = []
-    redo.value = []
     gesture.value = null
     selectedRowId.value = nextBase[0]?.id ?? null
     epoch.value++
   }
 
-  /** The commit point — any new content clears the redo side. */
+  /** The commit point. */
   function stage(action: LedgerAction): void {
-    redo.value = []
     actions.value = [...actions.value, action]
   }
 
@@ -87,16 +83,14 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
   }
 
   /** The tail action swapped whole (a typing run merging into one
-   *  action) — a rewrite of committed content clears the redo side
-   *  like any other commit. */
+   *  action). */
   function replaceTail(next: LedgerAction): void {
-    redo.value = []
     actions.value = [...actions.value.slice(0, -1), next]
   }
 
   /** One gesture = one action on the log: a multi-verb body (a
-   *  growing paste, a menu's per-cell loop) records as a single undo
-   *  step. Nested calls join the outer gesture. */
+   *  growing paste, a menu's per-cell loop) records as a single
+   *  action. Nested calls join the outer gesture. */
   function runGesture<T>(body: () => T): T {
     if (gesture.value !== null) return body()
     gesture.value = []
@@ -119,33 +113,6 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     if (ops !== null && ops.length > 0) stage({ ops })
   }
 
-  /** Pop the log's tail action onto the redo side — the last gesture
-   *  leaves. A drag gesture still open owns the log; undo stands
-   *  down. */
-  function undo(): void {
-    if (gesture.value !== null || actions.value.length === 0) return
-    redo.value = [actions.value[actions.value.length - 1]!, ...redo.value]
-    actions.value = popTail(actions.value)
-  }
-
-  /** Re-apply the last undone gesture. The head pops before it joins
-   *  the log — and the replay does not go through `stage`: the redo
-   *  side is the replay's own supply, committing a redone action must
-   *  keep the remaining gestures. */
-  function redoOne(): void {
-    if (gesture.value !== null || redo.value.length === 0) return
-    const action = redo.value[0]!
-    redo.value = redo.value.slice(1)
-    actions.value = [...actions.value, action]
-  }
-
-  const canUndo: ComputedRef<boolean> = computed(
-    () => gesture.value === null && actions.value.length > 0,
-  )
-  const canRedo: ComputedRef<boolean> = computed(
-    () => gesture.value === null && redo.value.length > 0,
-  )
-
   // --- the shared row verbs: the staged delete and the row-move
   // verbs (the selection re-positioning and the epoch bump included —
   // one shape, every ledger) -------------------------------------------
@@ -157,7 +124,7 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
   /** Current rows dim reversibly; brand-new rows leave the view. A
    *  removal reshapes the view — the epoch bumps, and the selection
    *  moves to where a removed row sat. The gesture's rows share one
-   *  action (one undo step). */
+   *  action. */
   function deleteRows(ids: number[]): void {
     const draft = rows.value
     const ops: LedgerOp[] = []
@@ -241,7 +208,6 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
   return {
     base,
     actions,
-    redo,
     gesture,
     effectiveActions,
     rows,
@@ -255,10 +221,6 @@ export function useDraftLedger<Row extends StructureRowIdentity>() {
     runGesture,
     beginGesture,
     endGesture,
-    undo,
-    redoOne,
-    canUndo,
-    canRedo,
     deleteRows,
     restoreRows,
     moveRow,

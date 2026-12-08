@@ -48,7 +48,7 @@ import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
-import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
+import type { EditSessionContract } from '@/components/ui/verbBar'
 import { rpcErrorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
 import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
@@ -633,9 +633,8 @@ const { scope: fieldsMenuScope, open: openFieldsMenu, items: fieldsMenuItems, st
  *  stays up until answered (a stray backdrop press must not dismiss
  *  it). The confirm names the plan it answered: a draft that moved
  *  while the dialog stood (the dialog locks the pointer, not the
- *  keyboard — an undo shortcut still replans) is a new plan, so the
- *  proceed verb checks the hash and refuses rather than running a
- *  plan the user never saw. */
+ *  keyboard) is a new plan, so the proceed verb checks the hash and
+ *  refuses rather than running a plan the user never saw. */
 const confirmLoss = ref(false)
 /** The hash of the plan the dialog answered to. */
 const confirmLossHash = ref('')
@@ -745,9 +744,9 @@ async function applyDraft(): Promise<void> {
   applyToast.value = true
 }
 
-// --- the edit verb bar's contract: the tab-routed undo stack; the
-//     page's locks merge into the gates ---
-const fieldsContract: EditSessionContract = {
+// --- the edit verb bar's contract: one contract serves every tab;
+//     the page's locks merge into the gates ---
+const editContract: EditSessionContract = {
   pending: edit.dirtyCount,
   applying: edit.applying,
   canApply: computed(
@@ -759,62 +758,13 @@ const fieldsContract: EditSessionContract = {
       !edit.applying.value,
   ),
   canDiscard: computed(() => !surfaceLocked.value && edit.dirtyCount.value > 0),
-  canUndo: computed(() => !editLocked.value && edit.canUndoFields.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoFields.value),
   apply: applyDraft,
   discard: () => edit.resetAll(),
   stop: () => {
     void edit.cancelApply()
   },
-  undo: () => edit.undoFields(),
-  redo: () => edit.redoFields(),
 }
 
-const indexesContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoIndexes.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoIndexes.value),
-  undo: () => edit.undoIndexes(),
-  redo: () => edit.redoIndexes(),
-}
-
-const foreignKeysContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoForeignKeys.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoForeignKeys.value),
-  undo: () => edit.undoForeignKeys(),
-  redo: () => edit.redoForeignKeys(),
-}
-
-const checksContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoChecks.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoChecks.value),
-  undo: () => edit.undoChecks(),
-  redo: () => edit.redoChecks(),
-}
-
-const triggersContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoTriggers.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoTriggers.value),
-  undo: () => edit.undoTriggers(),
-  redo: () => edit.redoTriggers(),
-}
-
-const editContract = computed(() =>
-  activeTab.value === 'fields'
-    ? fieldsContract
-    : activeTab.value === 'indexes'
-      ? indexesContract
-      : activeTab.value === 'foreignKeys'
-        ? foreignKeysContract
-        : activeTab.value === 'checks'
-          ? checksContract
-          : activeTab.value === 'options'
-            ? fieldsContract // options ride the fields ledger — one undo domain behind one ALTER
-            : triggersContract,
-)
 const onGridTab = computed(
   () =>
     activeTab.value === 'fields' ||
@@ -822,11 +772,6 @@ const onGridTab = computed(
     activeTab.value === 'foreignKeys' ||
     activeTab.value === 'checks' ||
     activeTab.value === 'triggers',
-)
-
-useUndoKeys(
-  () => editContract.value,
-  () => props.tab.id === workspace.activeTabId,
 )
 
 /** The fields grid's assembly: the machine instance, the marks, the
@@ -1865,11 +1810,9 @@ const planErrorTab = computed(() =>
 
       <!-- the write verb bar: the row verbs and the commit group at
            the grid's foot (the data tab's verb bar — one grammar); the
-           row verbs use the active grid's words, the undo
-           stack follows it, the staged count sits beside the commit
-           group. The undo verb covers the form tab too — its edits
-           ride the fields ledger's undo domain. -->
-      <UiVerbBar :contract="editContract" :undoable="true">
+           row verbs use the active grid's words, the staged count sits
+           beside the commit group -->
+      <UiVerbBar :contract="editContract">
         <template v-if="onGridTab" #row-verbs>
           <UiButton
             v-if="activeTab === 'fields'"
@@ -2033,7 +1976,7 @@ const planErrorTab = computed(() =>
       <UiReadoutBar resident :entries="readoutEntries" />
     </div>
 
-    <!-- the editor's own cell verbs: clipboard, the row-level undo,
+    <!-- the editor's own cell verbs: clipboard, the staged reverts,
          and the row's move verbs (add above, remove, move) -->
     <DraftCellMenu :entries="fieldsMenuItems" :scope="fieldsMenuScope" :stale="fieldsMenuStale" @close="fieldsMenuScope = null" />
 

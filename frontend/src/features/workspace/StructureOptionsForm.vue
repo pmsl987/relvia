@@ -69,7 +69,7 @@ const rowFormat = computed(() => props.values.rowFormat.toUpperCase())
 
 // A charset pick stages the pair: the collation rides the same gesture
 // when the new charset can carry it, else the charset's own default
-// takes over — one undo step, and both rows show the state the server
+// takes over — one action, and both rows show the state the server
 // would land on.
 function stageCharset(nextCharset: string): void {
   const collation = props.values.collation || props.originals.collation

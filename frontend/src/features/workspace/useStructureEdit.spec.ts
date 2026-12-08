@@ -362,25 +362,12 @@ describe('useStructureEdit table options staging', () => {
     expect(edit.dirtyCount.value).toBe(0)
   })
 
-  it('a charset pair stages both fields in one undo step', async () => {
+  it('a charset pair stages both fields', async () => {
     const edit = await optionsHarness()
     edit.stageTableOption('charset', 'latin1:latin1_swedish_ci')
     expect(edit.tableCharset.value).toBe('latin1')
     expect(edit.tableCollation.value).toBe('latin1_swedish_ci')
     expect(edit.dirtyCount.value).toBe(2)
-    edit.undoFields()
-    expect(edit.tableCharset.value).toBe('utf8mb4') // one undo leaves the pair whole
-    expect(edit.tableCollation.value).toBe('utf8mb4_0900_ai_ci')
-    expect(edit.dirtyCount.value).toBe(0)
-  })
-
-  it('one option typing run merges into one undo step', async () => {
-    const edit = await optionsHarness()
-    edit.stageTableOption('autoIncrement', '50')
-    edit.stageTableOption('autoIncrement', '500')
-    expect(edit.tableAutoIncrement.value).toBe('500')
-    edit.undoFields()
-    expect(edit.tableAutoIncrement.value).toBe('3') // the run leaves whole
   })
 
   it('the payload travels only the drifted options, trimmed at the boundary', async () => {
@@ -706,69 +693,13 @@ describe('useStructureEdit index staging', () => {
     expect(edit.indexDraft.value[1].name).toBe('k_custom') // the touch retired the derivation
   })
 
-  it('undo pops the last fields gesture; a comment typing run merges into one action', async () => {
-    const edit = await harness()
-    edit.stageField(edit.draft.value[1].id, 'comment', 'a')
-    edit.tableComment.value = 'one'
-    edit.tableComment.value = 'one two' // the typing run merges into the tail action
-    expect(edit.dirtyCount.value).toBe(2) // the cell + the merged comment run
-    edit.undoFields()
-    expect(edit.tableComment.value).toBe('the table') // the run leaves whole
-    expect(edit.dirtyCount.value).toBe(1)
-    edit.undoFields()
-    expect(edit.dirtyCount.value).toBe(0)
-  })
-
-  it('redo re-applies the undone gesture; a rebuild clears both sides', async () => {
-    const edit = await harness()
-    edit.stageField(edit.draft.value[1].id, 'comment', 'a')
-    edit.undoFields()
-    expect(edit.dirtyCount.value).toBe(0)
-    expect(edit.canRedoFields.value).toBe(true)
-    edit.redoFields()
-    expect(edit.dirtyCount.value).toBe(1)
-    edit.resetAll()
-    expect(edit.canRedoFields.value).toBe(false)
-  })
-
-  it('redo replays each undone gesture in order — the first redo never trims the rest', async () => {
-    const edit = await harness()
-    edit.stageField(edit.draft.value[1].id, 'comment', 'one')
-    edit.stageField(edit.draft.value[2].id, 'comment', 'two')
-    edit.undoFields()
-    edit.undoFields()
-    expect(edit.dirtyCount.value).toBe(0)
-    edit.redoFields()
-    expect(edit.dirtyCount.value).toBe(1)
-    edit.redoFields()
-    expect(edit.dirtyCount.value).toBe(2)
-    expect(edit.canRedoFields.value).toBe(false)
-  })
-
-  it('a comment merge over the tail spends the redo side like any commit', async () => {
-    const edit = await harness()
-    edit.tableComment.value = 'first'
-    edit.stageField(edit.draft.value[1].id, 'comment', 'cell') // actions: [comment, cell]
-    edit.undoFields() // redo: [cell]; the comment tail stays
-    edit.tableComment.value = 'second' // the merge rewrites committed content
-    expect(edit.canRedoFields.value).toBe(false)
-  })
-
-  it('undoIndexes pops the delete; a bracketed gesture lands as one action', async () => {
+  it('a bracketed gesture stages the add with its field', async () => {
     const edit = await indexHarness()
-    edit.stageIndexDelete(edit.indexDraft.value[0].id)
-    expect(edit.dirtyCount.value).toBe(1)
-    edit.undoIndexes()
-    expect(edit.dirtyCount.value).toBe(0)
-
     edit.beginGesture('index')
     edit.addIndex()
     edit.stageIndexField(edit.indexDraft.value[1].id, 'comment', 'x')
     edit.endGesture('index')
     expect(edit.dirtyCount.value).toBe(1) // the new row alone makes up one action
-    edit.undoIndexes()
-    expect(edit.indexDraft.value).toHaveLength(1)
-    expect(edit.canUndoIndexes.value).toBe(false)
   })
 })
 
@@ -858,14 +789,13 @@ describe('useStructureEdit foreign key staging', () => {
     expect(edit.fkDraft.value[1].name).toBe('fk_custom') // the touch retired the suggestion
   })
 
-  it('counts fk edits dirty; undo pops the gesture; a delete is reversible', async () => {
+  it('counts fk edits dirty; a delete is reversible', async () => {
     const edit = await fkHarness()
     expect(edit.dirtyCount.value).toBe(0)
     edit.stageForeignKeyField(edit.fkDraft.value[0].id, 'name', 'fk_renamed')
     expect(edit.dirtyCount.value).toBe(1)
-    edit.undoForeignKeys()
-    expect(edit.fkDraft.value[0].name).toBe('fk_label')
-    expect(edit.canUndoForeignKeys.value).toBe(false)
+    edit.unstageForeignKeyField(edit.fkDraft.value[0].id, 'name')
+    expect(edit.dirtyCount.value).toBe(0)
 
     edit.stageForeignKeyDelete(edit.fkDraft.value[0].id)
     expect(edit.fkDraft.value[0].deleted).toBe(true)
@@ -961,14 +891,13 @@ describe('useStructureEdit check staging', () => {
     expect(edit.checkDraft.value[2].name).toBe('t_chk_2') // the staged first add holds chk_1
   })
 
-  it('counts check edits dirty; undo pops the gesture; a delete is reversible', async () => {
+  it('counts check edits dirty; a delete is reversible', async () => {
     const edit = await checkHarness()
     expect(edit.dirtyCount.value).toBe(0)
     edit.stageCheckField(edit.checkDraft.value[0].id, 'enforced', false)
     expect(edit.dirtyCount.value).toBe(1)
-    edit.undoChecks()
-    expect(edit.checkDraft.value[0].enforced).toBeNull()
-    expect(edit.canUndoChecks.value).toBe(false)
+    edit.unstageCheckField(edit.checkDraft.value[0].id, 'enforced')
+    expect(edit.dirtyCount.value).toBe(0)
 
     edit.stageCheckDelete(edit.checkDraft.value[0].id)
     expect(edit.checkDraft.value[0].deleted).toBe(true)
@@ -1067,14 +996,13 @@ describe('useStructureEdit trigger staging', () => {
     expect(edit.triggerDraft.value[1].name).toBe('trg_custom') // the touch retired the suggestion
   })
 
-  it('counts trigger edits dirty; undo pops the gesture; a delete is reversible', async () => {
+  it('counts trigger edits dirty; a delete is reversible', async () => {
     const edit = await triggerHarness()
     expect(edit.dirtyCount.value).toBe(0)
     edit.stageTriggerField(edit.triggerDraft.value[0].id, 'body', 'SET NEW.total = 9')
     expect(edit.dirtyCount.value).toBe(1)
-    edit.undoTriggers()
-    expect(edit.triggerDraft.value[0].body).toBe('SET NEW.total = 0')
-    expect(edit.canUndoTriggers.value).toBe(false)
+    edit.unstageTriggerField(edit.triggerDraft.value[0].id, 'body')
+    expect(edit.dirtyCount.value).toBe(0)
 
     edit.stageTriggerDelete(edit.triggerDraft.value[0].id)
     expect(edit.triggerDraft.value[0].deleted).toBe(true)

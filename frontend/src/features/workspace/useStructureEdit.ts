@@ -387,7 +387,7 @@ export function useStructureEdit(tab: {
   }
 
   /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture costs no undo step). */
+   *  their value drop out (a no-op gesture stages nothing). */
   function stageWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
     const row = draft.value.find((candidate) => candidate.id === rowId)
     if (!row) return
@@ -430,7 +430,7 @@ export function useStructureEdit(tab: {
 
   /** One table option's ledger entry, the comment's own shape: writes
    *  of the same field merge into the tail action (one editing run is
-   *  one undo step). The value stages as typed — trimming at the
+   *  one action). The value stages as typed — trimming at the
    *  keystroke would eat a space mid-word in the free-text rows —
    *  except row format, whose closed list always stages the canonical
    *  upper-case word. A charset may carry its collation as
@@ -679,7 +679,7 @@ export function useStructureEdit(tab: {
   // --- the foreign keys section's staging verbs -------------------------
 
   /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture costs no undo step) — the
+   *  their value drop out (a no-op gesture stages nothing) — the
    *  columns list compares by value, the rest by identity. */
   function stageFkWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
     const row = fkDraft.value.find((candidate) => candidate.id === rowId)
@@ -789,7 +789,7 @@ export function useStructureEdit(tab: {
   // --- the checks section's staging verbs -------------------------------
 
   /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture costs no undo step). */
+   *  their value drop out (a no-op gesture stages nothing). */
   function stageCheckWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
     const row = checkDraft.value.find((candidate) => candidate.id === rowId)
     if (!row) return
@@ -869,7 +869,7 @@ export function useStructureEdit(tab: {
   // --- the triggers section's staging verbs ------------------------------
 
   /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture costs no undo step). */
+   *  their value drop out (a no-op gesture stages nothing). */
   function stageTriggerWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
     const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
     if (!row) return
@@ -955,7 +955,7 @@ export function useStructureEdit(tab: {
   // --- index-grid staging verbs -----------------------------------------
 
   /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture costs no undo step). */
+   *  their value drop out (a no-op gesture stages nothing). */
   function stageIndexWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
     const row = indexDraft.value.find((candidate) => candidate.id === rowId)
     if (!row) return
@@ -1084,46 +1084,6 @@ export function useStructureEdit(tab: {
 
   function endGesture(log: LedgerLogKey): void {
     ledgerOf(log).endGesture()
-  }
-
-  function undoFields(): void {
-    fieldsLedger.undo()
-  }
-
-  function redoFields(): void {
-    fieldsLedger.redoOne()
-  }
-
-  function undoIndexes(): void {
-    indexLedger.undo()
-  }
-
-  function redoIndexes(): void {
-    indexLedger.redoOne()
-  }
-
-  function undoForeignKeys(): void {
-    fkLedger.undo()
-  }
-
-  function redoForeignKeys(): void {
-    fkLedger.redoOne()
-  }
-
-  function undoChecks(): void {
-    checksLedger.undo()
-  }
-
-  function redoChecks(): void {
-    checksLedger.redoOne()
-  }
-
-  function undoTriggers(): void {
-    triggersLedger.undo()
-  }
-
-  function redoTriggers(): void {
-    triggersLedger.redoOne()
   }
 
   // --- the local diff (editing marks) ----------------------------------
@@ -1561,26 +1521,6 @@ export function useStructureEdit(tab: {
     runGesture,
     beginGesture,
     endGesture,
-    undoFields,
-    undoIndexes,
-    undoForeignKeys,
-    undoChecks,
-    undoTriggers,
-    redoFields,
-    redoIndexes,
-    redoForeignKeys,
-    redoChecks,
-    redoTriggers,
-    canUndoFields: fieldsLedger.canUndo,
-    canUndoIndexes: indexLedger.canUndo,
-    canUndoForeignKeys: fkLedger.canUndo,
-    canUndoChecks: checksLedger.canUndo,
-    canUndoTriggers: triggersLedger.canUndo,
-    canRedoFields: fieldsLedger.canRedo,
-    canRedoIndexes: indexLedger.canRedo,
-    canRedoForeignKeys: fkLedger.canRedo,
-    canRedoChecks: checksLedger.canRedo,
-    canRedoTriggers: triggersLedger.canRedo,
     plan,
     planError,
     planHasDrop,

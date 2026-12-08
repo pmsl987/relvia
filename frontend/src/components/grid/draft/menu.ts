@@ -188,8 +188,8 @@ export function useDraftMenu<Id = number>(
     // The cell-level revert: the focused cell's field, or every
     // selected cell's field — each included only when the diff says
     // that field is currently staged away from its current value (new
-    // rows have no current value to return to; the row revert is their
-    // undo).
+    // rows have no current value to return to; the row revert covers
+    // them).
     const unstageCell: MenuCellTarget<Id> | null = (() => {
       const revert = io.revert
       if (!revert) return null

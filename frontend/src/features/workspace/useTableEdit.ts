@@ -17,7 +17,6 @@ import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import type { DraftAction, DraftOp } from '@/components/grid/draft/ledger'
-import { undo as popTail } from '@/components/grid/draft/ledger'
 import type { CoordinateRowRef, IdentityRowRef } from '@/components/grid/draft/refs'
 import {
   applyChanges,
@@ -127,8 +126,6 @@ export function useTableEdit(context: () => {
 }) {
   // One gesture appends one action; the staged view is the fold.
   const actions = ref<DataAction[]>([])
-  /** Undone gestures, redo head first; any new content clears it. */
-  const redoStack = ref<DataAction[]>([])
   /** A gesture in progress collects its ops here; the view folds the
    *  open gesture with the log, so mid-gesture guards read the
    *  would-be state. */
@@ -150,7 +147,6 @@ export function useTableEdit(context: () => {
 
   function commit(ops: DataOp[]): void {
     invalidateBatch()
-    redoStack.value = []
     actions.value = [...actions.value, { ops }]
   }
 
@@ -163,7 +159,7 @@ export function useTableEdit(context: () => {
   }
 
   /** One gesture = one action: a multi-verb body (a growing paste, a
-   *  menu's per-cell loop) goes in as a single undo step. Nested calls
+   *  menu's per-cell loop) goes in as one action. Nested calls
    *  join the outer gesture. */
   function runGesture<T>(body: () => T): T {
     if (gestureOps.value !== null) return body()
@@ -176,28 +172,6 @@ export function useTableEdit(context: () => {
       if (ops.length > 0) commit(ops)
     }
   }
-
-  /** Pop the tail action onto the redo stack — the last gesture's
-   *  staging leaves the log (the transaction window owns the log; undo
-   *  stands down). */
-  function undo(): void {
-    if (applying.value || actions.value.length === 0) return
-    invalidateBatch()
-    redoStack.value = [actions.value[actions.value.length - 1]!, ...redoStack.value]
-    actions.value = popTail(actions.value)
-  }
-
-  /** Re-apply the last undone gesture. */
-  function redo(): void {
-    if (applying.value || redoStack.value.length === 0) return
-    invalidateBatch()
-    const head = redoStack.value[0]!
-    redoStack.value = redoStack.value.slice(1)
-    actions.value = [...actions.value, head]
-  }
-
-  const canUndo = computed(() => !applying.value && actions.value.length > 0)
-  const canRedo = computed(() => !applying.value && redoStack.value.length > 0)
 
   /** The buffer as row changes for the wire; null when nothing is staged.
    *  The full change-set envelope (schema/table/keys) is assembled at
@@ -363,7 +337,6 @@ export function useTableEdit(context: () => {
   /** Drop every staged edit. */
   function reset(): void {
     actions.value = []
-    redoStack.value = []
     invalidateBatch()
   }
 
@@ -383,7 +356,6 @@ export function useTableEdit(context: () => {
       )
       return ops.length > 0 ? [{ ops }] : []
     })
-    redoStack.value = []
     invalidateBatch()
     return dropped
   }
@@ -543,10 +515,6 @@ export function useTableEdit(context: () => {
     reset,
     dropEdits,
     runGesture,
-    undo,
-    redo,
-    canUndo,
-    canRedo,
     apply,
     cancelApply,
   }

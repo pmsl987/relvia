@@ -41,13 +41,9 @@ const verbBarContract: EditSessionContract = {
   applying: ref(false),
   canApply: computed(() => true),
   canDiscard: computed(() => true),
-  canUndo: computed(() => true),
-  canRedo: computed(() => true),
   apply: () => Promise.resolve(),
   discard: () => {},
   stop: () => {},
-  undo: () => {},
-  redo: () => {},
 }
 </script>
 
@@ -223,7 +219,7 @@ const verbBarContract: EditSessionContract = {
       <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
         Pattern · Verb Bar
       </h2>
-      <UiVerbBar :contract="verbBarContract" undoable>
+      <UiVerbBar :contract="verbBarContract">
         <template #row-verbs>
           <UiButton variant="ghost" size="sm" class="h-6">
             <TableIcon class="size-3" />
