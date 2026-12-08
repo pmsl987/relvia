@@ -2,9 +2,30 @@
  *  (the anchor cell, its raw value, the row identity, the selection's
  *  cells, its delete/restore buckets, the staged-cell revert targets)
  *  and the dispatch; the host declares the entries — verb key, icon,
- *  label, visibility, disabled, and the verb body. Entry order is
- *  render order; dividers break the run. A verb runs against the
- *  snapshot taken at open time, after the menu closes. */
+ *  label, visibility, disabled, and the verb body. A verb runs against
+ *  the snapshot taken at open time, after the menu closes.
+ *
+ *  The entry grammar every host follows:
+ *  - The menu is a fixed slot sequence, sectioned top to bottom:
+ *    clipboard (copy, paste), related jumps, cell edits (revert,
+ *    set-null), row verbs (insert, delete), planned placeholders.
+ *    A divider separates sections only. Declaration order is render
+ *    order; slots hold it uniform across menus and cell states.
+ *  - A new verb joins the tail of its section.
+ *  - Always-applicable verbs (copy, paste, delete row) stay visible
+ *    and render disabled when unavailable; a mutually exclusive pair
+ *    (delete row / undelete row, single and batch revert) shares one
+ *    slot and swaps in place; a purely situational verb (related
+ *    jumps, the default-state verbs) hides outright when it has no
+ *    target.
+ *  - An entry is icon + verb phrase + count suffix + submenu arrow;
+ *    the count composes inside the label's translation.
+ *  - Labels are imperative verb phrases without a period; a planned
+ *    placeholder carries the planned note and answers a pick with
+ *    the planned notice.
+ *  - A verb declares its own visibility and disabled conditions over
+ *    the snapshot; the mechanism infers nothing. Accelerator
+ *    annotation is a planned extension; entries carry none today. */
 
 import { shallowRef, type Ref } from 'vue'
 import type { Component } from 'vue'
@@ -39,12 +60,17 @@ export interface MenuScope<Id = number> {
   unstageCell: MenuCellTarget<Id> | null
   /** Every selected cell's staged-away field — the batch revert. */
   unstageCellBatch: MenuCellTarget<Id>[] | null
+  /** The host's open-time stamp (an epoch, a revision) — the stale
+   *  test compares it against the current one. Absent without a
+   *  signal. */
+  stamp?: unknown
 }
 
 /** A leaf entry: one verb with its body. */
 export interface MenuItem<Id = number> {
-  /** The verb's term-list key — doubles as the render key and the
-   *  label's i18n base. */
+  /** The verb's render key — also the label's i18n base when the
+   *  label draws its term from it; a plain identifier otherwise
+   *  (a dynamic child's numbered key). */
   verb: string
   icon: Component
   label: (scope: MenuScope<Id>) => string
@@ -80,11 +106,44 @@ export interface MenuDivider<Id = number> {
 
 export type MenuEntry<Id = number> = MenuItem<Id> | MenuGroup<Id> | MenuDivider<Id>
 
+/** The batch slot's label: the counted term carries the count suffix
+ *  past one target, the single term below it (the grammar's count
+ *  suffix rule, one spelling). */
+export function countedLabel(
+  t: (key: string, params?: Record<string, unknown>) => string,
+  single: string,
+  counted: string,
+  count: number,
+): string {
+  return count > 1 ? t(counted, { count }) : t(single)
+}
+
+/** The grammar's divider guard: a divider separates sections only —
+ *  leading, trailing, and consecutive ones drop. The host declares
+ *  entries against a moving visibility surface; the run's edges are
+ *  the renderer's to keep clean. */
+export function collapseDividers<Id>(entries: MenuEntry<Id>[]): MenuEntry<Id>[] {
+  const kept: MenuEntry<Id>[] = []
+  let trailingDivider = false
+  for (const entry of entries) {
+    const divider = 'divider' in entry
+    if (divider && (trailingDivider || kept.length === 0)) continue
+    kept.push(entry)
+    trailingDivider = divider
+  }
+  if (trailingDivider) kept.pop()
+  return kept
+}
+
 export interface MenuIO<Id = number> {
   /** The staging gate — a locked surface keeps the menu from opening.
    *  Absent on planes without a lock. */
   locked?: () => boolean
   rowAt: (rowIndex: number) => { id: Id; deleted: boolean; isNew?: boolean } | null
+  /** The open-time invalidation signal — an epoch the host bumps when
+   *  the world the snapshot points at is replaced. Absent: the menu
+   *  never goes stale by stamp. */
+  stamp?: () => unknown
   /** The revert capability — the column's draft field plus the row's
    *  fields currently staged away from their current values. Absent: the
    *  revert entries never appear (the grid stages no diff to revert). */
@@ -162,6 +221,7 @@ export function useDraftMenu<Id = number>(
       restoreBatchIds,
       unstageCell,
       unstageCellBatch: unstageCellBatch.length > 0 ? unstageCellBatch : null,
+      stamp: io.stamp?.(),
     }
   }
 

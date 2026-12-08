@@ -1,8 +1,9 @@
 <script setup lang="ts" generic="Id">
 /**
  * The draft grid's cell menu renderer: the declared entries in order,
- * visibility filtered against the open scope; dividers break the run,
- * groups become a submenu. A verb runs against the scope snapshot
+ * visibility filtered against the open scope; dividers break the run
+ * (the stray ones collapse — menu.ts's guard), groups become a
+ * submenu. A verb runs against the scope snapshot
  * after the menu closes; the renderer's staleness test (an open-time
  * snapshot whose world has moved on) voids the pick — the menu closes
  * and nothing runs.
@@ -11,7 +12,7 @@ import { computed } from 'vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
-import type { MenuEntry, MenuGroup, MenuScope, MenuItem } from './menu'
+import { collapseDividers, type MenuEntry, type MenuGroup, type MenuScope, type MenuItem } from './menu'
 
 const props = defineProps<{
   entries: MenuEntry<Id>[]
@@ -25,7 +26,9 @@ const emit = defineEmits<{ close: [] }>()
 const visibleEntries = computed(() => {
   const open = props.scope
   if (!open) return []
-  return props.entries.filter((entry) => (entry.visible ? entry.visible(open) : true))
+  return collapseDividers(
+    props.entries.filter((entry) => (entry.visible ? entry.visible(open) : true)),
+  )
 })
 
 /** The child list renders directly from the group's own derivation. */

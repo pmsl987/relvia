@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { useDraftMenu, type MenuIO } from './menu'
+import type { Component } from 'vue'
+import { collapseDividers, useDraftMenu, type MenuEntry, type MenuIO } from './menu'
 import type { CellMenuPayload } from '../contract'
 
 // The scope snapshot is the contract: the hosts' verbs run against it
@@ -131,5 +132,63 @@ describe('useDraftMenu revert targets', () => {
     const scope = opened({ row: 2 }, revertingIO)
     expect(scope?.unstageCell).toBeNull()
     expect(scope?.unstageCellBatch).toBeNull()
+  })
+})
+
+describe('useDraftMenu stamp', () => {
+  let epoch = 1
+  const stampedIO: MenuIO<number> = {
+    ...io,
+    stamp: () => epoch,
+  }
+
+  it('the snapshot carries the host’s open-time stamp', () => {
+    const { scope, open } = useDraftMenu(stampedIO)
+    open(payload())
+    epoch = 2
+    expect(scope.value?.stamp).toBe(1)
+  })
+
+  it('an absent signal leaves the stamp undefined', () => {
+    expect(opened()?.stamp).toBeUndefined()
+  })
+})
+
+describe('collapseDividers', () => {
+  const icon = {} as Component
+
+  const item = (verb: string): MenuEntry<number> => ({
+    verb,
+    icon,
+    label: () => verb,
+    run: () => {},
+  })
+
+  const divider = (verb: string): MenuEntry<number> => ({ verb, divider: true })
+
+  const a = item('a')
+  const b = item('b')
+  const d1 = divider('d1')
+  const d2 = divider('d2')
+
+  it('keeps dividers between entries', () => {
+    const entries = [a, d1, b, d2, item('c')]
+    expect(collapseDividers(entries)).toEqual(entries)
+  })
+
+  it('drops a leading divider', () => {
+    expect(collapseDividers([divider('d'), a])).toEqual([a])
+  })
+
+  it('drops a trailing divider', () => {
+    expect(collapseDividers([a, divider('d')])).toEqual([a])
+  })
+
+  it('collapses consecutive dividers into one', () => {
+    expect(collapseDividers([a, d1, d2, b])).toEqual([a, d1, b])
+  })
+
+  it('collapses a lone divider to an empty run', () => {
+    expect(collapseDividers([divider('d')])).toEqual([])
   })
 })
