@@ -611,6 +611,15 @@ func TestNarrowingClassifier(t *testing.T) {
 		{"unsigned dropped", "int unsigned", "int", true},
 		{"unsigned kept narrowing", "bigint unsigned", "int unsigned", true},
 		{"integer widening", "int", "bigint", false},
+		// Appending members keeps every stored member reference (an
+		// enum's index, a set's bit) pointing where it did; any other
+		// edit redefines them.
+		{"enum append", "enum('a','b')", "enum('a','b','c')", false},
+		{"set append", "set('x','y')", "set('x','y','z')", false},
+		{"enum removal", "enum('a','b')", "enum('a')", true},
+		{"enum reorder", "enum('a','b')", "enum('b','a')", true},
+		{"enum reword before append", "enum('a','b')", "enum('a','x','c')", true},
+		{"enum escaped member append", `enum('a\'b')`, `enum('a\'b','c')`, false},
 		// Unproven moves grade as data loss: a non-strict server
 		// truncates what a strict one rejects.
 		{"cross family", "text", "varchar(50)", true},
@@ -619,7 +628,7 @@ func TestNarrowingClassifier(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			if narrow := narrowing(testCase.old, testCase.new); narrow != testCase.wantNarrow {
+			if narrow := narrowing(testCase.old, testCase.new, true); narrow != testCase.wantNarrow {
 				t.Fatalf("narrowing(%q, %q) = %v, want %v",
 					testCase.old, testCase.new, narrow, testCase.wantNarrow)
 			}
@@ -910,7 +919,7 @@ func TestStepTierPrimaryKeyTightensNullability(t *testing.T) {
 		column:  "c",
 		current: &columnDefinition{Name: "c", Type: "int", Nullable: true},
 		draft:   draft,
-	})
+	}, true)
 	if tier != domain.StructureTierDataLoss {
 		t.Fatalf("want data_loss, got %s", tier)
 	}
@@ -974,19 +983,33 @@ func TestStepTiers(t *testing.T) {
 		{"drop", domain.StructureKindDrop, &columnDefinition{Name: "c", Type: "int"},
 			domain.StructureColumn{Name: "c"},
 			domain.StructureTierDataLoss},
+		// A new column rewrites nothing stored: NOT NULL without a
+		// default reads the type's implicit default.
 		{"add nullable", domain.StructureKindAdd, nil,
 			domain.StructureColumn{Name: "n", Type: "varchar(10)", Nullable: true},
 			domain.StructureTierInstant},
 		{"add required", domain.StructureKindAdd, nil,
 			domain.StructureColumn{Name: "n", Type: "varchar(10)"},
+			domain.StructureTierInstant},
+		{"charset expansion", domain.StructureKindModify,
+			&columnDefinition{Name: "c", Type: "varchar(10)", Charset: sql.NullString{String: "utf8mb3", Valid: true}},
+			domain.StructureColumn{Origin: "c", Name: "c", Type: "varchar(10)", Charset: "utf8mb4"},
+			domain.StructureTierRebuild},
+		{"charset unproven move", domain.StructureKindModify,
+			&columnDefinition{Name: "c", Type: "varchar(10)", Charset: sql.NullString{String: "utf8mb4", Valid: true}},
+			domain.StructureColumn{Origin: "c", Name: "c", Type: "varchar(10)", Charset: "latin1"},
 			domain.StructureTierDataLoss},
+		{"collation only", domain.StructureKindModify,
+			&columnDefinition{Name: "c", Type: "varchar(10)", Charset: sql.NullString{String: "utf8mb4", Valid: true}, Collation: sql.NullString{String: "utf8mb4_general_ci", Valid: true}},
+			domain.StructureColumn{Origin: "c", Name: "c", Type: "varchar(10)", Charset: "utf8mb4", Collation: "utf8mb4_bin"},
+			domain.StructureTierInstant},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			tier := stepTier(structureStep{
 				kind: testCase.kind, column: testCase.draft.Name,
 				current: testCase.current, draft: testCase.draft,
-			})
+			}, true)
 			if tier != testCase.wantTier {
 				t.Fatalf("tier = %q, want %q", tier, testCase.wantTier)
 			}
@@ -997,7 +1020,7 @@ func TestStepTiers(t *testing.T) {
 	// data loss.
 	current := &columnDefinition{Name: "c", Type: "varchar(50)", Nullable: true}
 	draft := draftColumn("c", "c", "varchar(30)", false)
-	if tier := stepTier(structureStep{kind: domain.StructureKindModify, current: current, draft: draft}); tier != domain.StructureTierDataLoss {
+	if tier := stepTier(structureStep{kind: domain.StructureKindModify, current: current, draft: draft}, true); tier != domain.StructureTierDataLoss {
 		t.Fatalf("compound data loss: tier=%q", tier)
 	}
 
@@ -1006,7 +1029,7 @@ func TestStepTiers(t *testing.T) {
 	tier := stepTier(structureStep{
 		kind: domain.StructureKindModify, current: &columnDefinition{Name: "c", Type: "int"},
 		draft: draftColumn("c", "c", "int", false), positionAfter: "b",
-	})
+	}, true)
 	if tier != domain.StructureTierRebuild {
 		t.Fatalf("position move tier: %q", tier)
 	}

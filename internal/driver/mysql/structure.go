@@ -384,7 +384,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot 
 	tier := domain.StructureTierInstant
 	kind := ""
 	for _, step := range steps {
-		if grade := stepTier(step); tierRank(grade) > tierRank(tier) {
+		if grade := stepTier(step, backslashEscapes); tierRank(grade) > tierRank(tier) {
 			tier = grade
 		}
 		placement := ""
@@ -1305,19 +1305,16 @@ var (
 )
 
 // stepTier grades one step's worst consequence. Narrowings and NOT
-// NULL tightenings lose data; type text changes and default changes
-// rebuild; comments, renames, and tail adds with a default stay
-// metadata-only.
-func stepTier(step structureStep) string {
+// NULL tightenings lose data; type text and charset changes and
+// default changes grade by their own classifier; comments, renames,
+// and adds stay metadata-only — a new column rewrites nothing stored
+// (NOT NULL without a default reads the type's implicit default).
+func stepTier(step structureStep, backslashEscapes bool) string {
 	switch step.kind {
 	case domain.StructureKindDrop:
 		return domain.StructureTierDataLoss
 	case domain.StructureKindAdd:
-		if effectiveNullable(step.draft) || step.draft.Default != nil {
-			return domain.StructureTierInstant
-		}
-		// NOT NULL without a default backfills existing rows.
-		return domain.StructureTierDataLoss
+		return domain.StructureTierInstant
 	}
 
 	current := step.current
@@ -1333,7 +1330,7 @@ func stepTier(step structureStep) string {
 
 	tier := domain.StructureTierInstant
 	if fields.typ {
-		if narrowing(current.Type, step.draft.Type) {
+		if narrowing(current.Type, step.draft.Type, backslashEscapes) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 		} else {
 			tier = maxTier(tier, domain.StructureTierRebuild)
@@ -1352,6 +1349,11 @@ func stepTier(step structureStep) string {
 	if fields.defaultClause {
 		tier = maxTier(tier, domain.StructureTierRebuild)
 	}
+	// A charset change re-encodes the stored values; its grade is the
+	// re-encoding's own (charsetChangeTier).
+	if fields.charset {
+		tier = maxTier(tier, charsetChangeTier(current, step.draft))
+	}
 	// Any repositioning grades as rebuild too, whatever else changed.
 	if step.positionFirst || step.positionAfter != "" {
 		tier = maxTier(tier, domain.StructureTierRebuild)
@@ -1361,12 +1363,13 @@ func stepTier(step structureStep) string {
 
 // narrowing reports whether the new type text narrows the old one in
 // a way that can lose data. The classifier proves the known-safe
-// widenings — a grown varchar limit, an integer family moving up —
-// and grades everything it cannot prove safe as a narrowing:
-// cross-family moves, a dropped unsigned, precision edits on the time
-// types. A non-strict server truncates silently what a strict one
-// rejects, so the review surface must not promise these safe.
-func narrowing(oldText, newText string) bool {
+// widenings — a grown varchar limit, an integer family moving up, an
+// enum/set growing by appended members — and grades everything it
+// cannot prove safe as a narrowing: cross-family moves, a dropped
+// unsigned, precision edits on the time types. A non-strict server
+// truncates silently what a strict one rejects, so the review surface
+// must not promise these safe.
+func narrowing(oldText, newText string, backslashEscapes bool) bool {
 	oldType, newType := normalizeTypeText(oldText), normalizeTypeText(newText)
 	oldKind, newKind := typeKind(oldType), typeKind(newType)
 
@@ -1384,7 +1387,7 @@ func narrowing(oldText, newText string) bool {
 		return atoiOr0(newParts[2]) < atoiOr0(oldParts[2]) || atoiOr0(newParts[3]) < atoiOr0(oldParts[3])
 	}
 	if oldKind == newKind && enumSetFamilies[oldKind] {
-		return oldType != newType
+		return !enumSetExtends(oldText, newText, backslashEscapes)
 	}
 	// A dropped unsigned halves the value range within any family.
 	if strings.HasSuffix(oldType, "unsigned") && !strings.HasSuffix(newType, "unsigned") {
@@ -1397,6 +1400,128 @@ func narrowing(oldText, newText string) bool {
 		return newWidth < oldWidth
 	}
 	return true
+}
+
+// enumSetExtends reports whether one enum/set type's member list is
+// the other's with values appended at the end — the only enum/set
+// edit that provably keeps every stored member reference (an enum's
+// index, a set's bit) meaning what it meant. Members compare as the
+// raw literal text between the quotes, byte for byte: both spellings
+// were gated under the same dialect, so equal text means equal value,
+// and a spelling that merely resembles another is not trusted equal.
+func enumSetExtends(oldText, newText string, backslashEscapes bool) bool {
+	oldMembers, oldOK := enumSetMembers(oldText, backslashEscapes)
+	newMembers, newOK := enumSetMembers(newText, backslashEscapes)
+	if !oldOK || !newOK || len(newMembers) < len(oldMembers) {
+		return false
+	}
+	for index, member := range oldMembers {
+		if member != newMembers[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// enumSetMembers extracts one enum/set type's member literals: the
+// quoted texts inside its parameter group. The type gate has already
+// proven one balanced parameter group of quoted values, so a scan
+// that still cannot read the list reports not-ok and the caller
+// grades the edit as a narrowing — a member list it cannot read is
+// one it cannot prove safe.
+func enumSetMembers(typeText string, backslashEscapes bool) ([]string, bool) {
+	open := strings.IndexByte(typeText, '(')
+	if open < 0 || !strings.HasSuffix(typeText, ")") {
+		return nil, false
+	}
+	body := typeText[open+1 : len(typeText)-1]
+	members := make([]string, 0, 8)
+	expectQuote := true
+	inQuote := false
+	var member strings.Builder
+	for index := 0; index < len(body); index++ {
+		ch := body[index]
+		if !inQuote {
+			switch ch {
+			case ' ':
+			case ',':
+				if expectQuote {
+					return nil, false
+				}
+				expectQuote = true
+			case '\'':
+				if !expectQuote {
+					return nil, false
+				}
+				inQuote = true
+				member.Reset()
+			default:
+				return nil, false
+			}
+			continue
+		}
+		if backslashEscapes && ch == '\\' {
+			if index+1 >= len(body) {
+				return nil, false
+			}
+			member.WriteByte(ch)
+			member.WriteByte(body[index+1])
+			index++
+			continue
+		}
+		if ch == '\'' {
+			if index+1 < len(body) && body[index+1] == '\'' {
+				index++
+				member.WriteByte('\'')
+				continue
+			}
+			inQuote = false
+			members = append(members, member.String())
+			expectQuote = false
+			continue
+		}
+		member.WriteByte(ch)
+	}
+	if inQuote || expectQuote {
+		return nil, false
+	}
+	return members, true
+}
+
+// charsetChangeTier grades a column charset/collation edit by what the
+// rendered statement does. A collation change inside one charset
+// reorders comparisons and re-encodes nothing; a charset change
+// re-encodes every stored value — the proven expansions cannot lose a
+// character, everything else is unproven (a strict server refuses the
+// lossy ones, a non-strict one rewrites them silently) and grades
+// data_loss. A clause the render will not emit (a charset staged on a
+// non-string type) stays instant.
+func charsetChangeTier(current *columnDefinition, draft domain.StructureColumn) string {
+	typeText := strings.TrimSpace(draft.Type)
+	if typeText == "" && current != nil {
+		typeText = current.Type
+	}
+	if !isStringTypeName(typeText) {
+		return domain.StructureTierInstant
+	}
+	from := strings.ToLower(currentCharset(current))
+	to := strings.ToLower(strings.TrimSpace(draft.Charset))
+	if to == "" || to == from {
+		return domain.StructureTierInstant
+	}
+	if provableCharsetExpansions[to][from] {
+		return domain.StructureTierRebuild
+	}
+	return domain.StructureTierDataLoss
+}
+
+// provableCharsetExpansions holds the charset moves where every source
+// value has a representation in the target, keyed by target — latin1
+// (cp1252) and ascii sit inside the utf8 spellings, utf8mb3 inside
+// utf8mb4 — so the re-encoding cannot lose a character.
+var provableCharsetExpansions = map[string]map[string]bool{
+	"utf8mb4": {"latin1": true, "ascii": true, "utf8": true, "utf8mb3": true},
+	"utf8mb3": {"latin1": true, "ascii": true},
 }
 
 func atoiOr0(text string) int {
