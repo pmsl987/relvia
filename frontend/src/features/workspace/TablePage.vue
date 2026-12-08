@@ -1386,7 +1386,10 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div class="flex min-h-0 flex-1">
+    <div
+      class="flex min-h-0 flex-1"
+      :style="workspace.valueEditorOpen ? { marginBottom: workspace.valueEditorHeight + 'px' } : undefined"
+    >
       <!-- column visibility panel: left edge, full table height —
            stays open while adjusting, never covers the grid -->
       <ColumnPanel

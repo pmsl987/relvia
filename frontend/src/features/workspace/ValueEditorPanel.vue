@@ -4,10 +4,11 @@
  * the dock furniture this panel owns outright (it left the dock family:
  * one tenant with grid-coupled geometry is a panel, not a dock).
  * Geometry: an overlay above the host page's bottom strip — the page
- * declares the strip width (valueEditorInset), the panel's lower edge
- * stops on it, and nothing on the page reflows while the panel is up.
- * Visibility, height, and persistence stay with the store; the slot is
- * the pure content (CellValuePanel).
+ * declares the strip width (valueEditorInset), and the panel's lower
+ * edge stops on it. The host page reserves the panel's height in its
+ * own layout — the grid shrinks and its scrollbar rides the panel's
+ * top edge. Visibility, height, and persistence stay with the store;
+ * the slot is the pure content (CellValuePanel).
  */
 import { onBeforeUnmount, ref } from 'vue'
 import { X } from 'lucide-vue-next'

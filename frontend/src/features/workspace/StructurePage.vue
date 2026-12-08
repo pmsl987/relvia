@@ -1610,10 +1610,13 @@ const planErrorTab = computed(() =>
       </div>
 
       <!-- upper region: the grid's main content (the working list) — the
-           body of the tab, always open -->
+           body of the tab, always open; grid tabs reserve the value
+           editor's strip so the grid's scrollbar rides the panel's top
+           edge (non-grid tabs have no mirror cell and keep their height) -->
       <div
         class="flex min-h-0 flex-1 flex-col"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
+        :style="onGridTab && workspace.valueEditorOpen ? { marginBottom: workspace.valueEditorHeight + 'px' } : undefined"
       >
         <UiStateBlock
           v-if="activeTab === 'fields' && edit.error.value"

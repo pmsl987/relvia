@@ -323,16 +323,16 @@ export const useWorkspaceStore = defineStore('workspace', {
     anyTabAtRisk(): boolean {
       return this.tabs.some((tab) => this.tabAtRisk(tab.id))
     },
-    /** The bottom strip the value editor clears on the active page:
-     *  grid pages carry a verb bar over a readout footer (29px each)
-     *  plus the grid's horizontal scrollbar (8px) — the panel's lower
-     *  edge stops above the scrollbar so it stays reachable. The other
+    /** The bottom chrome the value editor clears on the active page:
+     *  grid pages carry a verb bar over a readout footer (29px each);
+     *  the pages themselves reserve the panel's height in their layout,
+     *  so the grid's scrollbar rides the panel's top edge. The other
      *  pages have no strip. Derived from the active tab: the pages
      *  survive tab switches inside a KeepAlive, so their lifecycle
      *  cannot track activity. */
     valueEditorInset(state): number {
       const kind = state.tabs.find((tab) => tab.id === state.activeTabId)?.kind
-      return kind === 'table' || kind === 'structure' ? 66 : 0
+      return kind === 'table' || kind === 'structure' ? 58 : 0
     },
   },
 
