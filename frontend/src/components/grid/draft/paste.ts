@@ -2,7 +2,9 @@
  *  hand them to the host's write calls. The host injects addressing,
  *  text columns, and value merging; row growth lives in resolveRow —
  *  it may return a fresh row's ref (the grid grows one row per
- *  overflow line) or null (the walk stops: the grid cannot grow). */
+ *  overflow line) or null (the walk stops: the grid cannot grow).
+ *  The frame grammar's write half lives here too: spreadsheetField
+ *  quotes a field by exactly the rule parsePasteMatrix reads. */
 
 import type { CellChange, RowRef } from './refs'
 
@@ -65,6 +67,13 @@ export function parsePasteMatrix(text: string): string[][] | null {
     rows.pop()
   }
   return rows
+}
+
+/** The write half of the same rule: a field carrying a tab, a newline
+ *  or a double quote travels wrapped in quotes, its own quotes
+ *  doubled; anything else travels raw. */
+export function spreadsheetField(text: string): string {
+  return /[\t\r\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 export interface PasteAnchor {

@@ -4,6 +4,7 @@ import type { GridColumn } from '../contract'
 import { draftFromInput, useCellInteraction } from './useCellInteraction'
 import { cellMarks } from '@/lib/cellDisplay'
 import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize, type CellSet } from '../cellSelection'
+import { parsePasteMatrix } from '../draft/paste'
 
 // The machine is tested headless: the engine command stubs are inert
 // (no DOM lives in this suite). State, not DOM, is the contract. The
@@ -1360,6 +1361,21 @@ describe('copy (ctrl+c)', () => {
     rows[2][2] = { binary: 45 } // the wire marker a BLOB cell arrives as
     const { grid } = focused(harness(rows), 2, 2)
     expect(grid.selectionText()).toBe('(binary 45 B)')
+  })
+
+  it('quotes a newline cell — the paste reads it back as the one cell', () => {
+    const rows = defaultRows()
+    rows[2][2] = 'a\nb'
+    const { grid } = focused(harness(rows), 2, 2)
+    expect(grid.selectionText()).toBe('"a\nb"')
+    expect(parsePasteMatrix(grid.selectionText() ?? '')).toEqual([['a\nb']])
+  })
+
+  it('a block with a newline cell keeps its frame', () => {
+    const rows = defaultRows()
+    rows[0][2] = 'x\ny'
+    const { grid } = dragged(harness(rows))
+    expect(grid.selectionText()).toBe('a\t"x\ny"\nb\tx')
   })
 
   it('returns null with nothing selected to copy', () => {

@@ -27,6 +27,7 @@ import { copyText } from '@/lib/clipboard'
 import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from '../contract'
 import type { CellMenuPayload, SelectionScope } from '../contract'
 import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
+import { spreadsheetField } from '../draft/paste'
 
 /** The edit input's readback. The input paints the draft through
  *  cellMarks — a newline or a tab shows as a glyph — so the DOM value
@@ -1137,25 +1138,27 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  clipboard rule for split selections — the block stays
    *  paste-friendly), else the focused cell alone. NULL reads as
    *  empty — the clipboard carries paste-friendly semantics, not the
-   *  grid's display convention. Embedded tabs/newlines would break
-   *  the row/column frame and collapse to spaces. */
+   *  grid's display convention. A value carrying a tab, a newline or
+   *  a quote travels quoted (spreadsheetField — parsePasteMatrix's
+   *  own grammar), so the frame holds and a paste restores the value
+   *  whole. */
   function selectionText(): string | null {
     const cells = selectedCells.value
-    const clean = (value: unknown): string =>
+    const field = (value: unknown): string =>
       value === null || value === undefined
         ? ''
         : isBinaryValue(value)
           ? binaryLabel(value)
-          : String(value).replace(/[\t\r\n]/g, ' ')
+          : spreadsheetField(String(value))
     if (cells.size === 0) {
       // Picked columns copy as their own TSV block, display-ordered —
       // the pick is a selection for every clipboard consumer.
       const picks = displayOrder().filter((index) => selectedColumns.value.has(index))
       if (picks.length > 0 && props.rows.length > 0) {
-        return props.rows.map((row) => picks.map((column) => clean(row?.[column])).join('\t')).join('\n')
+        return props.rows.map((row) => picks.map((column) => field(row?.[column])).join('\t')).join('\n')
       }
       const focus = focusedCell.value
-      return focus ? clean(props.rows[focus.row]?.[focus.column]) : null
+      return focus ? field(props.rows[focus.row]?.[focus.column]) : null
     }
     const order = displayOrder()
     const slotOfData = new Map(order.map((index, slot) => [index, slot]))
@@ -1178,7 +1181,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     const lines: string[] = []
     for (let row = r1; row <= r2; row++) {
       const parts = cols.map((column) =>
-        cellSetHas(cells, row, column) ? clean(props.rows[row]?.[column]) : '',
+        cellSetHas(cells, row, column) ? field(props.rows[row]?.[column]) : '',
       )
       lines.push(parts.join('\t'))
     }

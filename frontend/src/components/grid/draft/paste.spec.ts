@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePasteMatrix, planPaste, type PasteIO } from './paste'
+import { parsePasteMatrix, planPaste, spreadsheetField, type PasteIO } from './paste'
 import type { IdentityRowRef } from './refs'
 
 describe('parsePasteMatrix', () => {
@@ -28,6 +28,15 @@ describe('parsePasteMatrix', () => {
 
   it('keeps a mid-field quote literal and trims trailing empty lines', () => {
     expect(parsePasteMatrix('a"b\tc\r\n\r\n')).toEqual([['a"b', 'c']])
+  })
+})
+
+describe('spreadsheetField', () => {
+  it('quotes a field carrying a separator or a quote; the parser reads it back whole', () => {
+    for (const raw of ['a\tb', 'c\nd', 'e\rf', 'say "hi"']) {
+      expect(parsePasteMatrix(spreadsheetField(raw))).toEqual([[raw]])
+    }
+    expect(spreadsheetField('plain')).toBe('plain')
   })
 })
 
