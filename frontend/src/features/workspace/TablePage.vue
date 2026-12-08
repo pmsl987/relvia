@@ -12,24 +12,19 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  CircleOff,
   CircleStop,
   Columns3,
   Copy,
   FileOutput,
-  FileSpreadsheet,
   EyeOff,
   Filter,
-  FilterX,
   Loader2,
   Pin,
   PinOff,
   Play,
   Plus,
-  Table2,
   Trash2,
   TriangleAlert,
-  Undo2,
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
@@ -54,9 +49,9 @@ import {
   type SelectionIO,
 } from '@/components/grid/draft/verbs'
 import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
-import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
+import type { MenuScope } from '@/components/grid/draft/menu'
+import { dataCellMenu } from './dataCellMenu'
 import { findGridMatches } from '@/lib/gridFind'
-import { copyText } from '@/lib/clipboard'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
 import { mysqlDateKind } from '@/lib/dateInput'
@@ -1044,31 +1039,13 @@ function doHideColumn(name: string): void {
   hiddenColumns.value = next
 }
 
-// --- cell context menu: the mechanism owns the scope snapshot and
-// the dispatch; the entries declare the host's verbs. Row identity
-// is the display row's kind — current rows by page coordinate + the
-// epoch it was captured under (a pick after a page swap is stale and
-// voids itself), insert rows by id. ---
-const dataMenuIO: MenuIO<DataRowRef> = {
-  rowAt: (rowIndex) => {
-    const ref = resolveDisplayRow(rowIndex)
-    if (!ref) return null
-    return {
-      id: ref,
-      deleted: ref.kind === 'coordinate' && edit.deletedRows.value.has(ref.index),
-      isNew: ref.kind === 'identity',
-    }
-  },
-  revert: {
-    fieldOf: (column) => column,
-    stagedFieldsOf: (rowRef) =>
-      rowRef.kind === 'identity'
-        ? new Set(edit.inserts.value.find((row) => row.id === rowRef.rowId)?.values.keys() ?? [])
-        : new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
-  },
-}
-
-const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
+// --- cell context menu: the factory owns the entries and their
+// section order (dataCellMenu.ts); the page owns the seam — the verbs
+// route by the row kind the snapshot addressed. Row identity is the
+// display row's kind — current rows by page coordinate + the epoch it
+// was captured under (a pick after a page swap is stale and voids
+// itself), insert rows by id. ---
+const dataStageGate = computed(() => dataGrid.view.editable)
 
 /** The renderer's staleness test: a page swap between open and pick
  *  voids the snapshot (insert rows are id-addressed — no epoch to
@@ -1076,29 +1053,8 @@ const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
 const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
   scope.rowId.kind === 'coordinate' && scope.rowId.pageEpoch !== pageEpoch.value
 
-/** The staging entries' shared gate — the instance's merged editable
- *  projection (a read-only table or a running apply keeps the menu
- *  open but drops its staging entries). */
-const dataStageGate = computed(() => dataGrid.view.editable)
-
-/** The cells a set-null may touch: the selection's non-key cells on
- *  current rows, else the clicked cell alone (a key is never null — a
- *  provable failure the verb excludes; deleted rows are owned by
- *  their delete). Insert rows take their key from the user — every
- *  cell is eligible there. */
-function nullEligibleCells(
-  scope: MenuScope<DataRowRef>,
-): Array<{ row: number; column: string }> {
-  const cellEligible = (cell: { row: number; column: string }): boolean =>
-    resolveDisplayRow(cell.row)?.kind === 'identity' ||
-    (!primaryKeys.value.includes(cell.column) && !edit.deletedRows.value.has(cell.row))
-  if (scope.selectedCells.length > 0) return scope.selectedCells.filter(cellEligible)
-  const clicked = { row: scope.rowIndex, column: scope.column }
-  return cellEligible(clicked) ? [clicked] : []
-}
-
-/** The current coordinate of a revert target — insert rows never carry
- * one (the menu suppresses their revert targets). */
+/** The current coordinate of a ref — insert rows never carry one (the
+ *  menu suppresses their revert targets). */
 function currentIndexOf(ref: DataRowRef): number | null {
   return ref.kind === 'coordinate' ? ref.index : null
 }
@@ -1117,182 +1073,78 @@ function stageNullsByCell(cells: Array<{ row: number; column: string }>): void {
   })
 }
 
-const dataMenuEntries: MenuEntry<DataRowRef>[] = [
-  {
-    verb: 'cellMenu.copySelection',
-    icon: Copy,
-    // An all-NULL selection's TSV is empty — nothing to copy, no entry.
-    visible: (scope) => scope.selectedCells.length > 0 && scope.text !== '',
-    label: () => t('cellMenu.copySelection'),
-    run: (scope) => copyText(scope.text),
+/** The menu's paste walk at the anchor cell — the same seam routing
+ *  the keyboard paste takes (an insert anchor grows the block, a
+ *  current anchor clamps to the loaded page). */
+function pasteMatrixAt(matrix: string[][], scope: MenuScope<DataRowRef>): void {
+  const slot = displayColumns.value.findIndex((entry) => entry.column.name === scope.column)
+  const anchor = { row: scope.rowIndex, slot: Math.max(0, slot) }
+  if (resolveDisplayRow(scope.rowIndex)?.kind === 'identity') {
+    edit.runGesture(() => insertActions.onPasteMatrix(matrix, anchor))
+  } else {
+    dataActions.onPasteMatrix(matrix, anchor)
+  }
+}
+
+const { scope: dataMenuScope, open: onDataMenu, entries: dataMenuEntries } = dataCellMenu({
+  t,
+  stageable: () => dataStageGate.value,
+  stale: dataMenuStale,
+  rowAt: (rowIndex) => {
+    const ref = resolveDisplayRow(rowIndex)
+    if (!ref) return null
+    return {
+      id: ref,
+      deleted: ref.kind === 'coordinate' && edit.deletedRows.value.has(ref.index),
+      isNew: ref.kind === 'identity',
+    }
   },
-  {
-    verb: 'dataMenu.divider1',
-    divider: true,
-    visible: (scope) =>
-      scope.selectedCells.length > 0 &&
-      (jumpTargets(scope.column, scope.value).length > 0 || dataStageGate.value),
+  revert: {
+    fieldOf: (column) => column,
+    stagedFieldsOf: (rowRef) =>
+      rowRef.kind === 'identity'
+        ? new Set(edit.inserts.value.find((row) => row.id === rowRef.rowId)?.values.keys() ?? [])
+        : new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
   },
-  {
-    verb: 'cellMenu.related',
-    icon: Table2,
-    // A jump filters the target table by a current row's value — insert
-    // rows have no row to jump from yet.
-    visible: (scope) =>
-      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
-    label: () => t('cellMenu.related'),
-    note: (scope) => String(jumpTargets(scope.column, scope.value).length),
-    children: (scope) =>
-      jumpTargets(scope.column, scope.value).map((target, index) => ({
-        verb: `cellMenu.related.${index}`,
-        icon: Table2,
-        mono: true,
-        label: () => target.label,
-        run: () => openDialog(target),
-      })),
+  primaryKeys: () => primaryKeys.value,
+  stagedDeletedRows: () => edit.deletedRows.value,
+  jumpTargets,
+  openDialog,
+  removeRows: removeRowsByRefs,
+  unstageCellAt: (ref, field) => {
+    const row = currentIndexOf(ref)
+    if (row !== null) edit.unstageCell(row, field)
   },
-  {
-    verb: 'dataMenu.divider2',
-    divider: true,
-    visible: (scope) =>
-      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
-  },
-  {
-    verb: 'cellMenu.undo',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && scope.unstageCell !== null,
-    label: () => t('cellMenu.undo'),
-    run: (scope) => {
-      const target = scope.unstageCell
-      const row = target ? currentIndexOf(target.rowId) : null
-      if (row !== null && target) edit.unstageCell(row, target.field)
-    },
-  },
-  {
-    verb: 'cellMenu.undoChanges',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && (scope.unstageCellBatch?.length ?? 0) > 0,
-    label: (scope) =>
-      (scope.unstageCellBatch?.length ?? 0) > 1
-        ? t('cellMenu.undoChanges', { count: scope.unstageCellBatch?.length ?? 0 })
-        : t('cellMenu.undo'),
-    run: (scope) => {
-      const targets = scope.unstageCellBatch ?? []
-      // Current rows revert through the page channel, insert cells through
-      // the insert channel — one gesture covers a mixed selection.
-      edit.runGesture(() => {
-        const live = targets
-          .map((target) => ({ row: currentIndexOf(target.rowId), column: target.field }))
-          .filter((target): target is { row: number; column: string } => target.row !== null)
-        if (live.length > 0) edit.unstageCells(live)
-        for (const target of targets) {
-          if (target.rowId.kind === 'identity') edit.unstageInsertCell(target.rowId.rowId, target.field)
-        }
-      })
-    },
-  },
-  {
-    verb: 'cellMenu.setNull',
-    icon: CircleOff,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && nullEligibleCells(scope).length === 1,
-    label: () => t('cellMenu.setNull'),
-    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
-  },
-  {
-    verb: 'cellMenu.setNulls',
-    icon: CircleOff,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length > 0 && nullEligibleCells(scope).length > 0,
-    label: (scope) =>
-      nullEligibleCells(scope).length > 1
-        ? t('cellMenu.setNulls', { count: nullEligibleCells(scope).length })
-        : t('cellMenu.setNull'),
-    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
-  },
-  {
-    verb: 'cellMenu.undeleteRow',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && (scope.rowDeleted || scope.restoreBatchIds !== null),
-    label: (scope) =>
-      scope.restoreBatchIds && scope.restoreBatchIds.length > 1
-        ? t('cellMenu.undeleteRows', { count: scope.restoreBatchIds.length })
-        : t('cellMenu.undeleteRow'),
-    run: (scope) => {
-      const rows = (scope.restoreBatchIds ?? [])
-        .map((ref) => currentIndexOf(ref))
-        .filter((row): row is number => row !== null)
-      if (rows.length > 0) edit.unstageDeletes(rows)
-      else {
-        const row = currentIndexOf(scope.rowId)
-        if (row !== null) edit.unstageDelete(row)
+  unstageCellsByTargets: (targets) => {
+    // Current rows revert through the page channel, insert cells through
+    // the insert channel — one gesture covers a mixed selection.
+    edit.runGesture(() => {
+      const live = targets
+        .map((target) => ({ row: currentIndexOf(target.rowId), column: target.field }))
+        .filter((target): target is { row: number; column: string } => target.row !== null)
+      if (live.length > 0) edit.unstageCells(live)
+      for (const target of targets) {
+        if (target.rowId.kind === 'identity') edit.unstageInsertCell(target.rowId.rowId, target.field)
       }
-    },
+    })
   },
-  {
-    // Current rows stage their delete; insert rows drop out of the block.
-    verb: 'cellMenu.deleteRow',
-    icon: Trash2,
-    visible: (scope) =>
-      dataStageGate.value &&
-      (scope.rowId.kind === 'identity' || (!scope.rowDeleted || scope.removeBatchIds !== null)),
-    label: (scope) => {
-      const count = scope.removeBatchIds?.length ?? 1
-      if (count > 1) return t('cellMenu.deleteRows', { count })
-      return scope.rowId.kind === 'identity' ? t('edit.removeRow') : t('cellMenu.deleteRow')
-    },
-    run: (scope) => removeRowsByRefs(scope.removeBatchIds ?? [scope.rowId]),
+  unstageDeletes: (indexes) => edit.unstageDeletes(indexes),
+  unstageDeleteAt: (ref) => {
+    const row = currentIndexOf(ref)
+    if (row !== null) edit.unstageDelete(row)
   },
-  {
-    verb: 'dataMenu.divider3',
-    divider: true,
-    visible: () => dataStageGate.value,
+  stageNulls: stageNullsByCell,
+  clipboardText: async () => {
+    try {
+      return await navigator.clipboard.readText()
+    } catch {
+      return '' // a refused clipboard read pastes nothing
+    }
   },
-  {
-    verb: 'cellMenu.copy',
-    icon: Copy,
-    label: () => t('cellMenu.copy'),
-    children: () => [
-      {
-        verb: 'cellMenu.copyValue',
-        icon: Copy,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.copyValue'),
-        run: () => showPlannedNotice(),
-      },
-      {
-        verb: 'cellMenu.copyRowCsv',
-        icon: FileSpreadsheet,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.copyRowCsv'),
-        run: () => showPlannedNotice(),
-      },
-    ],
-  },
-  {
-    verb: 'cellMenu.filter',
-    icon: Filter,
-    label: () => t('cellMenu.filter'),
-    children: () => [
-      {
-        verb: 'cellMenu.filterByValue',
-        icon: Filter,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.filterByValue'),
-        run: () => showPlannedNotice(),
-      },
-      {
-        verb: 'cellMenu.filterNull',
-        icon: FilterX,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.filterNull'),
-        run: () => showPlannedNotice(),
-      },
-    ],
-  },
-]
+  pasteMatrixAt,
+  insertRow: onAddRow,
+  showPlannedNotice,
+})
 
 /** Ctrl/Cmd+Delete shares the menu's staging primitives; the key is
  *  immediate — no snapshot, no staleness. Current rows keep the single-row
@@ -1782,15 +1634,15 @@ onMounted(async () => {
       </button>
     </UiOverlay>
 
-    <!-- cell context menu: the mechanism renders the declared entries —
-         relation jumps lead, staging actions follow, the planned
-         copy/filter groups sit in submenus. A pick after a page
-         swap is stale and voids itself (the renderer's epoch test). -->
+    <!-- cell context menu: the factory's entries in the grammar's
+         section order; the filter group sits in a submenu. A pick
+         after a page swap voids itself — the renderer's epoch test,
+         and the paste re-tests across its clipboard read. -->
     <DraftCellMenu
       :entries="dataMenuEntries"
-      :scope="dataMenu"
+      :scope="dataMenuScope"
       :stale="dataMenuStale"
-      @close="dataMenu = null"
+      @close="dataMenuScope = null"
     />
 
     <!-- header menu (right-clicked column): the sort segment first —
