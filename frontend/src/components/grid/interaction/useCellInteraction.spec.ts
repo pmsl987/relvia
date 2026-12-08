@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick, reactive, ref } from 'vue'
 import type { GridColumn } from '../contract'
-import { useCellInteraction } from './useCellInteraction'
+import { draftFromInput, useCellInteraction } from './useCellInteraction'
+import { cellMarks } from '@/lib/cellDisplay'
 import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize, type CellSet } from '../cellSelection'
 
 // The machine is tested headless: the engine command stubs are inert
@@ -136,6 +137,108 @@ function focused(h = harness(), row = 1, column = 1) {
   h.grid.endDrag()
   return h
 }
+
+describe('draft readback through the display marks', () => {
+  it('an untouched painted value reads back unchanged', () => {
+    for (const text of ['a\nb', 'a\r\nb', 'a\tb', '↵⇥x', '']) {
+      expect(draftFromInput(text, cellMarks(text))).toBe(text)
+    }
+  })
+
+  it('a CRLF paints as one mark and splices back as two characters', () => {
+    expect(draftFromInput('a\r\nb', 'xa↵b')).toBe('xa\r\nb')
+  })
+
+  it('a typed literal glyph stays a literal glyph', () => {
+    expect(draftFromInput('ab', 'a↵b')).toBe('a↵b')
+  })
+
+  it('a deletion closes the gap', () => {
+    expect(draftFromInput('abcd', 'ad')).toBe('ad')
+  })
+
+  it('a newline in the cell survives typing and the commit', () => {
+    const { grid, events } = focused(harness([[1, 'x', null], [2, 'a\nb', 'n']]))
+    grid.cellKeydown(key('F2'))
+    expect(grid.editDraft.value).toBe('a\nb')
+    grid.editInput({ target: { value: 'a↵bx' } } as unknown as Event)
+    expect(grid.editDraft.value).toBe('a\nbx')
+    grid.cellKeydown(key('Enter'))
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'a\nbx' })
+  })
+
+  it('undo and redo walk the session draft history', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'bx' } } as unknown as Event)
+    expect(grid.editDraft.value).toBe('bx')
+    grid.editBeforeinput({
+      inputType: 'historyUndo',
+      preventDefault: vi.fn(),
+    } as unknown as InputEvent)
+    expect(grid.editDraft.value).toBe('b')
+    grid.editBeforeinput({
+      inputType: 'historyRedo',
+      preventDefault: vi.fn(),
+    } as unknown as InputEvent)
+    expect(grid.editDraft.value).toBe('bx')
+  })
+
+  it('copy maps the painted selection back to the raw text', () => {
+    const { grid } = focused(harness([[1, 'x', null], [2, 'a\nb', 'n']]))
+    grid.cellKeydown(key('F2'))
+    const setData = vi.fn()
+    const prevent = vi.fn()
+    grid.editCopy({
+      target: { selectionStart: 1, selectionEnd: 3 },
+      clipboardData: { setData },
+      preventDefault: prevent,
+    } as unknown as ClipboardEvent)
+    expect(setData).toHaveBeenCalledWith('text/plain', '\nb')
+    expect(prevent).toHaveBeenCalled()
+  })
+
+  it('cut ships the raw text and removes the range', () => {
+    const { grid, events } = focused(harness([[1, 'x', null], [2, 'a\nb', 'n']]))
+    grid.cellKeydown(key('F2'))
+    const setData = vi.fn()
+    grid.editCut({
+      target: { selectionStart: 1, selectionEnd: 3 },
+      clipboardData: { setData },
+      preventDefault: vi.fn(),
+    } as unknown as ClipboardEvent)
+    expect(setData).toHaveBeenCalledWith('text/plain', '\nb')
+    expect(grid.editDraft.value).toBe('a')
+    expect(events.cellEdit).toHaveBeenCalledWith({ row: 1, column: 'name', text: 'a' })
+  })
+
+  it('an empty selection leaves copy native', () => {
+    const { grid } = focused()
+    grid.cellKeydown(key('F2'))
+    const prevent = vi.fn()
+    grid.editCopy({
+      target: { selectionStart: 2, selectionEnd: 2 },
+      clipboardData: { setData: vi.fn() },
+      preventDefault: prevent,
+    } as unknown as ClipboardEvent)
+    expect(prevent).not.toHaveBeenCalled()
+  })
+
+  it('a selected-state copy reads the stored value, not a leftover draft', () => {
+    const { grid } = focused(harness([[1, 'x', null], [2, 'ab', 'n']]))
+    grid.cellKeydown(key('F2'))
+    grid.editInput({ target: { value: 'zzz' } } as unknown as Event)
+    grid.cellKeydown(key('Escape'))
+    expect(grid.editing.value).toBe(false)
+    const setData = vi.fn()
+    grid.editCopy({
+      target: { selectionStart: 0, selectionEnd: 2 },
+      clipboardData: { setData },
+      preventDefault: vi.fn(),
+    } as unknown as ClipboardEvent)
+    expect(setData).toHaveBeenCalledWith('text/plain', 'ab')
+  })
+})
 
 describe('pointer selection', () => {
   it('a press focuses the cell and anchors a one-cell selection', () => {

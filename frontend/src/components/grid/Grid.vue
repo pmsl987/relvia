@@ -39,7 +39,7 @@ import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
 import { isMagnitudeType } from '@/lib/mysqlTypes'
 import type { GridColumn } from './contract'
-import { cellDisplay, isNull } from '@/lib/cellDisplay'
+import { cellDisplay, cellMarks, isNull } from '@/lib/cellDisplay'
 import { cellSetHas, cellSetSize, type CellSet } from './cellSelection'
 import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from './contract'
 import type { GridInstance, RowTone } from './contract'
@@ -377,6 +377,15 @@ function cellKeydown(event: KeyboardEvent): void {
 function editInput(event: Event): void {
   handlers.editInput(event)
 }
+function editBeforeinput(event: InputEvent): void {
+  handlers.editBeforeinput(event)
+}
+function editCopy(event: ClipboardEvent): void {
+  handlers.editCopy(event)
+}
+function editCut(event: ClipboardEvent): void {
+  handlers.editCut(event)
+}
 function editBlur(event?: FocusEvent): void {
   handlers.editBlur(event)
 }
@@ -414,7 +423,11 @@ function selectEditValue(row: number, column: number): void {
 function stageEditValue(row: number, column: number, text: string, readOnly: boolean): void {
   const input = editInputAt(row, column)
   if (!input) return
-  if (input.value !== text) input.value = text
+  // The draft is raw, the input paints marks — the DOM write goes
+  // through the same paint as the :value binding, or the sanitizer
+  // would strip the newlines this write carries.
+  const marked = cellMarks(text)
+  if (input.value !== marked) input.value = marked
   input.readOnly = readOnly
 }
 /** Scroll a cell into view; scrollIntoView knows nothing of the
@@ -2623,7 +2636,7 @@ defineExpose({
                  offset source is not a single quantity. Do not retry
                  blind CSS derivation. -->
             <input
-              :value="editing ? editDraft : focusDisplay(rows[virtualRow.index]?.[view.index])"
+              :value="editing ? cellMarks(editDraft) : cellMarks(focusDisplay(rows[virtualRow.index]?.[view.index]))"
               :placeholder="
                 editing
                   ? ''
@@ -2660,7 +2673,9 @@ defineExpose({
                   : '',
               ]"
               spellcheck="false"
-              @beforeinput="editing || $event.preventDefault()"
+              @beforeinput="editBeforeinput"
+              @copy="editCopy"
+              @cut="editCut"
               @input="editInput"
               @keydown="onEditKeydown"
               @mousedown="onEditMousedown"
@@ -2778,7 +2793,7 @@ defineExpose({
                 />
               </div>
               <template v-else>
-                {{ display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index])) }}
+                {{ cellMarks(display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index]))) }}
               </template>
             </template>
           </div>

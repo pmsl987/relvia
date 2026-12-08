@@ -174,6 +174,9 @@ export interface GridInstance {
     endRowDrag(event?: MouseEvent): void
     cellKeydown(event: KeyboardEvent): void
     editInput(event: Event): void
+    editBeforeinput(event: InputEvent): void
+    editCopy(event: ClipboardEvent): void
+    editCut(event: ClipboardEvent): void
     editBlur(event?: FocusEvent): void
     compositionStart(event: CompositionEvent): void
     compositionEnd(event: CompositionEvent): void

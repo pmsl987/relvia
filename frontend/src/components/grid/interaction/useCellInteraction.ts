@@ -21,12 +21,54 @@
  * Prevented, the grid is the only focus authority.
  */
 import { computed, nextTick, ref, watch } from 'vue'
-import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
+import { binaryLabel, isBinaryValue, paintCellText } from '@/lib/cellDisplay'
 import type { GridColumn } from '../contract'
 import { copyText } from '@/lib/clipboard'
 import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from '../contract'
 import type { CellMenuPayload, SelectionScope } from '../contract'
 import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
+
+/** The edit input's readback. The input paints the draft through
+ *  cellMarks — a newline or a tab shows as a glyph — so the DOM value
+ *  is never the draft, and a single-line input would strip newlines
+ *  from it outright. Every input event diffs the painted draft
+ *  against the DOM and splices the changed middle back in literally:
+ *  a glyph the user typed stays a literal glyph, and only the marks
+ *  the paint itself put there turn back into their characters. Two
+ *  DOM ambiguities stay unsplit (both silent, both type-preserving):
+ *  a literal glyph typed beside an identical mark lands after the
+ *  mark run — both insertions paint the same DOM — and replacing a
+ *  mark by typing that same glyph over its selection is a no-op. A
+ *  root fix would read the change range from beforeinput's
+ *  getTargetRanges. */
+export function draftFromInput(before: string, dom: string): string {
+  const painted = paintCellText(before)
+  let start = 0
+  const min = Math.min(painted.text.length, dom.length)
+  while (start < min && painted.text[start] === dom[start]) start++
+  let end = 0
+  while (
+    end < min - start &&
+    painted.text[painted.text.length - 1 - end] === dom[dom.length - 1 - end]
+  ) {
+    end++
+  }
+  const middle = dom.slice(start, dom.length - end)
+  return (
+    before.slice(0, painted.offsets[start]) +
+    middle +
+    before.slice(painted.offsets[painted.text.length - end])
+  )
+}
+
+/** The painted selection [start, end) mapped back to the raw draft's
+ *  text — what a copy or a cut ships. Null keeps the native no-op
+ *  (an empty range). */
+export function rawSelection(draft: string, start: number, end: number): string | null {
+  if (end <= start) return null
+  const painted = paintCellText(draft)
+  return draft.slice(painted.offsets[start], painted.offsets[end])
+}
 
 /** Active projection of the focused cell for the preview dock: emitted
  *  on focus change and on every value move while editing. */
@@ -188,10 +230,49 @@ export function useCellInteraction(host: CellInteractionHost) {
   // entered" (F2 alone alters nothing).
   const editDraft = ref('')
   const editBaseline = ref('')
-  const editDiverged = ref(false)
+  // Derived, never stored: the changed-state ring tracks "actually
+  // edited", not "edit mode entered" (F2 alone alters nothing). The
+  // session exits leave the pair untouched, so the flag only reads
+  // while editing — exactly where the ring lives.
+  const editDiverged = computed(() => editDraft.value !== editBaseline.value)
   // The last draft the publication policy sent out; the dedupe guard
   // for the per-keystroke publication (null = nothing published yet).
   let publishedDraft: string | null = null
+  // The session's own draft history. The input's native undo would
+  // walk painted DOM states — a glyph in a restored state reads as a
+  // literal character the readback cannot trust — so beforeinput
+  // hands historyUndo/historyRedo over before the browser mutates,
+  // and these raw-draft stacks answer instead. A cell session is
+  // short; the cap bounds the IME composition ticks.
+  const draftUndoStack: string[] = []
+  const draftRedoStack: string[] = []
+
+  /** The typing path's one writer of the draft during a session: it
+   *  keeps the history and the value in step. Equal writes stay out
+   *  of the history. */
+  function setDraft(text: string): void {
+    if (text === editDraft.value) return
+    draftUndoStack.push(editDraft.value)
+    if (draftUndoStack.length > 100) draftUndoStack.shift()
+    draftRedoStack.length = 0
+    editDraft.value = text
+  }
+
+  function undoDraft(): void {
+    const previous = draftUndoStack.pop()
+    if (previous === undefined) return
+    draftRedoStack.push(editDraft.value)
+    editDraft.value = previous
+    publishDraft()
+  }
+
+  function redoDraft(): void {
+    const next = draftRedoStack.pop()
+    if (next === undefined) return
+    draftUndoStack.push(editDraft.value)
+    editDraft.value = next
+    publishDraft()
+  }
   /** The selection the edit session was opened on, captured before
    *  the visual spend (the tint would fight the editor ring): a
    *  commit fills every cell of it, an abort drops it. The capture is
@@ -469,8 +550,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     editing.value = true
     editDraft.value = initial
     editBaseline.value = initial
-    editDiverged.value = false
     publishedDraft = null
+    draftUndoStack.length = 0
+    draftRedoStack.length = 0
     // Sync the input before returning: the typing entry's first
     // keystroke arrives before Vue re-renders, so both the stale value
     // and the selected-state readonly must go now, or that keystroke
@@ -487,8 +569,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  replace the draft directly; the publication policy is the
    *  typing path's — one funnel, the commit normalizes. */
   function replaceDraft(text: string): void {
-    editDraft.value = text
-    editDiverged.value = editDraft.value !== editBaseline.value
+    setDraft(text)
     publishDraft()
   }
 
@@ -507,7 +588,6 @@ export function useCellInteraction(host: CellInteractionHost) {
       text = resolved
     }
     editing.value = false
-    editDiverged.value = false
     publishedDraft = null
     // Entering edit without a keystroke changes nothing (a NULL cell's
     // empty draft would otherwise stage '' on a plain F2 + Enter).
@@ -523,7 +603,6 @@ export function useCellInteraction(host: CellInteractionHost) {
 
   function cancelEdit(): void {
     editing.value = false
-    editDiverged.value = false
     editFill.value = null
     editFillCells.value = cellSet()
     publishedDraft = null
@@ -1325,11 +1404,72 @@ export function useCellInteraction(host: CellInteractionHost) {
     }
   }
 
-  /** Active draft sync from the edit input. */
+  /** Active draft sync from the edit input: the DOM paints marks, the
+   *  draft stays raw (see draftFromInput). */
   function editInput(event: Event): void {
-    editDraft.value = (event.target as HTMLInputElement).value
-    editDiverged.value = editDraft.value !== editBaseline.value
+    setDraft(draftFromInput(editDraft.value, (event.target as HTMLInputElement).value))
     publishDraft()
+  }
+
+  /** The input's mutation gate: readonly stays inert, and the native
+   *  undo/redo never applies — the draft's own stacks answer it (the
+   *  caret parks at the tail after a restore; the input re-renders
+   *  from the restored draft). */
+  function editBeforeinput(event: InputEvent): void {
+    if (!editing.value) {
+      event.preventDefault()
+      return
+    }
+    if (event.inputType === 'historyUndo') {
+      event.preventDefault()
+      undoDraft()
+    } else if (event.inputType === 'historyRedo') {
+      event.preventDefault()
+      redoDraft()
+    }
+  }
+
+  /** Copy and cut inside the focused input ship raw text: the DOM
+   *  paints marks, so the native clipboard text would carry literal
+   *  glyphs. The painted selection maps back to raw — the draft while
+   *  editing, the cell's stored value otherwise (a leftover session
+   *  draft must never answer a selected-state copy). A cut removes
+   *  the range itself — preventDefault cancels the native delete
+   *  along with the copy, and the splice re-renders the input from
+   *  the draft; a readonly field has no session, so the cut ships
+   *  only. */
+  function editCopy(event: ClipboardEvent): void {
+    const raw = focusedSelectionRaw(event.target as HTMLInputElement)
+    if (raw === null) return
+    event.clipboardData?.setData('text/plain', raw)
+    event.preventDefault()
+  }
+
+  function editCut(event: ClipboardEvent): void {
+    const input = event.target as HTMLInputElement
+    const raw = focusedSelectionRaw(input)
+    if (raw === null) return
+    event.clipboardData?.setData('text/plain', raw)
+    event.preventDefault()
+    if (!editing.value) return
+    const painted = paintCellText(editDraft.value)
+    setDraft(
+      editDraft.value.slice(0, painted.offsets[input.selectionStart ?? 0]) +
+        editDraft.value.slice(painted.offsets[input.selectionEnd ?? 0]),
+    )
+    publishDraft()
+  }
+
+  /** The focused input's painted selection mapped back to raw text. */
+  function focusedSelectionRaw(input: HTMLInputElement): string | null {
+    const start = input.selectionStart ?? 0
+    const end = input.selectionEnd ?? 0
+    if (end <= start) return null
+    if (editing.value) return rawSelection(editDraft.value, start, end)
+    const cell = focusedCell.value
+    if (!cell) return null
+    const stored = props.rows[cell.row]?.[cell.column] ?? null
+    return rawSelection(host.focusDisplay(stored), start, end)
   }
 
   function editBlur(event?: FocusEvent): void {
@@ -1445,8 +1585,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     // composition is bound to the element it started in and cannot be
     // moved.
     if (event.key.length === 1) {
-      editDraft.value = event.key
-      editDiverged.value = true
+      setDraft(event.key)
     }
   }
 
@@ -1591,6 +1730,9 @@ export function useCellInteraction(host: CellInteractionHost) {
     columnKeydown,
     selectionText,
     editInput,
+    editBeforeinput,
+    editCopy,
+    editCut,
     editBlur,
     compositionStart,
     compositionEnd,
