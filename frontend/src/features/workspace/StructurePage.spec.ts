@@ -1323,9 +1323,10 @@ describe('the options form tab', () => {
   })
 })
 
-describe('the data-loss gate', () => {
-  /** The plan fixture with one data-loss statement — the server's
-   *  grading the warn and the confirm read. */
+describe('the drop confirm gate', () => {
+  /** The plan fixture with one drop statement — the confirm is an
+   *  intent guard on removal gestures, keyed to the statement's drop
+   *  kind, not to the wire's data_loss grade. */
   const lossPlan: StructurePlan = {
     statements: [
       { kind: 'drop', column: 'label', sql: 'ALTER TABLE `s`.`t` DROP COLUMN `label`;', tier: 'data_loss' },
@@ -1372,7 +1373,44 @@ describe('the data-loss gate', () => {
     expect(captured.applies.at(-1)?.confirm_hash).toBe('hash-loss')
   })
 
-  it('an instant plan applies without the confirm — the gate opens only on data loss', async () => {
+  it('an instant plan applies without the confirm — the gate opens only on a removal', async () => {
+    const wrapper = await mountPage()
+    machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
+    await settlePlan()
+    expect(wrapper.text()).not.toContain('包含可能丢数据的操作')
+    await verbButton(wrapper, '提交')!.trigger('click')
+    await flushPromises()
+    expect(captured.applies.length).toBe(1)
+    expect(wrapper.text()).not.toContain('确认执行')
+  })
+
+  it('a data_loss grade without a drop clause applies without the confirm', async () => {
+    // The wire keeps grading silent rewrites as data_loss; the confirm
+    // follows the removal gesture, not the grade.
+    server.use(
+      http.post('*/rpc', async ({ request }) => {
+        const body = await rpcBody(request)
+        if (body.method === 'metadata.columns') return ok(currentColumns)
+        if (body.method === 'metadata.table_info') {
+          return ok({ properties: [], indexes: [{ name: 'PRIMARY', columns: ['id'], unique: true, kind: 'BTREE' }] })
+        }
+        if (body.method === 'structure.plan') {
+          return ok({
+            statements: [
+              { kind: 'modify', sql: 'ALTER TABLE `s`.`t` MODIFY COLUMN `name` varchar(30);', tier: 'data_loss' },
+            ],
+            worst_tier: 'data_loss',
+            confirm_hash: 'hash-narrow',
+          })
+        }
+        if (body.method === 'structure.apply') {
+          captured.applies.push(body.params)
+          return ok(emptyApply)
+        }
+        if (body.method === 'structure.read') return ok(structureRead)
+        return HttpResponse.json({ ok: false, error: { code: 'rpc.unknown_method' } })
+      }),
+    )
     const wrapper = await mountPage()
     machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await settlePlan()

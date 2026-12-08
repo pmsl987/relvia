@@ -677,7 +677,7 @@ function bumpApplied(): void {
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
-  if (edit.planHasDataLoss.value && !confirmLoss.value) {
+  if (edit.planHasDrop.value && !confirmLoss.value) {
     confirmLossHash.value = plan.confirm_hash
     confirmLoss.value = true
     return
@@ -1998,7 +1998,7 @@ const planErrorTab = computed(() =>
                history's failure tone (icon + word), warning, not error:
                the run has not failed, it needs a second thought -->
           <span
-            v-if="edit.planHasDataLoss.value"
+            v-if="edit.planHasDrop.value"
             class="ml-1.5 flex items-center gap-0.5 text-2xs font-medium text-warning-text"
           >
             <TriangleAlert class="size-2.5" />

@@ -1269,17 +1269,18 @@ export function useStructureEdit(tab: {
   const plan = ref<StructurePlan | null>(null)
   const planError = ref<RpcError | null>(null)
   const planning = ref(false)
-  /** The reviewed plan says some statement may lose data (the server's
-   *  own grading — a drop, a narrowing, a NOT NULL tightening). The
-   *  review surface reads this to warn beside the commit verbs and to
-   *  hold the apply behind one confirm. It only reports; it never
-   *  promises the loss will actually happen — the server's grading
-   *  treats unprovable-safety as data loss, so the warn errs toward
-   *  showing, never toward hiding. */
-  const planHasDataLoss = computed(
+  /** The confirm is an intent guard on removal gestures: a statement
+   *  whose clauses drop a column, the primary key, or a foreign key or
+   *  check constraint holds the apply behind one confirm — the one
+   *  confirm a removal earns, understood without any SQL background.
+   *  The wire's data_loss grade keeps its honest grading of silent
+   *  rewrites (narrowings, charset moves) but drives no confirm: its
+   *  warning reads as noise to the expert and as noise to the novice,
+   *  and the SQL review surface carries the rest. */
+  const planHasDrop = computed(
     () =>
       plan.value !== null &&
-      plan.value.statements.some((statement) => statement.tier === 'data_loss'),
+      plan.value.statements.some((statement) => statement.kind === 'drop'),
   )
   let planTimer: ReturnType<typeof setTimeout> | undefined
   let planSequence = 0
@@ -1545,7 +1546,7 @@ export function useStructureEdit(tab: {
     canRedoTriggers: triggersLedger.canRedo,
     plan,
     planError,
-    planHasDataLoss,
+    planHasDrop,
     planning,
     holdPlan,
     releasePlan,
