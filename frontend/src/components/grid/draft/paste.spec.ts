@@ -11,6 +11,16 @@ describe('parsePasteMatrix', () => {
     expect(parsePasteMatrix('plain')).toBeNull()
   })
 
+  it('parses a quoted single field — the wrapper is syntax, not content', () => {
+    expect(parsePasteMatrix('"say ""hi"""')).toEqual([['say "hi"']])
+    expect(parsePasteMatrix('"a b"')).toEqual([['a b']])
+  })
+
+  it('an unterminated quoted text keeps the raw path', () => {
+    expect(parsePasteMatrix('"abc')).toBeNull()
+    expect(parsePasteMatrix('"')).toBeNull()
+  })
+
   it('unquotes a quoted cell carrying tabs and newlines, doubled quotes standing for one', () => {
     expect(parsePasteMatrix('"a\tb"\t"c\n"')).toEqual([['a\tb', 'c\n']])
     expect(parsePasteMatrix('"say ""hi"""\t2')).toEqual([['say "hi"', '2']])

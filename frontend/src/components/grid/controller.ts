@@ -6,7 +6,7 @@
  *  the row delete (single-instance wirings, not per-region bundles). */
 import { computed, reactive } from 'vue'
 import { cellSetHas, cellSetRows } from './cellSelection'
-import { focusedAnchor, useDraftPaste, type PasteIO } from './draft/paste'
+import { focusedAnchor, pasteMatrix, useDraftPaste, type PasteAnchor, type PasteIO } from './draft/paste'
 import {
   useDraftClear,
   useDraftFill,
@@ -286,6 +286,9 @@ export function useGridActions<R extends RowRef>(
   onSelectionFill: (payload: FillPayload) => void
   onSelectionClear: (payload: ClearPayload) => void
   onPaste: (event: ClipboardEvent) => { handled: boolean; staged: number }
+  /** The matrix-level paste (the cell menu's paste verb): the caller
+   *  reads the clipboard and addresses the anchor. */
+  onPasteMatrix: (matrix: string[][], anchor: PasteAnchor) => number
 } {
   const onSelectionFill = useDraftFill<R>(() => io().walk)
   const onSelectionClear = useDraftClear<R>(() => ({ ...io().walk, clearAt: io().clearAt }))
@@ -301,5 +304,10 @@ export function useGridActions<R extends RowRef>(
     if (result.staged > 0) engine()?.cancelEdit()
     return result
   }
-  return { onSelectionFill, onSelectionClear, onPaste }
+  function onPasteMatrix(matrix: string[][], anchor: PasteAnchor): number {
+    const staged = pasteMatrix(matrix, anchor, io().paste)
+    if (staged > 0) engine()?.cancelEdit()
+    return staged
+  }
+  return { onSelectionFill, onSelectionClear, onPaste, onPasteMatrix }
 }
