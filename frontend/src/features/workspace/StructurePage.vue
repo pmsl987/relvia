@@ -550,7 +550,7 @@ function menuStageDefault(rowIndex: number, value: string | null): void {
 
 const fieldsMenuPrepend: MenuItem[] = [
   {
-    verb: 'cellMenu.setNull',
+    verb: 'structure.menu.setDefaultNull',
     icon: CircleOff,
     visible: (scope) =>
       !editLocked.value && scope.column === 'Default' && defaultCellWritable(scope) && !scope.rowDeleted,
@@ -558,7 +558,7 @@ const fieldsMenuPrepend: MenuItem[] = [
     run: (scope) => menuStageDefault(scope.rowIndex, null),
   },
   {
-    verb: 'cellMenu.setEmptyString',
+    verb: 'structure.menu.setDefaultEmpty',
     icon: Quote,
     visible: (scope) => !editLocked.value && scope.column === 'Default' && !scope.rowDeleted,
     label: () => t('cellMenu.setEmptyString'),
@@ -591,6 +591,7 @@ const fieldsMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
+  stamp: () => edit.fieldsLedger.epoch.value,
   rowAt: (rowIndex) => {
     const row = edit.draft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -612,7 +613,6 @@ const fieldsMenu = structureCellMenu({
     })
   },
   pasteIntoCell: (scope) => fieldsPasteIntoCell(scope),
-  removeEntry: 'merged',
   words: {
     add: 'structure.menu.addField',
     insert: 'structure.menu.insertField',
@@ -624,7 +624,7 @@ const fieldsMenu = structureCellMenu({
   prepend: fieldsMenuPrepend,
   append: fieldsMenuAppend,
 })
-const { scope: fieldsMenuScope, open: openFieldsMenu, items: fieldsMenuItems } = fieldsMenu
+const { scope: fieldsMenuScope, open: openFieldsMenu, items: fieldsMenuItems, stale: fieldsMenuStale } = fieldsMenu
 
 // --- apply: the standing preview is the review; submit runs it -----
 
@@ -1009,6 +1009,7 @@ const indexMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
+  stamp: () => edit.indexLedger.epoch.value,
   rowAt: (rowIndex) => {
     const row = edit.indexDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -1030,7 +1031,6 @@ const indexMenu = structureCellMenu({
     })
   },
   pasteIntoCell: (scope) => indexPasteIntoCell(scope),
-  removeEntry: 'split',
   words: {
     add: 'structure.menu.addIndex',
     insert: 'structure.menu.insertIndex',
@@ -1040,7 +1040,7 @@ const indexMenu = structureCellMenu({
     undelete: 'structure.undeleteIndex',
   },
 })
-const { scope: indexMenuScope, open: openIndexMenu, items: indexMenuItems } = indexMenu
+const { scope: indexMenuScope, open: openIndexMenu, items: indexMenuItems, stale: indexMenuStale } = indexMenu
 
 /** The key-parts popover's opening state machine (the columns cell's
  *  action entry); every compose stages into the draft. */
@@ -1213,6 +1213,7 @@ const fkMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
+  stamp: () => edit.fkLedger.epoch.value,
   rowAt: (rowIndex) => {
     const row = edit.fkDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -1234,7 +1235,6 @@ const fkMenu = structureCellMenu({
     })
   },
   pasteIntoCell: (scope) => fkPasteIntoCell(scope),
-  removeEntry: 'split',
   words: {
     add: 'structure.menu.addForeignKey',
     insert: 'structure.menu.insertForeignKey',
@@ -1244,7 +1244,7 @@ const fkMenu = structureCellMenu({
     undelete: 'structure.undeleteForeignKey',
   },
 })
-const { scope: fkMenuScope, open: openFkMenu, items: fkMenuItems } = fkMenu
+const { scope: fkMenuScope, open: openFkMenu, items: fkMenuItems, stale: fkMenuStale } = fkMenu
 
 /** The reference popover's opening state machine (the reference cell's
  *  action entry); every compose stages into the draft. */
@@ -1382,6 +1382,7 @@ const checkMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
+  stamp: () => edit.checksLedger.epoch.value,
   rowAt: (rowIndex) => {
     const row = edit.checkDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -1403,7 +1404,6 @@ const checkMenu = structureCellMenu({
     })
   },
   pasteIntoCell: (scope) => checkPasteIntoCell(scope),
-  removeEntry: 'split',
   words: {
     add: 'structure.menu.addCheck',
     insert: 'structure.menu.insertCheck',
@@ -1413,7 +1413,7 @@ const checkMenu = structureCellMenu({
     undelete: 'structure.undeleteCheck',
   },
 })
-const { scope: checkMenuScope, open: openCheckMenu, items: checkMenuItems } = checkMenu
+const { scope: checkMenuScope, open: openCheckMenu, items: checkMenuItems, stale: checkMenuStale } = checkMenu
 
 /** The checks grid's assembly (the engine ref comes from the tab's
  *  template binding). */
@@ -1525,6 +1525,7 @@ const triggerMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
+  stamp: () => edit.triggersLedger.epoch.value,
   rowAt: (rowIndex) => {
     const row = edit.triggerDraft.value[rowIndex]
     return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
@@ -1546,7 +1547,6 @@ const triggerMenu = structureCellMenu({
     })
   },
   pasteIntoCell: (scope) => triggerPasteIntoCell(scope),
-  removeEntry: 'split',
   words: {
     add: 'structure.menu.addTrigger',
     insert: 'structure.menu.insertTrigger',
@@ -1556,7 +1556,7 @@ const triggerMenu = structureCellMenu({
     undelete: 'structure.undeleteTrigger',
   },
 })
-const { scope: triggerMenuScope, open: openTriggerMenu, items: triggerMenuItems } = triggerMenu
+const { scope: triggerMenuScope, open: openTriggerMenu, items: triggerMenuItems, stale: triggerMenuStale } = triggerMenu
 
 /** The triggers grid's assembly (the engine ref comes from the tab's
  *  template binding). */
@@ -2015,25 +2015,26 @@ const planErrorTab = computed(() =>
 
     <!-- the editor's own cell verbs: clipboard, the row-level undo,
          and the row's move verbs (add above, remove, move) -->
-    <DraftCellMenu :entries="fieldsMenuItems" :scope="fieldsMenuScope" @close="fieldsMenuScope = null" />
+    <DraftCellMenu :entries="fieldsMenuItems" :scope="fieldsMenuScope" :stale="fieldsMenuStale" @close="fieldsMenuScope = null" />
 
     <!-- the index grid's cell verbs: the shared actions with index
          words -->
-    <DraftCellMenu :entries="indexMenuItems" :scope="indexMenuScope" @close="indexMenuScope = null" />
+    <DraftCellMenu :entries="indexMenuItems" :scope="indexMenuScope" :stale="indexMenuStale" @close="indexMenuScope = null" />
 
     <!-- the foreign keys grid's cell verbs: the shared actions with
          foreign key words -->
-    <DraftCellMenu :entries="fkMenuItems" :scope="fkMenuScope" @close="fkMenuScope = null" />
+    <DraftCellMenu :entries="fkMenuItems" :scope="fkMenuScope" :stale="fkMenuStale" @close="fkMenuScope = null" />
 
     <!-- the checks grid's cell verbs: the shared actions with check
          words -->
-    <DraftCellMenu :entries="checkMenuItems" :scope="checkMenuScope" @close="checkMenuScope = null" />
+    <DraftCellMenu :entries="checkMenuItems" :scope="checkMenuScope" :stale="checkMenuStale" @close="checkMenuScope = null" />
 
     <!-- the triggers grid's cell verbs: the shared actions with
          trigger words -->
     <DraftCellMenu
       :entries="triggerMenuItems"
       :scope="triggerMenuScope"
+      :stale="triggerMenuStale"
       @close="triggerMenuScope = null"
     />
 
