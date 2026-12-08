@@ -833,6 +833,21 @@ describe('useStructureEdit foreign key staging', () => {
     vi.useRealTimers()
   })
 
+  it('suggests a foreign key name from its columns and reference until the name is touched', async () => {
+    const edit = await fkHarness()
+    edit.addForeignKey()
+    const added = edit.fkDraft.value[1]
+    edit.stageForeignKeyField(added.id, 'columns', ['customer_id'])
+    expect(edit.fkDraft.value[1].name).toBe('') // the reference is still missing
+    edit.stageForeignKeyField(added.id, 'reference', 'customers(id)')
+    expect(edit.fkDraft.value[1].name).toBe('fk_customers_customer_id')
+    edit.stageForeignKeyField(added.id, 'columns', ['customer_id', 'tenant_id'])
+    expect(edit.fkDraft.value[1].name).toBe('fk_customers_customer_id_tenant_id')
+    edit.stageForeignKeyField(added.id, 'name', 'fk_custom')
+    edit.stageForeignKeyField(added.id, 'reference', 'customers2(id)')
+    expect(edit.fkDraft.value[1].name).toBe('fk_custom') // the touch retired the suggestion
+  })
+
   it('counts fk edits dirty; undo pops the gesture; a delete is reversible', async () => {
     const edit = await fkHarness()
     expect(edit.dirtyCount.value).toBe(0)
@@ -928,6 +943,14 @@ describe('useStructureEdit check staging', () => {
     vi.useRealTimers()
   })
 
+  it('names a new check row past the names in use', async () => {
+    const edit = await checkHarness()
+    edit.addCheck()
+    expect(edit.checkDraft.value[1].name).toBe('t_chk_1')
+    edit.addCheck()
+    expect(edit.checkDraft.value[2].name).toBe('t_chk_2') // the staged first add holds chk_1
+  })
+
   it('counts check edits dirty; undo pops the gesture; a delete is reversible', async () => {
     const edit = await checkHarness()
     expect(edit.dirtyCount.value).toBe(0)
@@ -1019,6 +1042,19 @@ describe('useStructureEdit trigger staging', () => {
     expect(edit.triggerDraft.value[0].timing).toBe('AFTER')
     edit.stageTriggerField(edit.triggerDraft.value[0].id, 'event', 'update')
     expect(edit.triggerDraft.value[0].event).toBe('UPDATE')
+  })
+
+  it('suggests a trigger name from its timing and event until the name is touched', async () => {
+    const edit = await triggerHarness()
+    edit.addTrigger()
+    const added = edit.triggerDraft.value[1]
+    edit.stageTriggerField(added.id, 'timing', 'BEFORE')
+    expect(edit.triggerDraft.value[1].name).toBe('') // the event is still missing
+    edit.stageTriggerField(added.id, 'event', 'INSERT')
+    expect(edit.triggerDraft.value[1].name).toBe('trg_before_insert')
+    edit.stageTriggerField(added.id, 'name', 'trg_custom')
+    edit.stageTriggerField(added.id, 'event', 'UPDATE')
+    expect(edit.triggerDraft.value[1].name).toBe('trg_custom') // the touch retired the suggestion
   })
 
   it('counts trigger edits dirty; undo pops the gesture; a delete is reversible', async () => {

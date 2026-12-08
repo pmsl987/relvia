@@ -40,6 +40,12 @@ import { diffForeignKeys, type StructureDraftForeignKey } from '@/lib/foreignKey
 import { diffChecks, type StructureDraftCheck } from '@/lib/checkDiff'
 import { diffTriggers, type StructureDraftTrigger } from '@/lib/triggerDiff'
 import { FK_ACTION_STAGED_WORDS, sameActionWords } from '@/lib/foreignKeyActions'
+import {
+  suggestCheckName,
+  suggestForeignKeyName,
+  suggestIndexName,
+  suggestTriggerName,
+} from '@/lib/nameSuggestions'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import {
   diffIndexes,
@@ -97,9 +103,10 @@ export function useStructureEdit(tab: {
   const snapshot = ref<StructureSnapshot | null>(null)
 
   // --- the three ledger sessions ---------------------------------------
-  // New index rows whose name still shows the derived suggestion —
-  // the first user edit of the name retires it; a parts edit
-  // re-derives while the row stays untouched.
+  // New rows whose name still shows the suggested name — the first
+  // user edit of the name retires it; a material edit re-suggests
+  // while the row stays untouched. Checks skip the follow: their
+  // name types at creation and carries no later material.
 
   const fieldsLedger = useDraftLedger<StructureDraftColumn>()
   const indexLedger = useDraftLedger<StructureDraftIndex>()
@@ -107,6 +114,8 @@ export function useStructureEdit(tab: {
   const checksLedger = useDraftLedger<StructureDraftCheck>()
   const triggersLedger = useDraftLedger<StructureDraftTrigger>()
   const derivedIndexNames = new Set<number>()
+  const derivedFkNames = new Set<number>()
+  const derivedTriggerNames = new Set<number>()
 
   const draft = fieldsLedger.rows
   const indexDraft = indexLedger.rows
@@ -238,6 +247,7 @@ export function useStructureEdit(tab: {
     const base = draftFromForeignKeys(originalForeignKeys.value)
     fkRowIdByName.clear()
     for (const row of base) fkRowIdByName.set(row.name, row.id)
+    derivedFkNames.clear()
     fkLedger.reset(base)
   }
 
@@ -297,6 +307,7 @@ export function useStructureEdit(tab: {
     const base = draftFromTriggers(originalTriggers.value)
     triggerRowIdByName.clear()
     for (const row of base) triggerRowIdByName.set(row.name, row.id)
+    derivedTriggerNames.clear()
     triggersLedger.reset(base)
   }
 
@@ -692,11 +703,21 @@ export function useStructureEdit(tab: {
     const row = fkDraft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
     if (field === 'name') {
+      derivedFkNames.delete(rowId)
       stageFkWrites(rowId, [{ field, after: String(value).trim() }])
     } else if (field === 'columns') {
-      stageFkWrites(rowId, [{ field, after: value }])
+      const writes: Array<{ field: string; after: unknown }> = [{ field, after: value }]
+      const derived = suggestForeignKeyName(Array.isArray(value) ? value : [], row.referenceText)
+      if (derivedFkNames.has(rowId) && derived !== '') writes.push({ field: 'name', after: derived })
+      stageFkWrites(rowId, writes)
     } else if (field === 'reference') {
-      stageFkWrites(rowId, [{ field: 'referenceText', after: String(value).trim() }])
+      const referenceText = String(value).trim()
+      const writes: Array<{ field: string; after: unknown }> = [
+        { field: 'referenceText', after: referenceText },
+      ]
+      const derived = suggestForeignKeyName(row.columns, referenceText)
+      if (derivedFkNames.has(rowId) && derived !== '') writes.push({ field: 'name', after: derived })
+      stageFkWrites(rowId, writes)
     } else if (field === 'on_update' || field === 'on_delete') {
       const word = String(value).trim().toLowerCase()
       const property = field === 'on_update' ? 'onUpdate' : 'onDelete'
@@ -724,11 +745,12 @@ export function useStructureEdit(tab: {
     }
   }
 
-  /** The tail add — the new row appends (the selection does not
-   *  follow: the foreign keys grid names its rows through the paste
-   *  path). */
+  /** The tail add — the new row appends; its name follows the staged
+   *  columns and reference until the name itself is edited. */
   function addForeignKey(): StructureDraftForeignKey {
-    return fkLedger.appendRow(newForeignKeyRow(), false)
+    const row = fkLedger.appendRow(newForeignKeyRow(), false)
+    derivedFkNames.add(row.id)
+    return row
   }
 
   /** The insert-before add: the row is placed at the anchor's
@@ -736,7 +758,8 @@ export function useStructureEdit(tab: {
   function insertForeignKeyBefore(rowId: number): void {
     const index = fkDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (index < 0) return
-    fkLedger.insertRowAt(newForeignKeyRow(), index, false)
+    const row = fkLedger.insertRowAt(newForeignKeyRow(), index, false)
+    derivedFkNames.add(row.id)
   }
 
   /** One field's unstage — the staged value returns to the current
@@ -791,17 +814,23 @@ export function useStructureEdit(tab: {
   }
 
   function newCheckRow(): StructureDraftCheck {
+    // The check carries no naming material beyond the table, so the
+    // suggestion types at creation: the server's own auto-name shape,
+    // numbered past the names in use (a dropped row's is free again).
+    const existing = [
+      ...originalChecks.value.map((constraint) => constraint.name),
+      ...checkDraft.value.filter((row) => !row.deleted && row.name !== '').map((row) => row.name),
+    ]
     return {
       id: nextCheckRowId.value++,
       origin: null,
-      name: '',
+      name: suggestCheckName(snapshot.value?.table ?? '', existing),
       expression: '',
       enforced: null,
     }
   }
 
-  /** The tail add — the new row appends (the selection does not
-   *  follow: the checks grid names its rows through the paste path). */
+  /** The tail add — the new row appends with its suggested name. */
   function addCheck(): StructureDraftCheck {
     return checksLedger.appendRow(newCheckRow(), false)
   }
@@ -856,9 +885,17 @@ export function useStructureEdit(tab: {
     const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
     if (!row || row.deleted) return
     if (field === 'name') {
+      derivedTriggerNames.delete(rowId)
       stageTriggerWrites(rowId, [{ field, after: String(value).trim() }])
     } else if (field === 'timing' || field === 'event') {
-      stageTriggerWrites(rowId, [{ field, after: String(value).trim().toUpperCase() }])
+      const staged = String(value).trim().toUpperCase()
+      const writes: Array<{ field: string; after: unknown }> = [{ field, after: staged }]
+      const derived = suggestTriggerName(
+        field === 'timing' ? staged : row.timing,
+        field === 'event' ? staged : row.event,
+      )
+      if (derivedTriggerNames.has(rowId) && derived !== '') writes.push({ field: 'name', after: derived })
+      stageTriggerWrites(rowId, writes)
     } else if (field === 'body') {
       stageTriggerWrites(rowId, [{ field, after: String(value) }])
     }
@@ -875,11 +912,12 @@ export function useStructureEdit(tab: {
     }
   }
 
-  /** The tail add — the new row appends (the selection does not
-   *  follow: the triggers grid names its rows through the paste
-   *  path). */
+  /** The tail add — the new row appends; its name follows the staged
+   *  timing and event until the name itself is edited. */
   function addTrigger(): StructureDraftTrigger {
-    return triggersLedger.appendRow(newTriggerRow(), false)
+    const row = triggersLedger.appendRow(newTriggerRow(), false)
+    derivedTriggerNames.add(row.id)
+    return row
   }
 
   /** The insert-before add: the row is placed at the anchor's
@@ -887,7 +925,8 @@ export function useStructureEdit(tab: {
   function insertTriggerBefore(rowId: number): void {
     const index = triggerDraft.value.findIndex((candidate) => candidate.id === rowId)
     if (index < 0) return
-    triggersLedger.insertRowAt(newTriggerRow(), index, false)
+    const row = triggersLedger.insertRowAt(newTriggerRow(), index, false)
+    derivedTriggerNames.add(row.id)
   }
 
   /** One field's unstage — the staged value returns to the current
@@ -906,16 +945,6 @@ export function useStructureEdit(tab: {
   }
 
   // --- index-grid staging verbs -----------------------------------------
-
-  /** The name suggestion: the key list's column names joined under the
-   *  idx_ prefix; a parts text with no plain column parts derives
-   *  nothing (the database adjudicates those). */
-  function deriveIndexName(partsText: string): string {
-    const columns = (parseIndexParts(partsText) ?? [])
-      .map((part) => part.column ?? '')
-      .filter(Boolean)
-    return columns.length > 0 ? `idx_${columns.join('_')}` : ''
-  }
 
   /** One gesture's cell writes as one action; fields already carrying
    *  their value drop out (a no-op gesture costs no undo step). */
@@ -957,7 +986,7 @@ export function useStructureEdit(tab: {
         { field: 'partsText', after: String(value) },
       ]
       if (derivedIndexNames.has(rowId)) {
-        const derived = deriveIndexName(String(value))
+        const derived = suggestIndexName(String(value))
         if (derived !== '') writes.push({ field: 'name', after: derived })
       }
       stageIndexWrites(rowId, writes)
