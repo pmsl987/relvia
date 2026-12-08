@@ -13,6 +13,7 @@ import SettingsWindow from '@/features/settings/SettingsWindow.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import CellValuePanel from '@/features/workspace/CellValuePanel.vue'
+import ValueEditorPanel from '@/features/workspace/ValueEditorPanel.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
 import WorkspaceMain from '@/features/workspace/WorkspaceMain.vue'
@@ -34,7 +35,7 @@ import { useRelationsStore } from '@/stores/relations'
 import type { ConnConfig } from '@/api/connection'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
-const { effectiveSidebarWidth, effectiveDockWidth, effectiveBottomHeight, onResizeStart } =
+const { effectiveSidebarWidth, effectiveDockWidth, effectiveValueEditorHeight, onResizeStart } =
   useSidebarResize()
 useCloseGuard()
 
@@ -178,7 +179,7 @@ onMounted(() => void relationsStore.loadEdges())
         />
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
-      <!-- content column: the main area; the bottom dock overlays its
+      <!-- content column: the main area; the value editor overlays its
            lower edge (between the nav tree and the right dock). The
            sheet shadow casts on the sidebar — content floats above
            chrome -->
@@ -192,14 +193,14 @@ onMounted(() => void relationsStore.loadEdges())
             @open-palette="paletteOpen = true"
           />
         </main>
-        <UiDock
-          edge="bottom"
-          :open="workspace.bottomOpen"
-          :size="effectiveBottomHeight"
+        <ValueEditorPanel
+          :open="workspace.valueEditorOpen"
+          :height="effectiveValueEditorHeight"
+          :inset="workspace.valueEditorInset"
           :title="`${t('workspace.valueTab')}${workspace.previewCell ? ' · ' + workspace.previewCell.column : ''}`"
           :close-title="t('workspace.close')"
-          @close="workspace.toggleBottomDock()"
-          @resize="workspace.setBottomHeight"
+          @close="workspace.toggleValueEditor()"
+          @resize="workspace.setValueEditorHeight"
           @resized="workspace.persist()"
         >
           <CellValuePanel
@@ -207,12 +208,11 @@ onMounted(() => void relationsStore.loadEdges())
             :edit-locked="!!workspace.tabStatus[workspace.previewCell?.tabId ?? '']?.busy"
             @edit="workspace.stagePreviewEditFromCell($event)"
           />
-        </UiDock>
+        </ValueEditorPanel>
       </div>
       <!-- right dock: the object inspector — DDL / table-info sub-views
            over one captured context -->
       <UiDock
-        edge="right"
         :open="workspace.dockOpen"
         :size="effectiveDockWidth"
         :title="dockContext ? `${dockContext.schema}.${dockContext.table}` : t('menuItems.view.inspector')"
@@ -279,12 +279,12 @@ onMounted(() => void relationsStore.loadEdges())
         <button
           class="flex size-6 cursor-pointer items-center justify-center rounded"
           :class="
-            workspace.bottomOpen
+            workspace.valueEditorOpen
               ? 'bg-accent text-foreground'
               : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
           "
           :title="t('workspace.valueTab')"
-          @click="workspace.toggleBottomDock()"
+          @click="workspace.toggleValueEditor()"
         >
           <ScanEye class="size-3" />
         </button>

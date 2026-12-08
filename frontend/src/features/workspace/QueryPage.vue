@@ -94,7 +94,7 @@ const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExe
   () => ({ connectionId: props.tab.connectionId, schema: props.tab.schema }),
 )
 
-// A new run invalidates the focused-cell mirror in the bottom dock —
+// A new run invalidates the focused-cell mirror in the value editor —
 // the projected cell belongs to a result set about to disappear.
 // The run state also feeds the tab-strip busy sweep.
 watch(
@@ -188,7 +188,7 @@ function onMenuPick(entry: MenuEntry): void {
 }
 
 // --- editor/results split: the editor leads (flex), results hold the
-// dragged height. The bottom dock overlays the shell's lower edge —
+// dragged height. The value editor overlays the shell's lower edge —
 // nothing reflows on dock resizes, and this drag clamp alone senses the
 // dock, stopping the divider at its top. Incremental (starts from the
 // current height, follows pointer deltas) so a stale height above the
@@ -199,12 +199,13 @@ const dragging = ref(false)
 let splitStartY = 0
 let splitStartHeight = 0
 
-// The dock covers the shell's bottom strip — the panel must keep its
-// divider above the dock's top with a readable strip of grid visible,
-// so the floor rises with the dock; the ceiling guards the editor.
+// The value editor covers the shell's bottom strip — the panel must
+// keep its divider above the panel's top with a readable strip of grid
+// visible, so the floor rises with the panel; the ceiling guards the
+// editor.
 function clampHeight(next: number, bounds: DOMRect): number {
-  const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
-  const floor = dockInset + 120
+  const editorInset = workspace.valueEditorOpen ? workspace.valueEditorHeight : 0
+  const floor = editorInset + 120
   const ceiling = bounds.height - 160
   return Math.max(0, Math.min(ceiling, Math.max(floor, next)))
 }
@@ -221,16 +222,16 @@ function onSplitMove(event: MouseEvent): void {
   resultsHeight.value = clampHeight(splitStartHeight + (splitStartY - event.clientY), bounds)
 }
 
-// Opening the dock re-legitimizes the panel once: a panel now sitting
-// inside the dock's strip is lifted to the floor so the divider starts
-// legal — including the remount case (KeepAlive rebuilds run this setup
-// with the dock already open). Resizing an open dock stays hands-off —
-// the grid never moves.
+// Opening the value editor re-legitimizes the panel once: a panel now
+// sitting inside the editor's strip is lifted to the floor so the
+// divider starts legal — including the remount case (KeepAlive rebuilds
+// run this setup with the editor already open). Resizing an open editor
+// stays hands-off — the grid never moves.
 watch(
-  () => workspace.bottomOpen,
+  () => workspace.valueEditorOpen,
   (open) => {
     if (!open) return
-    const floor = workspace.bottomHeight + 120
+    const floor = workspace.valueEditorHeight + 120
     resultsHeight.value = Math.max(resultsHeight.value, floor)
   },
   { immediate: true },

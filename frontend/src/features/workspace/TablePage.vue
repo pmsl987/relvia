@@ -1254,11 +1254,10 @@ function commitPageJump(): void {
   if (!Number.isNaN(target) && target !== page.value) goPage(target)
 }
 
-// The bottom dock overlays the shell's lower edge. Query tabs honor it
-// with their split clamp; this tab has no internal split, so the whole
-// tab yields — rows and the footer stay clear of the dock strip instead
-// of hiding under it.
-const dockInset = computed(() => (workspace.bottomOpen ? workspace.bottomHeight : 0))
+// The value editor overlays the shell's lower edge; how much bottom
+// strip it clears is derived per active tab in the store — this page's
+// strip (verb bar over the readout footer, plus the grid's horizontal
+// scrollbar) is the 66 the getter answers for table tabs.
 
 onMounted(async () => {
   try {
@@ -1281,10 +1280,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div
-    class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card"
-    :style="{ paddingBottom: dockInset + 'px' }"
-  >
+  <div class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card">
     <!-- filter row: the field alone; every action lives in the row
          right below it (Navicat placement — the completion popup may
          cover that row briefly, which is fine: acting on the buttons
