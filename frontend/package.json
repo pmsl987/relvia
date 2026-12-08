@@ -7,6 +7,7 @@
     "build": "vue-tsc -b && vite build && node -e \"require('node:fs').writeFileSync('../internal/transport/http/dist/.gitkeep', '')\"",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:watch": "vitest",
     "design:audit": "node scripts/design-audit.mjs",
     "lint": "eslint . --fix",
     "format": "prettier --write src/ *.js *.json"
