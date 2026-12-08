@@ -28,6 +28,7 @@ import {
   ListTree,
   Plus,
   Quote,
+  SquarePen,
   Trash2,
   TriangleAlert,
 } from 'lucide-vue-next'
@@ -2004,6 +2005,25 @@ const planErrorTab = computed(() =>
             <TriangleAlert class="size-2.5" />
             {{ t('structure.dataLossWarn') }}
           </span>
+        </template>
+        <template v-if="onGridTab" #append>
+          <!-- The value editor's persistent button: the data tab's
+               verb, the same spot past the commit group. The button
+               reads the panel's state (accent while open) and the
+               press toggles it. Grid tabs only — the form tab has no
+               focused cell to mirror. -->
+          <div class="h-4 w-px shrink-0 bg-border" />
+          <UiButton
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :class="workspace.valueEditorOpen ? 'bg-accent text-foreground' : ''"
+            :disabled="editLocked"
+            @click="workspace.pressValueEditor()"
+          >
+            <SquarePen class="size-3" />
+            {{ t('workspace.valueTab') }}
+          </UiButton>
         </template>
       </UiVerbBar>
 

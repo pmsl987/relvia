@@ -23,6 +23,7 @@ import {
   PinOff,
   Play,
   Plus,
+  SquarePen,
   Trash2,
   TriangleAlert,
 } from 'lucide-vue-next'
@@ -1533,6 +1534,22 @@ onMounted(async () => {
       </template>
 
       <template #append>
+        <!-- The value editor's persistent button: a surface verb on
+             the read side — its own group past the commit verbs, never
+             inside the row verbs. The button reads the panel's state
+             (accent while open) and the press toggles it. -->
+        <div v-if="editable" class="h-4 w-px shrink-0 bg-border" />
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :class="workspace.valueEditorOpen ? 'bg-accent text-foreground' : ''"
+          :disabled="loading || applyBusy"
+          @click="workspace.pressValueEditor()"
+        >
+          <SquarePen class="size-3" />
+          {{ t('workspace.valueTab') }}
+        </UiButton>
       <!-- the result's view line: the stats and the pager sit to the
            verbs' right; the footer below keeps the pure readouts -->
       <div

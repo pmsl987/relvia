@@ -274,6 +274,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
     valueEditorOpen: boolean
+    valueEditorFocusTick: number
     dockContext: DockContext | null
     structureApplied: StructureApplied | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
@@ -287,6 +288,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     previewCell: null, // focused-cell mirror for the value editor
     previewEdit: null, // editor→tab edit channel, consumed by the owning tab
     valueEditorOpen: false, // panel visibility; a start always opens closed
+    valueEditorFocusTick: 0, // the open verb's focus request (never persisted)
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceMain
@@ -642,6 +644,19 @@ export const useWorkspaceStore = defineStore('workspace', {
     toggleValueEditor(): void {
       this.valueEditorOpen = !this.valueEditorOpen
       this.persist()
+    },
+    /** The value editor's one verb: open the panel and put the caret
+     *  in its textarea — feedback exists in every panel state. */
+    openValueEditor(): void {
+      this.valueEditorOpen = true
+      this.valueEditorFocusTick++
+    },
+    /** The verb-bar button's press: the button reads the panel's open
+     *  state, so the press follows it — closed opens (with the caret),
+     *  open closes. */
+    pressValueEditor(): void {
+      if (this.valueEditorOpen) this.toggleValueEditor()
+      else this.openValueEditor()
     },
   },
 })

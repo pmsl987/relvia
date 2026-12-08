@@ -9,7 +9,7 @@
  * directions per keystroke. The dock owns height, dismissal, and
  * persistence; this is pure content.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 
@@ -19,6 +19,10 @@ const props = defineProps<{
   /** The owning tab is mid-apply: the buffer is frozen, the dock mirrors
    *  that instead of consuming keystrokes. */
   editLocked?: boolean
+  /** The open verb's focus request: a bump puts the caret in the
+   *  textarea — the verb's visible effect in every panel state. The
+   *  panel may itself be mounting; the focus waits a tick. */
+  focusRequest?: number
 }>()
 
 const emit = defineEmits<{
@@ -68,6 +72,16 @@ watch(
   },
   { immediate: true, deep: true },
 )
+
+// The open verb's caret landing (see the focusRequest prop). The bump
+// can precede this component's mount — opening from closed mounts the
+// textarea in the same flush — so the watch answers immediately and
+// the focus waits a tick for the DOM. Browsing never bumps it: the
+// mirror alone never steals the caret.
+watch(() => props.focusRequest, async () => {
+  await nextTick()
+  textareaEl.value?.focus()
+}, { immediate: true })
 
 // Immediate staging, symmetric with the grid→dock direction: every
 // keystroke (outside IME composition) goes into the owning tab's

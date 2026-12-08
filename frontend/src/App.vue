@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScanEye, TableProperties } from 'lucide-vue-next'
+import { TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
 import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
@@ -206,6 +206,7 @@ onMounted(() => void relationsStore.loadEdges())
           <CellValuePanel
             :cell="workspace.previewCell"
             :edit-locked="!!workspace.tabStatus[workspace.previewCell?.tabId ?? '']?.busy"
+            :focus-request="workspace.valueEditorFocusTick"
             @edit="workspace.stagePreviewEditFromCell($event)"
           />
         </ValueEditorPanel>
@@ -259,9 +260,8 @@ onMounted(() => void relationsStore.loadEdges())
         </div>
         <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.dockHint') }}</p>
       </UiDock>
-      <!-- tool strip: the toolbar that opens the docks, split like the JetBrains
-           grammar — upper half owns right-dock views, lower half owns
-           bottom-dock views; panels stay discoverable while collapsed -->
+      <!-- tool strip: the toolbar that opens the inspector dock — the
+           value editor opens from the grids' verb bars instead -->
       <div class="flex w-8 shrink-0 flex-col items-center border-l border-border py-1">
         <button
           class="flex size-6 cursor-pointer items-center justify-center rounded"
@@ -274,19 +274,6 @@ onMounted(() => void relationsStore.loadEdges())
           @click="workspace.toggleDock()"
         >
           <TableProperties class="size-3" />
-        </button>
-        <span class="flex-1" />
-        <button
-          class="flex size-6 cursor-pointer items-center justify-center rounded"
-          :class="
-            workspace.valueEditorOpen
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-          "
-          :title="t('workspace.valueTab')"
-          @click="workspace.toggleValueEditor()"
-        >
-          <ScanEye class="size-3" />
         </button>
       </div>
     </div>
