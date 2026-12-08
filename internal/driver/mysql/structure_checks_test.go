@@ -140,7 +140,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 func classifyCheck(t *testing.T, current []domain.CheckMeta, draft []domain.StructureCheck) (checkPlan, error) {
 	t.Helper()
 	conn := &Conn{}
-	return conn.checkChanges(context.Background(), nil, "s", current, draft)
+	return conn.checkChanges(context.Background(), nil, "s", current, draft, true)
 }
 
 func TestCheckChangesClassification(t *testing.T) {
@@ -264,6 +264,40 @@ func TestCheckChangesClassification(t *testing.T) {
 			if err == nil || reasonCodeOf(t, err) != testCase.want {
 				t.Fatalf("%s: want reason %s, got %v", testCase.name, testCase.want, err)
 			}
+		}
+	})
+
+	t.Run("the expression shape gate refuses the splice shapes", func(t *testing.T) {
+		cases := []string{
+			// The early close is the clause splice: rendered as
+			// CHECK (a > 0) , DROP COLUMN `x`), the tail becomes clauses.
+			"a > 0) , DROP COLUMN `x`",
+			// The markers eat the closing parenthesis and beyond.
+			"a > 0 -- tail",
+			"a > 0 # tail",
+			"a /* c */ > 0",
+		}
+		for _, expression := range cases {
+			draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_9", Expression: expression}}
+			_, err := classifyCheck(t, current, draft)
+			if err == nil || reasonCodeOf(t, err) != domain.StructureReasonValueInvalid {
+				t.Fatalf("expression %q must refuse with value_invalid, got %v", expression, err)
+			}
+		}
+		// A literal-hosted paren is not an early close: the condition
+		// change renders the pair. The row keeps name == origin so the
+		// classification stays off the schema-scope name gate (no
+		// catalog read here).
+		draft := []domain.StructureCheck{{
+			Origin: "orders_chk_1", Name: "orders_chk_1",
+			Expression: "`total` >= 0 AND `label` <> ')'",
+		}}
+		plan, err := classifyCheck(t, current, draft)
+		if err != nil {
+			t.Fatalf("the paren inside the literal must pass: %v", err)
+		}
+		if len(plan.add) != 1 || !strings.Contains(plan.add[0], "CHECK (`total` >= 0 AND `label` <> ')')") {
+			t.Fatalf("the add wraps the bare condition once, got %v", plan.add)
 		}
 	})
 }

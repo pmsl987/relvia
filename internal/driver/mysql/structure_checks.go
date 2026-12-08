@@ -150,6 +150,7 @@ func (conn *Conn) checkChanges(
 	schema string,
 	current []domain.CheckMeta,
 	draft []domain.StructureCheck,
+	backslashEscapes bool,
 ) (checkPlan, error) {
 	// A nil draft carries no check edits at all (the field's absent
 	// form); a non-nil slice is the target set, empty included. The nil
@@ -217,12 +218,20 @@ func (conn *Conn) checkChanges(
 
 		// The condition: the draft's text verbatim (trimmed), no
 		// column gate — an unknown column is the database's error to
-		// raise at apply, verbatim.
+		// raise at apply, verbatim. The shape gate (balanced
+		// parentheses, no comment markers) runs only on what renders:
+		// the clause wraps the text in one paren pair, and an early
+		// close would splice the rest into the ALTER's clause list.
 		expression := strings.TrimSpace(row.Expression)
 		if expression == "" {
 			return checkPlan{}, planConflict(domain.StructureReasonCheckExpressionEmpty,
 				"the check "+name+" has no expression",
 				map[string]any{"name": name})
+		}
+		if !validExpressionText(expression, backslashEscapes) {
+			return checkPlan{}, planConflict(domain.StructureReasonValueInvalid,
+				"the check "+name+" has an invalid expression: "+expression,
+				map[string]any{"name": name, "field": "check_expression", "value": expression})
 		}
 		// The enforced flag: nil carries the current value; a new
 		// constraint without a stage reads ENFORCED — the server's

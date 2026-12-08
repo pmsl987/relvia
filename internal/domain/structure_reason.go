@@ -16,6 +16,12 @@ const (
 	StructureReasonRenameCollision = "rename_collision"
 	StructureReasonNameExists      = "name_exists"
 	StructureReasonPkAutoIncrement = "pk_auto_increment"
+	// ValueInvalid is the columns/indexes/checks shared value gate: a
+	// staged value that could splice clause text into the rendered
+	// statement (a non-bare-word charset or collation, an on-update
+	// clause outside the CURRENT_TIMESTAMP whitelist, an expression
+	// with unbalanced parentheses or a comment marker).
+	StructureReasonValueInvalid = "value_invalid"
 	// Indexes (structure.plan_conflict).
 	StructureReasonIndexNameEmpty       = "index_name_empty"
 	StructureReasonIndexNameExists      = "index_name_exists"
@@ -71,6 +77,7 @@ var StructurePlanReasons = []string{
 	StructureReasonRenameCollision,
 	StructureReasonNameExists,
 	StructureReasonPkAutoIncrement,
+	StructureReasonValueInvalid,
 	StructureReasonIndexNameEmpty,
 	StructureReasonIndexNameExists,
 	StructureReasonIndexRenameCollision,

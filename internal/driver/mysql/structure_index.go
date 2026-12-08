@@ -390,6 +390,9 @@ func indexChanges(
 					"an index needs at least one key part: "+name,
 					map[string]any{"index": name})
 			}
+			if err := gateIndexExpressions(row, name, backslashEscapes); err != nil {
+				return indexPlan{}, err
+			}
 			plan.add = append(plan.add, renderAddIndexClause(
 				row, name, effectiveKind(row.Kind, ""), effectiveUnique(row.Unique, false),
 				nil, parts, backslashEscapes))
@@ -435,7 +438,13 @@ func indexChanges(
 			// rewrite for key parts, the kind, or the decorations —
 			// the redefinition is a DROP+ADD pair, and the ADD carries
 			// the final name and the full definition (decorations
-			// included, current ones carried).
+			// included, current ones carried). The staged functional
+			// parts render in this branch, so the clause-splice gate
+			// runs here — an unchanged echo (whose staged parts render
+			// nothing) stays ungated.
+			if err := gateIndexExpressions(row, name, backslashEscapes); err != nil {
+				return indexPlan{}, err
+			}
 			plan.drop = append(plan.drop, "DROP INDEX "+quoteIdent(row.Origin))
 			plan.add = append(plan.add,
 				renderAddIndexClause(row, name, kind, unique, currentRow, parts, backslashEscapes))
@@ -455,6 +464,22 @@ func indexChanges(
 	sort.Strings(plan.rename)
 	sort.Strings(plan.add)
 	return plan, nil
+}
+
+// gateIndexExpressions runs the clause-splice gate (the one the check
+// conditions run) on the row's staged functional parts — the parts a
+// rendered ADD clause wraps in their own paren pair. Absent parts carry
+// the current list, and current text is server-owned: it skips.
+func gateIndexExpressions(row domain.StructureIndex, name string, backslashEscapes bool) error {
+	for _, wire := range row.Parts {
+		if wire.Expression == "" || validExpressionText(wire.Expression, backslashEscapes) {
+			continue
+		}
+		return planConflict(domain.StructureReasonValueInvalid,
+			"the index part expression is invalid: "+wire.Expression,
+			map[string]any{"index": name, "field": "index_expression", "value": wire.Expression})
+	}
+	return nil
 }
 
 // effectiveKind merges the staged kind onto the current one: "" carries

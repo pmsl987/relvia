@@ -32,6 +32,12 @@ func draftColumn(origin, name, columnType string, nullable bool) domain.Structur
 	return domain.StructureColumn{Origin: origin, Name: name, Type: columnType, Nullable: nullable}
 }
 
+// structureStepsOf runs the planner's step builder under the default
+// quoting dialect — the case every expectation below was written for.
+func structureStepsOf(current []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
+	return structureSteps(current, draft, true)
+}
+
 func TestPrimaryKeyChange(t *testing.T) {
 	current := []columnDefinition{
 		{Name: "id", Type: "int", Extra: "auto_increment"},
@@ -429,9 +435,10 @@ func TestTypeModifiersInvalid(t *testing.T) {
 	valid := []string{
 		"int unsigned", "BIGINT UNSIGNED ZEROFILL", "int", "varchar(50)",
 		"decimal(10,2) unsigned", "enum('a','b')", "double precision unsigned",
+		"enum('a\\'b')",
 	}
 	for _, text := range valid {
-		if typeModifiersInvalid(text) {
+		if typeModifiersInvalid(text, true) {
 			t.Fatalf("%q must pass the modifier check", text)
 		}
 	}
@@ -440,7 +447,7 @@ func TestTypeModifiersInvalid(t *testing.T) {
 		"datetime unsigned", "char unsigned",
 	}
 	for _, text := range invalid {
-		if !typeModifiersInvalid(text) {
+		if !typeModifiersInvalid(text, true) {
 			t.Fatalf("%q must be refused: the modifiers are numeric-only", text)
 		}
 	}
@@ -451,9 +458,12 @@ func TestValidTypeText(t *testing.T) {
 		"int", "int unsigned", "varchar(50)", "decimal(10,2)", "decimal(10)",
 		"enum('a','b')", "enum('a''b')", "set('x','y')", "timestamp(6)",
 		"VARchar ( 255 )",
+		// \' escapes the quote under the default dialect: the value is
+		// one member spelling a'b, the scan must not desync on it.
+		"enum('a\\'b')",
 	}
 	for _, text := range valid {
-		if !validTypeText(text) {
+		if !validTypeText(text, true) {
 			t.Fatalf("%q must pass as a plain type word", text)
 		}
 	}
@@ -467,11 +477,24 @@ func TestValidTypeText(t *testing.T) {
 		"varchar(50",
 		"'quoted'",
 		"int`x`",
+		// The desynced reading let this through: the server parses \' as
+		// an escaped quote, the literal swallows the comma, and b' ends
+		// up outside any string — a must-refuse render the gate now
+		// catches as a letter outside the quoted value.
+		"enum('a\\','b')",
 	}
 	for _, text := range invalid {
-		if validTypeText(text) {
+		if validTypeText(text, true) {
 			t.Fatalf("%q must be refused as type text", text)
 		}
+	}
+	// NO_BACKSLASH_ESCAPES reads \' as two bare chars: the escaped-quote
+	// spelling is broken there and the doubled spelling still holds.
+	if validTypeText(`enum('a\'b')`, false) {
+		t.Fatal("a backslash-escaped quote is not an escape under NO_BACKSLASH_ESCAPES")
+	}
+	if !validTypeText(`enum('a''b')`, false) {
+		t.Fatal("a doubled quote stays a value escape under NO_BACKSLASH_ESCAPES")
 	}
 }
 
@@ -484,6 +507,90 @@ func TestNormalizeTypeKeepsQuotedWhitespace(t *testing.T) {
 	}
 	if normalizeTypeText("ENUM('A''B')") != normalizeTypeText("enum('a''b')") {
 		t.Fatal("escaped quotes inside values must fold as units")
+	}
+	// \' folds as an escape unit: the quote scan must not close on it
+	// and fold away a space that lives inside the value.
+	if !strings.Contains(normalizeTypeText(`enum('a\ b')`), " ") {
+		t.Fatal("the space inside the value must survive the escape-aware quote scan")
+	}
+}
+
+// The column attributes that render verbatim into the clause list gate
+// like the table options: a bare word for charset/collation, and the
+// on-update clause's single server word.
+func TestStructureStepsValueGates(t *testing.T) {
+	current := []columnDefinition{currentColumn("c", "varchar(50)")}
+	mkDraft := func(edit func(*domain.StructureColumn)) domain.StructureDraft {
+		row := draftColumn("c", "c", "varchar(50)", true)
+		edit(&row)
+		return domain.StructureDraft{Columns: []domain.StructureColumn{row}}
+	}
+
+	for field, draft := range map[string]domain.StructureDraft{
+		"charset":   mkDraft(func(row *domain.StructureColumn) { row.Charset = "utf8mb4, DROP COLUMN c" }),
+		"collation": mkDraft(func(row *domain.StructureColumn) { row.Collation = "utf8mb4_bin'; " }),
+		"on_update": mkDraft(func(row *domain.StructureColumn) { row.OnUpdate = "CURRENT_TIMESTAMP, ADD COLUMN backdoor INT" }),
+	} {
+		_, err := structureStepsOf(current, draft)
+		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonValueInvalid {
+			t.Fatalf("%s with a clause separator must refuse with value_invalid, got %v", field, err)
+		}
+	}
+
+	// The on-update whitelist: the spelled word and its precision form
+	// pass, everything else refuses.
+	good := mkDraft(func(row *domain.StructureColumn) { row.OnUpdate = "CURRENT_TIMESTAMP(3)" })
+	if _, err := structureStepsOf(current, good); err != nil {
+		t.Fatalf("CURRENT_TIMESTAMP(3) must pass the whitelist: %v", err)
+	}
+	lower := mkDraft(func(row *domain.StructureColumn) { row.OnUpdate = "current_timestamp" })
+	if _, err := structureStepsOf(current, lower); err != nil {
+		t.Fatalf("the lowercase spelling must pass: %v", err)
+	}
+	for _, word := range []string{"NOW()", "CURRENT_TIMESTAMP( )", "CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(3)"} {
+		draft := mkDraft(func(row *domain.StructureColumn) { row.OnUpdate = word })
+		if _, err := structureStepsOf(current, draft); err == nil ||
+			reasonCodeOf(t, err) != domain.StructureReasonValueInvalid {
+			t.Fatalf("on-update %q must refuse with value_invalid, got %v", word, err)
+		}
+	}
+}
+
+func TestValidExpressionText(t *testing.T) {
+	valid := []string{
+		"`total` >= 0",
+		"(a AND b) OR (c <> 'x')",
+		"a = ')'",            // the paren hides inside the literal
+		"`a)b` > 0",          // the paren hides inside the identifier
+		"name <> 'it''s())'", // doubled quotes stay literal
+		`name <> 'it\'s()'`,  // the escaped quote stays literal (default dialect)
+	}
+	for _, text := range valid {
+		if !validExpressionText(text, true) {
+			t.Fatalf("%q must pass the expression gate", text)
+		}
+	}
+	invalid := []string{
+		// An early close splices the tail into the clause list.
+		"a > 0) , DROP COLUMN x",
+		"a > (0",
+		// The comment markers eat the closing parenthesis and beyond.
+		"a > 0 -- ",
+		"a > 0 # tail",
+		"a /* c */ > 0",
+		// The unclosed pieces render as broken or swallowed clauses.
+		"a > '0",
+		"a > `x",
+	}
+	for _, text := range invalid {
+		if validExpressionText(text, true) {
+			t.Fatalf("%q must be refused by the expression gate", text)
+		}
+	}
+	// NO_BACKSLASH_ESCAPES reads \' as two bare chars: the quote closes
+	// there and the trailing parens land outside the literal.
+	if validExpressionText(`name <> 'it\'s()'`, false) {
+		t.Fatal("the escaped-quote spelling is broken under NO_BACKSLASH_ESCAPES")
 	}
 }
 
@@ -530,7 +637,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 		{Name: "name", Origin: "name", Type: "varchar(120)", Nullable: true, Comment: "renamed comment"},
 	}}
 
-	steps, err := structureSteps(current, draft)
+	steps, err := structureStepsOf(current, draft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,7 +650,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 		draftColumn("id", "id", "int", false),
 		draftColumn("name", "title", "varchar(100)", true),
 	}}
-	steps, err = structureSteps(current, renameDraft)
+	steps, err = structureStepsOf(current, renameDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +660,7 @@ func TestPlanStatementsShapes(t *testing.T) {
 
 	// An unclaimed current column is a drop; a column-less draft drops
 	// everything.
-	dropSteps, err := structureSteps(current, domain.StructureDraft{})
+	dropSteps, err := structureStepsOf(current, domain.StructureDraft{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,13 +684,13 @@ func TestSlotMoves(t *testing.T) {
 	}
 
 	// An unchanged order plans nothing.
-	steps, err := structureSteps(current, echo("a", "b", "c"))
+	steps, err := structureStepsOf(current, echo("a", "b", "c"))
 	if err != nil || len(steps) != 0 {
 		t.Fatalf("unchanged echo: %v %+v", err, steps)
 	}
 	// Swapping the first two needs one statement: the longest sorted
 	// subsequence (a, c) stays, b moves to FIRST.
-	steps, err = structureSteps(current, echo("b", "a", "c"))
+	steps, err = structureStepsOf(current, echo("b", "a", "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -593,7 +700,7 @@ func TestSlotMoves(t *testing.T) {
 	}
 	// Moving b to the tail needs one statement: pulling c up after a
 	// (the LIS view of the same intent — b is squeezed after it).
-	steps, err = structureSteps(current, echo("a", "c", "b"))
+	steps, err = structureStepsOf(current, echo("a", "c", "b"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -601,7 +708,7 @@ func TestSlotMoves(t *testing.T) {
 		t.Fatalf("tail move: %+v", steps)
 	}
 	// Dropping the middle leaves its neighbor in place — no phantom move.
-	steps, err = structureSteps(current, echo("a", "c"))
+	steps, err = structureStepsOf(current, echo("a", "c"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -615,7 +722,7 @@ func TestSlotMoves(t *testing.T) {
 		draftColumn("b", "b", "int", false),
 		draftColumn("c", "c", "int", false),
 	}}
-	steps, err = structureSteps(current, midDraft)
+	steps, err = structureStepsOf(current, midDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +738,7 @@ func TestSlotMoves(t *testing.T) {
 		draftColumn("a", "x", "int", false),
 		draftColumn("c", "c", "int", false),
 	}}
-	steps, err = structureSteps(current, renameDraft)
+	steps, err = structureStepsOf(current, renameDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +758,7 @@ func TestPlanConflicts(t *testing.T) {
 	// planConflictOf runs the full plan path's checks that need no
 	// server: step building plus the name-evolution simulation.
 	planConflictOf := func(draft domain.StructureDraft) error {
-		steps, err := structureSteps(current, draft)
+		steps, err := structureStepsOf(current, draft)
 		if err != nil {
 			return err
 		}
@@ -665,7 +772,7 @@ func TestPlanConflicts(t *testing.T) {
 	}
 	// Generated columns edit like any other: the renderer carries the
 	// expression, the plan review covers it.
-	edited, err := structureSteps(current, domain.StructureDraft{Columns: []domain.StructureColumn{
+	edited, err := structureStepsOf(current, domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		draftColumn("b", "b", "int", false),
 		{Name: "gen", Origin: "gen", Type: "int", Comment: "touched"},
@@ -680,7 +787,7 @@ func TestPlanConflicts(t *testing.T) {
 		draftColumn("b", "b", "int", false),
 		draftColumn("gen", "gen", "int", false),
 	}}
-	steps, err := structureSteps(current, echoDraft)
+	steps, err := structureStepsOf(current, echoDraft)
 	if err != nil {
 		t.Fatalf("an unchanged generated echo must plan cleanly, got %v", err)
 	}
@@ -688,7 +795,7 @@ func TestPlanConflicts(t *testing.T) {
 		t.Fatalf("an unchanged echo must plan nothing, got %+v", steps)
 	}
 	// A draft that omits the generated column drops it like any other.
-	dropped, dropErr := structureSteps(current, domain.StructureDraft{Columns: []domain.StructureColumn{
+	dropped, dropErr := structureStepsOf(current, domain.StructureDraft{Columns: []domain.StructureColumn{
 		draftColumn("a", "a", "int", false),
 		draftColumn("b", "b", "int", false),
 	}})
@@ -916,7 +1023,7 @@ func TestStatementOrderAndWorstTier(t *testing.T) {
 		draftColumn("edit", "edit", "bigint", false),
 		{Name: "fresh", Type: "int", Nullable: true},
 	}}
-	steps, err := structureSteps(current, draft)
+	steps, err := structureStepsOf(current, draft)
 	if err != nil {
 		t.Fatal(err)
 	}

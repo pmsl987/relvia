@@ -536,6 +536,7 @@ export default {
         rename_collision: '重命名「{column}」与现有字段冲突：请先删除冲突字段或分两步改名',
         name_exists: '新增字段「{column}」与现有字段同名',
         pk_auto_increment: '字段「{column}」带自增属性，必须保留主键：请先移除自增属性',
+        value_invalid: '{field} 的值「{value}」无效',
         index_name_empty: '存在未命名索引：请为每个索引指定名称',
         index_name_exists: '索引「{index}」与现有索引同名',
         index_rename_collision: '重命名索引「{index}」与现有索引冲突：请分两步改名',

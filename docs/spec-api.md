@@ -121,8 +121,8 @@
 | `comment` | 列注释 |
 | `primary` | true = 属于草稿主键 |
 | `auto_increment` | `on` / `off`；仅整型族，其余服务端拒绝 |
-| `on_update` | `""` = 不变；否则 ON UPDATE 表达式原文（timestamp / datetime 族） |
-| `charset` / `collation` | 均空 = 带入现值（非字符类型为空）；collation 随 charset |
+| `on_update` | `""` = 不变；否则 ON UPDATE 表达式原文；仅接受 `CURRENT_TIMESTAMP[(n)]`，其余拒绝（`value_invalid`） |
+| `charset` / `collation` | 均空 = 带入现值（非字符类型为空）；collation 随 charset；两值须为纯词（字母 / 数字 / 下划线，`value_invalid`） |
 | `invisible` | `on` / `off` |
 
 主键：目标键的成员次序由草稿级字段 `primary_columns`（成员终名清单）承载——清单恰好覆盖全部 `primary` 标记行时按清单次序渲染；缺失、含未标记名或部分覆盖时回退为标记行的草稿次序。目标键与现值键的成员及次序一致则不渲染键子句（改名随列带入）；不一致则渲染 `DROP PRIMARY KEY` 与/或 `ADD PRIMARY KEY (成员…)`。键列删除时随列离开目标定义。主键列按服务器规则强制 NOT NULL。自增列必须保有键位置（`pk_auto_increment`；该防护覆盖主键与全部现值二级索引的键列）。
@@ -146,6 +146,7 @@
 | `origin_duplicate` | 名称演化冲突 |
 | `modifier_invalid` | UNSIGNED / ZEROFILL 仅限数值族 |
 | `pk_auto_increment` | 自增列失去键位置 |
+| `value_invalid` | charset / collation 非纯词；on_update 不在 CURRENT_TIMESTAMP 白名单 |
 
 ### 索引页签
 
@@ -160,7 +161,7 @@
 | `invisible` | 三态 |
 | `comment` | 缺省 = 不修改；出现 = 生效值（空串清空） |
 
-`parts[]` 的字段：`column`（列名）、`prefix`（前缀长度，0 = 整列）、`desc`（降序）、`expression`（表达式原文，此时 `column` 为空）。
+`parts[]` 的字段：`column`（列名）、`prefix`（前缀长度，0 = 整列）、`desc`（降序）、`expression`（表达式原文，此时 `column` 为空；括号不配平或含注释符 `--` / `#` / `/*` 时拒绝，`value_invalid`）。
 
 任何变更渲染为 `DROP INDEX` + `ADD [UNIQUE] INDEX` 一对（仅改名时为 `RENAME INDEX old TO new`）。
 
@@ -180,6 +181,7 @@
 | `index_kind_invalid` | kind 不在词表 |
 | `index_kind_unique` | FULLTEXT / SPATIAL 不可唯一 |
 | `index_kind_unsupported` | 当前引擎不接受该 kind |
+| `value_invalid` | 表达式键部括号不配平或含注释符 |
 
 FK 依赖索引的删除由服务器裁决（错误 1553，由 apply 逐条上报承载）。
 
@@ -238,8 +240,9 @@ MySQL 没有改名或原位改写：除强制翻转外任何变更渲染为 `DRO
 | `check_name_exists` | schema 作用域查重（草稿内重名同码）；被本计划释放的名字不拒——整网格删除或改名让位后，同名 ADD 合法 |
 | `check_origin_missing` | origin 检查已消失（并发修改） |
 | `check_expression_empty` | 条件为空 |
+| `value_invalid` | 条件括号不配平或含注释符（`--` / `#` / `/*`） |
 
-数据库可证会报错的场景（条件语法、条件引用不存在的列、强制校验撞存量数据报 3819）不预先拦截，执行期原文透传。`information_schema.check_constraints` 不存在的服务器（MySQL 8.0.16 之前 / MariaDB）读取按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
+数据库可证会报错的场景（条件引用不存在的列、强制校验撞存量数据报 3819）不预先拦截，执行期原文透传；括号不配平或含注释符在计划期拒绝（`value_invalid`）。`information_schema.check_constraints` 不存在的服务器（MySQL 8.0.16 之前 / MariaDB）读取按原样报错，结构编辑随之不可用：不做版本探测是既定行为。
 
 ### 触发器页签
 

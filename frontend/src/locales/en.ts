@@ -539,6 +539,7 @@ export default {
         rename_collision: 'Renaming to "{column}" collides with an existing field: drop the conflicting field first, or rename in two steps',
         name_exists: 'The new field "{column}" duplicates an existing field name',
         pk_auto_increment: 'Field "{column}" is auto_increment and must stay keyed: remove the auto_increment attribute first',
+        value_invalid: 'The {field} value "{value}" is invalid',
         index_name_empty: 'An unnamed index exists: give each index a name',
         index_name_exists: 'The index "{index}" duplicates an existing index name',
         index_rename_collision: 'Renaming the index to "{index}" collides with an existing index: rename in two steps',

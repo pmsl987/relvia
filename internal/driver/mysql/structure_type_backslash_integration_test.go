@@ -37,29 +37,36 @@ func TestStructureTypeBackslashAdjudication(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	// Payloads pre-verified to pass validTypeText: the backslash sits
-	// inside a quoted parameter value immediately before the closing
-	// quote, and only the closing paren follows. doubled is the
-	// escaped-backslash control — the server closes its literal the
-	// same place the gate does, in both dialects.
+	// Payloads with per-dialect gate expectations: the gate reads
+	// quotes the way the server will, so a text the default dialect
+	// leaves as an unclosed literal refuses locally while
+	// NO_BACKSLASH_ESCAPES closes it where the gate reads it closing.
+	// escaped_quote_in_value is the fixed mis-kill — a legal escaped
+	// member under the default dialect, and a broken spelling under
+	// NO_BACKSLASH_ESCAPES (the letter after \' lands outside the
+	// literal).
 	payloads := []struct {
-		name   string
-		text   string
-		gateOK bool
+		name          string
+		text          string
+		gateOKDefault bool
+		gateOKNoBash  bool
 	}{
-		{name: "lone_backslash_before_close", text: `enum('a\')`, gateOK: true},
-		{name: "escaped_backslash_control", text: `enum('a\\')`, gateOK: true},
-		{name: "backslash_then_escaped_quote", text: `enum('a\''')`, gateOK: true},
-		{name: "second_value_backslash", text: `enum('a','b\')`, gateOK: true},
-		// The false-reject side of the same coin: a value that escapes
-		// its quote is a legitimate enum member, and the gate refuses
-		// the text the moment a letter follows the escaped quote.
-		{name: "escaped_quote_in_value", text: `enum('a\'b')`, gateOK: false},
+		{name: "lone_backslash_before_close", text: `enum('a\')`, gateOKDefault: false, gateOKNoBash: true},
+		{name: "escaped_backslash_control", text: `enum('a\\')`, gateOKDefault: true, gateOKNoBash: true},
+		// \' eats one quote and the doubled pair eats two more: nothing
+		// closes the literal, and the server's default-dialect reading
+		// is unterminated the same way.
+		{name: "backslash_then_escaped_quote", text: `enum('a\''')`, gateOKDefault: false, gateOKNoBash: true},
+		{name: "second_value_backslash", text: `enum('a','b\')`, gateOKDefault: false, gateOKNoBash: true},
+		{name: "escaped_quote_in_value", text: `enum('a\'b')`, gateOKDefault: true, gateOKNoBash: false},
 	}
 
 	for _, payload := range payloads {
-		if got := validTypeText(payload.text); got != payload.gateOK {
-			t.Fatalf("%s: validTypeText = %v, want %v (the payload table rotted)", payload.name, got, payload.gateOK)
+		if got := validTypeText(payload.text, true); got != payload.gateOKDefault {
+			t.Fatalf("%s: validTypeText(default) = %v, want %v (the payload table rotted)", payload.name, got, payload.gateOKDefault)
+		}
+		if got := validTypeText(payload.text, false); got != payload.gateOKNoBash {
+			t.Fatalf("%s: validTypeText(NO_BACKSLASH_ESCAPES) = %v, want %v (the payload table rotted)", payload.name, got, payload.gateOKNoBash)
 		}
 	}
 
@@ -116,8 +123,13 @@ func TestStructureTypeBackslashAdjudication(t *testing.T) {
 	}
 
 	for _, mode := range modes {
+		noBackslash := mode.conn == noBackslashConn
 		for _, payload := range payloads {
-			if !payload.gateOK {
+			gateOK := payload.gateOKDefault
+			if noBackslash {
+				gateOK = payload.gateOKNoBash
+			}
+			if !gateOK {
 				continue // the gate refuses before any rendering
 			}
 			t.Run(mode.name+"/"+payload.name, func(t *testing.T) {

@@ -31,6 +31,49 @@ func TestIndexChangesRefusesExplicitlyClearedParts(t *testing.T) {
 	}
 }
 
+// A functional part renders in its own paren pair: the same shape gate
+// the check conditions run — an early close splices clauses, the
+// comment markers eat the pair's close.
+func TestIndexChangesGatesFunctionalParts(t *testing.T) {
+	currentColumns := []columnDefinition{{Name: "a"}, {Name: "b"}}
+	newIndex := func(expression string) domain.StructureIndex {
+		return domain.StructureIndex{Name: "k_x", Parts: []domain.StructureIndexPart{{Expression: expression}}}
+	}
+	for _, expression := range []string{
+		"a > 0) , DROP COLUMN `b`",
+		"length(a) -- tail",
+		"length(a) /* c */",
+	} {
+		_, err := indexChanges(nil, []domain.StructureIndex{newIndex(expression)}, "", currentColumns, nil, true)
+		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonValueInvalid {
+			t.Fatalf("expression %q must refuse with value_invalid, got %v", expression, err)
+		}
+	}
+	// A literal-hosted paren is not an early close.
+	plan, err := indexChanges(nil, []domain.StructureIndex{newIndex("char(a, ')')")}, "", currentColumns, nil, true)
+	if err != nil {
+		t.Fatalf("the paren inside the literal must pass: %v", err)
+	}
+	if len(plan.add) != 1 || !strings.Contains(plan.add[0], "(char(a, ')'))") {
+		t.Fatalf("the add renders the expression in its own parens, got %v", plan.add)
+	}
+}
+
+// The gate rides the render path: a staged echo of a server-stored
+// expression renders nothing and stays ungated — a server text the
+// strict rule would refuse (the -- in `a--b` is legal subtraction)
+// must not block an unrelated edit's no-op save.
+func TestIndexChangesEchoSkipsTheExpressionGate(t *testing.T) {
+	current := []indexDefinition{currentIndex("k_x", "BTREE", indexPart{Expression: "a--b"})}
+	currentColumns := []columnDefinition{{Name: "a"}, {Name: "b"}}
+	draft := []domain.StructureIndex{draftIndex("k_x", "k_x",
+		domain.StructureIndexPart{Expression: "a--b"})}
+	plan, err := indexChanges(current, draft, "", currentColumns, nil, true)
+	if err != nil || !plan.empty() {
+		t.Fatalf("the unchanged echo renders no clauses and no gate, got plan %v err %v", plan, err)
+	}
+}
+
 func TestIndexDefinitionOrderOf(t *testing.T) {
 	create := `CREATE TABLE ` + "`t`" + ` (
 ` + "`" + `id` + "`" + ` int NOT NULL AUTO_INCREMENT,

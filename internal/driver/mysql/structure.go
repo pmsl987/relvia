@@ -324,7 +324,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot 
 	base := snapshotToInputs(snapshot)
 	schema, table := snapshot.Schema, snapshot.Table
 
-	steps, err := structureSteps(base.columns, draft)
+	steps, err := structureSteps(base.columns, draft, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -344,7 +344,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot 
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, base.checks, draft.Checks)
+	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, base.checks, draft.Checks, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
@@ -536,8 +536,10 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot 
 
 // structureSteps matches draft rows to current columns and emits the
 // steps in execution order: modifies and renames in ordinal order,
-// then adds, then drops. A current column no draft row claims is dropped.
-func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]structureStep, error) {
+// then adds, then drops. A current column no draft row claims is
+// dropped. backslashEscapes is the session's quoting dialect: the type
+// text gate must read quoted values the way the server will.
+func structureSteps(current []columnDefinition, draft domain.StructureDraft, backslashEscapes bool) ([]structureStep, error) {
 	currentByName := make(map[string]*columnDefinition, len(current))
 	claimed := make(map[string]bool, len(draft.Columns))
 	modifySteps := make([]structureStep, 0, len(current))
@@ -580,14 +582,34 @@ func structureSteps(current []columnDefinition, draft domain.StructureDraft) ([]
 		if name == "" {
 			return nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
 		}
-		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText) {
+		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText, backslashEscapes) {
 			return nil, planConflict(domain.StructureReasonTypeInvalid,
 				"type text is not a plain type word: "+typeText, map[string]any{"type": typeText})
 		}
-		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText) {
+		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText, backslashEscapes) {
 			return nil, planConflict(domain.StructureReasonModifierInvalid,
 				"the UNSIGNED/ZEROFILL modifiers apply to numeric types only: "+typeText,
 				map[string]any{"type": typeText})
+		}
+		// The word-valued attributes gate like the table options: the
+		// clause list is comma-separated, so a comma or a quote in a
+		// staged value could splice a second clause into the ALTER. The
+		// on-update clause additionally whitelists its only server word —
+		// the render emits the text verbatim after "ON UPDATE ".
+		if word := column.Charset; word != "" && !bareOptionWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the charset is not a bare word: "+word,
+				map[string]any{"column": name, "field": "charset", "value": word})
+		}
+		if word := column.Collation; word != "" && !bareOptionWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the collation is not a bare word: "+word,
+				map[string]any{"column": name, "field": "collation", "value": word})
+		}
+		if word := column.OnUpdate; word != "" && word != "none" && !validOnUpdateWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the on-update clause is not CURRENT_TIMESTAMP: "+word,
+				map[string]any{"column": name, "field": "on_update", "value": word})
 		}
 		if column.Origin == "" {
 			if strings.TrimSpace(column.Type) == "" {
@@ -983,7 +1005,10 @@ func defaultEqual(current *string, currentNullable bool, draftValue *string, dra
 // lowercase with whitespace dropped outside quoted values ("VARCHAR
 // ( 20 )" equals "varchar(20)"; enum('a b') and enum('ab') stay
 // different — dropping an inner space would silently discard the
-// edit). The draft's own text still renders.
+// edit). The draft's own text still renders. Backslash escape pairs
+// fold as units regardless of dialect: comparisons only, and reading
+// \' as two bare chars would desync the quote scan (a folded-away
+// space in a value that never held one).
 func normalizeTypeText(text string) string {
 	var folded strings.Builder
 	lowered := strings.ToLower(text)
@@ -991,6 +1016,12 @@ func normalizeTypeText(text string) string {
 	for index := 0; index < len(lowered); index++ {
 		ch := lowered[index]
 		if inQuote {
+			if ch == '\\' && index+1 < len(lowered) {
+				folded.WriteByte(ch)
+				folded.WriteByte(lowered[index+1])
+				index++
+				continue
+			}
 			folded.WriteByte(ch)
 			if ch == '\'' {
 				if index+1 < len(lowered) && lowered[index+1] == '\'' {
@@ -1058,13 +1089,20 @@ func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) bool {
 // quoted values — enum('a','b') is a type; a clause separator, a
 // comment marker, or a statement break is not. Type text goes into
 // the DDL verbatim, and a comma there is a second ALTER clause in
-// disguise.
-func validTypeText(text string) bool {
+// disguise. backslashEscapes decides whether \' is an escaped quote
+// inside a parameter value (the default dialect) or two bare chars:
+// reading it the wrong way either mis-kills a legal enum value or
+// lets spliced text through the quote scan.
+func validTypeText(text string, backslashEscapes bool) bool {
 	depth := 0
 	inQuote := false
 	for index := 0; index < len(text); index++ {
 		ch := text[index]
 		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
 			if ch == '\'' {
 				if index+1 < len(text) && text[index+1] == '\'' {
 					index++
@@ -1111,6 +1149,86 @@ func isTypeParamByte(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch == ',' || ch == '.' || ch == ' '
 }
 
+// onUpdateWordPattern is the ON UPDATE whitelist: the clause renders
+// the staged text verbatim after "ON UPDATE ", and CURRENT_TIMESTAMP
+// (optionally with a fractional-seconds precision) is the only server
+// word it takes.
+var onUpdateWordPattern = regexp.MustCompile(`(?i)^current_timestamp(\(\d+\))?$`)
+
+func validOnUpdateWord(word string) bool {
+	return onUpdateWordPattern.MatchString(strings.TrimSpace(word))
+}
+
+// validExpressionText gates the texts that render inside one pair of
+// parentheses (a check condition, a functional index part): the
+// parentheses must balance — an early close would splice the rest of
+// the text into the ALTER's clause list — and the comment markers are
+// refused outside quotes (a marker would eat the closing parenthesis
+// and everything after it). Quoted strings and backtick identifiers
+// hide their contents, \' escapes per the session dialect, and the
+// doubled spellings stay literal — a double quote reads as a string
+// quote, the default sql_mode's word (an ANSI_QUOTES identifier in
+// double quotes is not recognized). A lone semicolon inside
+// the parentheses stays: it is a server syntax error there, not a
+// second statement.
+func validExpressionText(text string, backslashEscapes bool) bool {
+	depth := 0
+	inQuote, inBacktick := false, false
+	quoteByte := byte('\'')
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if inBacktick {
+			if ch == '`' {
+				if index+1 < len(text) && text[index+1] == '`' {
+					index++
+				} else {
+					inBacktick = false
+				}
+			}
+			continue
+		}
+		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
+			if ch == quoteByte {
+				if index+1 < len(text) && text[index+1] == quoteByte {
+					index++
+				} else {
+					inQuote = false
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = true
+			quoteByte = ch
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case '-':
+			if index+1 < len(text) && text[index+1] == '-' {
+				return false
+			}
+		case '#':
+			return false
+		case '/':
+			if index+1 < len(text) && text[index+1] == '*' {
+				return false
+			}
+		}
+	}
+	return depth == 0 && !inQuote && !inBacktick
+}
+
 // numericTypeFamilies are the families UNSIGNED and ZEROFILL apply to.
 var numericTypeFamilies = map[string]bool{
 	"tinyint": true, "smallint": true, "mediumint": true, "int": true, "integer": true,
@@ -1120,8 +1238,9 @@ var numericTypeFamilies = map[string]bool{
 // typeModifiersInvalid reports a type text carrying UNSIGNED/ZEROFILL
 // outside the numeric families: the server rejects the whole ALTER, a
 // locally provable failure the plan refuses up front. Parameters hide
-// inside parentheses (quote-aware), the modifiers live outside them.
-func typeModifiersInvalid(typeText string) bool {
+// inside parentheses (quote-aware, the same dialect rule as
+// validTypeText), the modifiers live outside them.
+func typeModifiersInvalid(typeText string, backslashEscapes bool) bool {
 	var outside strings.Builder
 	depth := 0
 	inQuote := false
@@ -1129,6 +1248,10 @@ func typeModifiersInvalid(typeText string) bool {
 	for index := 0; index < len(lowered); index++ {
 		ch := lowered[index]
 		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
 			if ch == '\'' {
 				if index+1 < len(lowered) && lowered[index+1] == '\'' {
 					index++
