@@ -226,9 +226,6 @@ const verbBarContract: EditSessionContract = {
             row verb
           </UiButton>
         </template>
-        <template #counts>
-          <span class="ml-1.5 font-mono text-2xs font-medium text-foreground">3 changes</span>
-        </template>
       </UiVerbBar>
     </section>
 

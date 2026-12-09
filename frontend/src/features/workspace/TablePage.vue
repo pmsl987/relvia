@@ -471,10 +471,6 @@ function onDeleteSelectedRows(): void {
   if (refs.length > 0) removeRowsByRefs(refs)
 }
 
-const pendingModified = computed(
-  () => edit.pending.value.rows - edit.pending.value.deleted - edit.pending.value.inserted,
-)
-
 /** Revert drops everything staged. */
 function onDiscard(): void {
   edit.reset()
@@ -1504,26 +1500,6 @@ onMounted(async () => {
           <Trash2 class="size-3" />
           {{ t('cellMenu.deleteRow') }}
         </UiButton>
-      </template>
-      <template v-if="editable" #counts>
-        <span
-          v-if="edit.pending.value.rows > 0"
-          class="flex items-center gap-1.5 font-mono font-medium text-2xs text-foreground"
-        >
-          <template v-if="pendingModified > 0">
-            {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
-          </template>
-          <template v-if="pendingModified > 0 && edit.pending.value.deleted > 0"> · </template>
-          <template v-if="edit.pending.value.deleted > 0">
-            {{ t('edit.deleted', { rows: edit.pending.value.deleted.toLocaleString() }) }}
-          </template>
-          <template v-if="edit.pending.value.inserted > 0 && (pendingModified > 0 || edit.pending.value.deleted > 0)">
-            ·
-          </template>
-          <template v-if="edit.pending.value.inserted > 0">
-            {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
-          </template>
-        </span>
       </template>
 
       <template #append>

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
  * The edit verb bar, the commit grammar: the row verbs' slot, the
- * divider, the commit group (apply, the stop/discard slot swap) and
- * the counts slot — one rhythm every editing surface shares. The
- * verbs and gates read the session contract; scenario differences
- * enter through the slots, never through modes.
+ * divider, the commit group (apply, the stop/discard slot swap) —
+ * one rhythm every editing surface shares. The verbs and gates read
+ * the session contract; scenario differences enter through the slots,
+ * never through modes.
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -64,7 +64,6 @@ const canDiscard = computed(() => props.contract?.canDiscard.value ?? false)
         {{ t('edit.discard') }}
       </UiButton>
     </div>
-    <slot name="counts" />
     <slot name="append" />
   </div>
 </template>

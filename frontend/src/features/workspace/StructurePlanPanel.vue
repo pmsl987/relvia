@@ -16,7 +16,13 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import SqlTextView from '@/components/sql/SqlTextView.vue'
 import { persistPlanHeight, usePlanHeight } from './structurePlanPanel'
 
-const props = defineProps<{ sql: string; planning: boolean; error: string }>()
+const props = defineProps<{
+  sql: string
+  error: string
+  /** The staged plan drops data — the header's warning, beside the
+   *  SQL it grades. */
+  dropWarn: boolean
+}>()
 
 const { t } = useI18n()
 
@@ -88,11 +94,17 @@ function copyPreview(): void {
     />
     <div class="flex min-h-0 flex-col overflow-hidden" :style="{ height: height + 'px' }">
       <div class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 px-2">
-        <span class="text-2xs font-medium text-muted-foreground">
+        <!-- the data-loss grade rides the title as a suffix inside the
+             truncating span, so a grade change rewords the title
+             instead of popping a new element into the row -->
+        <span class="min-w-0 truncate text-2xs font-medium text-muted-foreground">
           {{ t('structure.shared.sqlPreview') }}
-          <span v-if="planning"> · {{ t('structure.updating') }}</span>
+          <span v-if="props.dropWarn" class="text-warning-text">
+            · {{ t('structure.dataLossWarn') }}
+          </span>
         </span>
         <UiIconButton
+          class="ml-auto shrink-0"
           :icon="Copy"
           :title="t('cellMenu.copy')"
           :disabled="sql === ''"

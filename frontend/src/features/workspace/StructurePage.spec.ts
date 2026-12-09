@@ -305,12 +305,13 @@ function verbButton(wrapper: VueWrapper, label: string) {
   return wrapper.findAll('button').find((button) => button.text().includes(label))
 }
 
-function changesSpan(wrapper: VueWrapper) {
-  return wrapper.findAll('span').find((span) => /处变更/.test(span.text()))
-}
-
 function staged(wrapper: VueWrapper): boolean {
-  return changesSpan(wrapper) !== undefined
+  // The commit verb's primary form is the staged state's one face:
+  // the variant keys on the pending count directly — not on the
+  // plan's landing (apply's own gate) — so it flips the moment
+  // staging does.
+  const apply = verbButton(wrapper, '提交')
+  return apply !== undefined && apply.classes().includes('bg-primary/85')
 }
 
 async function settlePlan(): Promise<void> {
@@ -394,7 +395,7 @@ describe('the fields grid write verbs', () => {
     expect(verbButton(wrapper, '提交')!.attributes('disabled')).toBeDefined()
   })
 
-  it('the key cell stages primary membership; the staged count appears', async () => {
+  it('the key cell stages primary membership; apply turns primary', async () => {
     const wrapper = await mountPage()
     machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await flushPromises()
@@ -426,7 +427,7 @@ describe('the fields grid write verbs', () => {
     expect(staged(wrapper)).toBe(true)
   })
 
-  it('the type cell publishes immediately while typing — the count appears before the commit', async () => {
+  it('the type cell publishes immediately while typing — apply turns primary before the commit', async () => {
     const wrapper = await mountPage()
     const machine = machineOf(wrapper)
     machine.clickCell(mouse(), 1, columnIndex(wrapper, 'Type'))
@@ -463,7 +464,7 @@ describe('the fields grid write verbs', () => {
     expect(staged(wrapper)).toBe(true)
   })
 
-  it('discard reverts the staged draft; the count disappears', async () => {
+  it('discard reverts the staged draft; apply dims back', async () => {
     const wrapper = await mountPage()
     machineOf(wrapper).clickCell(mouse(), 1, columnIndex(wrapper, 'Key'))
     await flushPromises()

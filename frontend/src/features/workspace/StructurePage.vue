@@ -1807,8 +1807,8 @@ const planErrorTab = computed(() =>
            grid's space, never the buttons' -->
       <StructurePlanPanel
         :sql="previewSql"
-        :planning="edit.planning.value"
         :error="planErrorMessage"
+        :drop-warn="edit.planHasDrop.value"
       />
 
       <!-- the write verb bar: the row verbs and the commit group at
@@ -1932,25 +1932,6 @@ const planErrorTab = computed(() =>
             <Trash2 class="size-3" />
             {{ t('structure.menu.removeTrigger') }}
           </UiButton>
-        </template>
-        <template #counts>
-          <span
-            v-if="edit.dirtyCount.value > 0"
-            class="ml-1.5 font-mono text-2xs font-medium text-foreground"
-          >
-            {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
-          </span>
-          <!-- the data-loss warn beside the commit verbs: the server's
-               own grading, not a promise the loss happens — the query
-               history's failure tone (icon + word), warning, not error:
-               the run has not failed, it needs a second thought -->
-          <span
-            v-if="edit.planHasDrop.value"
-            class="ml-1.5 flex items-center gap-0.5 text-2xs font-medium text-warning-text"
-          >
-            <TriangleAlert class="size-2.5" />
-            {{ t('structure.dataLossWarn') }}
-          </span>
         </template>
         <template v-if="onGridTab" #append>
           <!-- The value editor's persistent button: the data tab's
