@@ -17,6 +17,8 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
+import UiFileInput from '@/components/ui/UiFileInput.vue'
+import UiSegmented from '@/components/ui/UiSegmented.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
@@ -31,6 +33,26 @@ const overlayOpen = ref(false)
 const menuOpen = ref(false)
 const sampleText = ref('sample')
 const sampleChecked = ref(true)
+const sampleScope = ref('all')
+const sampleFormat = ref('csv')
+
+const SCOPE_OPTIONS = [
+  { value: 'all', label: 'All matching', hint: '12,348' },
+  { value: 'page', label: 'Current page', hint: '200' },
+]
+const FORMAT_OPTIONS = [
+  { value: 'csv', label: 'csv' },
+  { value: 'json', label: 'json' },
+  { value: 'gamma', label: 'gamma', hint: 'unavailable', disabled: true },
+]
+const pickedName = ref('demo_users_20261209_153000.csv')
+const pickedDir = ref('D:\\data')
+let picks = 0
+function pickFile(): void {
+  picks++
+  pickedName.value = `picked_${picks}.csv`
+  pickedDir.value = picks % 2 === 0 ? 'D:\\data' : 'C:\\Users\\demo\\Documents'
+}
 const sampleScale = ref(100)
 const toastOpen = ref(false)
 const successToastOpen = ref(false)
@@ -121,6 +143,43 @@ const verbBarContract: EditSessionContract = {
             class="w-32"
           />
         </div>
+      </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        File input
+      </h2>
+      <div class="flex max-w-md flex-col gap-2">
+        <div class="rounded border border-border px-3 py-2">
+          <UiFileInput
+            :name="pickedName"
+            :dir="pickedDir"
+            action-label="Change…"
+            @change="pickFile"
+          />
+        </div>
+        <div class="rounded border border-border px-3 py-2">
+          <UiFileInput name="" dir="" placeholder="no file chosen" action-label="Choose…" />
+        </div>
+      </div>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Segmented
+      </h2>
+      <div class="flex flex-wrap items-center gap-2">
+        <UiSegmented v-model="sampleScope" :options="SCOPE_OPTIONS" />
+        <UiSegmented v-model="sampleFormat" :options="FORMAT_OPTIONS" />
+        <UiSegmented
+          model-value="a"
+          :options="[
+            { value: 'a', label: 'alpha' },
+            { value: 'b', label: 'beta' },
+          ]"
+          disabled
+        />
       </div>
     </section>
 

@@ -15,6 +15,7 @@ import ButtonDoc from './refs/ButtonDoc.vue'
 import CheckboxDoc from './refs/CheckboxDoc.vue'
 import DialogDoc from './refs/DialogDoc.vue'
 import DriverIconDoc from './refs/DriverIconDoc.vue'
+import FileInputDoc from './refs/FileInputDoc.vue'
 import IconButtonDoc from './refs/IconButtonDoc.vue'
 import InputDoc from './refs/InputDoc.vue'
 import MenuDoc from './refs/MenuDoc.vue'
@@ -22,12 +23,14 @@ import OverlayDoc from './refs/OverlayDoc.vue'
 import PopoverDoc from './refs/PopoverDoc.vue'
 import ResizeHandleDoc from './refs/ResizeHandleDoc.vue'
 import SelectDoc from './refs/SelectDoc.vue'
+import SegmentedDoc from './refs/SegmentedDoc.vue'
 import SliderDoc from './refs/SliderDoc.vue'
 import WindowDoc from './refs/WindowDoc.vue'
 import StateBlockDoc from './refs/StateBlockDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
+import ExportShape from './shapes/ExportShape.vue'
 import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
@@ -52,6 +55,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'checkbox', label: 'Checkbox', component: CheckboxDoc },
       { key: 'dialog', label: 'Dialog', component: DialogDoc },
       { key: 'driver-icon', label: 'Driver Icon', component: DriverIconDoc },
+      { key: 'file-input', label: 'File Input', component: FileInputDoc },
       { key: 'icon-button', label: 'Icon Button', component: IconButtonDoc },
       { key: 'input', label: 'Input', component: InputDoc },
       { key: 'menu', label: 'Popover Menu', component: MenuDoc },
@@ -59,6 +63,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'popover', label: 'Popover', component: PopoverDoc },
       { key: 'resize', label: 'Resize Handle', component: ResizeHandleDoc },
       { key: 'select', label: 'Select', component: SelectDoc },
+      { key: 'segmented', label: 'Segmented', component: SegmentedDoc },
       { key: 'slider', label: 'Slider', component: SliderDoc },
       { key: 'window', label: 'Window', component: WindowDoc },
       { key: 'state', label: 'State Panel', component: StateBlockDoc },
@@ -73,6 +78,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'density', label: 'Density scale', component: DensityRuler },
       { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
       { key: 'index-parts', label: 'Index parts editor', component: IndexPartsShape },
+      { key: 'export', label: 'Export window', component: ExportShape },
     ],
   },
   {

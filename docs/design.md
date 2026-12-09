@@ -64,7 +64,8 @@ SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`
 原生 `cursor-progress`。映射：停止 CircleStop；进行中 Loader2 加 `animate-spin`；
 刷新与重试 RotateCw；重置 RotateCcw；撤销 Undo2；提交 Check；删除 Trash2；复制
 Copy；新增 Plus；主键 KeyRound；编辑 SquarePen；展开与收起 ChevronRight 与
-ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；关闭 X。
+ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；打开或选择文件夹
+FolderOpen；关闭 X。
 
 ## 交互约定
 
