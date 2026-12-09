@@ -145,6 +145,34 @@ func columnInsertRequired(nullable bool, defaultValue *string, extra string) boo
 	return true
 }
 
+// freshStatsConn takes a dedicated connection for the reads that hit
+// the 8.0 dynamic-statistics cache (information_schema_stats_expiry,
+// default a full day): the auto-increment counter moves with every
+// insert — this client's or any other client's — and the cached read
+// keeps serving the value computed at priming time, so the info panel
+// and the options echo lag the table. The SET is best-effort — 5.7 and
+// MariaDB lack the variable and carry no cache, so the
+// unknown-variable failure is the tolerant case; a dead connection
+// surfaces on the reads that follow. The release restores the session
+// value before the connection returns to the pool: the pool's other
+// reads keep the server's own caching policy, and a schema-wide list
+// landing on this connection pays no live-stats cost.
+func (conn *Conn) freshStatsConn(ctx context.Context) (*sql.Conn, func(), error) {
+	sqlConn, err := conn.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, conn.wrapQueryError(err)
+	}
+	_, _ = sqlConn.ExecContext(ctx, "SET SESSION information_schema_stats_expiry = 0")
+	release := func() {
+		// DEFAULT puts the session value back on the global value — the
+		// server's own policy, whatever a DBA set it to.
+		_, _ = sqlConn.ExecContext(context.Background(),
+			"SET SESSION information_schema_stats_expiry = DEFAULT")
+		_ = sqlConn.Close()
+	}
+	return sqlConn, release, nil
+}
+
 // TableInfo returns the statistics and indexes of one table or view.
 // The property pairs mirror what the server reports — display names
 // in the server's own wording, raw values, empties dropped — so the
@@ -158,7 +186,12 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	// The counter is BIGINT UNSIGNED and can sit past int64's ceiling;
 	// as CHAR it scans clean.
 	var autoIncrement sql.NullString
-	err := conn.db.QueryRowContext(ctx, `
+	statsConn, release, err := conn.freshStatsConn(ctx)
+	if err != nil {
+		return info, err
+	}
+	defer release()
+	err = statsConn.QueryRowContext(ctx, `
 		SELECT t.table_type, t.engine, t.row_format, t.table_rows, t.data_length, t.index_length,
 		       CAST(t.auto_increment AS CHAR), t.table_collation, t.table_comment,
 		       DATE_FORMAT(t.create_time, '%Y-%m-%d %H:%i:%s'),
@@ -252,7 +285,7 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY index_name, seq_in_index`
 	}
-	rows, err := conn.db.QueryContext(ctx, statsQuery, schema, table)
+	rows, err := statsConn.QueryContext(ctx, statsQuery, schema, table)
 	if err != nil {
 		return domain.TableInfo{}, conn.wrapQueryError(err)
 	}

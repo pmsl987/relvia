@@ -323,3 +323,101 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 	})
 }
+
+// TestTableInfoFreshAutoIncrement pins the table-info read against the
+// 8.0 dynamic-statistics cache: the counter moves with every insert,
+// and the cache keeps serving the value computed at priming time, so
+// only a live read tracks the table.
+func TestTableInfoFreshAutoIncrement(t *testing.T) {
+	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if err := control.PingContext(ctx); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+
+	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.counter (id BIGINT PRIMARY KEY AUTO_INCREMENT)")
+	// A bare table's counter reads NULL in information_schema, and a
+	// NULL drops out of the properties — seed a row so the counter
+	// exists.
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (1)")
+
+	// Precondition self-check: one raw session proves this server
+	// serves cached counter values at all — primed at 2, the insert to
+	// 3 stays hidden behind the cache. A server without the cache has
+	// no subject here.
+	session, err := control.Conn(ctx)
+	if err != nil {
+		t.Fatalf("take control session: %v", err)
+	}
+	defer session.Close()
+	primed := func() string {
+		t.Helper()
+		var value sql.NullString
+		if err := session.QueryRowContext(ctx,
+			"SELECT auto_increment FROM information_schema.tables WHERE table_schema = ? AND table_name = 'counter'",
+			schema).Scan(&value); err != nil {
+			t.Fatalf("read counter: %v", err)
+		}
+		return value.String
+	}
+	if got := primed(); got != "2" {
+		t.Fatalf("primed counter wrong: got %q, want 2", got)
+	}
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (2)")
+	if got := primed(); got == "3" {
+		t.Skip("server serves no cached dynamic stats — nothing to pin")
+	}
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	readCounter := func() string {
+		t.Helper()
+		info, err := conn.TableInfo(ctx, schema, "counter")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, property := range info.Properties {
+			if property.Name == "Auto increment" {
+				return property.Value
+			}
+		}
+		t.Fatal("Auto increment property absent — the read served nothing")
+		return ""
+	}
+	// Warm every pooled session: the priming read caches on whichever
+	// connection carries it, and database/sql keeps at most two idle
+	// sessions — four reads cover each more than once. Without this,
+	// the assert read can land on a cold session and pass for the
+	// wrong reason.
+	for range 4 {
+		if got := readCounter(); got != "3" {
+			t.Fatalf("primed counter wrong: got %q, want 3", got)
+		}
+	}
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (3)")
+	if got := readCounter(); got != "4" {
+		t.Fatalf("stale counter after insert: got %q, want 4", got)
+	}
+}
