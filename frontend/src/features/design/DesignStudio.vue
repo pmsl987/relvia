@@ -30,7 +30,6 @@ import StateBlockDoc from './refs/StateBlockDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
-import ExportShape from './shapes/ExportShape.vue'
 import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
@@ -78,7 +77,6 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'density', label: 'Density scale', component: DensityRuler },
       { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
       { key: 'index-parts', label: 'Index parts editor', component: IndexPartsShape },
-      { key: 'export', label: 'Export window', component: ExportShape },
     ],
   },
   {

@@ -162,10 +162,9 @@ describe('ExportWindow', () => {
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
     await button(wrapper, 'xlsx').trigger('click')
-    // The csv-only controls and the server-encoded preview leave; the
-    // cell-typing axis takes their place.
+    // The csv-only controls leave; the cell-typing axis takes their
+    // place.
     expect(wrapper.text()).not.toContain('Delimiter')
-    expect(wrapper.text()).not.toContain('Sampled from')
     expect(wrapper.text()).toContain('Cell values')
     await button(wrapper, 'Plain text').trigger('click')
     await button(wrapper, 'Export').trigger('click')

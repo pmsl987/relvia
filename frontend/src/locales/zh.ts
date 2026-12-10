@@ -238,8 +238,6 @@ export default {
     title: '导出',
     planned: '规划中',
     format: '格式',
-    preview: '预览',
-    previewNote: '取前 {count} 行作示例',
     delimiter: '分隔符',
     delimComma: '逗号',
     delimSemicolon: '分号',

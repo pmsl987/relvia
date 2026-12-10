@@ -104,19 +104,3 @@ export function exportFileName(schema: string, table: string, format: ExportForm
     `_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
   return `${schema}_${table}_${stamp}.${format}`
 }
-
-// ---- the shared preview sample rows ----
-// Every preview-visible encoding case in six rows (NULL, empty string,
-// formula prefixes, separator, quote, newline, negative number, a
-// binary-ish payload column). The design studio's shape and the export
-// window's demo preview encode the same rows through the same
-// encoders, so they cannot drift.
-export const EXPORT_SAMPLE_COLUMNS = ['id', 'name', 'note', 'amount', 'payload']
-export const EXPORT_SAMPLE_ROWS: unknown[][] = [
-  [1, 'alpha', null, -5, '00ff'],
-  [2, '', 'a,b', 0, '10ce'],
-  [3, '=SUM(A1)', 'he said "hi"', 19.99, '7f01'],
-  [4, 'line1\nline2', null, null, 'dead'],
-  [5, '+cmd', '@ref', 1500, 'beef'],
-  [6, 'delta', 'plain', 42, '0a1b'],
-]

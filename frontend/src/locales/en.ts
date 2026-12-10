@@ -240,8 +240,6 @@ export default {
     title: 'Export',
     planned: 'planned',
     format: 'Format',
-    preview: 'Preview',
-    previewNote: 'Sampled from the first {count} rows',
     delimiter: 'Delimiter',
     delimComma: 'comma',
     delimSemicolon: 'semicolon',

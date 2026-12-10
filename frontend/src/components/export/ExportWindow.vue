@@ -1,16 +1,15 @@
 <script setup lang="ts">
 /**
  * The advanced-export window (one screen): the format axis with its
- * per-format encoding options, a demo preview running the real
- * encoders over fixed sample rows (csv and json only — the xlsx
- * writer is server-side, so that axis hides the preview), and a
- * footer owning the run states — idle / running, the failed row and
- * the done row both riding in idle so the form stays live for the
- * next run. Data-level hosts pass the filter/order snapshot taken at
- * open; object-level hosts omit them and export the whole table. Both
- * shells stream server-side: the desktop writes the assembled path
- * (directory + name + suffix), the browser writes a server temp file
- * and opens the one-shot download it returns.
+ * per-format encoding options and a footer owning the run states —
+ * idle / running, the failed row and the done row both riding in
+ * idle so the form stays live for the next run. The window is a
+ * fixed frame at every format. Data-level hosts pass the
+ * filter/order snapshot taken at open; object-level hosts omit them
+ * and export the whole table. Both shells stream server-side: the
+ * desktop writes the assembled path (directory + name + suffix), the
+ * browser writes a server temp file and opens the one-shot download
+ * it returns.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -29,11 +28,7 @@ import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
 import { useRiskGuard } from '@/lib/riskGuard'
 import {
-  EXPORT_SAMPLE_COLUMNS,
-  EXPORT_SAMPLE_ROWS,
   exportFileName,
-  toCsv,
-  toJsonRecords,
   type CsvOptions,
   type ExportFormat,
   type JsonOptions,
@@ -70,9 +65,6 @@ const bom = ref(true)
 const formulaGuard = ref(true)
 const records = ref<'compact' | 'indented'>('compact')
 const cellType = ref<'numeric' | 'text'>('numeric')
-
-// The window shrinks when the xlsx axis hides the preview.
-const windowClass = computed(() => (format.value === 'xlsx' ? 'h-[20rem]' : 'h-[29rem]'))
 
 // ---- the run state machine: the footer moves only on the export
 // call's own settle — a settled cancel returns to idle, a settled run
@@ -147,23 +139,6 @@ async function changeDir(): Promise<void> {
   const first = Array.isArray(picked) ? picked[0] : picked
   if (first) dir.value = first
 }
-
-// ---- the demo preview: the real encoders over the fixed sample rows.
-const previewRows = EXPORT_SAMPLE_ROWS.slice(0, 3)
-const preview = computed(() => {
-  if (format.value === 'csv') {
-    return toCsv(EXPORT_SAMPLE_COLUMNS, previewRows, {
-      delimiter: delimiter.value,
-      nullLiteral: nullLiteral.value,
-      formulaGuard: formulaGuard.value,
-      bom: bom.value,
-      header: header.value,
-    })
-  }
-  return toJsonRecords(EXPORT_SAMPLE_COLUMNS, previewRows, {
-    indent: records.value === 'indented',
-  })
-})
 
 function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } {
   if (format.value === 'xlsx') return { xlsx: { cellType: cellType.value } }
@@ -245,8 +220,7 @@ async function stop(): Promise<void> {
        unseen (the lease still stops when the page dies). -->
   <UiWindow
     :title="t('export.title')"
-    class="w-[32rem]"
-    :class="windowClass"
+    class="h-[24rem] w-[32rem]"
     :closable="phase !== 'running'"
     @close="emit('close')"
   >
@@ -290,18 +264,6 @@ async function stop(): Promise<void> {
             <UiSegmented v-model="cellType" :options="cellTypeOptions" />
           </UiFormField>
         </div>
-      </div>
-
-      <div v-if="format !== 'xlsx'" class="flex shrink-0 flex-col gap-1">
-        <p class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground/60">
-          {{ t('export.preview') }}
-        </p>
-        <p class="truncate text-2xs text-muted-foreground">
-          {{ t('export.previewNote', { count: previewRows.length }) }}
-        </p>
-        <pre
-          class="h-24 select-text overflow-auto whitespace-pre rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-2xs text-foreground"
-        >{{ preview }}</pre>
       </div>
     </div>
 
