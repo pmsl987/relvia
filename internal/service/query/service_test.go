@@ -469,7 +469,9 @@ func tokenOf(download string) string {
 }
 
 // parkingExportConn parks inside Export until released — the fixture
-// for holding every concurrency gate slot open.
+// for holding every concurrency gate slot open. entered is a signal
+// only: the test consumes it to confirm the runs reached their
+// exports, so the fixture never drains it back.
 type parkingExportConn struct {
 	gatedConn
 	entered chan struct{}
@@ -478,7 +480,6 @@ type parkingExportConn struct {
 
 func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
 	conn.entered <- struct{}{}
-	defer func() { <-conn.entered }()
 	select {
 	case <-conn.release:
 		return domain.ExportResult{Path: path}, nil
