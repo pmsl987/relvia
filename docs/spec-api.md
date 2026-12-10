@@ -309,7 +309,7 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回
 `{ rows_written, path, download? }`。
 
-- `format` 取 `csv` 或 `json`。
+- `format` 取 `csv`、`json` 或 `xlsx`。
 - `path` 是绝对路径（桌面通道）；留空为浏览器通道——服务端写自己的临时文件，结果
   带一次性附件地址 `download`，`filename` 是附件名。该地址只能取一次，取完即删；
   未被领取的临时文件在 1 小时后随注册表清扫。
@@ -325,6 +325,7 @@ options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写�
 | `bom` | 布尔 | `true` | CSV |
 | `header` | 布尔 | `true` | CSV |
 | `indent` | 布尔（缩进展开，否则每行一条紧凑记录） | `false` | JSON |
+| `cell_type` | `numeric` `text` | `numeric` | xlsx |
 | `overwrite` | 布尔 | `false` | 写目标：`true` 仅当调用方已确认覆盖（原生保存对话框的「替换」），服务端就地写；缺省时撞名加序号、绝不覆盖 |
 
 - 分页按排序键分两级：导出在排序上追加主键决胜列（与首项同向）构成唯一键，且该键
@@ -336,13 +337,21 @@ options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写�
   `query.export` 的返回值为准（导出返回后读数为 `{0, false}`）。
 - 取消语义与 `query.exec` 相同：`query.cancel` 中止循环并删除未完成文件；失败同样
   清理后返回错误。
-- BLOB 列按 NULL 导出。
+- BLOB 列写长度占位符 `(binary xx B)`。
 
 ### 导出编码
 
-CSV 与 JSON 由 Go 写入器与前端编码器两份实现共同遵守以下规则，双方各以防护测试强制：
+CSV 与 JSON 由 Go 写入器与前端编码器两份实现共同遵守以下规则，双方各以防护测试强制；
+xlsx 由 Go 写出器单独实现：
 
 - CSV 遵循 RFC 4180：含逗号 / 引号 / 换行的字段加引号、内部引号翻倍；分隔符 `,`；行尾 CRLF；文件以 UTF-8 BOM 开头；首行为列名。
 - NULL 与空串可区分：CSV 中 NULL → 字面 `\N`、空串 → 空字段（MySQL `SELECT INTO OUTFILE` 惯例）；JSON 中 NULL → `null`、空串 → `""`。
 - 公式注入防护（仅 CSV）：值以 `= + - @` 开头时前置 `'`，电子表格打开时不作为公式执行。
 - JSON 为记录数组 `[{列名: 值}]`，每条记录一行、保持列序；值类型遵循 §3 单元格编码规则。
+- xlsx 为单工作表工作簿：工作表名取表名清洗结果（工作表非法字符剔除、超 31 字符截断、清洗后为空回退默认名）；首行为列名，无表头开关。
+- xlsx 文本一律字面量存储（内联字符串），`=` 开头的值不作为公式执行，无需公式防护。
+- xlsx 的 NULL 与空串同为空单元格，区别不保留；BLOB 列写长度占位符 `(binary xx B)`。
+- xlsx 单元格类型（`cell_type`，缺省 `numeric`）：`numeric` 下 TINYINT–INT（含
+  UNSIGNED 变体）/ YEAR 写整数单元格、FLOAT / DOUBLE 写浮点单元格；BIGINT /
+  UNSIGNED BIGINT 与 DECIMAL 保持字符串——xlsx 数字单元格是 IEEE 双精度，超过
+  2^53 的整数与十进制小数会丢精度；`text` 下所有值均为文本单元格。

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /**
  * The advanced-export window (one screen): the format axis with its
- * encoding options, a demo preview running the real encoders over
- * fixed sample rows (never real data), and a footer owning the run
- * states — idle / running / done, the failed row riding in idle.
- * Data-level hosts pass the filter/order snapshot taken at open;
- * object-level hosts omit them and export the whole table. Both
+ * per-format encoding options, a demo preview running the real
+ * encoders over fixed sample rows (csv and json only — the xlsx
+ * writer is server-side, so that axis hides the preview), and a
+ * footer owning the run states — idle / running, the failed row and
+ * the done row both riding in idle so the form stays live for the
+ * next run. Data-level hosts pass the filter/order snapshot taken at
+ * open; object-level hosts omit them and export the whole table. Both
  * shells stream server-side: the desktop writes the assembled path
  * (directory + name + suffix), the browser writes a server temp file
  * and opens the one-shot download it returns.
@@ -36,6 +38,7 @@ import {
   type ExportFormat,
   type JsonOptions,
   type NullLiteral,
+  type XlsxOptions,
 } from '@/lib/exportData'
 import { assemblePath, exportToPath, openDownload } from '@/lib/exportRun'
 
@@ -66,13 +69,20 @@ const header = ref(true)
 const bom = ref(true)
 const formulaGuard = ref(true)
 const records = ref<'compact' | 'indented'>('compact')
+const cellType = ref<'numeric' | 'text'>('numeric')
+
+// The window shrinks when the xlsx axis hides the preview.
+const windowClass = computed(() => (format.value === 'xlsx' ? 'h-[20rem]' : 'h-[29rem]'))
 
 // ---- the run state machine: the footer moves only on the export
 // call's own settle — a settled cancel returns to idle, a settled run
-// to done, anything else to idle with the failed row.
-type Phase = 'idle' | 'running' | 'done'
+// to idle with the done row, anything else to idle with the failed
+// row. Done and failed are rows riding in idle, never phases: the
+// form stays live for the next run.
+type Phase = 'idle' | 'running'
 const phase = ref<Phase>('idle')
 const failure = ref<string | null>(null)
+const success = ref(false)
 const doneCount = ref(0)
 const donePath = ref('')
 const cancelInFlight = ref(false)
@@ -85,7 +95,7 @@ useRiskGuard(props.tabId, () => phase.value === 'running', () => 0)
 const formatOptions = computed<SegmentedOption[]>(() => [
   { value: 'csv', label: t('export.csv') },
   { value: 'json', label: t('export.json') },
-  { value: 'xlsx', label: t('export.xlsx'), disabled: true, hint: t('export.planned') },
+  { value: 'xlsx', label: t('export.xlsx') },
   { value: 'sql', label: t('export.sql'), disabled: true, hint: t('export.planned') },
 ])
 
@@ -104,6 +114,11 @@ const nullOptions = computed<SegmentedOption[]>(() => [
 const recordsOptions = computed<SegmentedOption[]>(() => [
   { value: 'compact', label: t('export.recordsCompact') },
   { value: 'indented', label: t('export.recordsIndented') },
+])
+
+const cellTypeOptions = computed<SegmentedOption[]>(() => [
+  { value: 'numeric', label: t('export.cellNumeric') },
+  { value: 'text', label: t('export.cellText') },
 ])
 
 // ---- the destination row (desktop only): the directory comes from
@@ -150,7 +165,8 @@ const preview = computed(() => {
   })
 })
 
-function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions } {
+function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } {
+  if (format.value === 'xlsx') return { xlsx: { cellType: cellType.value } }
   if (format.value === 'json') return { json: { indent: records.value === 'indented' } }
   return {
     csv: {
@@ -167,6 +183,7 @@ async function run(): Promise<void> {
   if (phase.value === 'running' || !fileBase.value) return
   phase.value = 'running'
   failure.value = null
+  success.value = false
   exportId.value = uuid()
   try {
     const outcome = await exportToPath(
@@ -196,7 +213,8 @@ async function run(): Promise<void> {
     doneCount.value = outcome.count
     donePath.value = desktop ? outcome.path : fileName.value
     if (outcome.download) openDownload(outcome.download)
-    phase.value = 'done'
+    success.value = true
+    phase.value = 'idle'
   } catch (error) {
     if (error instanceof RpcError && error.code === 'query.cancelled') {
       phase.value = 'idle'
@@ -227,7 +245,8 @@ async function stop(): Promise<void> {
        unseen (the lease still stops when the page dies). -->
   <UiWindow
     :title="t('export.title')"
-    class="h-[29rem] w-[32rem]"
+    class="w-[32rem]"
+    :class="windowClass"
     :closable="phase !== 'running'"
     @close="emit('close')"
   >
@@ -266,9 +285,14 @@ async function stop(): Promise<void> {
             <UiSegmented v-model="records" :options="recordsOptions" />
           </UiFormField>
         </div>
+        <div v-else-if="format === 'xlsx'" class="flex shrink-0 flex-col gap-1">
+          <UiFormField :label="t('export.cellType')">
+            <UiSegmented v-model="cellType" :options="cellTypeOptions" />
+          </UiFormField>
+        </div>
       </div>
 
-      <div class="flex shrink-0 flex-col gap-1">
+      <div v-if="format !== 'xlsx'" class="flex shrink-0 flex-col gap-1">
         <p class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground/60">
           {{ t('export.preview') }}
         </p>
@@ -291,6 +315,15 @@ async function stop(): Promise<void> {
             <TriangleAlert class="size-3 shrink-0 text-error-text" />
             <span class="truncate font-mono text-2xs text-error-text">
               {{ t('export.failed', { message: failure }) }}
+            </span>
+          </div>
+          <div
+            v-else-if="success"
+            class="flex h-7 items-center gap-2 rounded border border-border px-2"
+          >
+            <Check class="size-3 shrink-0 text-success-text" />
+            <span class="truncate text-xs text-foreground">
+              {{ t('export.done', { count: doneCount, path: donePath }) }}
             </span>
           </div>
           <template v-if="desktop">
@@ -334,17 +367,6 @@ async function stop(): Promise<void> {
             >
               <CircleStop class="size-3" />
               {{ t('export.stop') }}
-            </UiButton>
-          </div>
-        </template>
-        <template v-else>
-          <div class="flex h-7 items-center gap-2">
-            <Check class="size-3 shrink-0 text-success-text" />
-            <span class="truncate text-xs text-foreground">
-              {{ t('export.done', { count: doneCount, path: donePath }) }}
-            </span>
-            <UiButton variant="default" size="sm" class="ml-auto h-6" @click="emit('close')">
-              {{ t('export.close') }}
             </UiButton>
           </div>
         </template>

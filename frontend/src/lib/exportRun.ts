@@ -8,7 +8,7 @@ import { isDesktop } from '@/api/rpc'
 import { uuid } from '@/lib/id'
 import type { QueryLease } from '@/lib/queryLease'
 import { exportRows, type ExportWireOptions } from '@/api/query'
-import { type CsvOptions, type ExportFormat, type JsonOptions } from '@/lib/exportData'
+import { type CsvOptions, type ExportFormat, type JsonOptions, type XlsxOptions } from '@/lib/exportData'
 
 /** Open the desktop save dialog preloaded with the file name; null
  *  when the user cancelled or no desktop shell is present. */
@@ -32,8 +32,18 @@ export interface ExportTarget {
   filename: string
 }
 
-function toWireOptions(format: ExportFormat, options: { csv?: CsvOptions; json?: JsonOptions }): ExportWireOptions {
+function toWireOptions(
+  format: ExportFormat,
+  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions },
+): ExportWireOptions {
   if (format === 'json') return { indent: options.json?.indent }
+  if (format === 'xlsx') {
+    // Only the non-default typing crosses the wire; the server
+    // default is numeric.
+    const wire: ExportWireOptions = {}
+    if (options.xlsx?.cellType === 'text') wire.cell_type = 'text'
+    return wire
+  }
   const csv = options.csv ?? {}
   const wire: ExportWireOptions = {}
   if (csv.delimiter) wire.delimiter = csv.delimiter as ',' | ';' | '\t'
@@ -70,7 +80,7 @@ export async function exportToPath(
   lease: QueryLease,
   target: Omit<ExportTarget, 'filename'> & { path?: string; filename?: string },
   format: ExportFormat,
-  options: { csv?: CsvOptions; json?: JsonOptions } = {},
+  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } = {},
   overrides: { exportId?: string; wire?: ExportWireOptions } = {},
 ): Promise<{ count: number; path: string; download?: string }> {
   const exportId = overrides.exportId ?? uuid()
@@ -105,7 +115,7 @@ export async function exportFullSet(
   lease: QueryLease,
   target: ExportTarget,
   format: ExportFormat,
-  options: { csv?: CsvOptions; json?: JsonOptions } = {},
+  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } = {},
 ): Promise<ExportOutcome> {
   if (isDesktop()) {
     const path = await pickExportPath(target.filename, format)

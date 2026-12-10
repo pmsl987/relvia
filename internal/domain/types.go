@@ -105,6 +105,10 @@ type ExportOptions struct {
 	// Indent switches json from one compact record per line to an
 	// indented layout.
 	Indent bool `json:"indent,omitempty"`
+	// CellType picks the xlsx cell typing (spec-api §8): numeric (the
+	// default) writes plain integers and float/double as number cells;
+	// text writes every value as literal text.
+	CellType string `json:"cell_type,omitempty"`
 	// Overwrite is the write-target clause, not an encoding: true only
 	// when the caller already confirmed an overwrite (the native save
 	// dialog's replace prompt). Any other caller omits it, and a taken

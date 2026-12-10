@@ -122,12 +122,17 @@ describe('ExportWindow', () => {
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
   })
 
-  it('the done row echoes the path actually written, not the requested one', async () => {
+  it('the done row echoes the written path and rides in idle for the next run', async () => {
     exportToPathMock.mockResolvedValue({ count: 3, path: 'D:\\data\\users-1.csv' })
     const wrapper = mountWindow()
     await startRun(wrapper)
     expect(wrapper.text()).toContain('Exported 3 rows → D:\\data\\users-1.csv')
-    expect(button(wrapper, 'Close')).toBeTruthy()
+    // Done is a row, not a phase — the run button is back immediately
+    // and a second run goes straight through.
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(exportToPathMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Exported 3 rows → D:\\data\\users-1.csv')
   })
 
   it('the browser shell streams a server temp file and opens its one-shot download', async () => {
@@ -148,6 +153,29 @@ describe('ExportWindow', () => {
     expect(target.filename).toMatch(/\.csv$/)
     expect(openDownloadMock).toHaveBeenCalledWith('/export/download?token=t1')
     expect(wrapper.text()).toContain('Exported 5 rows →')
-    expect(button(wrapper, 'Close')).toBeTruthy()
+    expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
+  })
+
+  it('the xlsx axis swaps the csv options for cell typing and hides the preview', async () => {
+    exportToPathMock.mockResolvedValue({ count: 4, path: 'D:\\data\\users.xlsx' })
+    const wrapper = mountWindow()
+    await button(wrapper, 'Browse…').trigger('click')
+    await flushPromises()
+    await button(wrapper, 'xlsx').trigger('click')
+    // The csv-only controls and the server-encoded preview leave; the
+    // cell-typing axis takes their place.
+    expect(wrapper.text()).not.toContain('Delimiter')
+    expect(wrapper.text()).not.toContain('Sampled from')
+    expect(wrapper.text()).toContain('Cell values')
+    await button(wrapper, 'Plain text').trigger('click')
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(exportToPathMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ conn_id: 'c1' }),
+      'xlsx',
+      { xlsx: { cellType: 'text' } },
+      expect.anything(),
+    )
   })
 })

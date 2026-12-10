@@ -6,7 +6,7 @@
  * Options tune the wizard path; defaults are the quick path's rules.
  */
 
-export type ExportFormat = 'csv' | 'json'
+export type ExportFormat = 'csv' | 'json' | 'xlsx'
 
 /** A spreadsheet would execute these leading characters as a formula. */
 const FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
@@ -30,6 +30,14 @@ export interface CsvOptions {
 
 export interface JsonOptions {
   indent?: boolean
+}
+
+/** The xlsx cell typing: numeric (the default) writes plain integers
+ *  and float/double as number cells, text writes every value as
+ *  literal text. NULL is an empty cell and binary columns are the
+ *  length placeholder in both modes. */
+export interface XlsxOptions {
+  cellType?: 'numeric' | 'text'
 }
 
 function escapeForCharClass(text: string): string {

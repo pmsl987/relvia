@@ -231,6 +231,8 @@ export interface ExportWireOptions {
   bom?: boolean
   header?: boolean
   indent?: boolean
+  /** The xlsx cell typing; omitted = the server default (numeric). */
+  cell_type?: 'numeric' | 'text'
   overwrite?: boolean
 }
 
@@ -240,7 +242,7 @@ export interface ExportParams {
   table: string
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
-  format: 'csv' | 'json'
+  format: 'csv' | 'json' | 'xlsx'
   /** Target path from the desktop save dialog; empty in the browser
    *  channel — the server writes its own temp file instead. */
   path?: string

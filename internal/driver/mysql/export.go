@@ -33,12 +33,15 @@ type exportRules struct {
 	bom          bool
 	header       bool
 	indent       bool
+	cellType     string
 }
 
 // resolveExportRules layers the request options over the quick-path
-// defaults and rejects values outside the contract (spec-api §8).
-func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
-	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true}
+// defaults and rejects values outside the contract (spec-api §8). The
+// format gates its own options: cell_type is an xlsx option, the
+// other formats ignore it.
+func resolveExportRules(format string, options domain.ExportOptions) (exportRules, error) {
+	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true, cellType: "numeric"}
 	if options.Delimiter != "" {
 		switch options.Delimiter {
 		case ",", ";", "\t":
@@ -67,6 +70,17 @@ func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
 	}
 	if options.Header != nil {
 		rules.header = *options.Header
+	}
+	if format == "xlsx" {
+		switch options.CellType {
+		case "", "numeric":
+			rules.cellType = "numeric"
+		case "text":
+			rules.cellType = options.CellType
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "cell_type must be numeric or text"}, "")
+		}
 	}
 	rules.indent = options.Indent
 	return rules, nil
@@ -101,19 +115,19 @@ func createExportFile(path string) (*os.File, string, error) {
 	}
 }
 
-// Export streams every row matching the spec into path as csv or json.
-// The paging path follows the order columns (spec-api §8): an order
-// with its primary-key tiebreaker (NOT NULL, unique tuple) keysets
-// 1000-row pages; orders where keyset paging is unavailable — no
-// order, no primary key, or a nullable order column — run one
+// Export streams every row matching the spec into path as csv, json
+// or xlsx. The paging path follows the order columns (spec-api §8):
+// an order with its primary-key tiebreaker (NOT NULL, unique tuple)
+// keysets 1000-row pages; orders where keyset paging is unavailable —
+// no order, no primary key, or a nullable order column — run one
 // statement and stream it, one snapshot so concurrent writes cannot
 // duplicate or skip rows. Any failure removes the partial file. The
 // encoding rules are the export contract shared with the frontend
 // encoders (spec-api §8).
 func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
-	if format != "csv" && format != "json" {
+	if format != "csv" && format != "json" && format != "xlsx" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
-			map[string]any{"reason": "format must be csv or json"}, "")
+			map[string]any{"reason": "format must be csv, json or xlsx"}, "")
 	}
 	if path == "" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -126,7 +140,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 	// A request cursor names a grid page; the export always runs from
 	// the top (carrying one would silently export a subset).
 	spec.Cursor = nil
-	rules, err := resolveExportRules(options)
+	rules, err := resolveExportRules(format, options)
 	if err != nil {
 		return domain.ExportResult{}, err
 	}
@@ -160,19 +174,17 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 			return domain.ExportResult{}, err
 		}
 	}
-	writer := bufio.NewWriterSize(file, 64*1024)
-
-	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, format, where, whereArgs, writer, rules)
-	if exportErr == nil && format == "json" {
-		suffix := "]\n"
-		if written > 0 {
-			suffix = "\n]\n"
-		}
-		_, exportErr = writer.WriteString(suffix)
+	sink, sinkErr := newExportSink(format, file, rules, spec.Table)
+	if sinkErr != nil {
+		_ = file.Close()
+		_ = os.Remove(target)
+		return domain.ExportResult{}, sinkErr
 	}
+	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, sink, where, whereArgs)
 	if exportErr == nil {
-		exportErr = writer.Flush()
+		exportErr = sink.finish()
 	}
+	sink.discard()
 	if closeErr := file.Close(); exportErr == nil {
 		exportErr = closeErr
 	}
@@ -183,74 +195,123 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 	return domain.ExportResult{RowsWritten: written, Path: target}, nil
 }
 
-// exportBody carries the file-body state shared by the two paging
-// paths: the column shape (read from the result set), the resolved
-// encoding rules, and the json comma bookkeeping.
-type exportBody struct {
-	format      string
+// exportSink is the per-format file writer behind the shared export
+// loop (spec-api §8 导出编码): the loop pages the matching rows, the
+// sink encodes the file body. begin receives the result shape before
+// the first row; finish completes the body and flushes it to disk;
+// discard releases pending resources on every settle — after finish
+// or instead of it.
+type exportSink interface {
+	begin(columns, columnTypes []string) error
+	row(rawValues []sql.RawBytes) error
+	finish() error
+	discard()
+}
+
+// newExportSink builds the format's writer over an opened file.
+func newExportSink(format string, file *os.File, rules exportRules, table string) (exportSink, error) {
+	switch format {
+	case "csv":
+		return &csvSink{writer: bufio.NewWriterSize(file, 64*1024), rules: rules}, nil
+	case "json":
+		return &jsonSink{writer: bufio.NewWriterSize(file, 64*1024), rules: rules, firstRecord: true}, nil
+	case "xlsx":
+		return newXlsxSink(file, rules, table)
+	}
+	return nil, domain.NewError(domain.ErrCodeRpcBadParams,
+		map[string]any{"reason": "format must be csv, json or xlsx"}, "")
+}
+
+// csvSink writes the RFC 4180 body: an optional BOM and header line,
+// then one line per row with the shared quoting and formula-guard
+// rules.
+type csvSink struct {
+	writer  *bufio.Writer
+	rules   exportRules
+	columns []string
+}
+
+func (sink *csvSink) begin(columns, _ []string) error {
+	sink.columns = columns
+	if sink.rules.bom {
+		// The BOM makes Windows Excel decode UTF-8 directly.
+		if _, err := sink.writer.WriteString("\ufeff"); err != nil {
+			return err
+		}
+	}
+	if sink.rules.header {
+		return writeCsvLine(sink.writer, csvLineValues(columns, nil, sink.rules), sink.rules.delimiter)
+	}
+	return nil
+}
+
+func (sink *csvSink) row(rawValues []sql.RawBytes) error {
+	return writeCsvLine(sink.writer, csvLineValues(sink.columns, rawValues, sink.rules), sink.rules.delimiter)
+}
+
+func (sink *csvSink) finish() error {
+	return sink.writer.Flush()
+}
+
+func (sink *csvSink) discard() {}
+
+// jsonSink writes the record-array body: an opening bracket, one
+// record per row (the comma bookkeeping included), and the closing
+// bracket with the final flush.
+type jsonSink struct {
+	writer      *bufio.Writer
 	rules       exportRules
 	columns     []string
 	columnTypes []string
 	firstRecord bool
 }
 
-// begin reads the column shape from the result set and writes the
-// prelude: the csv BOM and header line, or the json opening bracket.
-func (body *exportBody) begin(rows *sql.Rows, writer *bufio.Writer) error {
-	names, types, err := resultShape(rows)
-	if err != nil {
-		return err
-	}
-	body.columns, body.columnTypes = names, types
-	if body.format == "csv" {
-		if body.rules.bom {
-			// The BOM makes Windows Excel decode UTF-8 directly.
-			if _, err := writer.WriteString("\ufeff"); err != nil {
-				return err
-			}
-		}
-		if body.rules.header {
-			if err := writeCsvLine(writer, csvLineValues(body.columns, nil, body.rules), body.rules.delimiter); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	_, err = writer.WriteString("[")
+func (sink *jsonSink) begin(columns, columnTypes []string) error {
+	sink.columns, sink.columnTypes = columns, columnTypes
+	_, err := sink.writer.WriteString("[")
 	return err
 }
 
-// writeRow encodes one scanned row into the file body.
-func (body *exportBody) writeRow(writer *bufio.Writer, rawValues []sql.RawBytes) error {
-	if body.format == "csv" {
-		return writeCsvLine(writer, csvLineValues(body.columns, rawValues, body.rules), body.rules.delimiter)
-	}
+func (sink *jsonSink) row(rawValues []sql.RawBytes) error {
 	separator := ""
-	if !body.firstRecord {
+	if !sink.firstRecord {
 		separator = ","
 	}
-	line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(body.columns, body.columnTypes, rawValues, body.rules.indent))
-	if _, err := writer.WriteString(line); err != nil {
+	line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(sink.columns, sink.columnTypes, rawValues, sink.rules.indent))
+	if _, err := sink.writer.WriteString(line); err != nil {
 		return err
 	}
-	body.firstRecord = false
+	sink.firstRecord = false
 	return nil
 }
 
-// exportRows picks the paging path (spec-api §8) and writes the file
-// body; the json closing bracket belongs to the caller.
-func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+func (sink *jsonSink) finish() error {
+	suffix := "]\n"
+	if !sink.firstRecord {
+		suffix = "\n]\n"
+	}
+	if _, err := sink.writer.WriteString(suffix); err != nil {
+		return err
+	}
+	return sink.writer.Flush()
+}
+
+func (sink *jsonSink) discard() {}
+
+// exportRows picks the paging path (spec-api §8) and hands the rows
+// to the format sink.
+func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
 	keyTerms, stream, err := resolveKeysetKey(ctx, db, spec)
 	if err != nil {
 		return 0, err
 	}
 	if stream {
-		return exportStream(ctx, db, cfg, spec, format, where, whereArgs, writer, rules)
+		return exportStream(ctx, db, cfg, spec, sink, where, whereArgs)
 	}
 	// The keyset path pages on the order and its primary-key
 	// tiebreaker, so the file rows carry the same deterministic order.
 	spec.Order = keyTerms
-	return exportKeyset(ctx, db, cfg, spec, format, where, whereArgs, writer, rules)
+	return exportKeyset(ctx, db, cfg, spec, sink, where, whereArgs)
 }
 
 // resolveKeysetKey decides the paging path and resolves the keyset
@@ -323,11 +384,12 @@ func resolveKeysetKey(ctx context.Context, db *sql.DB, spec domain.QuerySpec) ([
 // value that
 // comes back NULL anyway is a broken contract and fails loudly — there
 // is no offset fallback to quietly absorb it.
-func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
 	offset := 0
 	written := int64(0)
 	progress := exportprogress.Counter(spec.QueryID)
-	var body *exportBody
+	began := false
+	var columns []string
 	var keyIndexes []int
 	var cursor *domain.Cursor
 
@@ -368,21 +430,26 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 				nil, err.Error())
 		}
 
-		if body == nil {
-			body = &exportBody{format: format, rules: rules, firstRecord: true}
-			if err := body.begin(rows, writer); err != nil {
+		if !began {
+			names, types, err := resultShape(rows)
+			if err != nil {
 				rows.Close()
 				return 0, err
 			}
-			keyIndexes = orderKeyIndexes(spec.Order, body.columns)
+			if err := sink.begin(names, types); err != nil {
+				rows.Close()
+				return 0, err
+			}
+			keyIndexes = orderKeyIndexes(spec.Order, names)
 			if keyIndexes == nil {
 				rows.Close()
 				return 0, domain.NewError(domain.ErrCodeDriverQuery,
 					map[string]any{"reason": "order columns missing from the export result"}, "")
 			}
+			columns = names
+			began = true
 		}
-
-		scanArgs, rawValues := rawScanArgs(body.columns)
+		scanArgs, rawValues := rawScanArgs(columns)
 		keysetOK := true
 		var cursorValues []any
 		count := 0
@@ -399,7 +466,7 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 					keysetOK = false
 				}
 			}
-			if err := body.writeRow(writer, rawValues); err != nil {
+			if err := sink.row(rawValues); err != nil {
 				rows.Close()
 				return 0, err
 			}
@@ -437,7 +504,7 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 // exportStream writes the matching rows from one unbounded statement —
 // a single snapshot, no paging. This is the path for orders where
 // keyset paging is unavailable, and for no order at all.
-func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
 	query, args, err := buildSelect(spec, where, whereArgs, 0, 0)
 	if err != nil {
 		return 0, err
@@ -462,18 +529,21 @@ func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 	}
 	defer rows.Close()
 
-	body := &exportBody{format: format, rules: rules, firstRecord: true}
-	if err := body.begin(rows, writer); err != nil {
+	names, types, err := resultShape(rows)
+	if err != nil {
 		return 0, err
 	}
-	scanArgs, rawValues := rawScanArgs(body.columns)
+	if err := sink.begin(names, types); err != nil {
+		return 0, err
+	}
+	scanArgs, rawValues := rawScanArgs(names)
 	progress := exportprogress.Counter(spec.QueryID)
 	written := int64(0)
 	for rows.Next() {
 		if err := rows.Scan(scanArgs...); err != nil {
 			return 0, fmt.Errorf("mysql: export scan row: %w", err)
 		}
-		if err := body.writeRow(writer, rawValues); err != nil {
+		if err := sink.row(rawValues); err != nil {
 			return 0, err
 		}
 		written++

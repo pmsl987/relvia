@@ -1019,17 +1019,12 @@ async function exportTable(format: ExportFormat): Promise<void> {
             v-for="entry in [
               { key: 'csv', format: 'csv' },
               { key: 'json', format: 'json' },
+              { key: 'xlsx', format: 'xlsx' },
             ]"
             :key="entry.key"
             @click="exportTable(entry.format as ExportFormat)"
           >
             {{ t(`export.${entry.key}`) }}
-          </UiPopoverItem>
-          <UiPopoverItem @click="showPlannedNotice()">
-            {{ t('export.xlsx') }}
-            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ t('editorMenu.planned') }}
-            </span>
           </UiPopoverItem>
           <div class="mx-2 my-1 h-px bg-border" />
           <UiPopoverItem

@@ -15,7 +15,7 @@ import (
 // defaults and the wizard-tunable options.
 
 func defaultRules() exportRules {
-	rules, err := resolveExportRules(domain.ExportOptions{})
+	rules, err := resolveExportRules("csv", domain.ExportOptions{})
 	if err != nil {
 		panic(err)
 	}
@@ -98,7 +98,7 @@ func TestCsvCell(t *testing.T) {
 }
 
 func TestCsvOptionRules(t *testing.T) {
-	semicolon, err := resolveExportRules(domain.ExportOptions{
+	semicolon, err := resolveExportRules("csv", domain.ExportOptions{
 		Delimiter:    ";",
 		NullLiteral:  "NULL",
 		FormulaGuard: func() *bool { value := false; return &value }(),
@@ -119,7 +119,7 @@ func TestCsvOptionRules(t *testing.T) {
 		t.Errorf("guard off keeps the raw text: %q", got)
 	}
 
-	emptyNull, err := resolveExportRules(domain.ExportOptions{NullLiteral: "EMPTY"})
+	emptyNull, err := resolveExportRules("csv", domain.ExportOptions{NullLiteral: "EMPTY"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +127,19 @@ func TestCsvOptionRules(t *testing.T) {
 		t.Errorf("EMPTY null literal writes an empty field: %q", got)
 	}
 
-	if _, err := resolveExportRules(domain.ExportOptions{Delimiter: "|"}); err == nil {
+	if _, err := resolveExportRules("csv", domain.ExportOptions{Delimiter: "|"}); err == nil {
 		t.Error("delimiter outside the contract must be rejected")
 	}
-	if _, err := resolveExportRules(domain.ExportOptions{NullLiteral: "nil"}); err == nil {
+	if _, err := resolveExportRules("csv", domain.ExportOptions{NullLiteral: "nil"}); err == nil {
 		t.Error("null literal outside the contract must be rejected")
+	}
+	// cell_type is an xlsx option: the other formats ignore it, xlsx
+	// rejects values outside the contract.
+	if _, err := resolveExportRules("csv", domain.ExportOptions{CellType: "bogus"}); err != nil {
+		t.Errorf("csv must ignore cell_type: %v", err)
+	}
+	if _, err := resolveExportRules("xlsx", domain.ExportOptions{CellType: "bogus"}); err == nil {
+		t.Error("cell_type outside the contract must be rejected for xlsx")
 	}
 }
 
