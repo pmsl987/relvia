@@ -158,18 +158,20 @@ describe('ExportWindow', () => {
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
   })
 
-  it('the xlsx axis swaps the csv options for cell typing and hides the preview', async () => {
+  it('the xlsx axis swaps the csv options for cell typing', async () => {
     exportToPathMock.mockResolvedValue({ count: 4, path: 'D:\\data\\users.xlsx' })
     const wrapper = mountWindow()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
     await wrapper.find('input.font-mono').setValue('demo')
-    await button(wrapper, 'xlsx').trigger('click')
+    // The axes are painted segments over sr-only radios - the radio,
+    // not a button, is the interactive element.
+    await wrapper.find('input[value="xlsx"]').setValue()
     // The csv-only controls leave; the cell-typing axis takes their
     // place.
     expect(wrapper.text()).not.toContain('Delimiter')
     expect(wrapper.text()).toContain('Cell values')
-    await button(wrapper, 'Plain text').trigger('click')
+    await wrapper.find('input[value="text"]').setValue()
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledWith(
