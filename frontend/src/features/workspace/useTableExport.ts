@@ -54,13 +54,6 @@ export function useTableExport(
   // scope of the export.
   const exportAllDisabled = computed(() => context().result?.total === undefined)
 
-  /** The loaded page as the wizard's loaded-scope source. */
-  const loadedExportContext = computed(() => {
-    const page = context().result
-    if (!page) return null
-    return { columns: page.columns.map((column) => column.name), rows: page.rows }
-  })
-
   async function exportAll(format: ExportFormat): Promise<void> {
     exportMenu.value = null
     if (exporting.value) return
@@ -101,7 +94,6 @@ export function useTableExport(
     exportNotice,
     exportWizard,
     exportAllDisabled,
-    loadedExportContext,
     exportAll,
   }
 }

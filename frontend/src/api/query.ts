@@ -184,9 +184,12 @@ export function execSql(params: {
   )
 }
 
-/** Abort an in-flight query (no-op when it already finished). */
+/** Abort an in-flight query (no-op when it already finished). A short
+ *  cap: a hung cancel must never hold the Stop button for the full
+ *  default timeout — the call is idempotent, a failed one can simply
+ *  be repeated. */
 export function cancelQuery(queryId: string): Promise<unknown> {
-  return rpc('query.cancel', { query_id: queryId })
+  return rpc('query.cancel', { query_id: queryId }, { timeoutMs: 5000 })
 }
 
 /** Renew the presence proof of in-flight read queries (query.renew).
@@ -218,7 +221,9 @@ async function cancelOnTimeout<T>(
 // ---- File export (spec-api: query.export streams the full match set) ----
 
 /** Encoding options of one export (spec-api §8); omitted fields mean
- *  the quick-path defaults. */
+ *  the quick-path defaults. `overwrite` is the write-target clause,
+ *  not an encoding: true only when the caller already confirmed the
+ *  replace (the native save dialog). */
 export interface ExportWireOptions {
   delimiter?: ',' | ';' | '\t'
   null_literal?: '\\N' | 'NULL' | 'EMPTY'
@@ -226,6 +231,7 @@ export interface ExportWireOptions {
   bom?: boolean
   header?: boolean
   indent?: boolean
+  overwrite?: boolean
 }
 
 export interface ExportParams {
@@ -243,6 +249,10 @@ export interface ExportParams {
 
 export interface ExportResult {
   rows_written: number
+  /** The file actually written: a taken target takes a sequence
+   *  suffix (the export never overwrites), so the done readout shows
+   *  this, not the requested path. */
+  path: string
 }
 
 /** Stream every matching row into a file server-side; the partial file

@@ -21,6 +21,7 @@ import QueryResultPanel from './QueryResultPanel.vue'
 import { useSqlExecution } from './useSqlExecution'
 import { splitStatements } from '@/components/sql/statementSplitter'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import { useRiskGuard } from '@/lib/riskGuard'
 
 const props = defineProps<{ tab: QueryTabInfo }>()
 
@@ -96,14 +97,14 @@ const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExe
 
 // A new run invalidates the focused-cell mirror in the value editor —
 // the projected cell belongs to a result set about to disappear.
-// The run state also feeds the tab-strip busy sweep.
-watch(
-  running,
-  (busy) => {
-    if (busy) workspace.previewCell = null
-    workspace.setTabStatus(props.tab.id, { busy, pending: 0 })
-  },
-  { immediate: true },
+watch(running, (busy) => {
+  if (busy) workspace.previewCell = null
+})
+// The run state feeds the tab-strip busy sweep.
+useRiskGuard(
+  props.tab.id,
+  () => running.value,
+  () => 0,
 )
 
 const selectedId = ref('')
@@ -254,7 +255,6 @@ onMounted(() => {
   window.addEventListener('mouseup', onSplitEnd)
 })
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   // Closing after the discard confirm also stops the server-side run.
   if (running.value) void cancel()
   shellObserver.disconnect()

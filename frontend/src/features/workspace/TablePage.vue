@@ -55,6 +55,7 @@ import { dataCellMenu } from './dataCellMenu'
 import { findGridMatches } from '@/lib/gridFind'
 import { RpcError } from '@/api/rpc'
 import { rpcErrorMessage } from '@/lib/errors'
+import { useRiskGuard } from '@/lib/riskGuard'
 import { mysqlDateKind } from '@/lib/dateInput'
 import { isStringType } from '@/lib/mysqlTypes'
 import GridFindStrip from './GridFindStrip.vue'
@@ -629,21 +630,15 @@ const filterBarEl = ref<InstanceType<typeof FilterBar> | null>(null)
 
 // Tab-strip mirror: this tab's busy/dirty status lives in the store so
 // the strip can signal it while another tab is active.
-watch(
-  [loading, applyBusy, () => edit.pending.value.rows],
-  () => {
-    workspace.setTabStatus(props.tab.id, {
-      busy: loading.value || applyBusy.value,
-      pending: edit.pending.value.rows,
-    })
-  },
-  { immediate: true },
+useRiskGuard(
+  props.tab.id,
+  () => loading.value || applyBusy.value,
+  () => edit.pending.value.rows,
 )
 // Closing the tab (after the discard confirm) kills its in-flight
 // work: the load (and its COUNT sidecar) cancels, an applying
 // transaction rolls back server-side.
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   if (edit.applying.value) void edit.cancelApply()
   else if (loading.value) void cancelLoad()
 })
@@ -950,7 +945,6 @@ const {
   exportNotice,
   exportWizard,
   exportAllDisabled,
-  loadedExportContext,
   exportAll,
 } = useTableExport(() => ({
   connectionId: props.tab.connectionId,
@@ -960,6 +954,20 @@ const {
   order: effectiveOrder(),
   result: result.value,
 }))
+
+// The export window takes a snapshot of the filter and order at open
+// time: tab edits under an open window never drift into its run.
+const exportSnapshot = ref<{ where?: string; order?: { column: string; dir: 'asc' | 'desc' }[] }>(
+  {},
+)
+function openExportWizard(): void {
+  exportSnapshot.value = {
+    where: whereText.value || undefined,
+    order: effectiveOrder(),
+  }
+  exportWizard.value = true
+  exportMenu.value = null
+}
 
 // Column visibility lives in a right-edge panel at the table's full
 // height (ColumnPanel); changes are seen at once on the grid next to it.
@@ -1375,7 +1383,7 @@ onMounted(async () => {
             </span>
           </UiPopoverItem>
           <div class="mx-2 my-1 h-px bg-border" />
-          <UiPopoverItem @click="exportWizard = true; exportMenu = null">
+          <UiPopoverItem @click="openExportWizard">
             {{ t('export.advanced') }}
           </UiPopoverItem>
         </UiPopoverMenu>
@@ -1773,16 +1781,16 @@ onMounted(async () => {
       @close="exportNotice = null"
     />
 
-    <!-- advanced export: scope (all/loaded), format, encoding options -->
+    <!-- advanced export: format, encoding options, demo preview over a
+         fixed footer stage -->
     <ExportWindow
       v-if="exportWizard"
       :connection-id="tab.connectionId"
       :schema="tab.schema"
       :table="tab.table"
-      :where="whereText"
-      :order="effectiveOrder()"
-      :loaded="loadedExportContext"
-      @notice="exportNotice = $event"
+      :where="exportSnapshot.where"
+      :order="exportSnapshot.order"
+      :tab-id="tab.id"
       @close="exportWizard = false"
     />
   </div>

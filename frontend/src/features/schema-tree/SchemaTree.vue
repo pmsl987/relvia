@@ -1061,7 +1061,6 @@ async function exportTable(format: ExportFormat): Promise<void> {
       :connection-id="tableExportWizard.connectionId"
       :schema="tableExportWizard.schema"
       :table="tableExportWizard.table"
-      @notice="exportNotice = $event"
       @close="tableExportWizard = null"
     />
   </div>

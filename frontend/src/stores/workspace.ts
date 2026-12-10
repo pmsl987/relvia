@@ -278,6 +278,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     dockContext: DockContext | null
     structureApplied: StructureApplied | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
+    overlayRisk: number
     closeWindowRequested: boolean
     workspaceReset: boolean
   } => ({
@@ -291,6 +292,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     valueEditorFocusTick: 0, // the open verb's focus request (never persisted)
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
+    overlayRisk: 0, // window-level risk (the export window), outside any tab (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceMain
     // The persisted state was unreadable and the session started from
     // scratch — the notice owes the user that fact (never persisted).
@@ -320,8 +322,8 @@ export const useWorkspaceStore = defineStore('workspace', {
         return !!status && (status.pending > 0 || status.busy)
       }
     },
-    anyTabAtRisk(): boolean {
-      return this.tabs.some((tab) => this.tabAtRisk(tab.id))
+    anyTabAtRisk(state): boolean {
+      return this.tabs.some((tab) => this.tabAtRisk(tab.id)) || state.overlayRisk > 0
     },
     /** The bottom chrome the value editor clears on the active page:
      *  grid pages carry a verb bar over a readout footer (29px each);

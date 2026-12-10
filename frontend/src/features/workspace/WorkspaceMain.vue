@@ -347,6 +347,9 @@ function copyTabName(): void {
               : t('workspace.closeConfirmBodyBusy', quitStakes)
           }}
         </p>
+        <p v-if="workspace.overlayRisk > 0" class="text-xs">
+          {{ t('workspace.quitConfirmExporting') }}
+        </p>
         <div class="flex justify-end gap-2 pt-1">
           <UiButton variant="default" @click="answerQuit(false)">
             {{ t('workspace.closeConfirmCancel') }}

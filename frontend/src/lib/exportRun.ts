@@ -29,11 +29,58 @@ async function pickExportPath(filename: string, format: ExportFormat): Promise<s
   return path || null
 }
 
-/** Run the server-side stream; resolves with the row count. The stream
- *  has no wall-clock cap: the caller's lease is the reclaim path. */
-async function runServerExport(params: Parameters<typeof exportRows>[0]): Promise<number> {
-  const done = await exportRows(params)
-  return done.rows_written
+/** The export target path from the window's directory and file name;
+ *  the desktop shell is Windows-first, so the separator is fixed. */
+export function assemblePath(dir: string, fileName: string): string {
+  return `${dir.replace(/[\\/]+$/, '')}\\${fileName}`
+}
+
+/** Run the server-side stream into an already-assembled path (the
+ *  export window); resolves with the row count and the path actually
+ *  written — a taken target takes a sequence suffix. The stream has
+ *  no wall-clock cap: the caller's lease is the reclaim path. The
+ *  caller owns exportId (the Stop verb cancels it) and may override
+ *  the wire options (the confirmed overwrite of the quick path). */
+export async function exportToPath(
+  lease: QueryLease,
+  target: Omit<ExportTarget, 'filename'> & { path: string },
+  format: ExportFormat,
+  options: { csv?: CsvOptions; json?: JsonOptions } = {},
+  overrides: { exportId?: string; wire?: ExportWireOptions } = {},
+): Promise<{ count: number; path: string }> {
+  const exportId = overrides.exportId ?? uuid()
+  const done = await lease.run(exportId, () =>
+    exportRows({
+      conn_id: target.conn_id,
+      schema: target.schema,
+      table: target.table,
+      where: target.where,
+      order: target.order,
+      format,
+      path: target.path,
+      options: overrides.wire ?? toWireOptions(format, options),
+      query_id: exportId,
+    }),
+  )
+  return { count: done.rows_written, path: done.path }
+}
+
+/** The full match set of one target, paged through the query channel
+ *  and downloaded by the browser (the export window's browser path;
+ *  the browser's server-stream channel is not wired yet). */
+export async function exportToDownload(
+  target: ExportTarget,
+  format: ExportFormat,
+  options: { csv?: CsvOptions; json?: JsonOptions } = {},
+): Promise<{ count: number }> {
+  const page = await fetchAllMatching(target)
+  const names = page.columns.map((column) => column.name)
+  const content =
+    format === 'csv'
+      ? toCsv(names, page.rows, options.csv)
+      : toJsonRecords(names, page.rows, options.json)
+  downloadTextFile(target.filename, content, format === 'csv' ? 'text/csv' : 'application/json')
+  return { count: page.rows.length }
 }
 
 /** The full match set of one target, paged through the query channel
@@ -122,28 +169,18 @@ export async function exportFullSet(
   if (isDesktop()) {
     const path = await pickExportPath(target.filename, format)
     if (!path) return { kind: 'cancelled' }
-    const exportId = uuid()
-    const count = await lease.run(exportId, () =>
-      runServerExport({
-        conn_id: target.conn_id,
-        schema: target.schema,
-        table: target.table,
-        where: target.where,
-        order: target.order,
-        format,
-        path,
-        options: toWireOptions(format, options),
-        query_id: exportId,
-      }),
+    // The dialog's replace prompt is the user's explicit overwrite —
+    // pass it through so the server writes in place instead of
+    // numbering beside.
+    const { count, path: written } = await exportToPath(
+      lease,
+      { ...target, path },
+      format,
+      options,
+      { wire: { ...toWireOptions(format, options), overwrite: true } },
     )
-    return { kind: 'saved', count, path }
+    return { kind: 'saved', count, path: written }
   }
-  const page = await fetchAllMatching(target)
-  const names = page.columns.map((column) => column.name)
-  const content =
-    format === 'csv'
-      ? toCsv(names, page.rows, options.csv)
-      : toJsonRecords(names, page.rows, options.json)
-  downloadTextFile(target.filename, content, format === 'csv' ? 'text/csv' : 'application/json')
-  return { kind: 'downloaded', count: page.rows.length }
+  const { count } = await exportToDownload(target, format, options)
+  return { kind: 'downloaded', count }
 }

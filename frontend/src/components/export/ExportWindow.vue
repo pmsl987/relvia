@@ -1,214 +1,365 @@
 <script setup lang="ts">
 /**
- * The advanced-export window (wizard form, one screen): scope, format,
- * and per-format encoding options over the same encoders and export
- * channel the quick path uses. Data-level hosts (table tab) pass the
- * current filter/order and the loaded page; object-level hosts (tree)
- * omit them and export the whole table.
+ * The advanced-export window (one screen): the format axis with its
+ * encoding options, a demo preview running the real encoders over
+ * fixed sample rows (never real data), and a footer owning the run
+ * states — idle / running / done, the failed row riding in idle.
+ * Data-level hosts pass the filter/order snapshot taken at open;
+ * object-level hosts omit them and export the whole table. The desktop
+ * path assembles the target path in the window (directory + name +
+ * suffix) and streams server-side; the browser path pages the query
+ * channel and downloads — the browser's server-stream channel is not
+ * wired yet.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Loader2 } from 'lucide-vue-next'
+import { Check, CircleStop, Loader2, TriangleAlert } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
-import UiSelect from '@/components/ui/UiSelect.vue'
-import type { SelectOption } from '@/components/ui/UiSelect.vue'
+import UiFileInput from '@/components/ui/UiFileInput.vue'
+import UiFormField from '@/components/ui/UiFormField.vue'
+import UiSegmented from '@/components/ui/UiSegmented.vue'
+import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
-import { RpcError } from '@/api/rpc'
-import { cancelQuery, executeQuery } from '@/api/query'
+import { RpcError, isDesktop } from '@/api/rpc'
+import { cancelQuery } from '@/api/query'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
+import { useRiskGuard } from '@/lib/riskGuard'
 import {
-  downloadTextFile,
+  EXPORT_SAMPLE_COLUMNS,
+  EXPORT_SAMPLE_ROWS,
   exportFileName,
   toCsv,
   toJsonRecords,
+  type CsvOptions,
   type ExportFormat,
+  type JsonOptions,
   type NullLiteral,
 } from '@/lib/exportData'
-import { exportFullSet } from '@/lib/exportRun'
+import { assemblePath, exportToDownload, exportToPath } from '@/lib/exportRun'
 
 const props = defineProps<{
   connectionId: string
   schema: string
   table: string
-  /** Data-level context: the tab's current WHERE text and effective
-   *  order; the loaded page enables the loaded scope. */
+  /** The filter/order snapshot taken at open: tab changes during the
+   *  run never reach here. Absent on the tree host — the whole table
+   *  exports. */
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
-  loaded?: { columns: string[]; rows: unknown[][] } | null
+  /** The host tab's id; absent on the tree host. */
+  tabId?: string
 }>()
-const emit = defineEmits<{
-  close: []
-  notice: [payload: { message: string; tone: 'attention' | 'success' }]
-}>()
+const emit = defineEmits<{ close: [] }>()
 
 const { t } = useI18n()
+const desktop = isDesktop()
 // The dialog's presence lease: the server export stream renews while
-// the dialog lives, and the server reaps it when the dialog closes.
+// the window lives, and the server reaps it when the window closes.
 const lease = useQueryLease()
 
-const scope = ref<'all' | 'loaded'>('all')
 const format = ref<ExportFormat>('csv')
 const delimiter = ref<',' | ';' | '\t'>(',')
 const nullLiteral = ref<NullLiteral>('\\N')
-const formulaGuard = ref(true)
-const bom = ref(true)
 const header = ref(true)
-const indent = ref(false)
-const exporting = ref(false)
+const bom = ref(true)
+const formulaGuard = ref(true)
+const records = ref<'compact' | 'indented'>('compact')
 
-const scopeOptions = computed<SelectOption[]>(() => {
-  if (props.loaded) {
-    return [
-      { value: 'all', label: t('export.scopeAllFiltered', { count: scopeTotal.value ?? '…' }) },
-      { value: 'loaded', label: t('export.scopeLoaded', { count: props.loaded.rows.length }) },
-    ]
-  }
-  return [{ value: 'all', label: t('export.scopeAllPlain') }]
-})
+// ---- the run state machine: the footer moves only on the export
+// call's own settle — a settled cancel returns to idle, a settled run
+// to done, anything else to idle with the failed row.
+type Phase = 'idle' | 'running' | 'done'
+const phase = ref<Phase>('idle')
+const failure = ref<string | null>(null)
+const doneCount = ref(0)
+const donePath = ref('')
+const cancelInFlight = ref(false)
+const exportId = ref('')
 
-// The filtered row total, counted once for the scope readout: the tab
-// keeps no total (a COUNT on a big table costs seconds per load), so
-// the export asks for it when it opens.
-const scopeTotal = ref<number | null>(null)
-const scopeQueryId = uuid()
+// The run registers into the close guards: the window itself stops
+// being closable, and the app-level exit handshake asks.
+useRiskGuard(props.tabId, () => phase.value === 'running', () => 0)
 
-onMounted(async () => {
-  if (props.where === undefined) return
-  try {
-    const counted = await executeQuery({
-      conn_id: props.connectionId,
-      schema: props.schema,
-      table: props.table,
-      where: props.where,
-      page: { offset: 0, limit: 1 },
-      include_total: true,
-      query_id: scopeQueryId,
-    })
-    scopeTotal.value = counted.total ?? null
-  } catch {
-    // A failed count leaves the readout at its ellipsis; the export
-    // itself reports through the notice.
-  }
-})
-
-onBeforeUnmount(() => {
-  void cancelQuery(scopeQueryId).catch(() => {})
-})
-
-const formatOptions = computed<SelectOption[]>(() => [
+const formatOptions = computed<SegmentedOption[]>(() => [
   { value: 'csv', label: t('export.csv') },
   { value: 'json', label: t('export.json') },
+  { value: 'xlsx', label: t('export.xlsx'), disabled: true, hint: t('export.planned') },
+  { value: 'sql', label: t('export.sql'), disabled: true, hint: t('export.planned') },
 ])
 
-const delimiterOptions = computed<SelectOption[]>(() => [
+const delimiterOptions = computed<SegmentedOption[]>(() => [
   { value: ',', label: t('export.delimComma') },
   { value: ';', label: t('export.delimSemicolon') },
   { value: '\t', label: t('export.delimTab') },
 ])
 
-const nullOptions = computed<SelectOption[]>(() => [
+const nullOptions = computed<SegmentedOption[]>(() => [
   { value: '\\N', label: t('export.nullBackslash') },
   { value: 'NULL', label: t('export.nullWord') },
   { value: 'EMPTY', label: t('export.nullEmpty') },
 ])
 
-const csvOptions = () => ({
-  delimiter: delimiter.value,
-  nullLiteral: nullLiteral.value,
-  formulaGuard: formulaGuard.value,
-  bom: bom.value,
-  header: header.value,
+const recordsOptions = computed<SegmentedOption[]>(() => [
+  { value: 'compact', label: t('export.recordsCompact') },
+  { value: 'indented', label: t('export.recordsIndented') },
+])
+
+// ---- the destination row (desktop only): the directory comes from
+// the native picker, the name is edited in place, the suffix follows
+// the format. The field starts empty — exporting waits for a directory
+// (no invented default, no memory of the last one). The initial value
+// passes the same sanitize: schema and table names may carry separator
+// characters.
+const dir = ref('')
+const fileBase = ref(sanitizeFileName(exportFileName(props.schema, props.table, 'csv').replace(/\.csv$/, '')))
+const fileName = computed(() => `${fileBase.value}.${format.value}`)
+function sanitizeFileName(value: string): string {
+  return value.replace(/[/\\:*?"<>|]/g, '')
+}
+function onNameInput(value: string): void {
+  fileBase.value = sanitizeFileName(value)
+}
+
+async function changeDir(): Promise<void> {
+  const { Dialogs } = await import('@wailsio/runtime')
+  const picked = await Dialogs.OpenFile({
+    CanChooseDirectories: true,
+    CanChooseFiles: false,
+    CanCreateDirectories: true,
+  })
+  const first = Array.isArray(picked) ? picked[0] : picked
+  if (first) dir.value = first
+}
+
+// ---- the demo preview: the real encoders over the fixed sample rows.
+const previewRows = EXPORT_SAMPLE_ROWS.slice(0, 3)
+const preview = computed(() => {
+  if (format.value === 'csv') {
+    return toCsv(EXPORT_SAMPLE_COLUMNS, previewRows, {
+      delimiter: delimiter.value,
+      nullLiteral: nullLiteral.value,
+      formulaGuard: formulaGuard.value,
+      bom: bom.value,
+      header: header.value,
+    })
+  }
+  return toJsonRecords(EXPORT_SAMPLE_COLUMNS, previewRows, {
+    indent: records.value === 'indented',
+  })
 })
 
+function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions } {
+  if (format.value === 'json') return { json: { indent: records.value === 'indented' } }
+  return {
+    csv: {
+      delimiter: delimiter.value,
+      nullLiteral: nullLiteral.value,
+      formulaGuard: formulaGuard.value,
+      bom: bom.value,
+      header: header.value,
+    },
+  }
+}
+
 async function run(): Promise<void> {
-  if (exporting.value) return
-  exporting.value = true
+  if (phase.value === 'running' || !fileBase.value) return
+  phase.value = 'running'
+  failure.value = null
+  exportId.value = uuid()
   try {
-    if (scope.value === 'loaded' && props.loaded) {
-      const content =
-        format.value === 'csv'
-          ? toCsv(props.loaded.columns, props.loaded.rows, csvOptions())
-          : toJsonRecords(props.loaded.columns, props.loaded.rows, { indent: indent.value })
-      downloadTextFile(
-        exportFileName(props.schema, props.table, format.value),
-        content,
-        format.value === 'csv' ? 'text/csv' : 'application/json',
+    if (desktop) {
+      const outcome = await exportToPath(
+        lease,
+        {
+          conn_id: props.connectionId,
+          schema: props.schema,
+          table: props.table,
+          where: props.where,
+          order: props.order,
+          path: assemblePath(dir.value, fileName.value),
+        },
+        format.value,
+        encodingOptions(),
+        { exportId: exportId.value },
       )
-      emit('close')
+      doneCount.value = outcome.count
+      donePath.value = outcome.path
+    } else {
+      const outcome = await exportToDownload(
+        {
+          conn_id: props.connectionId,
+          schema: props.schema,
+          table: props.table,
+          where: props.where,
+          order: props.order,
+          filename: fileName.value,
+        },
+        format.value,
+        encodingOptions(),
+      )
+      doneCount.value = outcome.count
+      donePath.value = fileName.value
+    }
+    phase.value = 'done'
+  } catch (error) {
+    if (error instanceof RpcError && error.code === 'query.cancelled') {
+      phase.value = 'idle'
       return
     }
-    const outcome = await exportFullSet(
-      lease,
-      {
-        conn_id: props.connectionId,
-        schema: props.schema,
-        table: props.table,
-        where: props.where || undefined,
-        order: props.order,
-        filename: exportFileName(props.schema, props.table, format.value),
-      },
-      format.value,
-      format.value === 'csv' ? { csv: csvOptions() } : { json: { indent: indent.value } },
-    )
-    if (outcome.kind === 'saved') {
-      emit('notice', { message: t('export.done', { count: outcome.count, path: outcome.path }), tone: 'success' })
-    }
-    if (outcome.kind !== 'cancelled') emit('close')
-  } catch (error) {
-    emit('notice', {
-      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-      tone: 'attention',
-    })
+    failure.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    phase.value = 'idle'
+  }
+}
+
+async function stop(): Promise<void> {
+  // One cancel request at a time; a failed one just re-enables the
+  // button — the retry is the next click (the verb is idempotent).
+  if (phase.value !== 'running' || cancelInFlight.value) return
+  cancelInFlight.value = true
+  try {
+    await cancelQuery(exportId.value)
+  } catch {
+    // The footer only moves on the export's own settle.
   } finally {
-    exporting.value = false
+    cancelInFlight.value = false
   }
 }
 </script>
 
 <template>
-  <UiWindow :title="t('export.title')" class="w-[36rem]">
-    <div class="flex flex-col gap-3 p-4">
-      <div class="grid grid-cols-2 gap-3">
-        <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.scope') }}</span>
-          <UiSelect v-model="scope" :options="scopeOptions" size="md" />
-        </label>
-        <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.format') }}</span>
-          <UiSelect v-model="format" :options="formatOptions" size="md" />
-        </label>
-      </div>
-
-      <div v-if="format === 'csv'" class="grid grid-cols-2 gap-3">
-        <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.delimiter') }}</span>
-          <UiSelect v-model="delimiter" :options="delimiterOptions" size="md" />
-        </label>
-        <label class="block">
-          <span class="mb-1 block text-xs text-muted-foreground">{{ t('export.nullLiteral') }}</span>
-          <UiSelect v-model="nullLiteral" :options="nullOptions" size="md" />
-        </label>
-        <div class="col-span-2 flex flex-col gap-1.5">
-          <UiCheckbox v-model="header">{{ t('export.header') }}</UiCheckbox>
-          <UiCheckbox v-model="bom">{{ t('export.bom') }}</UiCheckbox>
-          <UiCheckbox v-model="formulaGuard">{{ t('export.formulaGuard') }}</UiCheckbox>
+  <!-- The desktop run blocks closing — the server stream would keep
+       going unseen; the browser run has no Stop, so its window stays
+       closable. -->
+  <UiWindow
+    :title="t('export.title')"
+    class="h-[29rem] w-[32rem]"
+    :closable="phase !== 'running' || !desktop"
+    @close="emit('close')"
+  >
+    <!-- The window is a fixed frame: the whole body above the footer
+         owns the overflow (slack when short, a scrollbar when the form
+         spills) and the footer never moves. Rows that can outgrow the
+         frame truncate or scroll inside it. -->
+    <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
+      <div class="flex shrink-0 flex-col gap-1">
+        <p class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground/60">
+          {{ t('export.format') }}
+        </p>
+        <!-- No field label on the axis: the section title already
+             names it, and the control keeps the form rows'
+             control-column alignment. -->
+        <UiFormField label="">
+          <UiSegmented v-model="format" :options="formatOptions" wrap />
+        </UiFormField>
+        <div v-if="format === 'csv'" class="flex shrink-0 flex-col gap-1">
+          <UiFormField :label="t('export.delimiter')">
+            <UiSegmented v-model="delimiter" :options="delimiterOptions" />
+          </UiFormField>
+          <UiFormField :label="t('export.nullLiteral')">
+            <UiSegmented v-model="nullLiteral" :options="nullOptions" />
+          </UiFormField>
+          <UiFormField label="">
+            <div class="flex flex-wrap gap-x-4 gap-y-1">
+              <UiCheckbox v-model="header">{{ t('export.header') }}</UiCheckbox>
+              <UiCheckbox v-model="bom">{{ t('export.bom') }}</UiCheckbox>
+              <UiCheckbox v-model="formulaGuard">{{ t('export.formulaGuard') }}</UiCheckbox>
+            </div>
+          </UiFormField>
+        </div>
+        <div v-else-if="format === 'json'" class="flex shrink-0 flex-col gap-1">
+          <UiFormField :label="t('export.records')">
+            <UiSegmented v-model="records" :options="recordsOptions" />
+          </UiFormField>
         </div>
       </div>
-      <div v-else>
-        <UiCheckbox v-model="indent">{{ t('export.indent') }}</UiCheckbox>
-      </div>
 
-      <div class="mt-1 flex items-center justify-end gap-2">
-        <UiButton variant="ghost" size="sm" @click="emit('close')">
-          {{ t('export.cancel') }}
-        </UiButton>
-        <UiButton variant="default" size="sm" :disabled="exporting" @click="run">
-          <Loader2 v-if="exporting" class="size-3 animate-spin" />
-          {{ t('export.run') }}
-        </UiButton>
+      <div class="flex shrink-0 flex-col gap-1">
+        <p class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground/60">
+          {{ t('export.preview') }}
+        </p>
+        <p class="truncate text-2xs text-muted-foreground">
+          {{ t('export.previewNote', { count: previewRows.length }) }}
+        </p>
+        <pre
+          class="h-24 select-text overflow-auto whitespace-pre rounded border border-border bg-muted/40 px-2 py-1.5 font-mono text-2xs text-foreground"
+        >{{ preview }}</pre>
+      </div>
+    </div>
+
+    <div class="flex shrink-0 flex-col gap-2 border-t border-border px-4 py-3">
+      <div class="flex h-28 flex-col justify-end gap-2">
+        <template v-if="phase === 'idle'">
+          <div
+            v-if="failure"
+            class="flex h-7 items-center gap-2 rounded border border-border px-2"
+          >
+            <TriangleAlert class="size-3 shrink-0 text-error-text" />
+            <span class="truncate font-mono text-2xs text-error-text">
+              {{ t('export.failed', { message: failure }) }}
+            </span>
+          </div>
+          <template v-if="desktop">
+            <UiFileInput
+              :name="fileBase"
+              :dir="dir"
+              editable
+              :suffix="'.' + format"
+              :action-label="t('export.change')"
+              @change="changeDir"
+              @update:name="onNameInput"
+            />
+            <div class="flex shrink-0 justify-end gap-2">
+              <UiButton variant="ghost" size="sm" @click="emit('close')">
+                {{ t('export.cancel') }}
+              </UiButton>
+              <UiButton variant="primary" size="sm" :disabled="!dir || !fileBase" @click="run">
+                {{ t('export.run') }}
+              </UiButton>
+            </div>
+          </template>
+          <div v-else class="flex shrink-0 justify-end gap-2">
+            <UiButton variant="ghost" size="sm" @click="emit('close')">
+              {{ t('export.cancel') }}
+            </UiButton>
+            <UiButton variant="primary" size="sm" :disabled="!fileBase" @click="run">
+              {{ t('export.run') }}
+            </UiButton>
+          </div>
+        </template>
+        <template v-else-if="phase === 'running'">
+          <div class="flex h-7 items-center gap-2">
+            <Loader2 class="size-3 shrink-0 animate-spin text-muted-foreground" />
+            <span class="text-xs text-muted-foreground">{{ t('export.exporting') }}</span>
+            <!-- The browser run pages the query channel client-side —
+                 there is no server run to cancel; only the desktop
+                 stream answers Stop. -->
+            <UiButton
+              v-if="desktop"
+              variant="default"
+              size="sm"
+              class="ml-auto h-6"
+              :disabled="cancelInFlight"
+              @click="stop"
+            >
+              <CircleStop class="size-3" />
+              {{ t('export.stop') }}
+            </UiButton>
+          </div>
+        </template>
+        <template v-else>
+          <div class="flex h-7 items-center gap-2">
+            <Check class="size-3 shrink-0 text-success-text" />
+            <span class="truncate text-xs text-foreground">
+              {{ t('export.done', { count: doneCount, path: donePath }) }}
+            </span>
+            <UiButton variant="default" size="sm" class="ml-auto h-6" @click="emit('close')">
+              {{ t('export.close') }}
+            </UiButton>
+          </div>
+        </template>
       </div>
     </div>
   </UiWindow>

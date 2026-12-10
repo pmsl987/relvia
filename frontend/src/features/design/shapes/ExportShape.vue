@@ -22,20 +22,13 @@ import UiFormField from '@/components/ui/UiFormField.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
-import { toCsv, toJsonRecords, type NullLiteral } from '@/lib/exportData'
-
-// ---- the mock table: every preview-visible encoding case in six rows
-// (NULL, empty string, formula prefixes, separator, quote, newline,
-// negative number, a binary-ish payload column).
-const ALL_COLUMNS = ['id', 'name', 'note', 'amount', 'payload']
-const SAMPLE_ROWS: unknown[][] = [
-  [1, 'alpha', null, -5, '00ff'],
-  [2, '', 'a,b', 0, '10ce'],
-  [3, '=SUM(A1)', 'he said "hi"', 19.99, '7f01'],
-  [4, 'line1\nline2', null, null, 'dead'],
-  [5, '+cmd', '@ref', 1500, 'beef'],
-  [6, 'delta', 'plain', 42, '0a1b'],
-]
+import {
+  EXPORT_SAMPLE_COLUMNS as ALL_COLUMNS,
+  EXPORT_SAMPLE_ROWS as SAMPLE_ROWS,
+  toCsv,
+  toJsonRecords,
+  type NullLiteral,
+} from '@/lib/exportData'
 
 // The export scope is fixed — all matching rows of the current filter,
 // all columns; no total is ever fetched (no COUNT anywhere). The done
@@ -165,8 +158,8 @@ function changeTarget(): void {
 }
 const runCount = ALL_ROWS_COUNT
 // The progress row reports the rows written alone (no total); the mock
-// derives the count from the run clock — the wired window polls
-// export_progress every 500ms.
+// derives the count from the run clock — the wired window reads the
+// count from the server's progress channel.
 const rowsWritten = computed(() =>
   Math.min(runCount, Math.round((elapsedMs.value / RUN_MS) * runCount)),
 )
@@ -191,7 +184,7 @@ const notes = [
   'The export scope is fixed — all matching rows of the current filter, all columns; row and column projection belongs to the query page',
   'The progress row reports the rows written alone — no total anywhere, no COUNT; the done state\'s row count is the export call\'s own return',
   'The destination row is UiFileInput — file name, directory, and the change action; the wired product opens the Wails native save dialog (an OS window, outside the webview-drawn-controls ban); the import source is its second consumer',
-  'Closing mid-run cancels and the partial file is deleted; Stop keeps the window in the idle state for a retry',
+  'The window is not closable mid-run; Stop cancels the server run, deletes the partial file and returns the window to idle for a retry',
 ]
 </script>
 
@@ -248,7 +241,13 @@ const notes = [
     </DocSection>
 
     <!-- the proposal itself, real size -->
-    <UiWindow v-if="open" title="Export" class="h-[29rem] w-[32rem]" @close="onWindowClose">
+    <UiWindow
+      v-if="open"
+      title="Export"
+      class="h-[29rem] w-[32rem]"
+      :closable="phase !== 'running'"
+      @close="onWindowClose"
+    >
       <!-- The window is a fixed frame: 32rem wide — sized so the
            footer's status lines fit (the done state's path line is
            the widest representative content; longer real paths still
@@ -331,7 +330,7 @@ const notes = [
               :dir="dir"
               editable
               :suffix="'.' + format"
-              action-label="Change…"
+              action-label="Browse…"
               @change="changeTarget"
               @update:name="onNameInput"
             />

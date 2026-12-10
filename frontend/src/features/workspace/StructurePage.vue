@@ -50,6 +50,7 @@ import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import type { EditSessionContract } from '@/components/ui/verbBar'
 import { rpcErrorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
+import { useRiskGuard } from '@/lib/riskGuard'
 import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
 import ForeignKeyPartsOverlay from './ForeignKeyPartsOverlay.vue'
@@ -116,21 +117,15 @@ onMounted(() => {
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
 // apply flag is carried on the busy marker — the data tab's contract.
-watch(
-  [() => edit.applying.value, () => edit.dirtyCount.value],
-  () => {
-    workspace.setTabStatus(props.tab.id, {
-      busy: edit.applying.value,
-      pending: edit.dirtyCount.value,
-    })
-  },
-  { immediate: true },
+useRiskGuard(
+  props.tab.id,
+  () => edit.applying.value,
+  () => edit.dirtyCount.value,
 )
 // Closing the tab stops its in-flight apply query; statements already
 // executed stay executed (DDL commits implicitly). A drag cannot
 // survive a KeepAlive switch either (the hidden strip measures zero).
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   clearMirror()
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
