@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/exportprogress"
 	"github.com/ykan821/kingfisher/internal/service/cancel"
 	"github.com/ykan821/kingfisher/internal/service/connector"
 )
@@ -273,12 +274,28 @@ func (service *Service) Export(ctx context.Context, request ExportRequest) (doma
 		return domain.ExportResult{}, err
 	}
 	var result domain.ExportResult
+	if spec.QueryID != "" {
+		exportprogress.Create(spec.QueryID)
+		defer exportprogress.Delete(spec.QueryID)
+	}
 	err = service.cancellable(ctx, spec.QueryID, true, func(execCtx context.Context) error {
 		var exportErr error
 		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options)
 		return exportErr
 	})
 	return result, err
+}
+
+// ExportProgress reports how far the named export has written. Unknown
+// or finished ids answer with the zero progress and running=false.
+// Delete runs one defer turn after the registry exit, so a poll in
+// the closing window still reads the final count with running=false;
+// past the delete the no-op zero applies.
+func (service *Service) ExportProgress(ctx context.Context, request CancelRequest) (domain.ExportProgress, error) {
+	return domain.ExportProgress{
+		RowsWritten: exportprogress.Get(request.QueryID),
+		Running:     service.cancels.Has(request.QueryID),
+	}, nil
 }
 
 // CancelRequest names an in-flight query.

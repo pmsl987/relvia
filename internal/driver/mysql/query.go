@@ -195,10 +195,15 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 	if orderBy := orderList(spec.Order); orderBy != "" {
 		query += " ORDER BY " + orderBy
 	}
-	if offset == 0 {
-		query += fmt.Sprintf(" LIMIT %d", limit)
-	} else {
-		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+	// A limit of zero or less emits no LIMIT clause. Only the export's
+	// stream path passes it — the query channel clamps limit above
+	// zero before paging — and that statement must run unbounded.
+	if limit > 0 {
+		if offset == 0 {
+			query += fmt.Sprintf(" LIMIT %d", limit)
+		} else {
+			query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+		}
 	}
 	return query, args, nil
 }

@@ -77,6 +77,16 @@ type ApplyResult struct {
 // ExportResult reports one completed file export.
 type ExportResult struct {
 	RowsWritten int64 `json:"rows_written"`
+	// Path echoes the file actually written: a taken target gets a
+	// sequence suffix instead of an overwrite, so the client's done
+	// readout must show this, not the requested path.
+	Path string `json:"path"`
+}
+
+// ExportProgress reports how far one in-flight export has written.
+type ExportProgress struct {
+	RowsWritten int64 `json:"rows_written"`
+	Running     bool  `json:"running"`
 }
 
 // ExportOptions tunes the encoding of one export (spec-api §8); zero
@@ -92,6 +102,11 @@ type ExportOptions struct {
 	// Indent switches json from one compact record per line to an
 	// indented layout.
 	Indent bool `json:"indent,omitempty"`
+	// Overwrite is the write-target clause, not an encoding: true only
+	// when the caller already confirmed an overwrite (the native save
+	// dialog's replace prompt). Any other caller omits it, and a taken
+	// target is numbered — never overwritten.
+	Overwrite bool `json:"overwrite,omitempty"`
 }
 
 // TableKind distinguishes base tables from views.

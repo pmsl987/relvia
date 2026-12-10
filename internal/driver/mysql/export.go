@@ -7,13 +7,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/exportprogress"
 )
 
 // exportPageLimit is the fetch batch of the export loop: rows stream to
@@ -68,11 +72,44 @@ func resolveExportRules(options domain.ExportOptions) (exportRules, error) {
 	return rules, nil
 }
 
+// exportCollisionLimit caps the numbered fallback when every suffixed
+// name is taken too — a loud failure beats an unbounded search.
+const exportCollisionLimit = 100
+
+// createExportFile opens the target for writing without ever
+// overwriting: a taken name gets a sequence suffix (base-1.ext, …).
+// O_EXCL also keeps two exports racing the same second from clobbering
+// each other's file.
+func createExportFile(path string) (*os.File, string, error) {
+	for attempt := 0; ; attempt++ {
+		target := path
+		if attempt > 0 {
+			if attempt > exportCollisionLimit {
+				return nil, "", domain.NewError(domain.ErrCodeDriverQuery,
+					nil, "every numbered name is taken: "+path)
+			}
+			ext := filepath.Ext(path)
+			target = fmt.Sprintf("%s-%d%s", strings.TrimSuffix(path, ext), attempt, ext)
+		}
+		file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err == nil {
+			return file, target, nil
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return nil, "", domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+		}
+	}
+}
+
 // Export streams every row matching the spec into path as csv or json.
-// Paging mirrors the query channel: keyset cursor pages while the order
-// columns carry no NULL, offset windows otherwise. Any failure removes
-// the partial file. The encoding rules are the export contract shared
-// with the frontend encoders (spec-api §8).
+// The paging path follows the order columns (spec-api §8): an order
+// with its primary-key tiebreaker (NOT NULL, unique tuple) keysets
+// 1000-row pages; orders where keyset paging is unavailable — no
+// order, no primary key, or a nullable order column — run one
+// statement and stream it, one snapshot so concurrent writes cannot
+// duplicate or skip rows. Any failure removes the partial file. The
+// encoding rules are the export contract shared with the frontend
+// encoders (spec-api §8).
 func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
 	if format != "csv" && format != "json" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -86,6 +123,9 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "schema and table are required"}, "")
 	}
+	// A request cursor names a grid page; the export always runs from
+	// the top (carrying one would silently export a subset).
+	spec.Cursor = nil
 	rules, err := resolveExportRules(options)
 	if err != nil {
 		return domain.ExportResult{}, err
@@ -103,14 +143,33 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 		}
 	}
 
-	file, err := os.Create(path)
-	if err != nil {
-		return domain.ExportResult{}, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+	var file *os.File
+	var target string
+	if options.Overwrite {
+		// The caller already confirmed the replace (the save dialog);
+		// writing in place is the user's explicit instruction.
+		created, createErr := os.Create(path)
+		if createErr != nil {
+			return domain.ExportResult{}, domain.NewError(domain.ErrCodeDriverQuery,
+				nil, createErr.Error())
+		}
+		file, target = created, path
+	} else {
+		file, target, err = createExportFile(path)
+		if err != nil {
+			return domain.ExportResult{}, err
+		}
 	}
 	writer := bufio.NewWriterSize(file, 64*1024)
 
 	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, format, where, whereArgs, writer, rules)
+	if exportErr == nil && format == "json" {
+		suffix := "]\n"
+		if written > 0 {
+			suffix = "\n]\n"
+		}
+		_, exportErr = writer.WriteString(suffix)
+	}
 	if exportErr == nil {
 		exportErr = writer.Flush()
 	}
@@ -118,23 +177,159 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 		exportErr = closeErr
 	}
 	if exportErr != nil {
-		_ = os.Remove(path)
+		_ = os.Remove(target)
 		return domain.ExportResult{}, exportErr
 	}
-	return domain.ExportResult{RowsWritten: written}, nil
+	return domain.ExportResult{RowsWritten: written, Path: target}, nil
 }
 
-// exportRows pages through the matching set and writes the encoded
-// file body. Keyset pages follow the order columns; a NULL in the key
-// columns (or an order column missing from the result) falls back to
-// offset windows positioned by the rows already written.
+// exportBody carries the file-body state shared by the two paging
+// paths: the column shape (read from the result set), the resolved
+// encoding rules, and the json comma bookkeeping.
+type exportBody struct {
+	format      string
+	rules       exportRules
+	columns     []string
+	columnTypes []string
+	firstRecord bool
+}
+
+// begin reads the column shape from the result set and writes the
+// prelude: the csv BOM and header line, or the json opening bracket.
+func (body *exportBody) begin(rows *sql.Rows, writer *bufio.Writer) error {
+	names, types, err := resultShape(rows)
+	if err != nil {
+		return err
+	}
+	body.columns, body.columnTypes = names, types
+	if body.format == "csv" {
+		if body.rules.bom {
+			// The BOM makes Windows Excel decode UTF-8 directly.
+			if _, err := writer.WriteString("\ufeff"); err != nil {
+				return err
+			}
+		}
+		if body.rules.header {
+			if err := writeCsvLine(writer, csvLineValues(body.columns, nil, body.rules), body.rules.delimiter); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	_, err = writer.WriteString("[")
+	return err
+}
+
+// writeRow encodes one scanned row into the file body.
+func (body *exportBody) writeRow(writer *bufio.Writer, rawValues []sql.RawBytes) error {
+	if body.format == "csv" {
+		return writeCsvLine(writer, csvLineValues(body.columns, rawValues, body.rules), body.rules.delimiter)
+	}
+	separator := ""
+	if !body.firstRecord {
+		separator = ","
+	}
+	line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(body.columns, body.columnTypes, rawValues, body.rules.indent))
+	if _, err := writer.WriteString(line); err != nil {
+		return err
+	}
+	body.firstRecord = false
+	return nil
+}
+
+// exportRows picks the paging path (spec-api §8) and writes the file
+// body; the json closing bracket belongs to the caller.
 func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+	keyTerms, stream, err := resolveKeysetKey(ctx, db, spec)
+	if err != nil {
+		return 0, err
+	}
+	if stream {
+		return exportStream(ctx, db, cfg, spec, format, where, whereArgs, writer, rules)
+	}
+	// The keyset path pages on the order and its primary-key
+	// tiebreaker, so the file rows carry the same deterministic order.
+	spec.Order = keyTerms
+	return exportKeyset(ctx, db, cfg, spec, format, where, whereArgs, writer, rules)
+}
+
+// resolveKeysetKey decides the paging path and resolves the keyset
+// key (spec-api §8): the order terms gain a primary-key tiebreaker in
+// the first term's direction, making the cursor tuple unique —
+// without it, tied key values straddling a page boundary would be
+// skipped silently. The stream path runs when there is no order to
+// key on, no primary key for the tiebreaker, or any key column is
+// nullable.
+func resolveKeysetKey(ctx context.Context, db *sql.DB, spec domain.QuerySpec) ([]domain.OrderTerm, bool, error) {
+	if len(spec.Order) == 0 {
+		return nil, true, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT column_name, is_nullable, column_key
+		FROM information_schema.columns
+		WHERE table_schema = ? AND table_name = ?
+		ORDER BY ordinal_position`, spec.Schema, spec.Table)
+	if err != nil {
+		err = mapKilled(err)
+		if errors.Is(err, context.Canceled) {
+			return nil, false, err // see the query funnel: cancellation stays itself
+		}
+		return nil, false, domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+	}
+	defer rows.Close()
+	type columnMeta struct{ nullable, key string }
+	meta := map[string]columnMeta{}
+	var primaryKey []string
+	for rows.Next() {
+		var name, nullable, columnKey string
+		if err := rows.Scan(&name, &nullable, &columnKey); err != nil {
+			return nil, false, domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+		}
+		meta[name] = columnMeta{nullable: nullable, key: columnKey}
+		if columnKey == "PRI" {
+			primaryKey = append(primaryKey, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		err = mapKilled(err)
+		if errors.Is(err, context.Canceled) {
+			return nil, false, err // see the query funnel: cancellation stays itself
+		}
+		return nil, false, domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+	}
+	if len(primaryKey) == 0 {
+		return nil, true, nil
+	}
+
+	key := append([]domain.OrderTerm{}, spec.Order...)
+	names := orderColumnNames(spec.Order)
+	direction := spec.Order[0].Dir
+	for _, name := range primaryKey {
+		if !slices.Contains(names, name) {
+			key = append(key, domain.OrderTerm{Column: name, Dir: direction})
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		column, known := meta[name]
+		if !known || column.nullable == "YES" {
+			return nil, true, nil
+		}
+	}
+	return key, false, nil
+}
+
+// exportKeyset pages through the matching set with keyset cursors of
+// exportPageLimit rows over the order and its tiebreaker. A cursor
+// value that
+// comes back NULL anyway is a broken contract and fails loudly — there
+// is no offset fallback to quietly absorb it.
+func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
 	offset := 0
 	written := int64(0)
-	var columns, columnTypes []string
+	progress := exportprogress.Counter(spec.QueryID)
+	var body *exportBody
 	var keyIndexes []int
 	var cursor *domain.Cursor
-	firstRecord := true
 
 	// Each page runs on its own watched lease; the deferred close only
 	// covers early returns — the steady path closes at the page end.
@@ -173,39 +368,22 @@ func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.
 				nil, err.Error())
 		}
 
-		if columns == nil {
-			names, types, err := resultShape(rows)
-			if err != nil {
+		if body == nil {
+			body = &exportBody{format: format, rules: rules, firstRecord: true}
+			if err := body.begin(rows, writer); err != nil {
 				rows.Close()
 				return 0, err
 			}
-			columns, columnTypes = names, types
-			keyIndexes = orderKeyIndexes(spec.Order, columns)
-			if format == "csv" {
-				if rules.bom {
-					// The BOM makes Windows Excel decode UTF-8 directly.
-					if _, err := writer.WriteString("\ufeff"); err != nil {
-						rows.Close()
-						return 0, err
-					}
-				}
-				if rules.header {
-					if err := writeCsvLine(writer, csvLineValues(columns, nil, rules), rules.delimiter); err != nil {
-						rows.Close()
-						return 0, err
-					}
-				}
-			} else {
-				_, err = writer.WriteString("[")
-				if err != nil {
-					rows.Close()
-					return 0, err
-				}
+			keyIndexes = orderKeyIndexes(spec.Order, body.columns)
+			if keyIndexes == nil {
+				rows.Close()
+				return 0, domain.NewError(domain.ErrCodeDriverQuery,
+					map[string]any{"reason": "order columns missing from the export result"}, "")
 			}
 		}
 
-		scanArgs, rawValues := rawScanArgs(columns)
-		keysetOK := keyIndexes != nil
+		scanArgs, rawValues := rawScanArgs(body.columns)
+		keysetOK := true
 		var cursorValues []any
 		count := 0
 		for rows.Next() {
@@ -221,25 +399,15 @@ func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.
 					keysetOK = false
 				}
 			}
-			if format == "csv" {
-				if err := writeCsvLine(writer, csvLineValues(columns, rawValues, rules), rules.delimiter); err != nil {
-					rows.Close()
-					return 0, err
-				}
-			} else {
-				separator := ""
-				if !firstRecord {
-					separator = ","
-				}
-				line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(columns, columnTypes, rawValues, rules.indent))
-				if _, err := writer.WriteString(line); err != nil {
-					rows.Close()
-					return 0, err
-				}
-				firstRecord = false
+			if err := body.writeRow(writer, rawValues); err != nil {
+				rows.Close()
+				return 0, err
 			}
 			count++
 			written++
+			if progress != nil {
+				progress.Add(1)
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -257,22 +425,68 @@ func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.
 		if count < exportPageLimit {
 			break
 		}
-		if keysetOK && cursorValues != nil {
-			cursor = &domain.Cursor{Columns: orderColumnNames(spec.Order), Values: cursorValues}
-		} else {
-			cursor = nil
-			offset = int(written)
+		if !keysetOK || cursorValues == nil {
+			return 0, domain.NewError(domain.ErrCodeDriverQuery,
+				map[string]any{"reason": "keyset paging is unavailable for the order columns"}, "")
 		}
+		cursor = &domain.Cursor{Columns: orderColumnNames(spec.Order), Values: cursorValues}
 	}
+	return written, nil
+}
 
-	if format == "json" {
-		suffix := "]\n"
-		if written > 0 {
-			suffix = "\n]\n"
+// exportStream writes the matching rows from one unbounded statement —
+// a single snapshot, no paging. This is the path for orders where
+// keyset paging is unavailable, and for no order at all.
+func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, format, where string, whereArgs []any, writer *bufio.Writer, rules exportRules) (int64, error) {
+	query, args, err := buildSelect(spec, where, whereArgs, 0, 0)
+	if err != nil {
+		return 0, err
+	}
+	lease, err := leaseWatched(ctx, db, cfg)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return 0, err // see the query funnel: cancellation stays itself
 		}
-		if _, err := writer.WriteString(suffix); err != nil {
+		return 0, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
+	}
+	defer lease.close()
+	rows, err := lease.Conn().QueryContext(ctx, query, args...)
+	if err != nil {
+		err = mapKilled(err)
+		if errors.Is(err, context.Canceled) {
+			return 0, err // see the query funnel: cancellation stays itself
+		}
+		return 0, domain.NewError(domain.ErrCodeDriverQuery,
+			nil, err.Error())
+	}
+	defer rows.Close()
+
+	body := &exportBody{format: format, rules: rules, firstRecord: true}
+	if err := body.begin(rows, writer); err != nil {
+		return 0, err
+	}
+	scanArgs, rawValues := rawScanArgs(body.columns)
+	progress := exportprogress.Counter(spec.QueryID)
+	written := int64(0)
+	for rows.Next() {
+		if err := rows.Scan(scanArgs...); err != nil {
+			return 0, fmt.Errorf("mysql: export scan row: %w", err)
+		}
+		if err := body.writeRow(writer, rawValues); err != nil {
 			return 0, err
 		}
+		written++
+		if progress != nil {
+			progress.Add(1)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		err = mapKilled(err)
+		if errors.Is(err, context.Canceled) {
+			return 0, err // see the query funnel: cancellation stays itself
+		}
+		return 0, fmt.Errorf("mysql: export iterate rows: %w", err)
 	}
 	return written, nil
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	"github.com/ykan821/kingfisher/internal/exportprogress"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/cancel"
 	"github.com/ykan821/kingfisher/internal/service/connector"
@@ -423,6 +424,46 @@ func TestExportRequestDecode(t *testing.T) {
 	}
 	if request.Options.Delimiter != ";" || request.Options.NullLiteral != "NULL" {
 		t.Fatalf("options lost: %+v", request.Options)
+	}
+}
+
+// TestExportProgressContract pins the progress read: an unknown or
+// finished id answers the zero progress and not running, an in-flight
+// id reports its written count and running, and a deleted counter
+// reads as the no-op zero again.
+func TestExportProgressContract(t *testing.T) {
+	service := &Service{cancels: cancel.New(), leases: newLeases()}
+	if progress, err := service.ExportProgress(context.Background(), CancelRequest{QueryID: "unknown"}); err != nil || progress.RowsWritten != 0 || progress.Running {
+		t.Fatalf("unknown id must be the zero no-op, got %+v %v", progress, err)
+	}
+
+	exportprogress.Create("inflight")
+	counter := exportprogress.Counter("inflight")
+	if counter == nil {
+		t.Fatal("the created counter must resolve")
+	}
+	counter.Add(42)
+	if got := exportprogress.Get("inflight"); got != 42 {
+		t.Fatalf("the counter must carry the written rows, got %d", got)
+	}
+	exportprogress.Delete("inflight")
+	if got := exportprogress.Get("inflight"); got != 0 {
+		t.Fatalf("a deleted counter must read the no-op zero, got %d", got)
+	}
+	if got := exportprogress.Get("never-created"); got != 0 {
+		t.Fatalf("an unknown id must read the no-op zero, got %d", got)
+	}
+
+	exportprogress.Create("inflight")
+	defer exportprogress.Delete("inflight")
+	if !service.cancels.Register("inflight", func() {}) {
+		t.Fatal("register the fixture id")
+	}
+	defer service.cancels.Unregister("inflight")
+
+	progress, err := service.ExportProgress(context.Background(), CancelRequest{QueryID: "inflight"})
+	if err != nil || progress.RowsWritten != 0 || !progress.Running {
+		t.Fatalf("in-flight id must report running, got %+v %v", progress, err)
 	}
 }
 

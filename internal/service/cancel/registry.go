@@ -61,3 +61,11 @@ func (registry *Registry) Active() []string {
 	}
 	return ids
 }
+
+// Has reports whether id currently has a call in flight.
+func (registry *Registry) Has(id string) bool {
+	registry.mutex.Lock()
+	defer registry.mutex.Unlock()
+	_, inFlight := registry.calls[id]
+	return inFlight
+}

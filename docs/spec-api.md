@@ -305,9 +305,11 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 
 ## 8. 文件导出
 
-`query.export`（`{ conn_id, schema, table, where?, order?, format, path, options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written }`。
+`query.export`（`{ conn_id, schema, table, where?, order?, format, path, options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written, path }`。
 
 - `format` 取 `csv` 或 `json`；`path` 是绝对路径。
+- `path` 回显实际写出的文件：目标已存在且未允许覆盖时，自动加序号（`base-1.ext`、
+  `-2`…，上限 100 次后报错）；完成态显示以回显为准。
 - `options` 调节编码（全部可选，缺省 = 快捷路径的固定规则）：
 
 | 字段 | 取值 | 缺省 | 适用 |
@@ -318,9 +320,17 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 | `bom` | 布尔 | `true` | CSV |
 | `header` | 布尔 | `true` | CSV |
 | `indent` | 布尔（缩进展开，否则每行一条紧凑记录） | `false` | JSON |
+| `overwrite` | 布尔 | `false` | 写目标：`true` 仅当调用方已确认覆盖（原生保存对话框的「替换」），服务端就地写；缺省时撞名加序号、绝不覆盖 |
 
-- 分页与查询通道一致：有稳定排序时经游标逐页拉取，排序键含 NULL 或无排序时回退 offset 窗口。
-- 取消语义与 `query.exec` 相同：`query.cancel` 中止循环并删除未完成文件；失败同样清理后返回错误。
+- 分页按排序键分两级：导出在排序上追加主键决胜列（与首项同向）构成唯一键，且该键
+  全部 NOT NULL 时按键集游标分批拉取；无法构成（表无主键）、无排序、或键中任一列
+  可空时，单条语句流式读完——单语句单快照，并发写不重不漏，没有 offset 回退。
+- 进度查询独立于租约续期：`query.export_progress`（`{ query_id }` →
+  `{ rows_written, running }`）。未知或已结束的 id 返回 `{0, false}`（no-op）；在飞
+  id 的 `running` 为真，`rows_written` 为已写行数；一旦 `running` 为假，行数以
+  `query.export` 的返回值为准（导出返回后读数为 `{0, false}`）。
+- 取消语义与 `query.exec` 相同：`query.cancel` 中止循环并删除未完成文件；失败同样
+  清理后返回错误。
 - BLOB 列按 NULL 导出。
 
 ### 导出编码

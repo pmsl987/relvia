@@ -2,6 +2,9 @@ package mysql
 
 import (
 	"database/sql"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/ykan821/kingfisher/internal/domain"
@@ -17,6 +20,51 @@ func defaultRules() exportRules {
 		panic(err)
 	}
 	return rules
+}
+
+// TestCreateExportFile pins the collision contract (spec-api §8): a
+// taken name is never overwritten — the writer takes the next numbered
+// name and reports it, and an exhausted namespace fails loudly.
+func TestCreateExportFile(t *testing.T) {
+	dir := t.TempDir()
+	taken := filepath.Join(dir, "out.csv")
+	if err := os.WriteFile(taken, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	file, target, err := createExportFile(taken)
+	if err != nil {
+		t.Fatalf("a collision must fall through to the numbered name: %v", err)
+	}
+	file.Close()
+	if target != filepath.Join(dir, "out-1.csv") {
+		t.Fatalf("want the numbered name, got %q", target)
+	}
+	if kept, keepErr := os.ReadFile(taken); keepErr != nil || string(kept) != "keep" {
+		t.Fatalf("the taken file must stay untouched, read %q (%v)", kept, keepErr)
+	}
+
+	// An extension-less name numbers beside itself the same way.
+	file, target, err = createExportFile(filepath.Join(dir, "plain"))
+	if err != nil {
+		t.Fatalf("plain name: %v", err)
+	}
+	file.Close()
+	if target != filepath.Join(dir, "plain") {
+		t.Fatalf("a free name must be used as-is, got %q", target)
+	}
+
+	// Occupying base-1 through base-100 exhausts the namespace: the
+	// search gives up loudly instead of overwriting anything.
+	for attempt := 1; attempt <= exportCollisionLimit; attempt++ {
+		path := filepath.Join(dir, "out-"+strconv.Itoa(attempt)+".csv")
+		if writeErr := os.WriteFile(path, nil, 0o644); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+	}
+	if _, _, err := createExportFile(taken); err == nil {
+		t.Fatal("an exhausted namespace must fail loudly")
+	}
 }
 
 func TestCsvCell(t *testing.T) {
