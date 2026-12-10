@@ -114,13 +114,14 @@ const cellTypeOptions = computed<SegmentedOption[]>(() => [
 ])
 
 // ---- the destination row (desktop only): the directory comes from
-// the native picker, the name is edited in place, the suffix follows
-// the format. The field starts empty — exporting waits for a directory
-// (no invented default, no memory of the last one). The initial value
-// passes the same sanitize: schema and table names may carry separator
-// characters.
+// the native picker, the name is typed in place — the field starts
+// empty like the directory, and exporting waits for both (no
+// invented default, no memory of the last one). The browser shell
+// has no destination row: the server picks its own temp file, and
+// the attachment name is generated fresh per run — the same contract
+// the quick menus keep.
 const dir = ref('')
-const fileBase = ref(sanitizeFileName(exportFileName(props.schema, props.table, 'csv').replace(/\.csv$/, '')))
+const fileBase = ref('')
 const fileName = computed(() => `${fileBase.value}.${format.value}`)
 function sanitizeFileName(value: string): string {
   return value.replace(/[/\\:*?"<>|]/g, '')
@@ -155,7 +156,11 @@ function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxO
 }
 
 async function run(): Promise<void> {
-  if (phase.value === 'running' || !fileBase.value) return
+  if (phase.value === 'running') return
+  if (desktop && (!dir.value || !fileBase.value)) return
+  // The browser channel names its attachment per run — the quick
+  // menus' contract.
+  const attachmentName = exportFileName(props.schema, props.table, format.value)
   phase.value = 'running'
   failure.value = null
   success.value = false
@@ -179,14 +184,14 @@ async function run(): Promise<void> {
             where: props.where,
             order: props.order,
             path: '',
-            filename: fileName.value,
+            filename: attachmentName,
           },
       format.value,
       encodingOptions(),
       { exportId: exportId.value },
     )
     doneCount.value = outcome.count
-    donePath.value = desktop ? outcome.path : fileName.value
+    donePath.value = desktop ? outcome.path : attachmentName
     if (outcome.download) openDownload(outcome.download)
     success.value = true
     phase.value = 'idle'
@@ -311,7 +316,7 @@ async function stop(): Promise<void> {
             <UiButton variant="ghost" size="sm" @click="emit('close')">
               {{ t('export.cancel') }}
             </UiButton>
-            <UiButton variant="primary" size="sm" :disabled="!fileBase" @click="run">
+            <UiButton variant="primary" size="sm" @click="run">
               {{ t('export.run') }}
             </UiButton>
           </div>

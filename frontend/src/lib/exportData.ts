@@ -95,12 +95,9 @@ export function toJsonRecords(columns: string[], rows: unknown[][], options: Jso
   return `[\n${records.join(',\n')}\n]\n`
 }
 
-/** `{schema}_{table}_{yyyyMMdd_HHmmss}.{ext}` */
+/** `{schema}_{table}.{ext}` — no timestamp: a collision numbers
+ *  beside the taken name (spec-api §8), visible instead of hidden in
+ *  a fresh stamp. */
 export function exportFileName(schema: string, table: string, format: ExportFormat): string {
-  const now = new Date()
-  const pad = (value: number): string => String(value).padStart(2, '0')
-  const stamp =
-    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}` +
-    `_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-  return `${schema}_${table}_${stamp}.${format}`
+  return `${schema}_${table}.${format}`
 }

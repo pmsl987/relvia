@@ -57,11 +57,13 @@ function button(wrapper: ReturnType<typeof mountWindow>, label: string) {
   return found
 }
 
-/** The desktop run waits for a directory (the empty start never
- *  overwrites); picking one is the real user path into the run. */
+/** The desktop run waits for a directory and a typed name (the empty
+ *  start never invents either); picking and typing is the real user
+ *  path into the run. */
 async function startRun(wrapper: ReturnType<typeof mountWindow>): Promise<void> {
   await button(wrapper, 'Browse…').trigger('click')
   await flushPromises()
+  await wrapper.find('input.font-mono').setValue('demo')
   await button(wrapper, 'Export').trigger('click')
   await flushPromises()
 }
@@ -161,6 +163,7 @@ describe('ExportWindow', () => {
     const wrapper = mountWindow()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
+    await wrapper.find('input.font-mono').setValue('demo')
     await button(wrapper, 'xlsx').trigger('click')
     // The csv-only controls leave; the cell-typing axis takes their
     // place.
