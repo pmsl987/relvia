@@ -11,11 +11,13 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/ykan821/kingfisher/internal/app"
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/exportdownloads"
 )
 
 // Server wires the assembled services to HTTP.
@@ -29,6 +31,7 @@ func New(a *app.App, addr string) *Server {
 	server := &Server{dispatcher: NewAppDispatcher(a)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /rpc", server.handleRPC)
+	mux.HandleFunc("GET /export/download", server.handleExportDownload)
 	mux.Handle("/", spaHandler())
 	server.server = &http.Server{Addr: addr, Handler: mux}
 	return server
@@ -130,6 +133,30 @@ func isLocalHost(hostport string) bool {
 		name = withoutPort
 	}
 	return net.ParseIP(name) != nil || strings.EqualFold(name, "localhost")
+}
+
+// handleExportDownload serves one finished browser export as an
+// attachment, consuming its one-shot token; the file dies with the
+// download. Same host guard as the RPC endpoint — the server carries
+// no authentication, so only a host naming this machine directly may
+// pull files.
+func (server *Server) handleExportDownload(w http.ResponseWriter, r *http.Request) {
+	if !isLocalHost(r.Host) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	path, filename, ok := exportdownloads.Take(r.URL.Query().Get("token"))
+	if !ok {
+		http.Error(w, "unknown or consumed download token", http.StatusNotFound)
+		return
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
+	if disposition == "" {
+		disposition = "attachment"
+	}
+	w.Header().Set("Content-Disposition", disposition)
+	http.ServeFile(w, r, path)
+	_ = os.Remove(path)
 }
 
 // toRPCError maps service errors to the wire contract.

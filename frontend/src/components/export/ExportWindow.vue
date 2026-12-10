@@ -5,11 +5,10 @@
  * fixed sample rows (never real data), and a footer owning the run
  * states — idle / running / done, the failed row riding in idle.
  * Data-level hosts pass the filter/order snapshot taken at open;
- * object-level hosts omit them and export the whole table. The desktop
- * path assembles the target path in the window (directory + name +
- * suffix) and streams server-side; the browser path pages the query
- * channel and downloads — the browser's server-stream channel is not
- * wired yet.
+ * object-level hosts omit them and export the whole table. Both
+ * shells stream server-side: the desktop writes the assembled path
+ * (directory + name + suffix), the browser writes a server temp file
+ * and opens the one-shot download it returns.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -38,7 +37,7 @@ import {
   type JsonOptions,
   type NullLiteral,
 } from '@/lib/exportData'
-import { assemblePath, exportToDownload, exportToPath } from '@/lib/exportRun'
+import { assemblePath, exportToPath, openDownload } from '@/lib/exportRun'
 
 const props = defineProps<{
   connectionId: string
@@ -170,39 +169,33 @@ async function run(): Promise<void> {
   failure.value = null
   exportId.value = uuid()
   try {
-    if (desktop) {
-      const outcome = await exportToPath(
-        lease,
-        {
-          conn_id: props.connectionId,
-          schema: props.schema,
-          table: props.table,
-          where: props.where,
-          order: props.order,
-          path: assemblePath(dir.value, fileName.value),
-        },
-        format.value,
-        encodingOptions(),
-        { exportId: exportId.value },
-      )
-      doneCount.value = outcome.count
-      donePath.value = outcome.path
-    } else {
-      const outcome = await exportToDownload(
-        {
-          conn_id: props.connectionId,
-          schema: props.schema,
-          table: props.table,
-          where: props.where,
-          order: props.order,
-          filename: fileName.value,
-        },
-        format.value,
-        encodingOptions(),
-      )
-      doneCount.value = outcome.count
-      donePath.value = fileName.value
-    }
+    const outcome = await exportToPath(
+      lease,
+      desktop
+        ? {
+            conn_id: props.connectionId,
+            schema: props.schema,
+            table: props.table,
+            where: props.where,
+            order: props.order,
+            path: assemblePath(dir.value, fileName.value),
+          }
+        : {
+            conn_id: props.connectionId,
+            schema: props.schema,
+            table: props.table,
+            where: props.where,
+            order: props.order,
+            path: '',
+            filename: fileName.value,
+          },
+      format.value,
+      encodingOptions(),
+      { exportId: exportId.value },
+    )
+    doneCount.value = outcome.count
+    donePath.value = desktop ? outcome.path : fileName.value
+    if (outcome.download) openDownload(outcome.download)
     phase.value = 'done'
   } catch (error) {
     if (error instanceof RpcError && error.code === 'query.cancelled') {
@@ -230,13 +223,12 @@ async function stop(): Promise<void> {
 </script>
 
 <template>
-  <!-- The desktop run blocks closing — the server stream would keep
-       going unseen; the browser run has no Stop, so its window stays
-       closable. -->
+  <!-- The run blocks closing — the server stream would keep going
+       unseen (the lease still stops when the page dies). -->
   <UiWindow
     :title="t('export.title')"
     class="h-[29rem] w-[32rem]"
-    :closable="phase !== 'running' || !desktop"
+    :closable="phase !== 'running'"
     @close="emit('close')"
   >
     <!-- The window is a fixed frame: the whole body above the footer
@@ -333,11 +325,7 @@ async function stop(): Promise<void> {
           <div class="flex h-7 items-center gap-2">
             <Loader2 class="size-3 shrink-0 animate-spin text-muted-foreground" />
             <span class="text-xs text-muted-foreground">{{ t('export.exporting') }}</span>
-            <!-- The browser run pages the query channel client-side —
-                 there is no server run to cancel; only the desktop
-                 stream answers Stop. -->
             <UiButton
-              v-if="desktop"
               variant="default"
               size="sm"
               class="ml-auto h-6"

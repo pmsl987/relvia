@@ -97,16 +97,6 @@ export function exportFileName(schema: string, table: string, format: ExportForm
   return `${schema}_${table}_${stamp}.${format}`
 }
 
-/** Save in-memory text as a download (the loaded-scope export path). */
-export function downloadTextFile(filename: string, content: string, mime: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }))
-  const anchor = document.createElement('a')
-  anchor.href = url
-  anchor.download = filename
-  anchor.click()
-  setTimeout(() => URL.revokeObjectURL(url))
-}
-
 // ---- the shared preview sample rows ----
 // Every preview-visible encoding case in six rows (NULL, empty string,
 // formula prefixes, separator, quote, newline, negative number, a

@@ -48,6 +48,9 @@ const (
 	// query.id_conflict: a call arrived with a query_id already in
 	// flight; the slot is not handed over.
 	ErrCodeQueryIdConflict = "query.id_conflict"
+	// export.busy: the export concurrency gate is full; the caller
+	// retries when a running export finishes or is stopped.
+	ErrCodeExportBusy = "export.busy"
 	// structure.plan_failed: the draft cannot be planned against the
 	// current table (not a base table, unreadable, and the like).
 	ErrCodeStructurePlanFailed = "structure.plan_failed"

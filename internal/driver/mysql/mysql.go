@@ -25,6 +25,12 @@ func (Driver) Name() string { return "mysql" }
 // Connect opens a pool for the server described by config. The pool is
 // lazy: the first query or ping performs the actual dial, which is the
 // caller's verification step (see the connection service).
+// maxOpenConnections bounds every pool this driver opens: grid pages,
+// exports, metadata all pull from here, and the cap keeps the app from
+// starving a shared MySQL server's connection budget. Over the cap,
+// database/sql queues instead of rejecting.
+const maxOpenConnections = 32
+
 func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
 	dsn, err := buildDSN(config)
 	if err != nil {
@@ -35,6 +41,7 @@ func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisher
 		return nil, domain.NewError(domain.ErrCodeDriverDial,
 			map[string]any{"host": config.Host, "port": config.Port}, err.Error())
 	}
+	db.SetMaxOpenConns(maxOpenConnections)
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
 		return nil, domain.NewError(domain.ErrCodeDriverDial,
@@ -50,6 +57,7 @@ func openPool(dsn string) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	db.SetMaxOpenConns(maxOpenConnections)
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
 		return nil, err

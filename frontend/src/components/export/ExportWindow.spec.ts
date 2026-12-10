@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import ExportWindow from './ExportWindow.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
-import { exportToPath, exportToDownload } from '@/lib/exportRun'
+import { exportToPath, openDownload } from '@/lib/exportRun'
 import { i18n } from '@/lib/i18n'
 
 // The R1 discipline under test: the footer moves only on the export
@@ -30,14 +30,14 @@ vi.mock('@/api/rpc', async (importOriginal) => {
 vi.mock('@/api/query', () => ({ cancelQuery: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@/lib/exportRun', () => ({
   assemblePath: (dir: string, fileName: string) => `${dir}\\${fileName}`,
+  openDownload: vi.fn(),
   exportToPath: vi.fn(),
-  exportToDownload: vi.fn(),
 }))
 
 const isDesktopMock = vi.mocked(isDesktop)
 const cancelQueryMock = vi.mocked(cancelQuery)
 const exportToPathMock = vi.mocked(exportToPath)
-const exportToDownloadMock = vi.mocked(exportToDownload)
+const openDownloadMock = vi.mocked(openDownload)
 // The dialog is async IPC — the mock must be too, or the window
 // stores the Promise itself as the directory.
 vi.mock('@wailsio/runtime', () => ({
@@ -72,7 +72,7 @@ describe('ExportWindow', () => {
     isDesktopMock.mockReturnValue(true)
     cancelQueryMock.mockReset().mockResolvedValue(undefined)
     exportToPathMock.mockReset()
-    exportToDownloadMock.mockReset()
+    openDownloadMock.mockReset()
   })
 
   it('keeps the run alive and Stop clickable through a settled cancel, then moves on the settle', async () => {
@@ -130,17 +130,23 @@ describe('ExportWindow', () => {
     expect(button(wrapper, 'Close')).toBeTruthy()
   })
 
-  it('the browser shell downloads through the client channel and stays closable', async () => {
+  it('the browser shell streams a server temp file and opens its one-shot download', async () => {
     isDesktopMock.mockReturnValue(false)
-    exportToDownloadMock.mockResolvedValue({ count: 5 })
+    exportToPathMock.mockResolvedValue({
+      count: 5,
+      path: '',
+      download: '/export/download?token=t1',
+    })
     const wrapper = mountWindow()
-    // No destination row and no Change… in the browser — the run goes
-    // straight to the download channel.
+    // No destination row in the browser — the server picks the file.
     expect(() => button(wrapper, 'Browse…')).toThrow('not rendered')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
-    expect(exportToPathMock).not.toHaveBeenCalled()
-    expect(exportToDownloadMock).toHaveBeenCalledTimes(1)
+    expect(exportToPathMock).toHaveBeenCalledTimes(1)
+    const target = exportToPathMock.mock.calls[0][1]
+    expect(target.path).toBe('')
+    expect(target.filename).toMatch(/\.csv$/)
+    expect(openDownloadMock).toHaveBeenCalledWith('/export/download?token=t1')
     expect(wrapper.text()).toContain('Exported 5 rows →')
     expect(button(wrapper, 'Close')).toBeTruthy()
   })

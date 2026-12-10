@@ -305,9 +305,14 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 
 ## 8. 文件导出
 
-`query.export`（`{ conn_id, schema, table, where?, order?, format, path, options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回 `{ rows_written, path }`。
+`query.export`（`{ conn_id, schema, table, where?, order?, format, path?, filename?,
+options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回
+`{ rows_written, path, download? }`。
 
-- `format` 取 `csv` 或 `json`；`path` 是绝对路径。
+- `format` 取 `csv` 或 `json`。
+- `path` 是绝对路径（桌面通道）；留空为浏览器通道——服务端写自己的临时文件，结果
+  带一次性附件地址 `download`，`filename` 是附件名。该地址只能取一次，取完即删；
+  未被领取的临时文件在 1 小时后随注册表清扫。
 - `path` 回显实际写出的文件：目标已存在且未允许覆盖时，自动加序号（`base-1.ext`、
   `-2`…，上限 100 次后报错）；完成态显示以回显为准。
 - `options` 调节编码（全部可选，缺省 = 快捷路径的固定规则）：

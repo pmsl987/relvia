@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	"github.com/ykan821/kingfisher/internal/exportdownloads"
 	"github.com/ykan821/kingfisher/internal/exportprogress"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/cancel"
@@ -413,6 +418,134 @@ func TestApplyBatchIDRetryAfterRollbackExecutes(t *testing.T) {
 // TestExportRequestDecode pins the wire shape of query.export: the
 // request embeds QuerySpec, whose own decoder would consume the whole
 // payload — the override must keep Format, Path, and Options.
+// TestExportTempMode pins the browser channel: an empty path exports
+// into the server's temp space, the result carries the one-shot
+// download token, and consuming the token hands over the file once.
+// pathEchoConn echoes the target path back as the written file — the
+// temp-mode assertions need the echo, not the gatedConn's empty result.
+type pathEchoConn struct {
+	gatedConn
+}
+
+func (conn *pathEchoConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+	return domain.ExportResult{Path: path}, nil
+}
+
+func TestExportTempMode(t *testing.T) {
+	service := newTestService(t, &pathEchoConn{gatedConn{}})
+	exportprogress.Create("exp1")
+	defer exportprogress.Delete("exp1")
+
+	result, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "exp1"},
+		Format:    "csv",
+		Filename:  "users.csv",
+	})
+	if err != nil {
+		t.Fatalf("temp export: %v", err)
+	}
+	if result.Download == "" || filepath.ToSlash(result.Download)[:len("/export/download?token=")] != "/export/download?token=" {
+		t.Fatalf("temp export must carry the download token, got %q", result.Download)
+	}
+	if !strings.Contains(filepath.ToSlash(result.Path), "kingfisher-export") {
+		t.Fatalf("temp export must land in the server's export temp dir, got %q", result.Path)
+	}
+
+	path, filename, ok := exportdownloads.Take(tokenOf(result.Download))
+	if !ok || filename != "users.csv" {
+		t.Fatalf("the token must hand over the file once, got %q %q %v", path, filename, ok)
+	}
+	if _, _, again := exportdownloads.Take(tokenOf(result.Download)); again {
+		t.Fatal("a consumed token must not serve twice")
+	}
+	os.Remove(path)
+}
+
+// tokenOf pulls the token out of a /export/download?token= URL.
+func tokenOf(download string) string {
+	_, query, _ := strings.Cut(download, "?")
+	_, value, _ := strings.Cut(query, "=")
+	return value
+}
+
+// parkingExportConn parks inside Export until released — the fixture
+// for holding every concurrency gate slot open.
+type parkingExportConn struct {
+	gatedConn
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+	conn.entered <- struct{}{}
+	defer func() { <-conn.entered }()
+	select {
+	case <-conn.release:
+		return domain.ExportResult{Path: path}, nil
+	case <-ctx.Done():
+		return domain.ExportResult{}, ctx.Err()
+	}
+}
+
+// TestExportConcurrencyGate pins the resource gate (spec-api §8): four
+// runs fill the gate, the fifth rejects with export.busy, and released
+// slots accept new runs again.
+func TestExportConcurrencyGate(t *testing.T) {
+	conn := &parkingExportConn{entered: make(chan struct{}, exportConcurrencyLimit), release: make(chan struct{})}
+	service := newTestService(t, conn)
+
+	run := func(queryID string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := service.Export(context.Background(), ExportRequest{
+				QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: queryID},
+				Format:    "csv",
+				Path:      filepath.Join(t.TempDir(), queryID+".csv"),
+			})
+			done <- err
+		}()
+		return done
+	}
+
+	runs := make([]chan error, 0, exportConcurrencyLimit)
+	for index := 1; index <= exportConcurrencyLimit; index++ {
+		runs = append(runs, run(fmt.Sprintf("gate-%d", index)))
+	}
+	for index := 0; index < exportConcurrencyLimit; index++ {
+		select {
+		case <-conn.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the gate runs never reached their exports")
+		}
+	}
+
+	_, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-full"},
+		Format:    "csv",
+		Path:      filepath.Join(t.TempDir(), "full.csv"),
+	})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeExportBusy {
+		t.Fatalf("a full gate must reject with export.busy, got %v", err)
+	}
+
+	close(conn.release)
+	for index, done := range runs {
+		if runErr := <-done; runErr != nil {
+			t.Fatalf("gate run %d: %v", index+1, runErr)
+		}
+	}
+
+	// A released slot accepts a new run — the gate must not leak.
+	if _, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-next"},
+		Format:    "csv",
+		Path:      filepath.Join(t.TempDir(), "next.csv"),
+	}); err != nil {
+		t.Fatalf("a released slot must accept a new run: %v", err)
+	}
+}
+
 func TestExportRequestDecode(t *testing.T) {
 	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}],"options":{"delimiter":";","null_literal":"NULL"}}`)
 	var request ExportRequest

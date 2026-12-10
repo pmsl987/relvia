@@ -38,6 +38,7 @@ export default defineConfig(({ command }) => ({
     host: true,
     proxy: {
       '/rpc': 'http://127.0.0.1:8787',
+      '/export/download': 'http://127.0.0.1:8787',
     },
   },
 }))

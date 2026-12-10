@@ -81,6 +81,9 @@ type ExportResult struct {
 	// sequence suffix instead of an overwrite, so the client's done
 	// readout must show this, not the requested path.
 	Path string `json:"path"`
+	// Download carries the one-shot attachment URL of a server-side
+	// temp export (the browser channel, empty request path).
+	Download string `json:"download,omitempty"`
 }
 
 // ExportProgress reports how far one in-flight export has written.

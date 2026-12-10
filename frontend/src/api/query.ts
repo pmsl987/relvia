@@ -241,8 +241,11 @@ export interface ExportParams {
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
   format: 'csv' | 'json'
-  /** Target path from the desktop save dialog. */
-  path: string
+  /** Target path from the desktop save dialog; empty in the browser
+   *  channel — the server writes its own temp file instead. */
+  path?: string
+  /** The attachment name of a temp export (the browser channel). */
+  filename?: string
   options?: ExportWireOptions
   query_id?: string
 }
@@ -253,6 +256,9 @@ export interface ExportResult {
    *  suffix (the export never overwrites), so the done readout shows
    *  this, not the requested path. */
   path: string
+  /** The one-shot attachment URL of a temp export (the browser
+   *  channel). */
+  download?: string
 }
 
 /** Stream every matching row into a file server-side; the partial file

@@ -67,13 +67,22 @@ func (dispatcher *Dispatcher) Register(prefix string, service any) {
 }
 
 // Handle executes one wire method. Unknown methods return a coded
-// rpc.unknown_method error.
-func (dispatcher *Dispatcher) Handle(ctx context.Context, method string, params json.RawMessage) (any, error) {
+// rpc.unknown_method error. A handler panic is recovered here — one
+// method's bug surfaces as rpc.internal for that call, never as a
+// process outage.
+func (dispatcher *Dispatcher) Handle(ctx context.Context, method string, params json.RawMessage) (result any, err error) {
 	handler, ok := dispatcher.methods[method]
 	if !ok {
 		return nil, domain.NewError(domain.ErrCodeRpcUnknownMethod,
 			map[string]any{"method": method}, "")
 	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			slog.Error("rpc: handler panic", "method", method, "panic", recovered)
+			result, err = nil, domain.NewError(domain.ErrCodeRpcInternal,
+				map[string]any{"method": method}, "")
+		}
+	}()
 	return handler(ctx, params)
 }
 

@@ -218,6 +218,11 @@ func TestExportIntegration(t *testing.T) {
 			firstN(string(overwriteBody), 20), readErr)
 	}
 
+	// NOTE: the temp-path browser channel lives one layer up
+	// (internal/service/query): the service turns an empty path into a
+	// server-side temp file plus a one-shot download token; the driver
+	// never sees an empty path.
+
 	// A mid-stream cancel: the keyless export runs one unbounded
 	// statement; once the file shows its first flushed buffer the run
 	// is cancelled — the context error surfaces and the partial file

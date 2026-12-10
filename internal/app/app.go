@@ -11,6 +11,7 @@ import (
 	_ "github.com/ykan821/kingfisher/internal/driver/mysql" // register the mysql driver
 
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	"github.com/ykan821/kingfisher/internal/exportdownloads"
 	"github.com/ykan821/kingfisher/internal/secret"
 	"github.com/ykan821/kingfisher/internal/service/cancel"
 	"github.com/ykan821/kingfisher/internal/service/connection"
@@ -51,6 +52,9 @@ func New(dataDir string) (*App, error) {
 	manager := kingfisherdriver.NewManager(trackedConnectionIDs(storeInstance))
 	resolver := connector.New(manager, storeInstance, secrets)
 	cancels := cancel.New()
+	// The temp export dir may hold leftovers from a crashed or
+	// restarted predecessor — a fresh process owns none of them.
+	exportdownloads.SweepAll()
 	return &App{
 		System:     system.New(),
 		Connection: connection.New(storeInstance, secrets, manager),
