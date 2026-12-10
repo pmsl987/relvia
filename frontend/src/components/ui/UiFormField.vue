@@ -8,9 +8,12 @@
  * tint's text-level sibling — a row-wide pass would bleed across rows
  * sharing one background; a bar would shift the row's layout).
  *
- * The row sits beside px-locked surfaces (the grid's 28px rows, the
- * preview bar), so its own box is px-locked the same way: a rem box
- * here would breathe with the UI zoom against the grid's fixed rows.
+ * The row box is chrome-side (h-7, rem): it scales with its content
+ * at every UI Scale step and is pixel-identical at 100%. Against the
+ * data grid's px-locked rows the rhythm desyncs away from 100% — the
+ * documented intent (design.md 节奏). True row alignment with the
+ * grid stays with the surfaces that take the grid's header height
+ * directly (the structure editor's attribute panel).
  * The label uses the same type step as the controls — the form reads
  * as one surface, not a caption column beside an editor column.
  */
@@ -25,14 +28,10 @@ withDefaults(
   { staged: false, disabled: false },
 )
 
-const ROW_PX = 28
 </script>
 
 <template>
-  <div
-    class="flex items-center gap-2 rounded px-1"
-    :style="{ height: ROW_PX + 'px' }"
-  >
+  <div class="flex h-7 items-center gap-2 rounded px-1">
     <span
       class="w-24 shrink-0 truncate text-2xs"
       :class="staged ? 'text-success-text' : 'text-muted-foreground'"
