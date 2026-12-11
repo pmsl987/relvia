@@ -17,18 +17,20 @@
 primary 只用于三类场合：选中态指示、关系语义（外键与连线）、主行动按钮；出现数量由
 audit 预算强制。预算用满时修改脚本常量提高上限，不拆除机器检查；表达力不足的解法是
 扩充调色板，不是放宽使用。判定一条蓝色的去留：移除后用户会误操作，则它承载真实语义，
-用 primary；不会，则它是装饰，用 muted。页签的类型图标是种类标注，一律 muted；拖拽
+用 primary；移除后不影响操作，则它是装饰，用 muted。页签的类型图标是种类标注，一律
+muted；拖拽
 把手这类纯提示性 hover 用 muted-foreground。
 
 ## 浮层
 
-浮起高度、圆角、背景、投影是绑定组合，按场景取整组，不单独选择；圆角三档：
-纸面 0、控件 2、浮层 4：
+浮起高度、圆角、背景、投影是绑定组合，按场景取整组，不单独选择；圆角三档由
+token 定值：平面 0、控件 2、浮层 4（`rounded`=2、`rounded-md` 与 `rounded-lg`=4，
+Tailwind 缺省尺度被 token 覆盖）：
 
 - 轻浮层（菜单、下拉、补全、tooltip）：`rounded-md` 卡片、`bg-popover/90` 毛玻璃、
   `shadow-2`；条目是 `rounded` 全宽行，卡片 `p-1` 提供内缩。
 - 对话框：`rounded-lg` 实色 `bg-card`、`shadow-3`。
-- 覆盖 dock 与内容纸面：直角实色，投影定向——`shadow-overlay` 朝内容、`shadow-sheet`
+- 覆盖 dock 与内容区：直角实色，投影定向——`shadow-overlay` 朝内容、`shadow-sheet`
   朝 chrome。
 - 平面：控件 `rounded`，零投影，平级表面互不投影。
 
@@ -37,16 +39,16 @@ audit 预算强制。预算用满时修改脚本常量提高上限，不拆除�
 
 ## 节奏
 
-单行 chrome（页签条、菜单栏、dock 头、筛选条、页脚）与数据行共用 28px 行高
-（`ROW_HEIGHT`）；行内控件可整体降一档到 24px，同一控件族必须同档；对话框与窗口标题栏 36px
-是唯一高一档的例外。图标尺寸跟随所在文字档位：`text-xs` 配 `size-3`，高密度行与徽章
-配 `size-2.5`，状态面板与标题用 `size-4/5`，同类表面必须同档。数据区锁定 px，chrome
-区基于 rem；缩放时两区不同步是刻意的设计。
+单行 chrome（界面框架条：页签条、菜单栏、dock 头、筛选条、页脚）与数据行共用 28px 行
+高（`ROW_HEIGHT`）；行内控件可整体降一档到 24px，同一控件族必须同档；对话框与窗口标题
+栏 36px 是唯一高一档的例外。图标尺寸跟随所在文字档位：`text-xs` 配 `size-3`，高密度行
+与徽章配 `size-2.5`，状态面板与标题用 `size-4/5`，同类表面必须同档。数据区锁定 px，
+chrome 区基于 rem；缩放时两区不同步是刻意的设计。
 
 ## 拖拽排序
 
 只有两个模型，按宿主是否自己渲染行 DOM 选择：自渲染行的宿主（页签条、面板行列表）
-用浮影加占位块加同级 FLIP 滑移（150ms/150ms）；虚拟网格（行按槽位渲染）用拖拽把手
+用拖影加占位块加同级 FLIP 滑移（150ms/150ms）；虚拟网格（行按槽位渲染）用拖拽把手
 全程高亮加槽位滑移，落位的行播放一次呼吸动画。第三种模型需要设计裁定。
 
 ## UI 英文文案
@@ -58,19 +60,21 @@ SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`
 
 ## 图标语义
 
-同一语义全应用用同一个图标；新增动作先查本表，表里没有的语义新造图标后登记。图标库
-以 lucide-vue-next 为单一来源，引入第二个库需要设计裁定；缺件自行绘制进
-`components/icons/`，对齐 24 viewBox、2px 描边与 currentColor。进行中状态的光标用
-原生 `cursor-progress`。映射：停止 CircleStop；进行中 Loader2 加 `animate-spin`；
+同一语义在整个应用使用同一个图标；新增动作先查本表，表里没有的语义新造图标后登记。
+图标库以 lucide-vue-next 为单一来源，引入第二个库需要设计裁定；图标库没有的语义自行
+绘制进 `components/icons/`，对齐 24 viewBox、2px 描边与 currentColor。进行中状态的光标
+用原生 `cursor-progress`。映射：停止 CircleStop；进行中 Loader2 加 `animate-spin`；
 刷新与重试 RotateCw；重置 RotateCcw；撤销 Undo2；提交 Check；删除 Trash2；复制
 Copy；新增 Plus；主键 KeyRound；编辑 SquarePen；展开与收起 ChevronRight 与
 ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；打开或选择文件夹
-FolderOpen；关闭 X。
+FolderOpen；关闭 X；搜索 Search。
 
 ## 交互约定
 
 - Esc 表示取消或关闭；Enter 表示确认或执行；Ctrl+Enter 运行光标所在的语句。
-- 树与列表不设常驻搜索框：获得焦点后直接键入即过滤，左下角显示临时指示条。
+- Schema 树的搜索条常驻于分区头下方：不自动聚焦，树聚焦时直接键入即筛选，键入内
+  容同步显示在搜索条；点击或 Ctrl+F 进入输入模式，Esc 清空并把焦点还给树。其余列
+  表不设常驻搜索框：获得焦点后直接键入即筛选，左下角显示临时指示条。
 - 滚动条一律细自绘（`scrollbar-width: thin` 加 WebKit 样式），禁用默认粗滚动条。
 - 文本选择全局禁用；数据区与输入框豁免。
 - 主区是二叉 pane 树：tab 内容组件不得假设自己独占主区。

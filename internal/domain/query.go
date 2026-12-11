@@ -34,7 +34,9 @@ const MaxPageLimit = 1000
 // Cursor is a keyset position for continued scrolling: the columns must
 // match the ORDER BY prefix and values are the last delivered row's
 // cells in that order. NULL values are rejected — a row constructor
-// comparison over NULL is always NULL and would silently drop rows.
+// comparison over NULL is always NULL and would silently drop rows. A
+// cursor excludes include_total: the total belongs to the count-first
+// window modes, not to keyset scrolling.
 type Cursor struct {
 	Columns []string `json:"columns"`
 	Values  []any    `json:"values"`
