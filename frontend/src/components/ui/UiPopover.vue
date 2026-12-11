@@ -1,7 +1,11 @@
 <script setup lang="ts">
 /**
  * Popover: anchored panel below the trigger. Closes on outside click
- * and Escape. The desktop convention (self-drawn layers, no OS popups).
+ * and Escape. The outside press is taken in capture phase — a
+ * bubble-phase channel is blind to every `mousedown.stop` on the way
+ * (see UiPopoverMenu). The trigger sits inside the root, so its press
+ * is the toggle's business, never a dismissal. The desktop convention
+ * (self-drawn layers, no OS popups).
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
@@ -29,11 +33,11 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  document.addEventListener('mousedown', onDocumentClick)
+  document.addEventListener('mousedown', onDocumentClick, true)
   document.addEventListener('keydown', onKeydown)
 })
 onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onDocumentClick)
+  document.removeEventListener('mousedown', onDocumentClick, true)
   document.removeEventListener('keydown', onKeydown)
 })
 </script>

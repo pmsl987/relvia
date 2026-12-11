@@ -3,7 +3,11 @@
  * Custom dropdown (not a native <select>): native select popups are an
  * OS-level window that webview shells (Wails) render unreliably, and a
  * custom layer also keeps full token styling. Keyboard: arrows, enter,
- * escape; closes on outside click.
+ * escape; closes on outside click — the outside press is taken in
+ * capture phase, since a bubble-phase channel is blind to every
+ * `mousedown.stop` on the way (see UiPopoverMenu). The trigger sits
+ * inside the root, so its press is the toggle's business, never a
+ * dismissal.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
@@ -121,8 +125,8 @@ function onDocumentClick(event: MouseEvent): void {
   if (root.value && !root.value.contains(event.target as Node)) close()
 }
 
-onMounted(() => document.addEventListener('mousedown', onDocumentClick))
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick))
+onMounted(() => document.addEventListener('mousedown', onDocumentClick, true))
+onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick, true))
 </script>
 
 <template>
