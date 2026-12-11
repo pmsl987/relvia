@@ -1427,6 +1427,20 @@ describe('selection under a pinned display order', () => {
     expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,2'])
   })
 
+  it('a shift span keeps its interval — even the slots the eye cannot see', () => {
+    // The keyboard grammar spans by interval, not by eye: shift
+    // extends select the whole run between the endpoints, including
+    // the slots under the pane. The visibility gate belongs to the
+    // pointer drag alone.
+    const h = harness(defaultRows(), {
+      displayOrder: () => [0, 1, 2],
+      slotVisible: (slot) => slot !== 1,
+    })
+    h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0 — anchors
+    h.grid.pressCell(mouse(140, 100, 1200), 0, 2, { shiftKey: true }) // slot 2
+    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
+  })
+
   it('a pin change keeps the selected cells — identity, not position', () => {
     // The set is materialized at production time: reordering the
     // display must move the paint, never reinterpret the selection.

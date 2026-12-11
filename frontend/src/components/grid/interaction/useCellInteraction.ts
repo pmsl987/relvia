@@ -205,6 +205,16 @@ export function useCellInteraction(host: CellInteractionHost) {
   // order AT PRODUCTION TIME.
   const selectionAnchor = ref<{ row: number; column: number } | null>(null)
   const selectionExtent = ref<{ row: number; column: number } | null>(null)
+  /** Whether the standing rectangle follows the eye. The two rectangle
+   *  grammars disagree over what lies hidden between the endpoints: a
+   *  pointer drag sweeps what the eye crossed, so the slots under the
+   *  pinned pane stay out (the host's slotVisible gate); shift spans,
+   *  keyboard extends, and the row/table spans keep their interval —
+   *  every slot between the endpoints, seen or not. The flag rides the
+   *  producing gesture; the toggle/fill merges and the engine's drawn
+   *  bounds read it so they reproduce the gesture's rectangle, not the
+   *  other grammar's. */
+  const rectangleFollowsEye = ref(false)
   /** The accumulated cells under a split selection (Ctrl+click): the
    *  active rectangle draws on top of this base, so extending or
    *  shrinking never disturbs cells picked individually. */
@@ -321,6 +331,7 @@ export function useCellInteraction(host: CellInteractionHost) {
   function rectangleCells(
     anchor: { row: number; column: number },
     extent: { row: number; column: number },
+    followsEye = rectangleFollowsEye.value,
   ): CellSet {
     const cells = cellSet()
     if (anchor.row === extent.row && anchor.column === extent.column) return cells
@@ -329,7 +340,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     const to = Math.max(slotOf(anchor.column), slotOf(extent.column))
     for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
       for (let slot = from; slot <= to; slot++) {
-        if (host.slotVisible && !host.slotVisible(slot)) continue
+        if (followsEye && host.slotVisible && !host.slotVisible(slot)) continue
         cellSetAdd(cells, row, order[slot])
       }
     }
@@ -341,9 +352,10 @@ export function useCellInteraction(host: CellInteractionHost) {
     anchor: { row: number; column: number },
     extent: { row: number; column: number },
     base: CellSet = cellSet(),
+    followsEye = rectangleFollowsEye.value,
   ): void {
     const cells = cellSetClone(base)
-    for (const [row, columns] of rectangleCells(anchor, extent)) {
+    for (const [row, columns] of rectangleCells(anchor, extent, followsEye)) {
       for (const column of columns) cellSetAdd(cells, row, column)
     }
     selectedCells.value = cells
@@ -430,6 +442,10 @@ export function useCellInteraction(host: CellInteractionHost) {
   function setSelection(cell: { row: number; column: number }): void {
     selectionAnchor.value = { ...cell }
     selectionExtent.value = { ...cell }
+    // A fresh press arms a pointer drag — until proven otherwise the
+    // rectangle that grows from here follows the eye. The interval
+    // extenders re-state the flag as false on their own next call.
+    rectangleFollowsEye.value = true
     selectionBase.value = cellSet()
     selectedCells.value = cellSet()
   }
@@ -458,17 +474,23 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Move the extent alone (a started drag, a shift extend) and
-   *  re-materialize the set: the base plus the active rectangle. An
-   *  unchanged extent leaves the set wholesale — the drag loop and
-   *  the hover path both restate the standing cell, and downstream
-   *  derivations key on the set's identity. */
-  function extendSelection(cell: { row: number; column: number }): void {
+   *  re-materialize the set: the base plus the active rectangle. Only
+   *  the pointer drag sweeps by eye — the shift/keyboard/row spans
+   *  keep their interval (default false). An unchanged extent leaves
+   *  the set wholesale — the drag loop and the hover path both restate
+   *  the standing cell, and downstream derivations key on the set's
+   *  identity. */
+  function extendSelection(
+    cell: { row: number; column: number },
+    followsEye = false,
+  ): void {
+    rectangleFollowsEye.value = followsEye
     const standing = selectionExtent.value
     if (standing?.row === cell.row && standing?.column === cell.column) return
     const anchor = selectionAnchor.value
     selectionExtent.value = { ...cell }
     if (!anchor) return
-    expandSelection(anchor, { ...cell }, selectionBase.value)
+    expandSelection(anchor, { ...cell }, selectionBase.value, followsEye)
   }
 
   /** Keyboard extension: the anchor is ensured from the pre-move
@@ -775,7 +797,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       dragStarted.value = true
       startDragScroll()
     }
-    extendSelection({ row, column })
+    extendSelection({ row, column }, true)
   }
 
   /** The cell under the standing pointer, clamped into the viewport's
@@ -815,7 +837,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     const dy = yDepth < yFromBottom ? -speed(DRAG_SPEED_Y_PX, yDepth) : speed(DRAG_SPEED_Y_PX, yFromBottom)
     host.scrollBy(dx, dy)
     const cell = host.hitTest(dragPointer.x, dragPointer.y)
-    if (cell) extendSelection(cell)
+    if (cell) extendSelection(cell, true)
     dragScrollRaf = requestAnimationFrame(dragScrollStep)
   }
 
@@ -1693,6 +1715,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionAnchor,
     selectionExtent,
     selectedCells,
+    rectangleFollowsEye,
     pureRectangle,
     isAllSelected,
     selectedColumn,

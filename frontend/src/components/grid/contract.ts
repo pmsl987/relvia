@@ -136,6 +136,10 @@ export interface GridInstance {
     selectionAnchor: { row: number; column: number } | null
     selectionExtent: { row: number; column: number } | null
     selectedCells: CellSet
+    /** Whether the standing rectangle follows the eye (a pointer drag,
+     *  which skips the slots under the pinned pane) or keeps its
+     *  interval (shift/keyboard spans, which select every slot). */
+    rectangleFollowsEye: boolean
     pureRectangle: boolean
     isAllSelected: boolean
     selectedColumn: number | null

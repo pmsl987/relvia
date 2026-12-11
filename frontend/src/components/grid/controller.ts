@@ -248,6 +248,7 @@ export function useGridInstance(options: {
     selectionAnchor: machine.selectionAnchor,
     selectionExtent: machine.selectionExtent,
     selectedCells: machine.selectedCells,
+    rectangleFollowsEye: machine.rectangleFollowsEye,
     pureRectangle: machine.pureRectangle,
     isAllSelected: machine.isAllSelected,
     selectedColumn: machine.selectedColumn,

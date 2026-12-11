@@ -307,6 +307,7 @@ const editDiverged = computed(() => view.editDiverged)
 const selectionAnchor = computed(() => view.selectionAnchor)
 const selectionExtent = computed(() => view.selectionExtent)
 const selectedCells = computed(() => view.selectedCells)
+const rectangleFollowsEye = computed(() => view.rectangleFollowsEye)
 const pureRectangle = computed(() => view.pureRectangle)
 const isAllSelected = computed(() => view.isAllSelected)
 const selectedColumn = computed(() => view.selectedColumn)
@@ -1852,12 +1853,21 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
 }
 
 /** A slot the eye can see: the pane's own columns, plus scrolled
- *  columns past the pane's occlusion boundary. Only the pane occludes
- *  — the viewport edge does not: a column scrolled out of sight is
- *  still selected between two endpoints (a shift span keeps its
- *  interval; rows already work that way). */
+ *  columns past the pane's occlusion boundary. The gate serves the eye
+ *  grammar only — the pointer drag's sweep and its drawn bounds;
+ *  interval rectangles (shift/keyboard spans) select every slot
+ *  between their endpoints, seen or not. The boundary is the live
+ *  scrollLeft + paneWidth in content coordinates: without the scroll
+ *  term a column slid under the pane still reads visible and a drag
+ *  across the pane sweeps it in. The live element wins — the ref
+ *  advances only in window grains and can trail a parked scroll by
+ *  whole columns (clamped at either end of the range, it freezes
+ *  outright); the ref still joins the read so grain shifts keep
+ *  redrawing the selection box. */
 function slotVisible(slot: number): boolean {
-  return slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value
+  const grain = scrollLeft.value
+  const scrolled = viewport.value?.scrollLeft ?? grain
+  return slot < pinnedCount.value || (offsets.value[slot + 1] ?? 0) > paneWidth.value + scrolled
 }
 
 /** The data index of each shown column's slot. */
@@ -1880,10 +1890,27 @@ function selectionBounds(
     const anchor = selectionAnchor.value
     const extent = selectionExtent.value
     if (anchor && extent) {
+      // The drawn bounds follow the producing gesture: an eye
+      // rectangle draws only the slots the sweep could see; an
+      // interval rectangle draws its whole run (under the pane too —
+      // the box slides beneath the pane's opaque cells).
+      const followsEye = rectangleFollowsEye.value
       const fast = rectangleSelectionBounds(anchor, extent, slotOfData.value, (slot) =>
-        slotVisible(slot) && slotIn(slot),
+        (followsEye ? slotVisible(slot) : true) && slotIn(slot),
       )
-      if (fast) return fast
+      // The endpoints name the set only if the sweep skipped nothing:
+      // the eye gate reads the scroll of its own moment, and a later
+      // scroll moves the occlusion boundary — the recomputed endpoints
+      // would paint the skipped columns back in (the gap refill). The
+      // candidate must prove its area against the set, or yield to the
+      // walk's per-cell truth.
+      if (
+        fast &&
+        cellSetSize(selectedCells.value) ===
+          (fast.rows[1] - fast.rows[0] + 1) * (fast.slots[1] - fast.slots[0] + 1)
+      ) {
+        return fast
+      }
     }
   }
   return walkSelectionBounds(
