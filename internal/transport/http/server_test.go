@@ -3,13 +3,16 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
 	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/kingfisher/internal/exportdownloads"
 	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
 )
 
@@ -212,6 +215,50 @@ func TestIsLocalHost(t *testing.T) {
 		if isLocalHost(host) {
 			t.Errorf("isLocalHost(%q) = true, want false", host)
 		}
+	}
+}
+
+// The download route proves the file readable before answering: a
+// healthy export serves as an attachment and dies with its token, and
+// an export whose file vanished answers the route's own 500 — never
+// ServeFile's bare 404, which would lose the artifact without a trace
+// in the code path that deleted it.
+func TestExportDownloadFileLifecycle(t *testing.T) {
+	testServer := newTestServer(t)
+
+	healthy := exportdownloads.TempPath("csv")
+	if err := os.WriteFile(healthy, []byte("a,b\n1,2\n"), 0o644); err != nil {
+		t.Fatalf("write export: %v", err)
+	}
+	exportdownloads.Register("token-healthy", healthy, "orders.csv")
+	res, err := testServer.Client().Get(testServer.URL+"/export/download?token=token-healthy")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || string(body) != "a,b\n1,2\n" {
+		t.Fatalf("healthy download: status=%d body=%q", res.StatusCode, body)
+	}
+	if _, err := os.Stat(healthy); !os.IsNotExist(err) {
+		t.Fatalf("served file must be removed, stat err=%v", err)
+	}
+
+	lost := exportdownloads.TempPath("csv")
+	if err := os.WriteFile(lost, []byte("soon gone"), 0o644); err != nil {
+		t.Fatalf("write export: %v", err)
+	}
+	exportdownloads.Register("token-lost", lost, "orders.csv")
+	if err := os.Remove(lost); err != nil {
+		t.Fatalf("remove export: %v", err)
+	}
+	res, err = testServer.Client().Get(testServer.URL+"/export/download?token=token-lost")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("lost file: status=%d, want 500", res.StatusCode)
 	}
 }
 

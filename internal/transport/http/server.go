@@ -150,13 +150,27 @@ func (server *Server) handleExportDownload(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "unknown or consumed download token", http.StatusNotFound)
 		return
 	}
+	// ServeFile hides its failures behind the response it has already
+	// begun, so the file is proven readable before anything is written.
+	// An unreadable file is logged and left in place — the export must
+	// not die silently with its consumed token; whatever remains on
+	// disk stays recoverable by hand until the next startup sweep.
+	file, err := os.Open(path)
+	if err != nil {
+		slog.Warn("export download file unreadable", "path", path, "filename", filename, "err", err)
+		http.Error(w, "export file is no longer readable", http.StatusInternalServerError)
+		return
+	}
+	_ = file.Close()
 	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 	if disposition == "" {
 		disposition = "attachment"
 	}
 	w.Header().Set("Content-Disposition", disposition)
 	http.ServeFile(w, r, path)
-	_ = os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		slog.Warn("export download file cleanup failed", "path", path, "err", err)
+	}
 }
 
 // toRPCError maps service errors to the wire contract.
