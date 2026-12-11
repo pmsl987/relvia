@@ -186,12 +186,15 @@ export function usePanelRowDrag(
     document.removeEventListener('keydown', onKeyDown)
     if (draggingName.value) {
       // The row's click (locate) must not fire after a real drag —
-      // consume the synthesized click before it reaches the row.
-      document.addEventListener(
-        'click',
-        (click) => click.stopPropagation(),
-        { capture: true, once: true },
-      )
+      // consume the synthesized click before it reaches the row. The
+      // guard lasts exactly this input turn: the browser delivers the
+      // synthesized click (when there is one) right after the mouseup
+      // that ran this release, before any timer. A guard that outlived
+      // the turn would eat the user's next click — this panel's
+      // reset-order button then needed two presses.
+      const swallow = (click: Event): void => click.stopPropagation()
+      document.addEventListener('click', swallow, { capture: true })
+      setTimeout(() => document.removeEventListener('click', swallow, true), 0)
       settle()
       delete document.body.dataset.cursorLock
       document.body.style.cursor = ''
