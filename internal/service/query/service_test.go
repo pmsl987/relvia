@@ -51,7 +51,7 @@ func (conn *blockingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, erro
 	return nil, nil
 }
 
-func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	close(conn.entered)
 	<-ctx.Done()
 	return domain.ExportResult{}, ctx.Err()
@@ -237,7 +237,7 @@ func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string)
 func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
-func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
@@ -330,7 +330,7 @@ func (conn *gatedConn) ForeignKeys(ctx context.Context, schema, table string) ([
 func (conn *gatedConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
-func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 func (conn *gatedConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
@@ -427,7 +427,7 @@ type pathEchoConn struct {
 	gatedConn
 }
 
-func (conn *pathEchoConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *pathEchoConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{Path: path}, nil
 }
 
@@ -478,7 +478,7 @@ type parkingExportConn struct {
 	release chan struct{}
 }
 
-func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	conn.entered <- struct{}{}
 	select {
 	case <-conn.release:

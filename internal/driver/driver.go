@@ -42,9 +42,11 @@ type Conn interface {
 	// the whole set back.
 	ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error)
 	// Export streams every row matching the spec into a local file as
-	// "csv" or "json" under the given encoding options; a failed run
-	// removes the partial file.
-	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
+	// csv, json, xlsx or sql under the given encoding options; a
+	// failed run removes the partial file. Progress, when non-nil,
+	// gains one call per written row (the query service adapts its
+	// export-progress registry to it).
+	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error)
 	// ReadStructureSnapshot reads the table's whole current state as the
 	// snapshot the client holds — the diff base of every later plan.
 	ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error)

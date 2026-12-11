@@ -1,8 +1,6 @@
 // Package exportprogress holds the rows-written counters of in-flight
-// exports: the driver loop adds as it writes, and query.export_progress
-// reads. The counters live in their own package because the driver and
-// the query service share no import path — driver.Conn.Export's
-// signature carries no progress callback.
+// exports: the query service adapts the driver's per-row progress
+// callback into these counters, and query.export_progress reads them.
 package exportprogress
 
 import (

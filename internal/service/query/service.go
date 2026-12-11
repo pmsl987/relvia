@@ -322,7 +322,14 @@ func (service *Service) Export(ctx context.Context, request ExportRequest) (doma
 	}
 	err = service.cancellable(runCtx, spec.QueryID, true, func(execCtx context.Context) error {
 		var exportErr error
-		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options)
+		// The driver reports through the callback; the registry keeps
+		// the count readable across the wire (query.export_progress).
+		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options,
+			func(delta int64) {
+				if counter := exportprogress.Counter(spec.QueryID); counter != nil {
+					counter.Add(delta)
+				}
+			})
 		return exportErr
 	})
 	if err == nil && tempMode {

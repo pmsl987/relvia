@@ -17,7 +17,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 
 	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/exportprogress"
 )
 
 // exportPageLimit is the fetch batch of the export loop: rows stream to
@@ -156,7 +155,7 @@ func createExportFile(path string) (*os.File, string, error) {
 // duplicate or skip rows. Any failure removes the partial file. The
 // encoding rules are the export contract shared with the frontend
 // encoders (spec-api §8).
-func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	if format != "csv" && format != "json" && format != "xlsx" && format != "sql" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "format must be csv, json, xlsx or sql"}, "")
@@ -212,7 +211,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 		_ = os.Remove(target)
 		return domain.ExportResult{}, sinkErr
 	}
-	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, sink, where, whereArgs)
+	written, exportErr := exportRows(ctx, conn.db, conn.dsn, spec, sink, progress, where, whereArgs)
 	if exportErr == nil {
 		exportErr = sink.finish()
 	}
@@ -334,18 +333,18 @@ func (sink *jsonSink) discard() {}
 
 // exportRows picks the paging path (spec-api §8) and hands the rows
 // to the format sink.
-func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
+func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, progress func(int64), where string, whereArgs []any) (int64, error) {
 	keyTerms, stream, err := resolveKeysetKey(ctx, db, spec)
 	if err != nil {
 		return 0, err
 	}
 	if stream {
-		return exportStream(ctx, db, cfg, spec, sink, where, whereArgs)
+		return exportStream(ctx, db, cfg, spec, sink, progress, where, whereArgs)
 	}
 	// The keyset path pages on the order and its primary-key
 	// tiebreaker, so the file rows carry the same deterministic order.
 	spec.Order = keyTerms
-	return exportKeyset(ctx, db, cfg, spec, sink, where, whereArgs)
+	return exportKeyset(ctx, db, cfg, spec, sink, progress, where, whereArgs)
 }
 
 // resolveKeysetKey decides the paging path and resolves the keyset
@@ -418,10 +417,9 @@ func resolveKeysetKey(ctx context.Context, db *sql.DB, spec domain.QuerySpec) ([
 // value that
 // comes back NULL anyway is a broken contract and fails loudly — there
 // is no offset fallback to quietly absorb it.
-func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
+func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, progress func(int64), where string, whereArgs []any) (int64, error) {
 	offset := 0
 	written := int64(0)
-	progress := exportprogress.Counter(spec.QueryID)
 	began := false
 	var columns []string
 	var keyIndexes []int
@@ -507,7 +505,7 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 			count++
 			written++
 			if progress != nil {
-				progress.Add(1)
+				progress(1)
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -538,7 +536,7 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 // exportStream writes the matching rows from one unbounded statement —
 // a single snapshot, no paging. This is the path for orders where
 // keyset paging is unavailable, and for no order at all.
-func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, where string, whereArgs []any) (int64, error) {
+func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, progress func(int64), where string, whereArgs []any) (int64, error) {
 	query, args, err := buildSelect(spec, where, whereArgs, 0, 0)
 	if err != nil {
 		return 0, err
@@ -571,7 +569,6 @@ func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 		return 0, err
 	}
 	scanArgs, rawValues := rawScanArgs(names)
-	progress := exportprogress.Counter(spec.QueryID)
 	written := int64(0)
 	for rows.Next() {
 		if err := rows.Scan(scanArgs...); err != nil {
@@ -582,7 +579,7 @@ func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 		}
 		written++
 		if progress != nil {
-			progress.Add(1)
+			progress(1)
 		}
 	}
 	if err := rows.Err(); err != nil {
