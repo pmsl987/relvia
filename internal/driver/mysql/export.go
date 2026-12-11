@@ -25,6 +25,11 @@ import (
 // the matching set size.
 const exportPageLimit = 1000
 
+// exportMaxBatchRows caps the sql writer's rows-per-statement option:
+// a giant statement is a single transaction on import and slow to
+// replay — the cap keeps each statement a bounded unit.
+const exportMaxBatchRows = 1000
+
 // exportRules are the resolved encoding choices of one export run.
 type exportRules struct {
 	delimiter    string
@@ -34,6 +39,12 @@ type exportRules struct {
 	header       bool
 	indent       bool
 	cellType     string
+	// sql options: the INSERT verb (insert / insert_ignore /
+	// replace), the rows per INSERT statement, and whether the file
+	// opens with the table's CREATE statement.
+	insertVerb string
+	batchRows  int
+	ddl        bool
 }
 
 // resolveExportRules layers the request options over the quick-path
@@ -82,6 +93,27 @@ func resolveExportRules(format string, options domain.ExportOptions) (exportRule
 				map[string]any{"reason": "cell_type must be numeric or text"}, "")
 		}
 	}
+	if format == "sql" {
+		switch options.InsertVerb {
+		case "", "insert":
+			rules.insertVerb = "insert"
+		case "insert_ignore", "replace":
+			rules.insertVerb = options.InsertVerb
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "insert_verb must be insert, insert_ignore or replace"}, "")
+		}
+		switch {
+		case options.BatchRows == 0:
+			rules.batchRows = sqlBatchRowsDefault
+		case options.BatchRows >= 1 && options.BatchRows <= exportMaxBatchRows:
+			rules.batchRows = options.BatchRows
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": fmt.Sprintf("batch_rows must be 1..%d", exportMaxBatchRows)}, "")
+		}
+		rules.ddl = options.Ddl
+	}
 	rules.indent = options.Indent
 	return rules, nil
 }
@@ -125,9 +157,9 @@ func createExportFile(path string) (*os.File, string, error) {
 // encoding rules are the export contract shared with the frontend
 // encoders (spec-api §8).
 func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
-	if format != "csv" && format != "json" && format != "xlsx" {
+	if format != "csv" && format != "json" && format != "xlsx" && format != "sql" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
-			map[string]any{"reason": "format must be csv, json or xlsx"}, "")
+			map[string]any{"reason": "format must be csv, json, xlsx or sql"}, "")
 	}
 	if path == "" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -174,7 +206,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 			return domain.ExportResult{}, err
 		}
 	}
-	sink, sinkErr := newExportSink(format, file, rules, spec.Table)
+	sink, sinkErr := newExportSink(format, file, rules, ctx, spec.Schema, spec.Table, conn)
 	if sinkErr != nil {
 		_ = file.Close()
 		_ = os.Remove(target)
@@ -209,7 +241,7 @@ type exportSink interface {
 }
 
 // newExportSink builds the format's writer over an opened file.
-func newExportSink(format string, file *os.File, rules exportRules, table string) (exportSink, error) {
+func newExportSink(format string, file *os.File, rules exportRules, ctx context.Context, schema, table string, export *Conn) (exportSink, error) {
 	switch format {
 	case "csv":
 		return &csvSink{writer: bufio.NewWriterSize(file, 64*1024), rules: rules}, nil
@@ -217,9 +249,11 @@ func newExportSink(format string, file *os.File, rules exportRules, table string
 		return &jsonSink{writer: bufio.NewWriterSize(file, 64*1024), rules: rules, firstRecord: true}, nil
 	case "xlsx":
 		return newXlsxSink(file, rules, table)
+	case "sql":
+		return newSqlSink(file, rules, schema, table, export.ddlSource(ctx, schema, table)), nil
 	}
 	return nil, domain.NewError(domain.ErrCodeRpcBadParams,
-		map[string]any{"reason": "format must be csv, json or xlsx"}, "")
+		map[string]any{"reason": "format must be csv, json, xlsx or sql"}, "")
 }
 
 // csvSink writes the RFC 4180 body: an optional BOM and header line,

@@ -109,6 +109,15 @@ type ExportOptions struct {
 	// default) writes plain integers and float/double as number cells;
 	// text writes every value as literal text.
 	CellType string `json:"cell_type,omitempty"`
+	// InsertVerb picks the sql INSERT semantics (spec-api §8): insert
+	// (the default) fails on a duplicate key, insert_ignore skips the
+	// conflicting row, replace deletes the old row first.
+	InsertVerb string `json:"insert_verb,omitempty"`
+	// BatchRows is the sql statement batch: rows per INSERT statement,
+	// 0 = the writer default.
+	BatchRows int `json:"batch_rows,omitempty"`
+	// Ddl opens the sql file with the table's CREATE statement.
+	Ddl bool `json:"ddl,omitempty"`
 	// Overwrite is the write-target clause, not an encoding: true only
 	// when the caller already confirmed an overwrite (the native save
 	// dialog's replace prompt). Any other caller omits it, and a taken

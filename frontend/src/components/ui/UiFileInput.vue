@@ -30,13 +30,13 @@ withDefaults(
     /** The name line's text while no file is chosen. */
     placeholder?: string
     /** The action button's label (Change… / Choose…). */
-    actionLabel: string
+    actionLabel?: string
     /** The name line is an inline field emitting update:name. */
     editable?: boolean
     /** A muted suffix after the editable field (the extension). */
     suffix?: string
   }>(),
-  { name: '', dir: '', placeholder: '', editable: false, suffix: '' },
+  { name: '', dir: '', placeholder: '', actionLabel: '', editable: false, suffix: '' },
 )
 const emit = defineEmits<{ change: []; 'update:name': [value: string] }>()
 </script>
@@ -53,14 +53,14 @@ const emit = defineEmits<{ change: []; 'update:name': [value: string] }>()
         class="flex h-5.5 w-64 max-w-full shrink-0 items-center rounded border border-input bg-card pl-1 focus-within:border-ring"
       >
         <input
-          class="h-full min-w-0 flex-1 bg-transparent px-0.5 font-mono text-2xs text-foreground outline-none"
+          class="h-full min-w-0 flex-1 bg-transparent px-0.5 text-2xs text-foreground outline-none"
           :value="name"
           spellcheck="false"
           @input="emit('update:name', ($event.target as HTMLInputElement).value)"
         />
-        <span v-if="suffix" class="shrink-0 pr-1 font-mono text-2xs text-muted-foreground">{{ suffix }}</span>
+        <span v-if="suffix" class="shrink-0 pr-1 text-2xs text-muted-foreground">{{ suffix }}</span>
       </div>
-      <span v-else class="min-w-0 flex-1 truncate font-mono text-2xs text-foreground">{{ name || placeholder || ' ' }}</span>
+      <span v-else class="min-w-0 flex-1 truncate text-2xs text-foreground">{{ name || placeholder || ' ' }}</span>
       <UiButton variant="ghost" size="sm" class="ml-auto h-6" @click="emit('change')">
         {{ actionLabel }}
       </UiButton>

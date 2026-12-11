@@ -68,7 +68,6 @@ import FKCellWindow from './FKCellWindow.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
-import type { ExportFormat } from '@/lib/exportData'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
@@ -79,7 +78,6 @@ import { useTableQuery } from './useTableQuery'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
 import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
 import { useHeaderMenu } from './useHeaderMenu'
-import { useTableExport } from './useTableExport'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -937,26 +935,10 @@ const {
   togglePin,
 }))
 
-// --- export: the quick items, the wizard entry, and the completion
-// notice live in useTableExport. ---
-const {
-  exportMenu,
-  onExportClick,
-  exportNotice,
-  exportWizard,
-  exportAllDisabled,
-  exportAll,
-} = useTableExport(() => ({
-  connectionId: props.tab.connectionId,
-  schema: props.tab.schema,
-  table: props.tab.table,
-  where: whereText.value,
-  order: effectiveOrder(),
-  result: result.value,
-}))
-
-// The export window takes a snapshot of the filter and order at open
-// time: tab edits under an open window never drift into its run.
+// --- export: the window opens straight from the toolbar button; the
+// filter/order snapshot is taken at open time — tab edits under an
+// open window never drift into its run. ---
+const exportWizard = ref(false)
 const exportSnapshot = ref<{ where?: string; order?: { column: string; dir: 'asc' | 'desc' }[] }>(
   {},
 )
@@ -966,7 +948,6 @@ function openExportWizard(): void {
     order: effectiveOrder(),
   }
   exportWizard.value = true
-  exportMenu.value = null
 }
 
 // Column visibility lives in a right-edge panel at the table's full
@@ -1346,42 +1327,19 @@ onMounted(async () => {
       <div class="h-4 w-px shrink-0 bg-border" />
 
       <!-- export: data leaving the app, not a view toggle on the
-           result set -->
+           result set. The button opens the export window directly —
+           format and options live in the window, not in a menu. -->
       <div class="flex items-center gap-0.5">
         <UiButton
           variant="ghost"
           size="sm"
           class="h-6"
           :disabled="loading"
-          @mousedown.stop
-          @click="onExportClick"
+          @click="openExportWizard"
         >
           <FileOutput class="size-3" />
           {{ t('export.menuTitle') }}
         </UiButton>
-        <UiPopoverMenu
-          :open="!!exportMenu"
-          :x="exportMenu?.x ?? 0"
-          :y="exportMenu?.y ?? 0"
-          @close="exportMenu = null"
-        >
-          <UiPopoverItem
-            v-for="entry in [
-              { key: 'csv', format: 'csv' },
-              { key: 'json', format: 'json' },
-              { key: 'xlsx', format: 'xlsx' },
-            ]"
-            :key="entry.key"
-            :disabled="exportAllDisabled"
-            @click="exportAll(entry.format as ExportFormat)"
-          >
-            {{ t(`export.${entry.key}`) }}
-          </UiPopoverItem>
-          <div class="mx-2 my-1 h-px bg-border" />
-          <UiPopoverItem @click="openExportWizard">
-            {{ t('export.advanced') }}
-          </UiPopoverItem>
-        </UiPopoverMenu>
       </div>
     </div>
 
@@ -1767,16 +1725,8 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
-    <!-- export completion / failure: the saved file is its own
-         durable record; this only announces the row count -->
-    <UiToast
-      v-if="exportNotice"
-      :message="exportNotice.message"
-      :tone="exportNotice.tone"
-      @close="exportNotice = null"
-    />
 
-    <!-- advanced export: format, encoding options, demo preview over a
+    <!-- export: format, encoding options, and the destination over a
          fixed footer stage -->
     <ExportWindow
       v-if="exportWizard"

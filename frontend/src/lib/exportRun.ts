@@ -1,26 +1,13 @@
 /**
- * Shared export plumbing for every host (table tab quick menu, schema
- * tree, the advanced-export window). Both shells stream server-side:
- * the desktop writes into the caller's chosen path; the browser writes
- * a server temp file and opens the one-shot download it returns.
+ * Shared export plumbing for every host (the export window is the one
+ * entry). Both shells stream server-side: the desktop writes into the
+ * caller's assembled path; the browser writes a server temp file and
+ * opens the one-shot download it returns.
  */
-import { isDesktop } from '@/api/rpc'
 import { uuid } from '@/lib/id'
 import type { QueryLease } from '@/lib/queryLease'
 import { exportRows, type ExportWireOptions } from '@/api/query'
-import { type CsvOptions, type ExportFormat, type JsonOptions, type XlsxOptions } from '@/lib/exportData'
-
-/** Open the desktop save dialog preloaded with the file name; null
- *  when the user cancelled or no desktop shell is present. */
-async function pickExportPath(filename: string, format: ExportFormat): Promise<string | null> {
-  if (!isDesktop()) return null
-  const { Dialogs } = await import('@wailsio/runtime')
-  const path = await Dialogs.SaveFile({
-    Filename: filename,
-    Filters: [{ DisplayName: format.toUpperCase(), Pattern: `*.${format}` }],
-  })
-  return path || null
-}
+import { type CsvOptions, type ExportFormat, type JsonOptions, type SqlOptions, type XlsxOptions } from '@/lib/exportData'
 
 /** The full match set of one target. */
 export interface ExportTarget {
@@ -34,7 +21,7 @@ export interface ExportTarget {
 
 function toWireOptions(
   format: ExportFormat,
-  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions },
+  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions },
 ): ExportWireOptions {
   if (format === 'json') return { indent: options.json?.indent }
   if (format === 'xlsx') {
@@ -42,6 +29,16 @@ function toWireOptions(
     // default is numeric.
     const wire: ExportWireOptions = {}
     if (options.xlsx?.cellType === 'text') wire.cell_type = 'text'
+    return wire
+  }
+  if (format === 'sql') {
+    // Only the non-default choices cross the wire; the server
+    // defaults are insert / its own batch size / no DDL.
+    const sql = options.sql ?? {}
+    const wire: ExportWireOptions = {}
+    if (sql.insertVerb && sql.insertVerb !== 'insert') wire.insert_verb = sql.insertVerb
+    if (sql.batchRows !== undefined) wire.batch_rows = sql.batchRows
+    if (sql.ddl) wire.ddl = true
     return wire
   }
   const csv = options.csv ?? {}
@@ -75,12 +72,12 @@ export function assemblePath(dir: string, fileName: string): string {
  *  the browser channel's one-shot download. The stream has no
  *  wall-clock cap: the caller's lease is the reclaim path. The caller
  *  owns exportId (the Stop verb cancels it) and may override the wire
- *  options (the confirmed overwrite of the quick path). */
+ *  options. */
 export async function exportToPath(
   lease: QueryLease,
   target: Omit<ExportTarget, 'filename'> & { path?: string; filename?: string },
   format: ExportFormat,
-  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } = {},
+  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions } = {},
   overrides: { exportId?: string; wire?: ExportWireOptions } = {},
 ): Promise<{ count: number; path: string; download?: string }> {
   const exportId = overrides.exportId ?? uuid()
@@ -99,40 +96,4 @@ export async function exportToPath(
     }),
   )
   return { count: done.rows_written, path: done.path, download: done.download }
-}
-
-export type ExportOutcome =
-  | { kind: 'saved'; count: number; path: string }
-  | { kind: 'downloaded'; count: number }
-  | { kind: 'cancelled' }
-
-/** Export the full match set under the shell's channel: desktop saves
- *  server-side into a save-dialog path (the stream travels under the
- *  caller's lease — closing the host stops the renewal and the server
- *  reaps the run); browser writes a server temp file and opens the
- *  attachment download it returns. */
-export async function exportFullSet(
-  lease: QueryLease,
-  target: ExportTarget,
-  format: ExportFormat,
-  options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } = {},
-): Promise<ExportOutcome> {
-  if (isDesktop()) {
-    const path = await pickExportPath(target.filename, format)
-    if (!path) return { kind: 'cancelled' }
-    // The dialog's replace prompt is the user's explicit overwrite —
-    // pass it through so the server writes in place instead of
-    // numbering beside.
-    const { count, path: written } = await exportToPath(
-      lease,
-      { ...target, path },
-      format,
-      options,
-      { wire: { ...toWireOptions(format, options), overwrite: true } },
-    )
-    return { kind: 'saved', count, path: written }
-  }
-  const { count, download } = await exportToPath(lease, { ...target, path: '' }, format, options)
-  openDownload(download ?? '')
-  return { kind: 'downloaded', count }
 }

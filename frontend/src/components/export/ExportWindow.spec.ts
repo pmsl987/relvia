@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportWindow from './ExportWindow.vue'
+import UiFileInput from '@/components/ui/UiFileInput.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
 import { exportToPath, openDownload } from '@/lib/exportRun'
@@ -63,7 +64,7 @@ function button(wrapper: ReturnType<typeof mountWindow>, label: string) {
 async function startRun(wrapper: ReturnType<typeof mountWindow>): Promise<void> {
   await button(wrapper, 'Browse…').trigger('click')
   await flushPromises()
-  await wrapper.find('input.font-mono').setValue('demo')
+  await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
   await button(wrapper, 'Export').trigger('click')
   await flushPromises()
 }
@@ -137,7 +138,7 @@ describe('ExportWindow', () => {
     expect(wrapper.text()).toContain('Exported 3 rows → D:\\data\\users-1.csv')
   })
 
-  it('the browser shell streams a server temp file and opens its one-shot download', async () => {
+  it('the browser shell ships a pre-filled name, streams a temp file, and opens its download', async () => {
     isDesktopMock.mockReturnValue(false)
     exportToPathMock.mockResolvedValue({
       count: 5,
@@ -145,16 +146,18 @@ describe('ExportWindow', () => {
       download: '/export/download?token=t1',
     })
     const wrapper = mountWindow()
-    // No destination row in the browser — the server picks the file.
+    // No directory step in the browser — the name row ships pre-filled
+    // and editable; renaming rides the run's attachment name.
     expect(() => button(wrapper, 'Browse…')).toThrow('not rendered')
+    await wrapper.findComponent(UiFileInput).find('input').setValue('report')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledTimes(1)
     const target = exportToPathMock.mock.calls[0][1]
     expect(target.path).toBe('')
-    expect(target.filename).toMatch(/\.csv$/)
+    expect(target.filename).toBe('report.csv')
     expect(openDownloadMock).toHaveBeenCalledWith('/export/download?token=t1')
-    expect(wrapper.text()).toContain('Exported 5 rows →')
+    expect(wrapper.text()).toContain('Exported 5 rows → report.csv')
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
   })
 
@@ -163,7 +166,7 @@ describe('ExportWindow', () => {
     const wrapper = mountWindow()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
-    await wrapper.find('input.font-mono').setValue('demo')
+    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
     // The axes are painted segments over sr-only radios - the radio,
     // not a button, is the interactive element.
     await wrapper.find('input[value="xlsx"]').setValue()
@@ -179,6 +182,44 @@ describe('ExportWindow', () => {
       expect.objectContaining({ conn_id: 'c1' }),
       'xlsx',
       { xlsx: { cellType: 'text' } },
+      expect.anything(),
+    )
+  })
+
+  it('the sql axis carries the INSERT semantics and unlocks the format', async () => {
+    exportToPathMock.mockResolvedValue({ count: 6, path: 'D:\\data\\users.sql' })
+    const wrapper = mountWindow()
+    await button(wrapper, 'Browse…').trigger('click')
+    await flushPromises()
+    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+    await wrapper.find('input[value="sql"]').setValue()
+    // The axis is live: no planned tag on the sql segment.
+    expect(wrapper.text()).not.toContain('planned')
+    expect(wrapper.text()).toContain('Insert verb')
+    // The defaults run as insert with the server defaults.
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(exportToPathMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ conn_id: 'c1' }),
+      'sql',
+      { sql: { insertVerb: 'insert', batchRows: 100, ddl: false } },
+      expect.anything(),
+    )
+
+    // A non-default verb, a typed batch, and the DDL flag ride the
+    // next run.
+    await wrapper.find('input[value="replace"]').setValue()
+    const batchField = wrapper.find('input[placeholder="100"]')
+    await batchField.setValue('250')
+    await wrapper.find('input[type="checkbox"]').setValue()
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(exportToPathMock).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ conn_id: 'c1' }),
+      'sql',
+      { sql: { insertVerb: 'replace', batchRows: 250, ddl: true } },
       expect.anything(),
     )
   })

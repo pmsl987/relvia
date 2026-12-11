@@ -27,7 +27,7 @@ import type { QueryLease } from '@/lib/queryLease'
 const exportRowsMock = vi.mocked(exportRows)
 const lease: QueryLease = { run: (_id, call) => call() }
 
-function runExport(format: 'xlsx', options?: Parameters<typeof exportToPath>[3]): Promise<unknown> {
+function runExport(format: 'xlsx' | 'sql', options?: Parameters<typeof exportToPath>[3]): Promise<unknown> {
   return exportToPath(
     lease,
     { conn_id: 'c1', schema: 'app', table: 'users', filename: 'app_users.xlsx' },
@@ -46,6 +46,20 @@ describe('export wire options', () => {
     expect(exportRowsMock.mock.calls[0][0].options).toEqual({ cell_type: 'text' })
 
     await runExport('xlsx')
+    expect(exportRowsMock.mock.calls[1][0].options).toEqual({})
+  })
+
+  it('the sql axis sends only the non-default INSERT semantics', async () => {
+    await runExport('sql', { sql: { insertVerb: 'replace', batchRows: 500, ddl: true } })
+    expect(exportRowsMock.mock.calls[0][0].options).toEqual({
+      insert_verb: 'replace',
+      batch_rows: 500,
+      ddl: true,
+    })
+
+    // The defaults (insert verb, no batch, no DDL) cross as an empty
+    // set — the server defaults cover them.
+    await runExport('sql', { sql: { insertVerb: 'insert', ddl: false } })
     expect(exportRowsMock.mock.calls[1][0].options).toEqual({})
   })
 })

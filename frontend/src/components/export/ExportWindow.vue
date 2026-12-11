@@ -18,6 +18,7 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import UiFileInput from '@/components/ui/UiFileInput.vue'
 import UiFormField from '@/components/ui/UiFormField.vue'
+import UiInput from '@/components/ui/UiInput.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
@@ -33,6 +34,7 @@ import {
   type ExportFormat,
   type JsonOptions,
   type NullLiteral,
+  type SqlOptions,
   type XlsxOptions,
 } from '@/lib/exportData'
 import { assemblePath, exportToPath, openDownload } from '@/lib/exportRun'
@@ -65,6 +67,11 @@ const bom = ref(true)
 const formulaGuard = ref(true)
 const records = ref<'compact' | 'indented'>('compact')
 const cellType = ref<'numeric' | 'text'>('numeric')
+const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>('insert')
+// An empty field means the server default; the cap mirrors the
+// backend's exportMaxBatchRows (spec-api §8: 1–1000).
+const batchRows = ref<number | null>(100)
+const ddl = ref(false)
 
 // ---- the run state machine: the footer moves only on the export
 // call's own settle — a settled cancel returns to idle, a settled run
@@ -86,9 +93,9 @@ useRiskGuard(props.tabId, () => phase.value === 'running', () => 0)
 
 const formatOptions = computed<SegmentedOption[]>(() => [
   { value: 'csv', label: t('export.csv') },
-  { value: 'json', label: t('export.json') },
   { value: 'xlsx', label: t('export.xlsx') },
-  { value: 'sql', label: t('export.sql'), disabled: true, hint: t('export.planned') },
+  { value: 'sql', label: t('export.sql') },
+  { value: 'json', label: t('export.json') },
 ])
 
 const delimiterOptions = computed<SegmentedOption[]>(() => [
@@ -113,16 +120,34 @@ const cellTypeOptions = computed<SegmentedOption[]>(() => [
   { value: 'text', label: t('export.cellText') },
 ])
 
-// ---- the destination row (desktop only): the directory comes from
-// the native picker, the name is typed in place — the field starts
-// empty like the directory, and exporting waits for both (no
-// invented default, no memory of the last one). The browser shell
-// has no destination row: the server picks its own temp file, and
-// the attachment name is generated fresh per run — the same contract
-// the quick menus keep.
+const insertVerbOptions = computed<SegmentedOption[]>(() => [
+  { value: 'insert', label: t('export.verbInsert') },
+  { value: 'insert_ignore', label: t('export.verbInsertIgnore') },
+  { value: 'replace', label: t('export.verbReplace') },
+])
+
+// The batch field is free-typed: keep only digits, clamp past the
+// server cap (spec-api §8), and an empty field stays null — the wire
+// omits it and the server applies its own default.
+const batchRowsText = computed({
+  get: () => (batchRows.value === null ? '' : String(batchRows.value)),
+  set: (value: string) => {
+    const digits = value.replace(/\D/g, '')
+    batchRows.value = digits === '' ? null : Math.min(Number(digits), 1000)
+  },
+})
+
+// ---- the destination row: the directory comes from the native
+// picker (desktop), the name is typed in place. The field starts
+// empty on desktop (no invented default); the browser pre-fills the
+// generated name — there is no directory step there, so the name row
+// ships ready to rename. Exporting waits for a name on both shells.
 const dir = ref('')
-const fileBase = ref('')
+const fileBase = ref(desktop ? '' : stripSuffix(exportFileName(props.schema, props.table, format.value)))
 const fileName = computed(() => `${fileBase.value}.${format.value}`)
+function stripSuffix(name: string): string {
+  return name.replace(/\.[a-z]+$/i, '')
+}
 function sanitizeFileName(value: string): string {
   return value.replace(/[/\\:*?"<>|]/g, '')
 }
@@ -141,9 +166,18 @@ async function changeDir(): Promise<void> {
   if (first) dir.value = first
 }
 
-function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions } {
+function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions } {
   if (format.value === 'xlsx') return { xlsx: { cellType: cellType.value } }
   if (format.value === 'json') return { json: { indent: records.value === 'indented' } }
+  if (format.value === 'sql') {
+    return {
+      sql: {
+        insertVerb: insertVerb.value,
+        batchRows: batchRows.value ?? undefined,
+        ddl: ddl.value,
+      },
+    }
+  }
   return {
     csv: {
       delimiter: delimiter.value,
@@ -157,10 +191,7 @@ function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxO
 
 async function run(): Promise<void> {
   if (phase.value === 'running') return
-  if (desktop && (!dir.value || !fileBase.value)) return
-  // The browser channel names its attachment per run — the quick
-  // menus' contract.
-  const attachmentName = exportFileName(props.schema, props.table, format.value)
+  if (!fileBase.value || (desktop && !dir.value)) return
   phase.value = 'running'
   failure.value = null
   success.value = false
@@ -184,14 +215,14 @@ async function run(): Promise<void> {
             where: props.where,
             order: props.order,
             path: '',
-            filename: attachmentName,
+            filename: fileName.value,
           },
       format.value,
       encodingOptions(),
       { exportId: exportId.value },
     )
     doneCount.value = outcome.count
-    donePath.value = desktop ? outcome.path : attachmentName
+    donePath.value = desktop ? outcome.path : fileName.value
     if (outcome.download) openDownload(outcome.download)
     success.value = true
     phase.value = 'idle'
@@ -269,6 +300,19 @@ async function stop(): Promise<void> {
             <UiSegmented v-model="cellType" :options="cellTypeOptions" />
           </UiFormField>
         </div>
+        <div v-else-if="format === 'sql'" class="flex shrink-0 flex-col gap-1">
+          <UiFormField :label="t('export.insertVerb')">
+            <UiSegmented v-model="insertVerb" :options="insertVerbOptions" />
+          </UiFormField>
+          <UiFormField :label="t('export.batchRows')">
+            <div class="w-16">
+              <UiInput v-model="batchRowsText" placeholder="100" />
+            </div>
+          </UiFormField>
+          <UiFormField label="">
+            <UiCheckbox v-model="ddl">{{ t('export.ddl') }}</UiCheckbox>
+          </UiFormField>
+        </div>
       </div>
     </div>
 
@@ -280,7 +324,7 @@ async function stop(): Promise<void> {
             class="flex h-7 items-center gap-2 rounded border border-border px-2"
           >
             <TriangleAlert class="size-3 shrink-0 text-error-text" />
-            <span class="truncate font-mono text-2xs text-error-text">
+            <span class="truncate text-2xs text-error-text">
               {{ t('export.failed', { message: failure }) }}
             </span>
           </div>
@@ -312,14 +356,25 @@ async function stop(): Promise<void> {
               </UiButton>
             </div>
           </template>
-          <div v-else class="flex shrink-0 justify-end gap-2">
-            <UiButton variant="ghost" size="sm" @click="emit('close')">
-              {{ t('export.cancel') }}
-            </UiButton>
-            <UiButton variant="primary" size="sm" @click="run">
-              {{ t('export.run') }}
-            </UiButton>
-          </div>
+          <template v-else>
+            <!-- No directory step in the browser: the name row ships
+                 pre-filled and editable, the run hands it to the
+                 download manager as the attachment name. -->
+            <UiFileInput
+              :name="fileBase"
+              editable
+              :suffix="'.' + format"
+              @update:name="onNameInput"
+            />
+            <div class="flex shrink-0 justify-end gap-2">
+              <UiButton variant="ghost" size="sm" @click="emit('close')">
+                {{ t('export.cancel') }}
+              </UiButton>
+              <UiButton variant="primary" size="sm" :disabled="!fileBase" @click="run">
+                {{ t('export.run') }}
+              </UiButton>
+            </div>
+          </template>
         </template>
         <template v-else-if="phase === 'running'">
           <div class="flex h-7 items-center gap-2">

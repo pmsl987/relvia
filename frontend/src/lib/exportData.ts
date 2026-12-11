@@ -6,7 +6,7 @@
  * Options tune the wizard path; defaults are the quick path's rules.
  */
 
-export type ExportFormat = 'csv' | 'json' | 'xlsx'
+export type ExportFormat = 'csv' | 'json' | 'xlsx' | 'sql'
 
 /** A spreadsheet would execute these leading characters as a formula. */
 const FORMULA_PREFIXES = new Set(['=', '+', '-', '@'])
@@ -38,6 +38,15 @@ export interface JsonOptions {
  *  length placeholder in both modes. */
 export interface XlsxOptions {
   cellType?: 'numeric' | 'text'
+}
+
+/** The sql writer options: the INSERT semantics, the rows per
+ *  statement, and whether the file opens with the table's CREATE
+ *  statement. */
+export interface SqlOptions {
+  insertVerb?: 'insert' | 'insert_ignore' | 'replace'
+  batchRows?: number
+  ddl?: boolean
 }
 
 function escapeForCharClass(text: string): string {

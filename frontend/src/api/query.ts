@@ -233,6 +233,12 @@ export interface ExportWireOptions {
   indent?: boolean
   /** The xlsx cell typing; omitted = the server default (numeric). */
   cell_type?: 'numeric' | 'text'
+  /** The sql INSERT semantics; omitted = the server default (insert). */
+  insert_verb?: 'insert' | 'insert_ignore' | 'replace'
+  /** The sql rows per INSERT statement; omitted = the server default. */
+  batch_rows?: number
+  /** Open the sql file with the table's CREATE statement. */
+  ddl?: boolean
   overwrite?: boolean
 }
 
@@ -242,7 +248,7 @@ export interface ExportParams {
   table: string
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
-  format: 'csv' | 'json' | 'xlsx'
+  format: 'csv' | 'json' | 'xlsx' | 'sql'
   /** Target path from the desktop save dialog; empty in the browser
    *  channel — the server writes its own temp file instead. */
   path?: string

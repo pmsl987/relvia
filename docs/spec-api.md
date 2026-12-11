@@ -309,7 +309,7 @@ MySQL 没有 ALTER / RENAME TRIGGER：任何变更渲染为独立的 `DROP TRIGG
 options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写入本地文件，返回
 `{ rows_written, path, download? }`。
 
-- `format` 取 `csv`、`json` 或 `xlsx`。
+- `format` 取 `csv`、`json`、`xlsx` 或 `sql`。
 - `path` 是绝对路径（桌面通道）；留空为浏览器通道——服务端写自己的临时文件，结果
   带一次性附件地址 `download`，`filename` 是附件名。该地址只能取一次，取完即删；
   未被领取的临时文件在 1 小时后随注册表清扫。
@@ -326,6 +326,9 @@ options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写�
 | `header` | 布尔 | `true` | CSV |
 | `indent` | 布尔（缩进展开，否则每行一条紧凑记录） | `false` | JSON |
 | `cell_type` | `numeric` `text` | `numeric` | xlsx |
+| `insert_verb` | `insert` `insert_ignore` `replace` | `insert` | SQL |
+| `batch_rows` | 1–1000（每条 INSERT 的行数） | 100 | SQL |
+| `ddl` | 布尔（文件以该表的 CREATE 语句开头） | `false` | SQL |
 | `overwrite` | 布尔 | `false` | 写目标：`true` 仅当调用方已确认覆盖（原生保存对话框的「替换」），服务端就地写；缺省时撞名加序号、绝不覆盖 |
 
 - 分页按排序键分两级：导出在排序上追加主键决胜列（与首项同向）构成唯一键，且该键
@@ -342,7 +345,7 @@ options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写�
 ### 导出编码
 
 CSV 与 JSON 由 Go 写入器与前端编码器两份实现共同遵守以下规则，双方各以防护测试强制；
-xlsx 由 Go 写出器单独实现：
+xlsx 与 sql 由 Go 写出器单独实现：
 
 - CSV 遵循 RFC 4180：含逗号 / 引号 / 换行的字段加引号、内部引号翻倍；分隔符 `,`；行尾 CRLF；文件以 UTF-8 BOM 开头；首行为列名。
 - NULL 与空串可区分：CSV 中 NULL → 字面 `\N`、空串 → 空字段（MySQL `SELECT INTO OUTFILE` 惯例）；JSON 中 NULL → `null`、空串 → `""`。
@@ -355,3 +358,10 @@ xlsx 由 Go 写出器单独实现：
   UNSIGNED 变体）/ YEAR 写整数单元格、FLOAT / DOUBLE 写浮点单元格；BIGINT /
   UNSIGNED BIGINT 与 DECIMAL 保持字符串——xlsx 数字单元格是 IEEE 双精度，超过
   2^53 的整数与十进制小数会丢精度；`text` 下所有值均为文本单元格。
+- sql 文件为批行数合并的多行 INSERT（每语句一批），语句带列名清单、相互独立；
+  文件头是表名注释；`ddl` 开时以 `SHOW CREATE TABLE` 的建表语句开头。
+- sql 值一律写字符串字面量（MySQL 导入时按列类型自动转换，往返无损）；SQL NULL
+  写裸关键字 `NULL`；BLOB 列写长度占位符 `'(binary xx B)'`；转义覆盖反斜杠、
+  单引号、NUL、换行、回车、制表符与 Ctrl+Z。
+- sql 写入语句语义（`insert_verb`）：`insert` 撞主键报错（缺省）、`insert_ignore`
+  跳过冲突行、`replace` 先删旧行。

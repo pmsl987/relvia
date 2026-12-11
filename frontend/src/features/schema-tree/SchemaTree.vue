@@ -38,15 +38,11 @@ import {
 } from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { showPlannedNotice } from '@/lib/plannedNotice'
-import { exportFileName, type ExportFormat } from '@/lib/exportData'
-import { useQueryLease } from '@/lib/queryLease'
-import { exportFullSet } from '@/lib/exportRun'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
-import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -80,9 +76,6 @@ const props = defineProps<{ relationsMode?: boolean }>()
 const { t } = useI18n()
 const workspace = useWorkspaceStore()
 const relationsStore = useRelationsStore()
-// The tree's presence lease: its export streams renew while the tree
-// lives, and the server reaps them when the tree unmounts.
-const lease = useQueryLease()
 const { connectedColumnSets, pinnedColumnSets } = storeToRefs(relationsStore)
 
 const connections = ref<ConnConfig[]>([])
@@ -637,55 +630,20 @@ function inspectTableFromMenu(): void {
   tableMenu.value = null
 }
 
-// --- table export (object level: the whole table, no filter). Quick
-// items stream straight to a save-dialog path; the advanced entry
-// opens the wizard. PK order keeps the stream on the keyset channel. ---
+// --- table export (object level: the whole table, no filter). The
+// menu entry opens the export window directly — format and options
+// live in the window. ---
 const tableExportWizard = ref<{ connectionId: string; schema: string; table: string } | null>(null)
-const exportNotice = ref<{ message: string; tone: 'attention' | 'success' } | null>(null)
 
-async function primaryKeyOrder(
-  connectionId: string,
-  schema: string,
-  table: string,
-): Promise<{ column: string; dir: 'asc' | 'desc' }[] | undefined> {
-  try {
-    const columns = await fetchColumns(connectionId, schema, table)
-    const pk = columns.find((column) => column.is_primary)?.name
-    return pk ? [{ column: pk, dir: 'asc' }] : undefined
-  } catch {
-    return undefined
-  }
-}
-
-async function exportTable(format: ExportFormat): Promise<void> {
+function openExportFromMenu(): void {
   const menu = tableMenu.value
   if (!menu) return
-  tableMenu.value = null
-  try {
-    const order = await primaryKeyOrder(menu.connectionId, menu.schema, menu.table)
-    const outcome = await exportFullSet(
-      lease,
-      {
-        conn_id: menu.connectionId,
-        schema: menu.schema,
-        table: menu.table,
-        order,
-        filename: exportFileName(menu.schema, menu.table, format),
-      },
-      format,
-    )
-    if (outcome.kind === 'saved') {
-      exportNotice.value = {
-        message: t('export.done', { count: outcome.count, path: outcome.path }),
-        tone: 'success',
-      }
-    }
-  } catch (error) {
-    exportNotice.value = {
-      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-      tone: 'attention',
-    }
+  tableExportWizard.value = {
+    connectionId: menu.connectionId,
+    schema: menu.schema,
+    table: menu.table,
   }
+  tableMenu.value = null
 }
 </script>
 
@@ -1011,29 +969,10 @@ async function exportTable(format: ExportFormat): Promise<void> {
         <FileText class="size-2.5 shrink-0" />
         {{ t('tableMenu.viewDdl') }}
       </UiPopoverItem>
-      <UiSubmenuItem>
+      <UiPopoverItem @click="openExportFromMenu">
         <FileOutput class="size-2.5 shrink-0" />
         {{ t('tableMenu.export') }}
-        <template #submenu>
-          <UiPopoverItem
-            v-for="entry in [
-              { key: 'csv', format: 'csv' },
-              { key: 'json', format: 'json' },
-              { key: 'xlsx', format: 'xlsx' },
-            ]"
-            :key="entry.key"
-            @click="exportTable(entry.format as ExportFormat)"
-          >
-            {{ t(`export.${entry.key}`) }}
-          </UiPopoverItem>
-          <div class="mx-2 my-1 h-px bg-border" />
-          <UiPopoverItem
-            @click="tableExportWizard = tableMenu ? { connectionId: tableMenu.connectionId, schema: tableMenu.schema, table: tableMenu.table } : null; tableMenu = null"
-          >
-            {{ t('export.advanced') }}
-          </UiPopoverItem>
-        </template>
-      </UiSubmenuItem>
+      </UiPopoverItem>
       <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">
         {{ t('tableMenu.copyName') }}
         <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
@@ -1043,14 +982,8 @@ async function exportTable(format: ExportFormat): Promise<void> {
     </UiPopoverMenu>
 
     <UiToast v-if="loadToast" :message="loadToast" @close="loadToast = ''" />
-    <UiToast
-      v-if="exportNotice"
-      :message="exportNotice.message"
-      :tone="exportNotice.tone"
-      @close="exportNotice = null"
-    />
 
-    <!-- advanced export (object level: the whole table) -->
+    <!-- table export (object level: the whole table) -->
     <ExportWindow
       v-if="tableExportWizard"
       :connection-id="tableExportWizard.connectionId"
