@@ -204,9 +204,8 @@ func sqlCell(raw sql.RawBytes, databaseType string) string {
 	if raw == nil {
 		return "NULL"
 	}
-	switch databaseType {
-	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
-		return fmt.Sprintf("'(binary %d B)'", len(raw))
+	if binaryKind(databaseType) {
+		return "'" + binaryPlaceholder(raw) + "'"
 	}
 	return "'" + sqlEscapeText(string(raw)) + "'"
 }

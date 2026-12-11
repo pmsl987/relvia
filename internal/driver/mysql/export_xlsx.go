@@ -2,7 +2,6 @@ package mysql
 
 import (
 	"database/sql"
-	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -132,9 +131,8 @@ func xlsxCell(raw sql.RawBytes, databaseType string, rules exportRules) any {
 	if raw == nil {
 		return nil
 	}
-	switch databaseType {
-	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
-		return fmt.Sprintf("(binary %d B)", len(raw))
+	if binaryKind(databaseType) {
+		return binaryPlaceholder(raw)
 	}
 	if rules.cellType == "numeric" {
 		switch databaseType {

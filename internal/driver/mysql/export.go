@@ -259,13 +259,14 @@ func newExportSink(format string, file *os.File, rules exportRules, ctx context.
 // then one line per row with the shared quoting and formula-guard
 // rules.
 type csvSink struct {
-	writer  *bufio.Writer
-	rules   exportRules
-	columns []string
+	writer      *bufio.Writer
+	rules       exportRules
+	columns     []string
+	columnTypes []string
 }
 
-func (sink *csvSink) begin(columns, _ []string) error {
-	sink.columns = columns
+func (sink *csvSink) begin(columns, columnTypes []string) error {
+	sink.columns, sink.columnTypes = columns, columnTypes
 	if sink.rules.bom {
 		// The BOM makes Windows Excel decode UTF-8 directly.
 		if _, err := sink.writer.WriteString("\ufeff"); err != nil {
@@ -273,13 +274,13 @@ func (sink *csvSink) begin(columns, _ []string) error {
 		}
 	}
 	if sink.rules.header {
-		return writeCsvLine(sink.writer, csvLineValues(columns, nil, sink.rules), sink.rules.delimiter)
+		return writeCsvLine(sink.writer, csvLineValues(columns, columnTypes, nil, sink.rules), sink.rules.delimiter)
 	}
 	return nil
 }
 
 func (sink *csvSink) row(rawValues []sql.RawBytes) error {
-	return writeCsvLine(sink.writer, csvLineValues(sink.columns, rawValues, sink.rules), sink.rules.delimiter)
+	return writeCsvLine(sink.writer, csvLineValues(sink.columns, sink.columnTypes, rawValues, sink.rules), sink.rules.delimiter)
 }
 
 func (sink *csvSink) finish() error {
@@ -666,14 +667,33 @@ func keysetValues(keyIndexes []int, rawValues []sql.RawBytes) ([]any, bool) {
 	return values, true
 }
 
+// binaryKind reports the database types whose payload is binary, not
+// text: the query wire carries a length marker for them (spec-api §3),
+// the export files a length placeholder (spec-api §8) — never the
+// bytes themselves.
+func binaryKind(databaseType string) bool {
+	switch databaseType {
+	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
+		return true
+	}
+	return false
+}
+
+// binaryPlaceholder renders the export file's binary cell (spec-api
+// §8): the payload stays in the database and the cell reports its
+// length.
+func binaryPlaceholder(raw sql.RawBytes) string {
+	return fmt.Sprintf("(binary %d B)", len(raw))
+}
+
 // csvLineValues renders one line's cells: NULL cells (rawValues nil
 // entries) become the configured NULL literal, header cells (rawValues
 // nil slice) pass through as text.
-func csvLineValues(columns []string, rawValues []sql.RawBytes, rules exportRules) []string {
+func csvLineValues(columns, columnTypes []string, rawValues []sql.RawBytes, rules exportRules) []string {
 	cells := make([]string, len(columns))
 	for index := range columns {
 		if rawValues != nil {
-			cells[index] = csvCell(rawValues[index], rules)
+			cells[index] = csvCell(rawValues[index], columnTypes[index], rules)
 		} else {
 			cells[index] = csvEscape(columns[index], rules)
 		}
@@ -687,10 +707,15 @@ func writeCsvLine(writer *bufio.Writer, cells []string, delimiter string) error 
 }
 
 // csvCell applies the CSV cell rule to one database cell: SQL NULL is
-// the configured NULL literal, everything else is the raw display text.
-func csvCell(raw sql.RawBytes, rules exportRules) string {
+// the configured NULL literal, binary columns the shared length
+// placeholder (spec-api §8) — their bytes are not text and would
+// corrupt the file — everything else the raw display text.
+func csvCell(raw sql.RawBytes, databaseType string, rules exportRules) string {
 	if raw == nil {
 		return rules.nullLiteral
+	}
+	if binaryKind(databaseType) {
+		return binaryPlaceholder(raw)
 	}
 	return csvEscape(string(raw), rules)
 }
@@ -717,10 +742,20 @@ func csvQuoted(text string, rules exportRules) string {
 // Shared with the frontend encoders — the export encoding contract.
 var numericLiteral = regexp.MustCompile(`^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$`)
 
+// exportCell applies the export file's cell rule (spec-api §8): binary
+// columns the shared length placeholder instead of the wire's preview
+// marker, everything else the wire cell-encoding rules (spec-api §3).
+func exportCell(raw sql.RawBytes, databaseType string) any {
+	if binaryKind(databaseType) {
+		return binaryPlaceholder(raw)
+	}
+	return encodeCell(raw, databaseType)
+}
+
 // jsonRecord assembles one record with the column order preserved and
-// values typed by the wire cell-encoding rules (spec-api §3); manual
-// assembly because map marshalling sorts keys alphabetically. Compact
-// records sit on one line; indented records spread one field per line.
+// values typed by the export cell rule (spec-api §8); manual assembly
+// because map marshalling sorts keys alphabetically. Compact records
+// sit on one line; indented records spread one field per line.
 func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, indent bool) string {
 	var builder strings.Builder
 	if indent {
@@ -746,7 +781,7 @@ func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, indent 
 		} else {
 			builder.WriteByte(':')
 		}
-		value, _ := json.Marshal(encodeCell(rawValues[index], columnTypes[index]))
+		value, _ := json.Marshal(exportCell(rawValues[index], columnTypes[index]))
 		builder.Write(value)
 	}
 	if indent {

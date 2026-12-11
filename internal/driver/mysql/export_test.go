@@ -70,28 +70,32 @@ func TestCreateExportFile(t *testing.T) {
 func TestCsvCell(t *testing.T) {
 	rules := defaultRules()
 	cases := []struct {
-		name string
-		raw  sql.RawBytes
-		want string
+		name   string
+		raw    sql.RawBytes
+		dbType string
+		want   string
 	}{
-		{"null is backslash-N", nil, `\N`},
-		{"empty string stays empty", sql.RawBytes(""), ""},
-		{"plain text passes through", sql.RawBytes("alpha"), "alpha"},
-		{"comma is quoted", sql.RawBytes("a,b"), `"a,b"`},
-		{"quote is doubled", sql.RawBytes(`he said "hi"`), `"he said ""hi"""`},
-		{"line break is quoted", sql.RawBytes("line1\nline2"), "\"line1\nline2\""},
-		{"carriage return is quoted", sql.RawBytes("a\r\nb"), "\"a\r\nb\""},
-		{"formula prefix = is neutralized", sql.RawBytes("=SUM(A1)"), `'=SUM(A1)`},
-		{"formula prefix + on text is neutralized", sql.RawBytes("+cmd"), `'+cmd`},
-		{"formula prefix - on text is neutralized", sql.RawBytes("-abc"), `'-abc`},
-		{"formula prefix @ is neutralized", sql.RawBytes("@x"), `'@x`},
-		{"negative number stays numeric", sql.RawBytes("-5"), "-5"},
-		{"positive number stays numeric", sql.RawBytes("+5"), "+5"},
-		{"negative exponent stays numeric", sql.RawBytes("-5e-3"), "-5e-3"},
-		{"negative decimal stays numeric", sql.RawBytes("-.5"), "-.5"},
+		{"null is backslash-N", nil, "VARCHAR", `\N`},
+		{"empty string stays empty", sql.RawBytes(""), "VARCHAR", ""},
+		{"plain text passes through", sql.RawBytes("alpha"), "VARCHAR", "alpha"},
+		{"comma is quoted", sql.RawBytes("a,b"), "VARCHAR", `"a,b"`},
+		{"quote is doubled", sql.RawBytes(`he said "hi"`), "VARCHAR", `"he said ""hi"""`},
+		{"line break is quoted", sql.RawBytes("line1\nline2"), "VARCHAR", "\"line1\nline2\""},
+		{"carriage return is quoted", sql.RawBytes("a\r\nb"), "VARCHAR", "\"a\r\nb\""},
+		{"formula prefix = is neutralized", sql.RawBytes("=SUM(A1)"), "VARCHAR", `'=SUM(A1)`},
+		{"formula prefix + on text is neutralized", sql.RawBytes("+cmd"), "VARCHAR", `'+cmd`},
+		{"formula prefix - on text is neutralized", sql.RawBytes("-abc"), "VARCHAR", `'-abc`},
+		{"formula prefix @ is neutralized", sql.RawBytes("@x"), "VARCHAR", `'@x`},
+		{"negative number stays numeric", sql.RawBytes("-5"), "VARCHAR", "-5"},
+		{"positive number stays numeric", sql.RawBytes("+5"), "VARCHAR", "+5"},
+		{"negative exponent stays numeric", sql.RawBytes("-5e-3"), "VARCHAR", "-5e-3"},
+		{"negative decimal stays numeric", sql.RawBytes("-.5"), "VARCHAR", "-.5"},
+		{"blob is the length placeholder", sql.RawBytes("\x00\xff\x01"), "BLOB", "(binary 3 B)"},
+		{"placeholder also for VARBINARY", sql.RawBytes("ab"), "VARBINARY", "(binary 2 B)"},
+		{"placeholder also for BIT", sql.RawBytes("\x01"), "BIT", "(binary 1 B)"},
 	}
 	for _, testCase := range cases {
-		if got := csvCell(testCase.raw, rules); got != testCase.want {
+		if got := csvCell(testCase.raw, testCase.dbType, rules); got != testCase.want {
 			t.Errorf("%s: got %q, want %q", testCase.name, got, testCase.want)
 		}
 	}
@@ -106,16 +110,16 @@ func TestCsvOptionRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := csvCell(sql.RawBytes("a;b"), semicolon); got != `"a;b"` {
+	if got := csvCell(sql.RawBytes("a;b"), "VARCHAR", semicolon); got != `"a;b"` {
 		t.Errorf("semicolon delimiter must quote: %q", got)
 	}
-	if got := csvCell(sql.RawBytes("a,b"), semicolon); got != "a,b" {
+	if got := csvCell(sql.RawBytes("a,b"), "VARCHAR", semicolon); got != "a,b" {
 		t.Errorf("comma is ordinary under a semicolon delimiter: %q", got)
 	}
-	if got := csvCell(nil, semicolon); got != "NULL" {
+	if got := csvCell(nil, "VARCHAR", semicolon); got != "NULL" {
 		t.Errorf("configured NULL literal: %q", got)
 	}
-	if got := csvCell(sql.RawBytes("=SUM(A1)"), semicolon); got != "=SUM(A1)" {
+	if got := csvCell(sql.RawBytes("=SUM(A1)"), "VARCHAR", semicolon); got != "=SUM(A1)" {
 		t.Errorf("guard off keeps the raw text: %q", got)
 	}
 
@@ -123,7 +127,7 @@ func TestCsvOptionRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := csvCell(nil, emptyNull); got != "" {
+	if got := csvCell(nil, "VARCHAR", emptyNull); got != "" {
 		t.Errorf("EMPTY null literal writes an empty field: %q", got)
 	}
 
@@ -160,6 +164,17 @@ func TestJsonRecordCompact(t *testing.T) {
 
 	want := `{"id":"9223372036854775807","amount":"19.99","note":null,"qty":5}`
 	if got := jsonRecord(columns, types, row, false); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+// Binary columns carry the shared length placeholder in export files,
+// not the wire's preview marker (spec-api §8 over §3).
+func TestJsonRecordBinaryPlaceholder(t *testing.T) {
+	row := []sql.RawBytes{[]byte("\x00\xff"), nil}
+	got := jsonRecord([]string{"blob", "name"}, []string{"BLOB", "VARCHAR"}, row, false)
+	want := `{"blob":"(binary 2 B)","name":null}`
+	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }

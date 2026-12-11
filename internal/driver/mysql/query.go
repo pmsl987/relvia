@@ -393,6 +393,13 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	if raw == nil {
 		return nil
 	}
+	// Binary payload preview (spec-api §3): a length marker, never the
+	// bytes — keeps "has data" visibly apart from NULL without moving
+	// the payload across the wire. Export files write the shared length
+	// placeholder instead (exportCell).
+	if binaryKind(databaseType) {
+		return map[string]any{"binary": len(raw)}
+	}
 	switch databaseType {
 	// BIGINT may exceed JavaScript's safe integer range: keep as string.
 	case "BIGINT", "UNSIGNED BIGINT":
@@ -417,11 +424,6 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	// Date/time arrives in MySQL display format via RawBytes; pass through.
 	case "DATE", "DATETIME", "TIMESTAMP", "TIME":
 		return string(raw)
-	// Binary payload preview (spec-api §3): a length marker, never the
-	// bytes — keeps "has data" visibly apart from NULL without moving
-	// the payload across the wire.
-	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
-		return map[string]any{"binary": len(raw)}
 	default:
 		return string(raw)
 	}
