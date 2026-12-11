@@ -6,7 +6,7 @@ import ExportWindow from './ExportWindow.vue'
 import UiFileInput from '@/components/ui/UiFileInput.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
-import { cancelQuery } from '@/api/query'
+import { cancelQuery, exportProgress } from '@/api/query'
 import { documentsDir } from '@/api/system'
 import { exportToPath, openDownload } from '@/lib/exportRun'
 import { i18n } from '@/lib/i18n'
@@ -30,7 +30,10 @@ vi.mock('@/api/rpc', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/rpc')>()
   return { ...actual, isDesktop: vi.fn(() => true) }
 })
-vi.mock('@/api/query', () => ({ cancelQuery: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/api/query', () => ({
+  cancelQuery: vi.fn().mockResolvedValue(undefined),
+  exportProgress: vi.fn(async () => ({ rows_written: 0, running: true })),
+}))
 vi.mock('@/api/system', () => ({ documentsDir: vi.fn(async () => ({ dir: 'D:\\data' })) }))
 vi.mock('@/lib/exportRun', () => ({
   assemblePath: (dir: string, fileName: string) => `${dir}\\${fileName}`,
@@ -40,6 +43,7 @@ vi.mock('@/lib/exportRun', () => ({
 
 const isDesktopMock = vi.mocked(isDesktop)
 const cancelQueryMock = vi.mocked(cancelQuery)
+const exportProgressMock = vi.mocked(exportProgress)
 const documentsDirMock = vi.mocked(documentsDir)
 const exportToPathMock = vi.mocked(exportToPath)
 const openDownloadMock = vi.mocked(openDownload)
@@ -86,6 +90,7 @@ describe('ExportWindow', () => {
     isDesktopMock.mockReturnValue(true)
     cancelQueryMock.mockReset().mockResolvedValue(undefined)
     documentsDirMock.mockReset().mockResolvedValue({ dir: 'D:\\data' })
+    exportProgressMock.mockReset().mockResolvedValue({ rows_written: 0, running: true })
     exportToPathMock.mockReset()
     openDownloadMock.mockReset()
   })
@@ -224,6 +229,33 @@ describe('ExportWindow', () => {
     await flushPromises()
     target = exportToPathMock.mock.calls[1][1]
     expect(target.path).toBe('D:\\other\\DEMO.csv')
+  })
+
+  it('the running line carries the live rows written and the settle stops the poll', async () => {
+    vi.useFakeTimers()
+    let settleExport!: (value: { count: number; path: string; download?: string }) => void
+    exportToPathMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settleExport = resolve
+        }),
+    )
+    const wrapper = mountWindow()
+    await startRun(wrapper)
+    // The poll feeds the running line alone: half a second in, the
+    // counter shows what export_progress last read.
+    exportProgressMock.mockResolvedValue({ rows_written: 42, running: true })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(wrapper.findComponent(UiReadoutBar).find('input').element.value).toContain('42')
+    // The settled return is the authority — the poll stops and the
+    // done readout replaces the line.
+    settleExport({ count: 43, path: 'D:\\data\\app_users.csv' })
+    await flushPromises()
+    expect(wrapper.findComponent(UiReadoutBar).find('input').element.value).toContain(
+      'Exported 43 rows',
+    )
+    expect(exportProgressMock).toHaveBeenCalledTimes(1)
+    vi.useRealTimers()
   })
 
   it('the readout line is resident and carries the done path without a new row', async () => {

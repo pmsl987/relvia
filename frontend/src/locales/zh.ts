@@ -261,7 +261,7 @@ export default {
     batchRows: '批行数',
     ddl: '附带建表语句（DDL）',
     change: '更换目录…',
-    exporting: '导出中…',
+    exporting: '导出中… 已写 {count} 行',
     stop: '停止',
     failed: '导出失败：{message}',
     run: '导出',

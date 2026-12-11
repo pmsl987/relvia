@@ -269,6 +269,18 @@ export interface ExportResult {
   download?: string
 }
 
+export interface ExportProgress {
+  rows_written: number
+  running: boolean
+}
+
+/** Read how far one in-flight export has written (query.export_progress).
+ *  Unknown or finished ids read as {0, false}. A short cap: the poll
+ *  cadence is 500ms and a hung read must not pile up behind it. */
+export function exportProgress(queryId: string): Promise<ExportProgress> {
+  return rpc<ExportProgress>('query.export_progress', { query_id: queryId }, { timeoutMs: 2000 })
+}
+
 /** Stream every matching row into a file server-side; the partial file
  *  is removed when the run fails or is cancelled. No wall-clock cap —
  *  the hosting dialog's lease is the reclaim path. */

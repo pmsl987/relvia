@@ -11,7 +11,7 @@
  * browser writes a server temp file and opens the one-shot download
  * it returns.
  */
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { CircleStop } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -25,7 +25,7 @@ import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
-import { cancelQuery } from '@/api/query'
+import { cancelQuery, exportProgress } from '@/api/query'
 import { documentsDir } from '@/api/system'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
@@ -94,7 +94,7 @@ const exportId = ref('')
 // error tone, or the done readout with the written path (the line
 // truncates; the tooltip carries the full path).
 const readoutEntries = computed<ReadoutEntry[]>(() => {
-  if (phase.value === 'running') return [{ text: t('export.exporting') }]
+  if (phase.value === 'running') return [{ text: t('export.exporting', { count: liveRows.value }) }]
   if (failure.value) {
     return [{ text: t('export.failed', { message: failure.value }), tone: 'error' }]
   }
@@ -108,6 +108,36 @@ const readoutEntries = computed<ReadoutEntry[]>(() => {
   }
   return [{ text: '' }]
 })
+
+// The live counter: the stream reports rows through
+// query.export_progress, and the poll feeds the running line alone —
+// the settled return stays the authority for the final count. A
+// failed read degrades to the last number; the next tick retries.
+const liveRows = ref(0)
+let pollTimer: number | undefined
+
+function pollProgress(): void {
+  if (phase.value !== 'running') return
+  void exportProgress(exportId.value)
+    .then((progress) => {
+      if (progress.running) liveRows.value = progress.rows_written
+    })
+    .catch(() => {})
+}
+
+function startPolling(): void {
+  liveRows.value = 0
+  pollTimer = window.setInterval(pollProgress, 500)
+}
+
+function stopPolling(): void {
+  if (pollTimer !== undefined) {
+    window.clearInterval(pollTimer)
+    pollTimer = undefined
+  }
+}
+
+onBeforeUnmount(stopPolling)
 
 // The run registers into the close guards: the window itself stops
 // being closable, and the app-level exit handshake asks.
@@ -267,6 +297,7 @@ async function run(): Promise<void> {
   failure.value = null
   success.value = false
   exportId.value = uuid()
+  startPolling()
   try {
     const outcome = await exportToPath(
       lease,
@@ -304,6 +335,8 @@ async function run(): Promise<void> {
     }
     failure.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     phase.value = 'idle'
+  } finally {
+    stopPolling()
   }
 }
 

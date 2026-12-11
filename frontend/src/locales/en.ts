@@ -263,7 +263,7 @@ export default {
     batchRows: 'Rows per statement',
     ddl: 'Include CREATE TABLE (DDL)',
     change: 'Browse…',
-    exporting: 'Exporting…',
+    exporting: 'Exporting… {count} rows',
     stop: 'Stop',
     failed: 'Export failed: {message}',
     run: 'Export',
