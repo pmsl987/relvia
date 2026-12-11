@@ -39,6 +39,17 @@ const openMenu = ref<number>(-1) // click a menu title to inspect its form
 const menuX = ref(300)
 const menuY = ref(96)
 
+// The open menu's title button, handed to the popover as its trigger:
+// a press there toggles the menu instead of dismissing it.
+const titleEls = new Map<number, HTMLElement>()
+function setTitleEl(index: number, el: unknown): void {
+  if (el instanceof HTMLElement) titleEls.set(index, el)
+  else titleEls.delete(index)
+}
+const activeTitleEl = computed(() =>
+  openMenu.value >= 0 ? (titleEls.get(openMenu.value) ?? null) : null,
+)
+
 function place(event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   menuX.value = rect.left
@@ -83,11 +94,11 @@ const notes = [
         <button
           v-for="(title, index) in titles"
           :key="title"
+          :ref="(el) => setTitleEl(index, el)"
           class="cursor-pointer rounded px-2 py-0.5"
           :class="openMenu === index ? 'bg-accent' : 'hover:bg-foreground/5'"
           @click="toggle(index, $event)"
           @mouseenter="switchTo(index, $event)"
-          @mousedown.stop
         >
           {{ title }}
         </button>
@@ -98,7 +109,7 @@ const notes = [
     </div>
 
     <!-- the open menu, real popover form -->
-    <UiPopoverMenu :open="openMenu >= 0" :x="menuX" :y="menuY" @close="openMenu = -1">
+    <UiPopoverMenu :open="openMenu >= 0" :x="menuX" :y="menuY" :trigger="activeTitleEl" @close="openMenu = -1">
       <template v-for="(entries, index) in menus" :key="index">
         <template v-for="entry in openMenu === index ? entries : []" :key="entry.key">
           <UiPopoverItem>{{ entry.key }}</UiPopoverItem>

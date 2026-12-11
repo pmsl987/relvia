@@ -1773,6 +1773,9 @@ const gutterInner = ref<HTMLElement | null>(null)
  *  page. The corner button toggles it; every item keeps it open —
  *  several flips in one visit, states updating in place. */
 const tableMenu = ref<{ x: number; y: number } | null>(null)
+// The corner button hands itself to the table menu as its trigger: a
+// press there toggles the menu instead of dismissing it.
+const cornerMenuButton = ref<HTMLElement | null>(null)
 
 function toggleRowNumbers(): void {
   settings.setRowNumbers(!settings.rowNumbers)
@@ -2293,10 +2296,10 @@ defineExpose({
       >
         <button
           v-if="cornerMenu !== false"
+          ref="cornerMenuButton"
           type="button"
           class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           :title="t('gridMenu.settings')"
-          @mousedown.stop
           @click="tableMenu = tableMenu ? null : { x: $event.clientX, y: $event.clientY }"
         >
           <MoreHorizontal class="size-3" />
@@ -2850,6 +2853,7 @@ defineExpose({
       :open="!!tableMenu"
       :x="tableMenu?.x ?? 0"
       :y="tableMenu?.y ?? 0"
+      :trigger="cornerMenuButton"
       @close="tableMenu = null"
     >
       <UiPopoverItem @click="toggleSelectAll">

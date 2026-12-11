@@ -5,13 +5,16 @@
  * any scroll (the card is screen-anchored; scrolling would detach it from
  * the anchor it points at).
  * No backdrop overlay — it would consume the hover events a menubar
- * needs for open-then-sweep title switching. Toggle-style callers must
- * stopPropagation on their trigger's mousedown or the closing press
- * would immediately reopen on the same click. Items go in the slot as
- * UiPopoverItem rows; this component owns placement and dismissal, not
- * item content — callers hand over raw anchor coordinates and never
- * pre-compensate for overflow: a card that would cross the viewport's
- * edge flips above / shrinks back inside itself.
+ * needs for open-then-sweep title switching. Toggle-style callers hand
+ * their trigger element over via `trigger`: the dismissal ignores
+ * presses there and leaves the trigger's click to toggle the menu.
+ * The outside press is taken in capture phase — a bubble-phase channel
+ * was blind to every `mousedown.stop`, so a press on a menubar title
+ * never closed the open menus and stacked a second card. Items go in
+ * the slot as UiPopoverItem rows; this component owns placement and
+ * dismissal, not item content — callers hand over raw anchor
+ * coordinates and never pre-compensate for overflow: a card that would
+ * cross the viewport's edge flips above / shrinks back inside itself.
  */
 import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
@@ -19,6 +22,9 @@ const props = defineProps<{
   open: boolean
   x: number
   y: number
+  /** The menu's toggle button, when it has one — a press there is the
+   *  trigger's click's business, never a dismissal. */
+  trigger?: HTMLElement | null
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -57,7 +63,9 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onPointerDown(event: MouseEvent): void {
-  if (card.value?.contains(event.target as Node)) return
+  const target = event.target as Node
+  if (card.value?.contains(target)) return
+  if (props.trigger?.contains(target)) return
   emit('close')
 }
 
@@ -78,11 +86,11 @@ watch(
   () => props.open,
   (open) => {
     document.removeEventListener('keydown', onKeydown)
-    document.removeEventListener('mousedown', onPointerDown)
+    document.removeEventListener('mousedown', onPointerDown, true)
     document.removeEventListener('scroll', onAnyScroll, true)
     if (open) {
       document.addEventListener('keydown', onKeydown)
-      document.addEventListener('mousedown', onPointerDown)
+      document.addEventListener('mousedown', onPointerDown, true)
       document.addEventListener('scroll', onAnyScroll, true)
     }
   },
@@ -91,7 +99,7 @@ watch(
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('mousedown', onPointerDown)
+  document.removeEventListener('mousedown', onPointerDown, true)
   document.removeEventListener('scroll', onAnyScroll, true)
 })
 </script>

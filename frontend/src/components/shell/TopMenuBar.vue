@@ -8,7 +8,7 @@
  * left-full) — the popover's dismissal (outside press, Escape, scroll)
  * then covers both layers without a second floating surface.
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, ChevronRight } from 'lucide-vue-next'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
@@ -25,6 +25,18 @@ const openMenu = ref<{ key: string; x: number; y: number } | null>(null)
 // The submenu whose flyout is open within the open menu; hovering any
 // other row closes it (native menubar behavior).
 const openSub = ref<string | null>(null)
+
+// The open menu's title button, handed to the popover as its trigger:
+// a press there toggles the menu instead of dismissing it (the
+// popover's own exemption — see UiPopoverMenu).
+const titleEls = new Map<string, HTMLElement>()
+function setTitleEl(key: string, el: unknown): void {
+  if (el instanceof HTMLElement) titleEls.set(key, el)
+  else titleEls.delete(key)
+}
+const activeTitleEl = computed(() =>
+  openMenu.value ? (titleEls.get(openMenu.value.key) ?? null) : null,
+)
 
 function onTitleClick(menuKey: string, event: MouseEvent): void {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -56,11 +68,11 @@ function run(action: MenuAction): void {
   <div class="flex h-7 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
     <div v-for="menu in menus" :key="menu.key" class="relative">
       <button
+        :ref="(el) => setTitleEl(menu.key, el)"
         class="cursor-pointer rounded px-2 py-0.5"
         :class="openMenu?.key === menu.key ? 'bg-accent' : 'hover:bg-foreground/5'"
         @click="onTitleClick(menu.key, $event)"
         @mouseenter="onTitleHover(menu.key, $event)"
-        @mousedown.stop
       >
         {{ t(`menu.${menu.key}`) }}
       </button>
@@ -69,6 +81,7 @@ function run(action: MenuAction): void {
       :open="openMenu?.key !== undefined && menus.some((m) => m.key === openMenu?.key)"
       :x="openMenu?.x ?? 0"
       :y="openMenu?.y ?? 0"
+      :trigger="activeTitleEl"
       @close="openMenu = null"
     >
       <template v-for="menu in menus" :key="menu.key">
