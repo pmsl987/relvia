@@ -9,7 +9,7 @@ bin = "tmp/kingfisher-server.exe"
 # ReclaimPort in the binary recycles a stale instance before binding.
 full_bin = "./tmp/kingfisher-server.exe"
 include_ext = ["go"]
-exclude_dir = ["frontend", "tmp", "docs", "node_modules"]
+exclude_dir = ["frontend", "tmp", "node_modules"]
 delay = 1000
 kill_delay = "2s"
 
