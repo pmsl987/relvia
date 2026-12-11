@@ -18,8 +18,9 @@ import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 defineProps<{
   open: boolean
   height: number
-  /** The host page's bottom strip the panel clears (px). */
-  inset: number
+  /** The host page's bottom strip the panel clears, as a CSS length —
+   *  the strip is rem-built, so a px number would fall behind UI Scale. */
+  inset: string
   title: string
   /** Tooltip for the close affordance (caller-localized). */
   closeTitle: string
@@ -68,7 +69,7 @@ onBeforeUnmount(() => {
     v-if="open"
     ref="panel"
     class="absolute inset-x-0 z-30 flex flex-col overflow-hidden border-t border-border bg-card shadow-overlay"
-    :style="{ height: height + 'px', bottom: inset + 'px' }"
+    :style="{ height: height + 'px', bottom: inset }"
   >
     <UiResizeHandle direction="row" class="shrink-0" @mousedown="onDragStart" />
     <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">

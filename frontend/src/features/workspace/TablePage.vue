@@ -1232,9 +1232,9 @@ function commitPageJump(): void {
 }
 
 // The value editor overlays the shell's lower edge; how much bottom
-// strip it clears is derived per active tab in the store — this page's
-// strip (verb bar over the readout footer, plus the grid's horizontal
-// scrollbar) is the 66 the getter answers for table tabs.
+// strip it clears is derived per active tab in the store — for this
+// page that strip is the verb bar over the readout footer, and the
+// grid's own scrollbar rides the panel's top edge.
 
 onMounted(async () => {
   try {

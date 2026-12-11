@@ -326,15 +326,18 @@ export const useWorkspaceStore = defineStore('workspace', {
       return this.tabs.some((tab) => this.tabAtRisk(tab.id)) || state.overlayRisk > 0
     },
     /** The bottom chrome the value editor clears on the active page:
-     *  grid pages carry a verb bar over a readout footer (29px each);
+     *  grid pages carry a verb bar (a 1.75rem button row over a 1px
+     *  border) above a readout footer (1.75rem plus a 1px border);
      *  the pages themselves reserve the panel's height in their layout,
      *  so the grid's scrollbar rides the panel's top edge. The other
-     *  pages have no strip. Derived from the active tab: the pages
-     *  survive tab switches inside a KeepAlive, so their lifecycle
-     *  cannot track activity. */
-    valueEditorInset(state): number {
+     *  pages have no strip. Both bars are rem-built, so the inset is a
+     *  CSS length: a fixed px number would fall behind every UI Scale
+     *  step above 100% and let the panel cover the verb bar. Derived
+     *  from the active tab: the pages survive tab switches inside a
+     *  KeepAlive, so their lifecycle cannot track activity. */
+    valueEditorInset(state): string {
       const kind = state.tabs.find((tab) => tab.id === state.activeTabId)?.kind
-      return kind === 'table' || kind === 'structure' ? 58 : 0
+      return kind === 'table' || kind === 'structure' ? 'calc(3.5rem + 2px)' : '0px'
     },
   },
 
