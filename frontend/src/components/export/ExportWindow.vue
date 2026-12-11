@@ -9,7 +9,8 @@
  * and export the whole table. Both shells stream server-side: the
  * desktop writes the assembled path (directory + name + suffix), the
  * browser writes a server temp file and opens the one-shot download
- * it returns.
+ * it returns. The encoding options persist across mounts through the
+ * settings store.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -41,6 +42,7 @@ import {
   type XlsxOptions,
 } from '@/lib/exportData'
 import { assemblePath, exportToPath, openDownload } from '@/lib/exportRun'
+import { useSettingsStore } from '@/stores/settings'
 
 const props = defineProps<{
   connectionId: string
@@ -62,21 +64,26 @@ const desktop = isDesktop()
 // the window lives, and the server reaps it when the window closes.
 const lease = useQueryLease()
 
-const format = ref<ExportFormat>('csv')
-const delimiter = ref<',' | ';' | '\t'>(',')
-const nullLiteral = ref<NullLiteral>('\\N')
-const header = ref(true)
-const bom = ref(true)
-const formulaGuard = ref(true)
-const encoding = ref<'utf-8' | 'gbk'>('utf-8')
-const records = ref<'compact' | 'indented'>('indented')
-const escapeNonAscii = ref(false)
-const cellType = ref<'numeric' | 'text'>('numeric')
-const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>('insert')
+// The last-used options return at the next mount (settings store);
+// the axes of every format are remembered together.
+const settings = useSettingsStore()
+const memory = settings.exportOptions
+
+const format = ref<ExportFormat>(memory?.format ?? 'csv')
+const delimiter = ref<',' | ';' | '\t'>(memory?.delimiter ?? ',')
+const nullLiteral = ref<NullLiteral>(memory?.nullLiteral ?? '\\N')
+const header = ref(memory?.header ?? true)
+const bom = ref(memory?.bom ?? true)
+const formulaGuard = ref(memory?.formulaGuard ?? true)
+const encoding = ref<'utf-8' | 'gbk'>(memory?.encoding ?? 'utf-8')
+const records = ref<'compact' | 'indented'>(memory?.records ?? 'indented')
+const escapeNonAscii = ref(memory?.escapeNonAscii ?? false)
+const cellType = ref<'numeric' | 'text'>(memory?.cellType ?? 'numeric')
+const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>(memory?.insertVerb ?? 'insert')
 // An empty field means the server default; the cap mirrors the
 // backend's exportMaxBatchRows (spec-api §8: 1–1000).
-const batchRows = ref<number | null>(100)
-const ddl = ref(false)
+const batchRows = ref<number | null>(memory?.batchRows ?? 100)
+const ddl = ref(memory?.ddl ?? false)
 // A GBK file cannot carry the UTF-8 BOM.
 if (encoding.value === 'gbk') bom.value = false
 
@@ -85,6 +92,28 @@ if (encoding.value === 'gbk') bom.value = false
 watch(encoding, (value) => {
   if (value === 'gbk') bom.value = false
 })
+
+// Every option change lands in the settings store.
+watch(
+  [format, delimiter, nullLiteral, header, bom, formulaGuard, encoding, records, escapeNonAscii, cellType, insertVerb, batchRows, ddl],
+  () => {
+    settings.setExportOptions({
+      format: format.value,
+      delimiter: delimiter.value,
+      nullLiteral: nullLiteral.value,
+      header: header.value,
+      bom: bom.value,
+      formulaGuard: formulaGuard.value,
+      encoding: encoding.value,
+      records: records.value,
+      escapeNonAscii: escapeNonAscii.value,
+      cellType: cellType.value,
+      insertVerb: insertVerb.value,
+      batchRows: batchRows.value,
+      ddl: ddl.value,
+    })
+  },
+)
 
 // ---- the run state machine: the readout line moves only on the
 // export call's own settle — a settled cancel returns to idle, a
@@ -210,10 +239,13 @@ const batchRowsText = computed({
 // ready to run: the directory pre-fills from the OS documents dir at
 // mount — a failed lookup or an already-typed path falls back to the
 // manual flow, and exporting waits for a directory either way.
-const dir = ref('')
+// The directory is remembered across mounts (desktop only — the
+// browser channel has no directory concept); empty falls back to the
+// OS documents dir prefill.
+const dir = ref(desktop ? settings.exportDir : '')
 const fileBase = ref(stripSuffix(exportFileName(props.schema, props.table, format.value)))
 const fileName = computed(() => `${fileBase.value}.${format.value}`)
-const pathText = ref(fileName.value)
+const pathText = ref(dir.value ? assemblePath(dir.value, fileName.value) : fileName.value)
 function stripSuffix(name: string): string {
   return name.replace(/\.[a-z]+$/i, '')
 }
@@ -239,6 +271,12 @@ function onPathInput(text: string): void {
   dir.value = cut === -1 ? '' : text.slice(0, cut)
   fileBase.value = sanitizeFileName(stripFormatExt(tail))
 }
+
+// Every directory change lands in the settings store — a cleared
+// field clears the memory with it.
+watch(dir, (value) => {
+  settings.setExportDir(value)
+})
 
 // The format axis rewrites the extension in place — the typed
 // directory and base survive, the suffix follows the axis. The
