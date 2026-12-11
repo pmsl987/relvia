@@ -89,7 +89,7 @@
 
 | 服务 | 方法 | 说明 |
 |---|---|---|
-| system | ping / memory | 活性与版本；进程内存读数 |
+| system | ping / memory / documents_dir | 活性与版本；进程内存读数；本机默认文件存放目录（文档目录，缺失回退主目录；无可用目录时返回空） |
 | connection | list / save / delete / test / test_config | 连接配置管理（save 为 upsert：空 ID 创建、有 ID 更新）；test 与 test_config 分别测试已保存与未保存的配置 |
 | metadata | schemas / tables / columns / foreign_keys / table_info | 库、表、列与外键元数据；table_info 返回单表存储统计、索引清单与外键约束聚合（含列清单、被引用的表与列、两个动作，均用数据库原词） |
 | query | exec / exec_sql / apply_changes / cancel / renew / export | 结构化查询、自由语句执行、编辑缓冲单事务提交、取消、读查询租约续期、全量结果流式导出 |

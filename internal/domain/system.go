@@ -15,3 +15,10 @@ type MemoryStats struct {
 	RssBytes  uint64 `json:"rss_bytes"`
 	HeapBytes uint64 `json:"heap_bytes"`
 }
+
+// DocumentsDirResult is the machine's default landing directory for
+// user files, as system.DocumentsDir resolves it. An empty dir means
+// no valid candidate was found.
+type DocumentsDirResult struct {
+	Dir string `json:"dir"`
+}

@@ -6,6 +6,7 @@ import ExportWindow from './ExportWindow.vue'
 import UiFileInput from '@/components/ui/UiFileInput.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
+import { documentsDir } from '@/api/system'
 import { exportToPath, openDownload } from '@/lib/exportRun'
 import { i18n } from '@/lib/i18n'
 
@@ -29,6 +30,7 @@ vi.mock('@/api/rpc', async (importOriginal) => {
   return { ...actual, isDesktop: vi.fn(() => true) }
 })
 vi.mock('@/api/query', () => ({ cancelQuery: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('@/api/system', () => ({ documentsDir: vi.fn(async () => ({ dir: 'D:\\data' })) }))
 vi.mock('@/lib/exportRun', () => ({
   assemblePath: (dir: string, fileName: string) => `${dir}\\${fileName}`,
   openDownload: vi.fn(),
@@ -37,6 +39,7 @@ vi.mock('@/lib/exportRun', () => ({
 
 const isDesktopMock = vi.mocked(isDesktop)
 const cancelQueryMock = vi.mocked(cancelQuery)
+const documentsDirMock = vi.mocked(documentsDir)
 const exportToPathMock = vi.mocked(exportToPath)
 const openDownloadMock = vi.mocked(openDownload)
 // The dialog is async IPC — the mock must be too, or the window
@@ -58,9 +61,9 @@ function button(wrapper: ReturnType<typeof mountWindow>, label: string) {
   return found
 }
 
-/** The desktop run waits for a directory and a typed name (the empty
- *  start never invents either); picking and typing is the real user
- *  path into the run. */
+/** The desktop run waits for a directory; picking and typing is the
+ *  real user path into the run (the pre-fill can always be
+ *  overridden). */
 async function startRun(wrapper: ReturnType<typeof mountWindow>): Promise<void> {
   await button(wrapper, 'Browse…').trigger('click')
   await flushPromises()
@@ -74,6 +77,7 @@ describe('ExportWindow', () => {
     setActivePinia(createPinia())
     isDesktopMock.mockReturnValue(true)
     cancelQueryMock.mockReset().mockResolvedValue(undefined)
+    documentsDirMock.mockReset().mockResolvedValue({ dir: 'D:\\data' })
     exportToPathMock.mockReset()
     openDownloadMock.mockReset()
   })
@@ -159,6 +163,37 @@ describe('ExportWindow', () => {
     expect(openDownloadMock).toHaveBeenCalledWith('/export/download?token=t1')
     expect(wrapper.text()).toContain('Exported 5 rows → report.csv')
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
+  })
+
+  it('the desktop ships pre-filled from the OS documents dir and runs without a pick', async () => {
+    exportToPathMock.mockResolvedValue({ count: 2, path: 'D:\\data\\app_users.csv' })
+    const wrapper = mountWindow()
+    await flushPromises()
+    // The pre-fill arms the run: the resolved documents dir on the
+    // directory line, the generated base name in the field.
+    expect(wrapper.findComponent(UiFileInput).find('input').element.value).toBe('app_users')
+    expect(wrapper.findComponent(UiFileInput).text()).toContain('D:\\data')
+    expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    const target = exportToPathMock.mock.calls[0][1]
+    expect(target.path).toBe('D:\\data\\app_users.csv')
+  })
+
+  it('a failed documents-dir lookup keeps the manual flow gated', async () => {
+    documentsDirMock.mockRejectedValueOnce(new RpcError('rpc.unknown_method'))
+    exportToPathMock.mockResolvedValue({ count: 1, path: 'D:\\data\\demo.csv' })
+    const wrapper = mountWindow()
+    await flushPromises()
+    // The lookup failure arms nothing: no dir, no run — Browse and a
+    // typed name are the path in, exactly as without a default.
+    expect(button(wrapper, 'Export').attributes('disabled')).toBeDefined()
+    await button(wrapper, 'Browse…').trigger('click')
+    await flushPromises()
+    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(exportToPathMock).toHaveBeenCalledTimes(1)
   })
 
   it('the xlsx axis swaps the csv options for cell typing', async () => {

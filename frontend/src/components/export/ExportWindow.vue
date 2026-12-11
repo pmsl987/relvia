@@ -11,7 +11,7 @@
  * browser writes a server temp file and opens the one-shot download
  * it returns.
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, CircleStop, Loader2, TriangleAlert } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -24,6 +24,7 @@ import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
+import { documentsDir } from '@/api/system'
 import { rpcErrorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
@@ -137,13 +138,11 @@ const batchRowsText = computed({
   },
 })
 
-// ---- the destination row: the directory comes from the native
-// picker (desktop), the name is typed in place. The field starts
-// empty on desktop (no invented default); the browser pre-fills the
-// generated name — there is no directory step there, so the name row
-// ships ready to rename. Exporting waits for a name on both shells.
+// ---- the destination row: the name pre-fills from the target on
+// both shells, so the window ships ready to run; the directory is
+// the OS documents dir (desktop) or the native picker's answer.
 const dir = ref('')
-const fileBase = ref(desktop ? '' : stripSuffix(exportFileName(props.schema, props.table, format.value)))
+const fileBase = ref(stripSuffix(exportFileName(props.schema, props.table, format.value)))
 const fileName = computed(() => `${fileBase.value}.${format.value}`)
 function stripSuffix(name: string): string {
   return name.replace(/\.[a-z]+$/i, '')
@@ -164,6 +163,21 @@ async function changeDir(): Promise<void> {
   })
   const first = Array.isArray(picked) ? picked[0] : picked
   if (first) dir.value = first
+}
+
+// The desktop pre-fills the directory from the OS documents dir at
+// mount; a failed lookup or an already-picked directory falls back
+// to the manual picker flow — exporting waits for a directory either
+// way.
+if (desktop) {
+  onMounted(async () => {
+    try {
+      const resolved = await documentsDir()
+      if (resolved.dir && !dir.value) dir.value = resolved.dir
+    } catch {
+      // No default is invented; the picker flow is the fallback.
+    }
+  })
 }
 
 function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions } {
