@@ -13,8 +13,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/go-sql-driver/mysql"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
@@ -36,8 +38,15 @@ type exportRules struct {
 	formulaGuard bool
 	bom          bool
 	header       bool
-	indent       bool
-	cellType     string
+	// encoding is the CSV file's character set (utf-8 or gbk); a GBK
+	// file forces bom off — the BOM is a UTF-8 marker.
+	encoding string
+	// indent switches json from NDJSON (one complete record per line)
+	// to the indented record array; escapeNonAscii rewrites json text
+	// to all-ASCII.
+	indent         bool
+	escapeNonAscii bool
+	cellType       string
 	// sql options: the INSERT verb (insert / insert_ignore /
 	// replace), the rows per INSERT statement, and whether the file
 	// opens with the table's CREATE statement.
@@ -51,7 +60,7 @@ type exportRules struct {
 // format gates its own options: cell_type is an xlsx option, the
 // other formats ignore it.
 func resolveExportRules(format string, options domain.ExportOptions) (exportRules, error) {
-	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true, cellType: "numeric"}
+	rules := exportRules{delimiter: ",", nullLiteral: `\N`, formulaGuard: true, bom: true, header: true, encoding: "utf-8", cellType: "numeric"}
 	if options.Delimiter != "" {
 		switch options.Delimiter {
 		case ",", ";", "\t":
@@ -80,6 +89,21 @@ func resolveExportRules(format string, options domain.ExportOptions) (exportRule
 	}
 	if options.Header != nil {
 		rules.header = *options.Header
+	}
+	if format == "csv" {
+		switch options.Encoding {
+		case "", "utf-8":
+			rules.encoding = "utf-8"
+		case "gbk":
+			rules.encoding = "gbk"
+			rules.bom = false // the BOM is a UTF-8 marker
+		default:
+			return rules, domain.NewError(domain.ErrCodeRpcBadParams,
+				map[string]any{"reason": "encoding must be utf-8 or gbk"}, "")
+		}
+	}
+	if format == "json" {
+		rules.escapeNonAscii = options.EscapeNonAscii
 	}
 	if format == "xlsx" {
 		switch options.CellType {
@@ -269,18 +293,41 @@ func (sink *csvSink) begin(columns, columnTypes []string) error {
 	sink.columns, sink.columnTypes = columns, columnTypes
 	if sink.rules.bom {
 		// The BOM makes Windows Excel decode UTF-8 directly.
-		if _, err := sink.writer.WriteString("\ufeff"); err != nil {
+		if err := sink.writeString("\ufeff"); err != nil {
 			return err
 		}
 	}
 	if sink.rules.header {
-		return writeCsvLine(sink.writer, csvLineValues(columns, columnTypes, nil, sink.rules), sink.rules.delimiter)
+		return sink.writeLine(csvLineValues(columns, columnTypes, nil, sink.rules))
 	}
 	return nil
 }
 
 func (sink *csvSink) row(rawValues []sql.RawBytes) error {
-	return writeCsvLine(sink.writer, csvLineValues(sink.columns, sink.columnTypes, rawValues, sink.rules), sink.rules.delimiter)
+	return sink.writeLine(csvLineValues(sink.columns, sink.columnTypes, rawValues, sink.rules))
+}
+
+// writeString sends one text unit to the buffer; a GBK target encodes
+// it first, and text outside the charset fails the export — the
+// encoder refuses unmappable runes, so no replacement byte can
+// corrupt the file silently.
+func (sink *csvSink) writeString(text string) error {
+	if sink.rules.encoding == "gbk" {
+		encoded, err := simplifiedchinese.GBK.NewEncoder().String(text)
+		if err != nil {
+			return domain.NewError(domain.ErrCodeDriverQuery,
+				map[string]any{"reason": fmt.Sprintf("the text cannot be encoded as GBK: %v", err)}, "")
+		}
+		text = encoded
+	}
+	_, err := sink.writer.WriteString(text)
+	return err
+}
+
+// writeLine renders one CSV line: the cells joined by the delimiter,
+// CRLF-terminated (RFC 4180).
+func (sink *csvSink) writeLine(cells []string) error {
+	return sink.writeString(strings.Join(cells, sink.rules.delimiter) + "\r\n")
 }
 
 func (sink *csvSink) finish() error {
@@ -289,9 +336,10 @@ func (sink *csvSink) finish() error {
 
 func (sink *csvSink) discard() {}
 
-// jsonSink writes the record-array body: an opening bracket, one
-// record per row (the comma bookkeeping included), and the closing
-// bracket with the final flush.
+// jsonSink writes the json body in one of two shapes: the compact
+// default is NDJSON — one complete record per line, no wrapper, no
+// separators — and the indented shape is the record array with the
+// comma bookkeeping.
 type jsonSink struct {
 	writer      *bufio.Writer
 	rules       exportRules
@@ -302,16 +350,26 @@ type jsonSink struct {
 
 func (sink *jsonSink) begin(columns, columnTypes []string) error {
 	sink.columns, sink.columnTypes = columns, columnTypes
+	if !sink.rules.indent {
+		return nil // NDJSON: the records themselves are the lines
+	}
 	_, err := sink.writer.WriteString("[")
 	return err
 }
 
 func (sink *jsonSink) row(rawValues []sql.RawBytes) error {
+	record := jsonRecord(sink.columns, sink.columnTypes, rawValues, sink.rules)
+	if !sink.rules.indent {
+		// NDJSON: adjacent complete objects are the stream format; no
+		// separator joins them.
+		_, err := sink.writer.WriteString(record + "\n")
+		return err
+	}
 	separator := ""
 	if !sink.firstRecord {
 		separator = ","
 	}
-	line := fmt.Sprintf("%s\n  %s", separator, jsonRecord(sink.columns, sink.columnTypes, rawValues, sink.rules.indent))
+	line := fmt.Sprintf("%s\n  %s", separator, record)
 	if _, err := sink.writer.WriteString(line); err != nil {
 		return err
 	}
@@ -320,6 +378,9 @@ func (sink *jsonSink) row(rawValues []sql.RawBytes) error {
 }
 
 func (sink *jsonSink) finish() error {
+	if !sink.rules.indent {
+		return sink.writer.Flush()
+	}
 	suffix := "]\n"
 	if !sink.firstRecord {
 		suffix = "\n]\n"
@@ -701,11 +762,6 @@ func csvLineValues(columns, columnTypes []string, rawValues []sql.RawBytes, rule
 	return cells
 }
 
-func writeCsvLine(writer *bufio.Writer, cells []string, delimiter string) error {
-	_, err := fmt.Fprintf(writer, "%s\r\n", strings.Join(cells, delimiter))
-	return err
-}
-
 // csvCell applies the CSV cell rule to one database cell: SQL NULL is
 // the configured NULL literal, binary columns the shared length
 // placeholder (spec-api §8) — their bytes are not text and would
@@ -752,12 +808,37 @@ func exportCell(raw sql.RawBytes, databaseType string) any {
 	return encodeCell(raw, databaseType)
 }
 
+// asciiEscape rewrites a marshalled JSON fragment to all-ASCII: every
+// rune past ASCII becomes its \uXXXX escape, a surrogate pair past
+// the BMP. The rewrite is flat because a fragment's only non-ASCII
+// content is string text — the JSON structure itself is ASCII.
+func asciiEscape(fragment string) string {
+	if !strings.ContainsFunc(fragment, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return fragment
+	}
+	var builder strings.Builder
+	builder.Grow(len(fragment))
+	for _, r := range fragment {
+		switch {
+		case r <= unicode.MaxASCII:
+			builder.WriteRune(r)
+		case r <= 0xFFFF:
+			fmt.Fprintf(&builder, `\u%04x`, r)
+		default:
+			r -= 0x10000
+			fmt.Fprintf(&builder, `\u%04x\u%04x`, 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+		}
+	}
+	return builder.String()
+}
+
 // jsonRecord assembles one record with the column order preserved and
 // values typed by the export cell rule (spec-api §8); manual assembly
 // because map marshalling sorts keys alphabetically. Compact records
 // sit on one line; indented records spread one field per line.
-func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, indent bool) string {
+func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, rules exportRules) string {
 	var builder strings.Builder
+	indent := rules.indent
 	if indent {
 		builder.WriteString("{\n")
 	} else {
@@ -789,5 +870,9 @@ func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, indent 
 	} else {
 		builder.WriteByte('}')
 	}
-	return builder.String()
+	record := builder.String()
+	if rules.escapeNonAscii {
+		return asciiEscape(record)
+	}
+	return record
 }

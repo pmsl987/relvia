@@ -1,11 +1,15 @@
 package mysql
 
 import (
+	"bufio"
+	"bytes"
 	"database/sql"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 )
@@ -16,6 +20,14 @@ import (
 
 func defaultRules() exportRules {
 	rules, err := resolveExportRules("csv", domain.ExportOptions{})
+	if err != nil {
+		panic(err)
+	}
+	return rules
+}
+
+func jsonRules(indent bool) exportRules {
+	rules, err := resolveExportRules("json", domain.ExportOptions{Indent: indent})
 	if err != nil {
 		panic(err)
 	}
@@ -137,6 +149,16 @@ func TestCsvOptionRules(t *testing.T) {
 	if _, err := resolveExportRules("csv", domain.ExportOptions{NullLiteral: "nil"}); err == nil {
 		t.Error("null literal outside the contract must be rejected")
 	}
+	if _, err := resolveExportRules("csv", domain.ExportOptions{Encoding: "latin1"}); err == nil {
+		t.Error("encoding outside the contract must be rejected")
+	}
+	gbk, err := resolveExportRules("csv", domain.ExportOptions{Encoding: "gbk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gbk.encoding != "gbk" || gbk.bom {
+		t.Errorf("a GBK file forces the BOM off, got encoding %q bom %v", gbk.encoding, gbk.bom)
+	}
 	// cell_type is an xlsx option: the other formats ignore it, xlsx
 	// rejects values outside the contract.
 	if _, err := resolveExportRules("csv", domain.ExportOptions{CellType: "bogus"}); err != nil {
@@ -163,7 +185,7 @@ func TestJsonRecordCompact(t *testing.T) {
 	row := []sql.RawBytes{[]byte("9223372036854775807"), []byte("19.99"), nil, []byte("5")}
 
 	want := `{"id":"9223372036854775807","amount":"19.99","note":null,"qty":5}`
-	if got := jsonRecord(columns, types, row, false); got != want {
+	if got := jsonRecord(columns, types, row, jsonRules(false)); got != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
@@ -172,7 +194,7 @@ func TestJsonRecordCompact(t *testing.T) {
 // not the wire's preview marker (spec-api §8 over §3).
 func TestJsonRecordBinaryPlaceholder(t *testing.T) {
 	row := []sql.RawBytes{[]byte("\x00\xff"), nil}
-	got := jsonRecord([]string{"blob", "name"}, []string{"BLOB", "VARCHAR"}, row, false)
+	got := jsonRecord([]string{"blob", "name"}, []string{"BLOB", "VARCHAR"}, row, jsonRules(false))
 	want := `{"blob":"(binary 2 B)","name":null}`
 	if got != want {
 		t.Fatalf("got %s, want %s", got, want)
@@ -182,7 +204,7 @@ func TestJsonRecordBinaryPlaceholder(t *testing.T) {
 // NULL and the empty string must stay distinguishable in both formats.
 func TestJsonRecordEmptyStringVsNull(t *testing.T) {
 	row := []sql.RawBytes{nil, []byte("")}
-	got := jsonRecord([]string{"a", "b"}, []string{"VARCHAR", "VARCHAR"}, row, false)
+	got := jsonRecord([]string{"a", "b"}, []string{"VARCHAR", "VARCHAR"}, row, jsonRules(false))
 	want := `{"a":null,"b":""}`
 	if got != want {
 		t.Fatalf("typing lost: got %s, want %s", got, want)
@@ -191,9 +213,83 @@ func TestJsonRecordEmptyStringVsNull(t *testing.T) {
 
 func TestJsonRecordIndented(t *testing.T) {
 	row := []sql.RawBytes{[]byte("1"), nil}
-	got := jsonRecord([]string{"id", "note"}, []string{"INT", "VARCHAR"}, row, true)
+	got := jsonRecord([]string{"id", "note"}, []string{"INT", "VARCHAR"}, row, jsonRules(true))
 	want := "{\n    \"id\": 1,\n    \"note\": null\n  }"
 	if got != want {
 		t.Fatalf("indented record: got %q, want %q", got, want)
+	}
+}
+
+// escape_non_ascii rewrites string text to all-ASCII: BMP runes as
+// \uXXXX, astral runes as surrogate pairs (spec-api §8).
+func TestJsonRecordAsciiEscape(t *testing.T) {
+	rules, err := resolveExportRules("json", domain.ExportOptions{EscapeNonAscii: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := []sql.RawBytes{[]byte("中文\U0001D11E")}
+	got := jsonRecord([]string{"名"}, []string{"VARCHAR"}, row, rules)
+	want := `{"\u540d":"\u4e2d\u6587\ud834\udd1e"}`
+	if got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+// The json sink's two shapes: compact is NDJSON — adjacent complete
+// records, no wrapper — and indented is the record array (spec-api
+// §8).
+func TestJsonSinkShapes(t *testing.T) {
+	columns := []string{"a"}
+	types := []string{"INT"}
+	rows := [][]sql.RawBytes{{sql.RawBytes("1")}, {sql.RawBytes("2")}}
+	write := func(rules exportRules) string {
+		var buffer bytes.Buffer
+		sink := &jsonSink{writer: bufio.NewWriter(&buffer), rules: rules, firstRecord: true}
+		if err := sink.begin(columns, types); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if err := sink.row(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := sink.finish(); err != nil {
+			t.Fatal(err)
+		}
+		return buffer.String()
+	}
+	if got, want := write(jsonRules(false)), "{\"a\":1}\n{\"a\":2}\n"; got != want {
+		t.Errorf("NDJSON: got %q, want %q", got, want)
+	}
+	if got, want := write(jsonRules(true)), "[\n  {\"a\":1},\n  {\"a\":2}\n]\n"; got != want {
+		t.Errorf("indented array: got %q, want %q", got, want)
+	}
+}
+
+// The GBK target encodes the stream and fails the write on text
+// outside the charset — no replacement byte takes its place (spec-api
+// §8).
+func TestCsvSinkGbk(t *testing.T) {
+	rules, err := resolveExportRules("csv", domain.ExportOptions{Encoding: "gbk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buffer bytes.Buffer
+	sink := &csvSink{writer: bufio.NewWriter(&buffer), rules: rules}
+	if err := sink.writeString("中文,普通\r\n"); err != nil {
+		t.Fatalf("GBK-encodable text must pass: %v", err)
+	}
+	if err := sink.finish(); err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := simplifiedchinese.GBK.NewDecoder().String(buffer.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded != "中文,普通\r\n" {
+		t.Errorf("round trip: got %q", decoded)
+	}
+	if err := sink.writeString("🚫"); err == nil {
+		t.Error("text outside the charset must fail the write")
 	}
 }

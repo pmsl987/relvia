@@ -68,13 +68,23 @@ const nullLiteral = ref<NullLiteral>('\\N')
 const header = ref(true)
 const bom = ref(true)
 const formulaGuard = ref(true)
-const records = ref<'compact' | 'indented'>('compact')
+const encoding = ref<'utf-8' | 'gbk'>('utf-8')
+const records = ref<'compact' | 'indented'>('indented')
+const escapeNonAscii = ref(false)
 const cellType = ref<'numeric' | 'text'>('numeric')
 const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>('insert')
 // An empty field means the server default; the cap mirrors the
 // backend's exportMaxBatchRows (spec-api §8: 1–1000).
 const batchRows = ref<number | null>(100)
 const ddl = ref(false)
+// A GBK file cannot carry the UTF-8 BOM.
+if (encoding.value === 'gbk') bom.value = false
+
+// Switching the encoding clears the flag; the checkbox stays disabled
+// while GBK.
+watch(encoding, (value) => {
+  if (value === 'gbk') bom.value = false
+})
 
 // ---- the run state machine: the readout line moves only on the
 // export call's own settle — a settled cancel returns to idle, a
@@ -162,9 +172,14 @@ const nullOptions = computed<SegmentedOption[]>(() => [
   { value: 'EMPTY', label: t('export.nullEmpty') },
 ])
 
+const encodingChoices = computed<SegmentedOption[]>(() => [
+  { value: 'utf-8', label: 'UTF-8' },
+  { value: 'gbk', label: 'GBK' },
+])
+
 const recordsOptions = computed<SegmentedOption[]>(() => [
-  { value: 'compact', label: t('export.recordsCompact') },
   { value: 'indented', label: t('export.recordsIndented') },
+  { value: 'compact', label: t('export.recordsCompact') },
 ])
 
 const cellTypeOptions = computed<SegmentedOption[]>(() => [
@@ -266,7 +281,7 @@ if (desktop) {
 
 function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions } {
   if (format.value === 'xlsx') return { xlsx: { cellType: cellType.value } }
-  if (format.value === 'json') return { json: { indent: records.value === 'indented' } }
+  if (format.value === 'json') return { json: { indent: records.value === 'indented', escapeNonAscii: escapeNonAscii.value } }
   if (format.value === 'sql') {
     return {
       sql: {
@@ -281,6 +296,7 @@ function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxO
       delimiter: delimiter.value,
       nullLiteral: nullLiteral.value,
       formulaGuard: formulaGuard.value,
+      encoding: encoding.value,
       bom: bom.value,
       header: header.value,
     },
@@ -387,10 +403,13 @@ async function stop(): Promise<void> {
           <UiFormField :label="t('export.nullLiteral')">
             <UiSegmented v-model="nullLiteral" :options="nullOptions" />
           </UiFormField>
+          <UiFormField :label="t('export.encoding')">
+            <UiSegmented v-model="encoding" :options="encodingChoices" />
+          </UiFormField>
           <UiFormField label="">
             <div class="flex flex-wrap gap-x-4 gap-y-1">
               <UiCheckbox v-model="header">{{ t('export.header') }}</UiCheckbox>
-              <UiCheckbox v-model="bom">{{ t('export.bom') }}</UiCheckbox>
+              <UiCheckbox v-model="bom" :disabled="encoding === 'gbk'">{{ t('export.bom') }}</UiCheckbox>
               <UiCheckbox v-model="formulaGuard">{{ t('export.formulaGuard') }}</UiCheckbox>
             </div>
           </UiFormField>
@@ -398,6 +417,9 @@ async function stop(): Promise<void> {
         <div v-else-if="format === 'json'" class="flex shrink-0 flex-col gap-1">
           <UiFormField :label="t('export.records')">
             <UiSegmented v-model="records" :options="recordsOptions" />
+          </UiFormField>
+          <UiFormField label="">
+            <UiCheckbox v-model="escapeNonAscii">{{ t('export.escapeNonAscii') }}</UiCheckbox>
           </UiFormField>
         </div>
         <div v-else-if="format === 'xlsx'" class="flex shrink-0 flex-col gap-1">

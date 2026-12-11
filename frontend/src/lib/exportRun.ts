@@ -23,7 +23,11 @@ function toWireOptions(
   format: ExportFormat,
   options: { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxOptions; sql?: SqlOptions },
 ): ExportWireOptions {
-  if (format === 'json') return { indent: options.json?.indent }
+  if (format === 'json') {
+    const wire: ExportWireOptions = { indent: options.json?.indent }
+    if (options.json?.escapeNonAscii) wire.escape_non_ascii = true
+    return wire
+  }
   if (format === 'xlsx') {
     // Only the non-default typing crosses the wire; the server
     // default is numeric.
@@ -48,6 +52,7 @@ function toWireOptions(
   if (csv.formulaGuard !== undefined) wire.formula_guard = csv.formulaGuard
   if (csv.bom !== undefined) wire.bom = csv.bom
   if (csv.header !== undefined) wire.header = csv.header
+  if (csv.encoding) wire.encoding = csv.encoding
   return wire
 }
 

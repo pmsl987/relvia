@@ -78,25 +78,30 @@ describe('toCsv', () => {
 describe('toJsonRecords', () => {
   it('keeps null and the empty string distinct', () => {
     const json = toJsonRecords(['a', 'b'], [[null, '']])
-    expect(json).toBe('[\n  {"a":null,"b":""}\n]\n')
+    expect(json).toBe('{"a":null,"b":""}\n')
   })
 
   it('preserves the column order and value types', () => {
     const json = toJsonRecords(['id', 'amount', 'qty'], [['9223372036854775807', '19.99', 5]])
-    expect(json).toBe('[\n  {"id":"9223372036854775807","amount":"19.99","qty":5}\n]\n')
+    expect(json).toBe('{"id":"9223372036854775807","amount":"19.99","qty":5}\n')
   })
 
-  it('renders an empty set as an empty array', () => {
-    expect(toJsonRecords(['a'], [])).toBe('[]\n')
+  it('renders an empty set as an empty stream', () => {
+    expect(toJsonRecords(['a'], [])).toBe('')
   })
 
   it('separates records one per line', () => {
     const json = toJsonRecords(['a'], [[1], [2]])
-    expect(json).toBe('[\n  {"a":1},\n  {"a":2}\n]\n')
+    expect(json).toBe('{"a":1}\n{"a":2}\n')
   })
 
-  it('indented layout spreads one field per line', () => {
+  it('indented layout is the record array, one field per line', () => {
     const json = toJsonRecords(['id', 'note'], [[1, null]], { indent: true })
     expect(json).toBe('[\n  {\n    "id": 1,\n    "note": null\n  }\n]\n')
+  })
+
+  it('escape non-ASCII rewrites string text to \\uXXXX', () => {
+    const json = toJsonRecords(['名'], [['中𝄞']], { escapeNonAscii: true })
+    expect(json).toBe('{"\\u540d":"\\u4e2d\\u6587\\ud834\\udd1e"}\n')
   })
 })

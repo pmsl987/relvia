@@ -230,7 +230,11 @@ export interface ExportWireOptions {
   formula_guard?: boolean
   bom?: boolean
   header?: boolean
+  /** The CSV file encoding; omitted = the server default (utf-8). */
+  encoding?: 'utf-8' | 'gbk'
   indent?: boolean
+  /** All-ASCII json output: every rune past ASCII becomes \uXXXX. */
+  escape_non_ascii?: boolean
   /** The xlsx cell typing; omitted = the server default (numeric). */
   cell_type?: 'numeric' | 'text'
   /** The sql INSERT semantics; omitted = the server default (insert). */

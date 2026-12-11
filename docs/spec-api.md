@@ -324,7 +324,9 @@ options?, query_id? }`）将当前筛选与排序下的全部匹配行流式写�
 | `formula_guard` | 布尔 | `true` | CSV |
 | `bom` | 布尔 | `true` | CSV |
 | `header` | 布尔 | `true` | CSV |
-| `indent` | 布尔（缩进展开，否则每行一条紧凑记录） | `false` | JSON |
+| `encoding` | `utf-8` `gbk` | `utf-8` | CSV |
+| `indent` | 布尔（缩进展开为记录数组，否则 NDJSON） | `false` | JSON |
+| `escape_non_ascii` | 布尔（非 ASCII 一律 `\uXXXX`，全 ASCII 输出） | `false` | JSON |
 | `cell_type` | `numeric` `text` | `numeric` | xlsx |
 | `insert_verb` | `insert` `insert_ignore` `replace` | `insert` | SQL |
 | `batch_rows` | 1–1000（每条 INSERT 的行数） | 100 | SQL |
@@ -348,9 +350,12 @@ CSV 与 JSON 由 Go 写入器与前端编码器两份实现共同遵守以下规
 xlsx 与 sql 由 Go 写出器单独实现：
 
 - CSV 遵循 RFC 4180：含逗号 / 引号 / 换行的字段加引号、内部引号翻倍；分隔符 `,`；行尾 CRLF；文件以 UTF-8 BOM 开头；首行为列名。
+- CSV 编码轴（缺省 UTF-8）另选 GBK：GBK 文件强制无 BOM（BOM 是 UTF-8 标记）；
+  目标字符集写不出的字符使导出失败并清理，不写替换字节。
 - NULL 与空串可区分：CSV 中 NULL → 字面 `\N`、空串 → 空字段（MySQL `SELECT INTO OUTFILE` 惯例）；JSON 中 NULL → `null`、空串 → `""`。
 - 公式注入防护（仅 CSV）：值以 `= + - @` 开头时前置 `'`，电子表格打开时不作为公式执行。
-- JSON 为记录数组 `[{列名: 值}]`，每条记录一行、保持列序；值类型遵循 §3 单元格编码规则。
+- JSON 的 compact 形态为 NDJSON：每行一条完整记录对象，无包裹、无逗号；
+  indented 形态为记录数组；两者保持列序；值类型遵循 §3 单元格编码规则。
 - xlsx 为单工作表工作簿：工作表名取表名清洗结果（工作表非法字符剔除、超 31 字符截断、清洗后为空回退默认名）；首行为列名，无表头开关。
 - xlsx 文本一律字面量存储（内联字符串），`=` 开头的值不作为公式执行，无需公式防护。
 - xlsx 的 NULL 与空串同为空单元格，区别不保留；BLOB 列写长度占位符 `(binary xx B)`。

@@ -26,10 +26,15 @@ export interface CsvOptions {
   formulaGuard?: boolean
   bom?: boolean
   header?: boolean
+  /** The file's byte-level encoding (the Go writer's layer; this
+   *  character-level encoder is unchanged by it). */
+  encoding?: 'utf-8' | 'gbk'
 }
 
 export interface JsonOptions {
   indent?: boolean
+  /** All-ASCII output: string text becomes \uXXXX escapes. */
+  escapeNonAscii?: boolean
 }
 
 /** The xlsx cell typing: numeric (the default) writes plain integers
@@ -96,12 +101,39 @@ function jsonRecord(columns: string[], row: unknown[], indent: boolean): string 
   return `{${body}}`
 }
 
-/** A record array, one compact record per line by default; null keeps
- *  its JSON type and the empty string stays a string. */
+/** All-ASCII rewrite of a marshalled JSON fragment: every rune past
+ *  ASCII becomes its \uXXXX escape (a surrogate pair past the BMP).
+ *  Flat is safe — the fragment's only non-ASCII content is string
+ *  text. Shared with the Go-side export writer — the export contract. */
+function asciiEscape(fragment: string): string {
+  if (!/[^\x00-\x7F]/.test(fragment)) return fragment
+  return fragment.replace(/[^\x00-\x7F]/gu, (char) => {
+    const point = char.codePointAt(0)!
+    if (point > 0xffff) {
+      const offset = point - 0x10000
+      return `\\u${hex4(0xd800 + (offset >>> 10))}\\u${hex4(0xdc00 + (offset & 0x3ff))}`
+    }
+    return `\\u${hex4(point)}`
+  })
+}
+
+function hex4(value: number): string {
+  return value.toString(16).padStart(4, '0')
+}
+
+/** The json record shapes: compact is NDJSON — one complete record
+ *  per line, no wrapper, no separators; indented is the record array.
+ *  null keeps its JSON type and the empty string stays a string. */
 export function toJsonRecords(columns: string[], rows: unknown[][], options: JsonOptions = {}): string {
-  if (rows.length === 0) return '[]\n'
-  const records = rows.map((row) => `  ${jsonRecord(columns, row, options.indent ?? false)}`)
-  return `[\n${records.join(',\n')}\n]\n`
+  const indent = options.indent ?? false
+  if (rows.length === 0) return indent ? '[]\n' : ''
+  const records = rows.map((row) => {
+    const record = jsonRecord(columns, row, indent)
+    const text = options.escapeNonAscii ? asciiEscape(record) : record
+    return indent ? `  ${text}` : text
+  })
+  if (indent) return `[\n${records.join(',\n')}\n]\n`
+  return `${records.join('\n')}\n`
 }
 
 /** `{schema}_{table}.{ext}` — no timestamp: a collision numbers

@@ -28,9 +28,16 @@ type ExportOptions struct {
 	FormulaGuard *bool  `json:"formula_guard,omitempty"`
 	Bom          *bool  `json:"bom,omitempty"`
 	Header       *bool  `json:"header,omitempty"`
-	// Indent switches json from one compact record per line to an
-	// indented layout.
+	// Encoding picks the CSV file's character set (spec-api §8): utf-8
+	// (the default) or gbk. A GBK file never carries the BOM — it is a
+	// UTF-8 marker — so the writer forces bom off.
+	Encoding string `json:"encoding,omitempty"`
+	// Indent switches json from NDJSON (one complete record per line)
+	// to the indented record array.
 	Indent bool `json:"indent,omitempty"`
+	// EscapeNonAscii switches json output to all-ASCII: every rune
+	// past ASCII becomes its \uXXXX escape.
+	EscapeNonAscii bool `json:"escape_non_ascii,omitempty"`
 	// CellType picks the xlsx cell typing (spec-api §8): numeric (the
 	// default) writes plain integers and float/double as number cells;
 	// text writes every value as literal text.

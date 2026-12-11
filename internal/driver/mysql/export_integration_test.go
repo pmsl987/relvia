@@ -150,17 +150,17 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	jsonText := string(jsonBody)
-	if !strings.HasPrefix(jsonText, "[\n  {\"id\":1,") {
-		t.Fatalf("json must be a record array in column order, got %q", firstN(jsonText, 40))
+	if !strings.HasPrefix(jsonText, "{\"id\":1,") {
+		t.Fatalf("json must be NDJSON in column order, got %q", firstN(jsonText, 40))
 	}
 	if !strings.Contains(jsonText, "\"name\":null") || !strings.Contains(jsonText, "\"name\":\"\"") {
 		t.Fatalf("json must keep null and empty string distinct")
 	}
-	if got := strings.Count(jsonText, "\n  {\"id\":"); got != 2500 {
+	if got := strings.Count(jsonText, "{\"id\":"); got != 2500 {
 		t.Fatalf("want 2500 json records, got %d", got)
 	}
-	if !strings.HasSuffix(jsonText, "}\n]\n") {
-		t.Fatalf("json must end with the array close, got %q", lastN(jsonText, 20))
+	if !strings.HasSuffix(jsonText, "}\n") {
+		t.Fatalf("json must end with a record line, got %q", lastN(jsonText, 20))
 	}
 
 	// Order column with NULLs: keyset paging is unavailable on a
@@ -194,11 +194,11 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatal(jsonErr)
 	}
 	noOrderJsonText := string(noOrderJsonBody)
-	if !strings.HasPrefix(noOrderJsonText, "[\n  {\"id\":") || !strings.HasSuffix(noOrderJsonText, "}\n]\n") {
-		t.Fatalf("streamed json must be the record array, got %q … %q",
+	if !strings.HasPrefix(noOrderJsonText, "{\"id\":") || !strings.HasSuffix(noOrderJsonText, "}\n") {
+		t.Fatalf("streamed json must be NDJSON, got %q … %q",
 			firstN(noOrderJsonText, 20), lastN(noOrderJsonText, 12))
 	}
-	if got := strings.Count(noOrderJsonText, "\n  {\"id\":"); got != 2500 {
+	if got := strings.Count(noOrderJsonText, "{\"id\":"); got != 2500 {
 		t.Fatalf("want 2500 streamed json records, got %d", got)
 	}
 
@@ -260,7 +260,7 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatalf("cancelled stream must remove the partial file, stat: %v", statErr)
 	}
 
-	// An empty match set yields a header-only CSV and an empty json array.
+	// An empty match set yields a header-only CSV and an empty json stream.
 	none := ordered
 	none.Where = "1 = 0"
 	emptyCsv, err := conn.Export(ctx, none, "csv", filepath.Join(dir, "empty.csv"), domain.ExportOptions{}, nil)
@@ -276,8 +276,8 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatalf("empty json export: %+v %v", emptyJson, err)
 	}
 	emptyJsonBody, _ := os.ReadFile(filepath.Join(dir, "empty.json"))
-	if string(emptyJsonBody) != "[]\n" {
-		t.Fatalf("empty json must be an empty array, got %q", string(emptyJsonBody))
+	if string(emptyJsonBody) != "" {
+		t.Fatalf("empty json must be an empty stream, got %q", string(emptyJsonBody))
 	}
 
 	// Wizard options thread through the whole writer: semicolon
