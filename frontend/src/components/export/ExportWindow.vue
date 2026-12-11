@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
  * The advanced-export window (one screen): the format axis with its
- * per-format encoding options and a footer owning the run states —
- * idle / running, the failed row and the done row both riding in
- * idle so the form stays live for the next run. The window is a
+ * per-format encoding options, a resident readout line owning the
+ * run states (running, done, failed — it never appears or disappears
+ * with events), and a footer that never changes shape. The window is a
  * fixed frame at every format. Data-level hosts pass the
  * filter/order snapshot taken at open; object-level hosts omit them
  * and export the whole table. Both shells stream server-side: the
@@ -11,16 +11,18 @@
  * browser writes a server temp file and opens the one-shot download
  * it returns.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Check, CircleStop, Loader2, TriangleAlert } from 'lucide-vue-next'
+import { CircleStop } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import UiFileInput from '@/components/ui/UiFileInput.vue'
 import UiFormField from '@/components/ui/UiFormField.vue'
 import UiInput from '@/components/ui/UiInput.vue'
+import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import type { SegmentedOption } from '@/components/ui/UiSegmented.vue'
+import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
@@ -74,11 +76,11 @@ const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>('insert')
 const batchRows = ref<number | null>(100)
 const ddl = ref(false)
 
-// ---- the run state machine: the footer moves only on the export
-// call's own settle — a settled cancel returns to idle, a settled run
-// to idle with the done row, anything else to idle with the failed
-// row. Done and failed are rows riding in idle, never phases: the
-// form stays live for the next run.
+// ---- the run state machine: the readout line moves only on the
+// export call's own settle — a settled cancel returns to idle, a
+// settled run to idle with the done readout, anything else to idle
+// with the failure. Done and failed ride the resident line, never
+// phases: the form stays live for the next run.
 type Phase = 'idle' | 'running'
 const phase = ref<Phase>('idle')
 const failure = ref<string | null>(null)
@@ -87,6 +89,25 @@ const doneCount = ref(0)
 const donePath = ref('')
 const cancelInFlight = ref(false)
 const exportId = ref('')
+
+// The readout line's one entry: the running text, the failure in the
+// error tone, or the done readout with the written path (the line
+// truncates; the tooltip carries the full path).
+const readoutEntries = computed<ReadoutEntry[]>(() => {
+  if (phase.value === 'running') return [{ text: t('export.exporting') }]
+  if (failure.value) {
+    return [{ text: t('export.failed', { message: failure.value }), tone: 'error' }]
+  }
+  if (success.value) {
+    return [
+      {
+        text: t('export.done', { count: doneCount.value, path: donePath.value }),
+        title: donePath.value,
+      },
+    ]
+  }
+  return [{ text: '' }]
+})
 
 // The run registers into the close guards: the window itself stops
 // being closable, and the app-level exit handshake asks.
@@ -138,21 +159,49 @@ const batchRowsText = computed({
   },
 })
 
-// ---- the destination row: the name pre-fills from the target on
-// both shells, so the window ships ready to run; the directory is
-// the OS documents dir (desktop) or the native picker's answer.
+// ---- the destination row: one full-path field on both shells — the
+// desktop's field carries directory and name, the browser's carries
+// the attachment name alone and shows no action. The desktop ships
+// ready to run: the directory pre-fills from the OS documents dir at
+// mount — a failed lookup or an already-typed path falls back to the
+// manual flow, and exporting waits for a directory either way.
 const dir = ref('')
 const fileBase = ref(stripSuffix(exportFileName(props.schema, props.table, format.value)))
 const fileName = computed(() => `${fileBase.value}.${format.value}`)
+const pathText = ref(fileName.value)
 function stripSuffix(name: string): string {
   return name.replace(/\.[a-z]+$/i, '')
 }
 function sanitizeFileName(value: string): string {
   return value.replace(/[/\\:*?"<>|]/g, '')
 }
-function onNameInput(value: string): void {
-  fileBase.value = sanitizeFileName(value)
+
+// The typed tail sheds the current format's extension — case
+// insensitive, so a pasted ".CSV" does not double under the axis —
+// and a format switch can rewrite it in place.
+function stripFormatExt(tail: string): string {
+  const ext = '.' + format.value
+  return tail.toLowerCase().endsWith(ext) ? tail.slice(0, tail.length - ext.length) : tail
 }
+
+// The field carries the whole path: an edit splits at the last
+// separator into directory and base. A tail without a separator
+// leaves no directory, and the run stays gated on one.
+function onPathInput(text: string): void {
+  pathText.value = text
+  const cut = Math.max(text.lastIndexOf('\\'), text.lastIndexOf('/'))
+  const tail = cut === -1 ? text : text.slice(cut + 1)
+  dir.value = cut === -1 ? '' : text.slice(0, cut)
+  fileBase.value = sanitizeFileName(stripFormatExt(tail))
+}
+
+// The format axis rewrites the extension in place — the typed
+// directory and base survive, the suffix follows the axis. The
+// browser composes the name alone: its directory concept, and any
+// separator the typing carried, ends at the attachment name.
+watch(format, () => {
+  pathText.value = desktop && dir.value ? assemblePath(dir.value, fileName.value) : fileName.value
+})
 
 async function changeDir(): Promise<void> {
   const { Dialogs } = await import('@wailsio/runtime')
@@ -162,18 +211,23 @@ async function changeDir(): Promise<void> {
     CanCreateDirectories: true,
   })
   const first = Array.isArray(picked) ? picked[0] : picked
-  if (first) dir.value = first
+  if (first) {
+    dir.value = first
+    pathText.value = assemblePath(first, fileName.value)
+  }
 }
 
 // The desktop pre-fills the directory from the OS documents dir at
-// mount; a failed lookup or an already-picked directory falls back
-// to the manual picker flow — exporting waits for a directory either
-// way.
+// mount; a failed lookup or an already-typed path falls back to the
+// manual flow.
 if (desktop) {
   onMounted(async () => {
     try {
       const resolved = await documentsDir()
-      if (resolved.dir && !dir.value) dir.value = resolved.dir
+      if (resolved.dir && !dir.value) {
+        dir.value = resolved.dir
+        pathText.value = assemblePath(resolved.dir, fileName.value)
+      }
     } catch {
       // No default is invented; the picker flow is the fallback.
     }
@@ -205,7 +259,10 @@ function encodingOptions(): { csv?: CsvOptions; json?: JsonOptions; xlsx?: XlsxO
 
 async function run(): Promise<void> {
   if (phase.value === 'running') return
-  if (!fileBase.value || (desktop && !dir.value)) return
+  // The directory trims at the only moment it matters — a pasted
+  // path with stray whitespace still lands where it reads.
+  const targetDir = dir.value.trim()
+  if (!fileBase.value || (desktop && !targetDir)) return
   phase.value = 'running'
   failure.value = null
   success.value = false
@@ -220,7 +277,7 @@ async function run(): Promise<void> {
             table: props.table,
             where: props.where,
             order: props.order,
-            path: assemblePath(dir.value, fileName.value),
+            path: assemblePath(targetDir, fileName.value),
           }
         : {
             conn_id: props.connectionId,
@@ -271,12 +328,13 @@ async function stop(): Promise<void> {
   <UiWindow
     :title="t('export.title')"
     class="h-[24rem] w-[32rem]"
+    :class="phase === 'running' ? 'cursor-progress' : ''"
     :closable="phase !== 'running'"
     @close="emit('close')"
   >
-    <!-- The window is a fixed frame: the whole body above the footer
-         owns the overflow (slack when short, a scrollbar when the form
-         spills) and the footer never moves. Rows that can outgrow the
+    <!-- The window is a fixed frame: the body owns the overflow
+         (slack when short, a scrollbar when the form spills) and the
+         readout and footer never move. Rows that can outgrow the
          frame truncate or scroll inside it. -->
     <div class="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4">
       <div class="flex shrink-0 flex-col gap-1">
@@ -330,81 +388,47 @@ async function stop(): Promise<void> {
       </div>
     </div>
 
-    <div class="flex shrink-0 flex-col gap-2 border-t border-border px-4 py-3">
-      <div class="flex h-28 flex-col justify-end gap-2">
-        <template v-if="phase === 'idle'">
-          <div
-            v-if="failure"
-            class="flex h-7 items-center gap-2 rounded border border-border px-2"
+    <!-- The resident readout: the run's one line — exporting, the
+         done readout, the failure — lives here through events; the
+         form below never changes shape. -->
+    <UiReadoutBar resident :entries="readoutEntries" />
+
+    <div class="flex shrink-0 flex-col gap-2 px-4 pb-3 pt-1">
+      <!-- The destination row holds through the run, locked. Both
+           shells carry one path field; the desktop's picker swaps the
+           directory and keeps the name, the browser's run hands the
+           name to the download manager as the attachment name. -->
+      <UiFileInput
+        :path="pathText"
+        full-path
+        :disabled="phase === 'running'"
+        :action-label="desktop ? t('export.change') : ''"
+        @change="changeDir"
+        @update:path="onPathInput"
+      />
+      <div class="flex shrink-0 justify-end gap-2">
+        <UiButton
+          v-if="phase === 'running'"
+          variant="default"
+          size="sm"
+          :disabled="cancelInFlight"
+          @click="stop"
+        >
+          <CircleStop class="size-3" />
+          {{ t('export.stop') }}
+        </UiButton>
+        <template v-else>
+          <UiButton variant="ghost" size="sm" @click="emit('close')">
+            {{ t('export.cancel') }}
+          </UiButton>
+          <UiButton
+            variant="primary"
+            size="sm"
+            :disabled="desktop ? !dir || !fileBase : !fileBase"
+            @click="run"
           >
-            <TriangleAlert class="size-3 shrink-0 text-error-text" />
-            <span class="truncate text-2xs text-error-text">
-              {{ t('export.failed', { message: failure }) }}
-            </span>
-          </div>
-          <div
-            v-else-if="success"
-            class="flex h-7 items-center gap-2 rounded border border-border px-2"
-          >
-            <Check class="size-3 shrink-0 text-success-text" />
-            <span class="truncate text-xs text-foreground">
-              {{ t('export.done', { count: doneCount, path: donePath }) }}
-            </span>
-          </div>
-          <template v-if="desktop">
-            <UiFileInput
-              :name="fileBase"
-              :dir="dir"
-              editable
-              :suffix="'.' + format"
-              :action-label="t('export.change')"
-              @change="changeDir"
-              @update:name="onNameInput"
-            />
-            <div class="flex shrink-0 justify-end gap-2">
-              <UiButton variant="ghost" size="sm" @click="emit('close')">
-                {{ t('export.cancel') }}
-              </UiButton>
-              <UiButton variant="primary" size="sm" :disabled="!dir || !fileBase" @click="run">
-                {{ t('export.run') }}
-              </UiButton>
-            </div>
-          </template>
-          <template v-else>
-            <!-- No directory step in the browser: the name row ships
-                 pre-filled and editable, the run hands it to the
-                 download manager as the attachment name. -->
-            <UiFileInput
-              :name="fileBase"
-              editable
-              :suffix="'.' + format"
-              @update:name="onNameInput"
-            />
-            <div class="flex shrink-0 justify-end gap-2">
-              <UiButton variant="ghost" size="sm" @click="emit('close')">
-                {{ t('export.cancel') }}
-              </UiButton>
-              <UiButton variant="primary" size="sm" :disabled="!fileBase" @click="run">
-                {{ t('export.run') }}
-              </UiButton>
-            </div>
-          </template>
-        </template>
-        <template v-else-if="phase === 'running'">
-          <div class="flex h-7 items-center gap-2">
-            <Loader2 class="size-3 shrink-0 animate-spin text-muted-foreground" />
-            <span class="text-xs text-muted-foreground">{{ t('export.exporting') }}</span>
-            <UiButton
-              variant="default"
-              size="sm"
-              class="ml-auto h-6"
-              :disabled="cancelInFlight"
-              @click="stop"
-            >
-              <CircleStop class="size-3" />
-              {{ t('export.stop') }}
-            </UiButton>
-          </div>
+            {{ t('export.run') }}
+          </UiButton>
         </template>
       </div>
     </div>

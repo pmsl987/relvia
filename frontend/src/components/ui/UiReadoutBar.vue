@@ -3,8 +3,10 @@
  * Readout bar: one h-7 line of persistent readouts — executed SQL,
  * the last apply failure, dropped-row counts.
  * Callers hand entries; the bar owns the form: hairline top border,
- * mono truncation with tooltip, selectable text. Read-only by
- * contract — controls never live here.
+ * mono line with tooltip. The line is a read-only input: an
+ * overflowing tail is reached the input way — click in, then the
+ * cursor keys or End carry the view; selection and dragging stay
+ * native. Read-only by contract — controls never live here.
  */
 import { computed } from 'vue'
 import type { ReadoutEntry } from './readoutBar'
@@ -24,11 +26,14 @@ const shown = computed(() => props.entries.find((entry) => entry.text !== ''))
     v-if="shown || resident"
     class="flex h-7 shrink-0 items-center border-t border-border px-3 font-mono text-2xs text-muted-foreground"
   >
-    <span
+    <input
       v-if="shown"
-      class="min-w-0 flex-1 cursor-text truncate select-text"
-      :class="shown.tone === 'error' ? 'text-error-text' : ''"
+      class="h-full min-w-0 flex-1 bg-transparent font-mono text-2xs outline-none"
+      :class="shown.tone === 'error' ? 'text-error-text' : 'text-muted-foreground'"
+      :value="shown.text"
       :title="shown.title ?? shown.text"
-    >{{ shown.text }}</span>
+      readonly
+      spellcheck="false"
+    />
   </div>
 </template>

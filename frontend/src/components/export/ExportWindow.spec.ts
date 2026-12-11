@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ExportWindow from './ExportWindow.vue'
 import UiFileInput from '@/components/ui/UiFileInput.vue'
+import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery } from '@/api/query'
 import { documentsDir } from '@/api/system'
@@ -61,13 +62,20 @@ function button(wrapper: ReturnType<typeof mountWindow>, label: string) {
   return found
 }
 
+/** The name field: the last input of the file rows (the directory
+ *  field rides first when the shell shows it). */
+function nameField(wrapper: ReturnType<typeof mountWindow>) {
+  const inputs = wrapper.findComponent(UiFileInput).findAll('input')
+  return inputs[inputs.length - 1]
+}
+
 /** The desktop run waits for a directory; picking and typing is the
  *  real user path into the run (the pre-fill can always be
  *  overridden). */
 async function startRun(wrapper: ReturnType<typeof mountWindow>): Promise<void> {
   await button(wrapper, 'Browse…').trigger('click')
   await flushPromises()
-  await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+  await nameField(wrapper).setValue('D:\\data\\demo.csv')
   await button(wrapper, 'Export').trigger('click')
   await flushPromises()
 }
@@ -93,6 +101,9 @@ describe('ExportWindow', () => {
     const wrapper = mountWindow()
 
     await startRun(wrapper)
+    // The run holds the target: the destination row locks while the
+    // stream writes.
+    expect(wrapper.findComponent(UiFileInput).find('input').attributes('disabled')).toBeDefined()
     const stop = button(wrapper, 'Stop')
     expect(stop.attributes('disabled')).toBeUndefined()
 
@@ -153,7 +164,7 @@ describe('ExportWindow', () => {
     // No directory step in the browser — the name row ships pre-filled
     // and editable; renaming rides the run's attachment name.
     expect(() => button(wrapper, 'Browse…')).toThrow('not rendered')
-    await wrapper.findComponent(UiFileInput).find('input').setValue('report')
+    await nameField(wrapper).setValue('report')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledTimes(1)
@@ -169,10 +180,9 @@ describe('ExportWindow', () => {
     exportToPathMock.mockResolvedValue({ count: 2, path: 'D:\\data\\app_users.csv' })
     const wrapper = mountWindow()
     await flushPromises()
-    // The pre-fill arms the run: the resolved documents dir on the
-    // directory line, the generated base name in the field.
-    expect(wrapper.findComponent(UiFileInput).find('input').element.value).toBe('app_users')
-    expect(wrapper.findComponent(UiFileInput).text()).toContain('D:\\data')
+    // The pre-fill arms the run: the field carries the composed full
+    // path — resolved documents dir plus the generated name.
+    expect(nameField(wrapper).element.value).toBe('D:\\data\\app_users.csv')
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
@@ -190,10 +200,43 @@ describe('ExportWindow', () => {
     expect(button(wrapper, 'Export').attributes('disabled')).toBeDefined()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
-    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+    await nameField(wrapper).setValue('D:\\data\\demo.csv')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('a typed path splits at the last separator; the extension follows the format', async () => {
+    exportToPathMock.mockResolvedValue({ count: 1, path: 'D:\\other\\demo.csv' })
+    const wrapper = mountWindow()
+    await flushPromises()
+    // The tail without an extension is the base; the csv suffix
+    // rides the assemble, so the run writes demo.csv.
+    await nameField(wrapper).setValue('D:\\other\\demo')
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    let target = exportToPathMock.mock.calls[0][1]
+    expect(target.path).toBe('D:\\other\\demo.csv')
+    // An uppercase pasted extension sheds the same way — no doubled
+    // suffix under the axis.
+    await nameField(wrapper).setValue('D:\\other\\DEMO.CSV')
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    target = exportToPathMock.mock.calls[1][1]
+    expect(target.path).toBe('D:\\other\\DEMO.csv')
+  })
+
+  it('the readout line is resident and carries the done path without a new row', async () => {
+    exportToPathMock.mockResolvedValue({ count: 2, path: 'D:\\data\\app_users.csv' })
+    const wrapper = mountWindow()
+    // The line renders before any run — an empty readout, never a
+    // bar that appears with the event.
+    expect(wrapper.findComponent(UiReadoutBar).exists()).toBe(true)
+    await button(wrapper, 'Export').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(UiReadoutBar).find('input').element.value).toContain(
+      'Exported 2 rows → D:\\data\\app_users.csv',
+    )
   })
 
   it('the xlsx axis swaps the csv options for cell typing', async () => {
@@ -201,7 +244,7 @@ describe('ExportWindow', () => {
     const wrapper = mountWindow()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
-    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+    await nameField(wrapper).setValue('D:\\data\\demo.csv')
     // The axes are painted segments over sr-only radios - the radio,
     // not a button, is the interactive element.
     await wrapper.find('input[value="xlsx"]').setValue()
@@ -226,7 +269,7 @@ describe('ExportWindow', () => {
     const wrapper = mountWindow()
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
-    await wrapper.findComponent(UiFileInput).find('input').setValue('demo')
+    await nameField(wrapper).setValue('D:\\data\\demo.csv')
     await wrapper.find('input[value="sql"]').setValue()
     // The axis is live: no planned tag on the sql segment.
     expect(wrapper.text()).not.toContain('planned')

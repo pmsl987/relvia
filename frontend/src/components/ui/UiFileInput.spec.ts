@@ -4,8 +4,9 @@ import { mount } from '@vue/test-utils'
 import UiFileInput from './UiFileInput.vue'
 
 // The file input's contract: name, directory, and the caller's action
-// label on one row; the change event leaving through the button; and
-// an empty state that keeps the row's line boxes.
+// label on one row; the change event leaving through the button; an
+// empty state that keeps the row's line boxes; and fullPath swapping
+// the anatomy to one field carrying the whole path.
 
 describe('UiFileInput', () => {
   it('renders name, directory, and the action label', () => {
@@ -61,5 +62,19 @@ describe('UiFileInput', () => {
       props: { name: 'a.csv', dir: 'D:\\data', actionLabel: 'Change…' },
     })
     expect(wrapper.find('input:not([type="checkbox"])').exists()).toBe(false)
+  })
+
+  it('fullPath: one field carries the composed path and emits update:path', async () => {
+    const wrapper = mount(UiFileInput, {
+      props: { path: 'D:\\data\\run_01.csv', fullPath: true, actionLabel: 'Change…' },
+    })
+    const input = wrapper.find('input:not([type="checkbox"])')
+    expect((input.element as HTMLInputElement).value).toBe('D:\\data\\run_01.csv')
+    await input.setValue('D:\\other\\run_02.csv')
+    expect(wrapper.emitted('update:path')?.[0]).toEqual(['D:\\other\\run_02.csv'])
+    // The action swaps the directory on the host's side; the click
+    // still leaves through change.
+    await wrapper.find('button').trigger('click')
+    expect(wrapper.emitted('change')).toHaveLength(1)
   })
 })

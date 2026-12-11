@@ -11,6 +11,7 @@ import UiFileInput from '@/components/ui/UiFileInput.vue'
 const name = ref('demo_users_20261209_153000.csv')
 const dir = ref('D:\\data')
 const base = ref('demo_users_20261209_153000')
+const fullPathText = ref('D:\\data\\demo_users.csv')
 let changes = 0
 
 function onChange(): void {
@@ -51,6 +52,25 @@ function onChange(): void {
         The export destination renames in place: the base is a field,
         the extension rides along as the muted suffix and always
         follows the format. The import source stays read-only.
+      </template>
+    </DocSection>
+
+    <DocSection title="Full path">
+      <div class="max-w-md rounded border border-border px-3 py-2">
+        <UiFileInput
+          :path="fullPathText"
+          full-path
+          action-label="Change…"
+          @change="onChange"
+          @update:path="fullPathText = $event"
+        />
+      </div>
+      <template #notes>
+        The export destination: directory and name read as one string
+        — no second field to tell apart. The action swaps the
+        directory and keeps the name, and renders only where a
+        directory step exists (the browser names the attachment
+        alone); the composing and splitting live with the host.
       </template>
     </DocSection>
 
