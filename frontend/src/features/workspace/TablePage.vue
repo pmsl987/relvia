@@ -1379,7 +1379,6 @@ onMounted(async () => {
           :hidden-columns="hiddenColumnsList"
           :pinned-columns="pinnedColumnsList"
           :column-order="columnOrder"
-          :data-epoch="pageEpoch + insertEpoch"
           :scroll-reset-epoch="scrollEpoch"
           :changed-cells="changedCells"
           :deleted-rows="edit.deletedRows.value"

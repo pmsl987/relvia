@@ -125,7 +125,6 @@ function outcomeText(entry: HistoryEntry): string {
         :instance="gridInstance"
         :columns="selected.result.columns"
         :rows="selected.result.rows"
-        :data-epoch="dataEpoch"
       />
       <UiStateBlock
         v-else-if="selected.state === 'failed'"

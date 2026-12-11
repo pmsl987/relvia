@@ -325,24 +325,6 @@ describe('pointer selection', () => {
     expect(grid.selectedRows.value).toEqual([0, 1, 2])
   })
 
-  it('pureRectangle marks the standing rectangle and nothing else', async () => {
-    const { grid, props } = harness()
-    grid.pressCell(mouse(100, 100, 1000), 1, 1)
-    expect(grid.pureRectangle.value).toBe(false)
-    grid.hoverCell(mouse(120, 100, 1005), 0, 2)
-    expect(grid.pureRectangle.value).toBe(true)
-    grid.endDrag()
-    // a hidden column prunes the set; the pruned set becomes the base
-    // and the rectangle is no longer pure
-    props.hiddenColumns = ['note']
-    await nextTick()
-    expect(grid.pureRectangle.value).toBe(false)
-    // a split selection accumulates into the base from its first toggle
-    const split = harness()
-    split.grid.pressCell(mouse(100, 100, 1000, { ctrlKey: true }), 0, 0)
-    expect(split.grid.pureRectangle.value).toBe(false)
-  })
-
   it('a click on the drag origin collapses the selection and edits', () => {
     const { grid } = harness()
     grid.pressCell(mouse(100, 100, 1000), 1, 1)
@@ -1437,7 +1419,7 @@ describe('selection under a pinned display order', () => {
       slotVisible: (slot) => slot !== 1,
     })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0 — anchors
-    h.grid.pressCell(mouse(140, 100, 1200), 0, 2, { shiftKey: true }) // slot 2
+    h.grid.pressCell(mouse(140, 100, 1200, { shiftKey: true }), 0, 2) // slot 2
     expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
   })
 

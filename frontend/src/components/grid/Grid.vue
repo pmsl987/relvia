@@ -41,13 +41,9 @@ import { isMagnitudeType } from '@/lib/mysqlTypes'
 import type { GridColumn } from './contract'
 import { cellDisplay, cellMarks, isNull } from '@/lib/cellDisplay'
 import { cellSetHas, cellSetSize, type CellSet } from './cellSelection'
-import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from './contract'
+import { DRAG_SPEED_X_PX, edgeRamp } from './contract'
 import type { GridInstance, RowTone } from './contract'
-import {
-  rectangleSelectionBounds,
-  walkSelectionBounds,
-  type SelectionBounds,
-} from './selectionBounds'
+import { walkSelectionBounds, type SelectionBounds } from './selectionBounds'
 import {
   dateInputPrefixTolerable,
   dateYmd,
@@ -58,12 +54,11 @@ import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textA
 import { locateComboOption, moveComboHighlight } from './interaction/comboBoxList'
 import ComboCellOverlay from './interaction/ComboCellOverlay.vue'
 import {
-  applyOrder,
   columnOffsets,
   columnWidth,
   insertionSlot,
   MIN_COLUMN_WIDTH,
-  pinnedFirst,
+  orderedDisplayColumns,
   ROW_HEIGHT,
   scrolledColumnRange,
 } from './columnSizing'
@@ -106,12 +101,9 @@ const props = withDefaults(defineProps<{
    *  semantics, not a prefix freeze). Order inside the pane follows
    *  the table's own. */
   pinnedColumns?: string[]
-  /** Bumped by the host whenever the rows are replaced (not appended):
-   *  coordinates into the old rows are stale from there on. */
-  dataEpoch?: number
   /** Bumped only on a requery (new filter/sort): snap the viewport
-   *  back to the top-left. A refetch of the same query bumps dataEpoch
-   *  alone and keeps the scroll. */
+   *  back to the top-left; a refetch of the same query keeps the
+   *  scroll. */
   scrollResetEpoch?: number
   /** Staged cells (rows mapped to data-column indexes) rendered with
    *  the unsaved marker. */
@@ -307,8 +299,6 @@ const editDiverged = computed(() => view.editDiverged)
 const selectionAnchor = computed(() => view.selectionAnchor)
 const selectionExtent = computed(() => view.selectionExtent)
 const selectedCells = computed(() => view.selectedCells)
-const rectangleFollowsEye = computed(() => view.rectangleFollowsEye)
-const pureRectangle = computed(() => view.pureRectangle)
 const isAllSelected = computed(() => view.isAllSelected)
 const selectedColumn = computed(() => view.selectedColumn)
 const selectedRows = computed(() => view.selectedRows)
@@ -1061,13 +1051,12 @@ const shownColumns = computed(() => {
   // User order first (a header drag's active preview stands in for it),
   // pins partition on top of it — the pane leads, keeping the user's
   // relative order inside it.
-  const ordered = pinnedFirst(
-    applyOrder(props.columns, headerPreviewOrder.value ?? props.columnOrder ?? null),
+  return orderedDisplayColumns(
+    props.columns,
+    headerPreviewOrder.value ?? props.columnOrder ?? null,
     new Set(props.hiddenColumns ?? []),
     pinnedSet.value,
   )
-  const indexByName = new Map(props.columns.map((column, index) => [column.name, index]))
-  return ordered.map((column) => ({ column, index: indexByName.get(column.name) ?? 0 }))
 })
 
 const columnWidths = computed(() => shownColumns.value.map(({ column }) => effectiveWidth(column)))
@@ -1368,7 +1357,7 @@ function headerScrollStep(): void {
   if (headerDragged.value === null || !container) return
   const rect = container.getBoundingClientRect()
   const depth = Math.min(headerPointerX - rect.left, rect.right - headerPointerX)
-  const speed = Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX)) * DRAG_SPEED_X_PX
+  const speed = edgeRamp(DRAG_SPEED_X_PX, depth)
   container.scrollLeft += headerPointerX - rect.left < rect.right - headerPointerX ? -speed : speed
   dragHeaderStep()
   headerScrollRaf = requestAnimationFrame(headerScrollStep)
@@ -1856,17 +1845,18 @@ function cellShadow(row: number, index: number, paneEdge: boolean, painted: bool
 }
 
 /** A slot the eye can see: the pane's own columns, plus scrolled
- *  columns past the pane's occlusion boundary. The gate serves the eye
- *  grammar only — the pointer drag's sweep and its drawn bounds;
- *  interval rectangles (shift/keyboard spans) select every slot
- *  between their endpoints, seen or not. The boundary is the live
+ *  columns past the pane's occlusion boundary. The gate serves the
+ *  pointer drag's sweep alone — the rectangle the machine materializes;
+ *  interval spans keep their run, and the drawn bounds derive from the
+ *  materialized set, not from this gate. The boundary is the live
  *  scrollLeft + paneWidth in content coordinates: without the scroll
  *  term a column slid under the pane still reads visible and a drag
  *  across the pane sweeps it in. The live element wins — the ref
  *  advances only in window grains and can trail a parked scroll by
  *  whole columns (clamped at either end of the range, it freezes
- *  outright); the ref still joins the read so grain shifts keep
- *  redrawing the selection box. */
+ *  outright) — and the read happens at a hover, so pixel truth is
+ *  what the sweep needs. The ref answers only where no viewport
+ *  element exists (unit harnesses). */
 function slotVisible(slot: number): boolean {
   const grain = scrollLeft.value
   const scrolled = viewport.value?.scrollLeft ?? grain
@@ -1882,40 +1872,14 @@ const slotOfData = computed(() => new Map(shownColumns.value.map(({ index }, slo
  *  row-only view); a pick widens to full columns when no cells joined;
  *  the full-rectangle guard (optional — the gutter's box means "rows
  *  touched", which a split selection still has) keeps a box honest
- *  for the shapes a box cannot be. A pure rectangle takes its
- *  endpoints (rectangleSelectionBounds); the walk owns every other
- *  shape. */
+ *  for the shapes a box cannot be. The set is the only source: the eye
+ *  gate reads the scroll of its own moment, so the endpoints cannot be
+ *  re-derived later — a moved boundary would name a rectangle the set
+ *  never held (the skipped columns painted back in). */
 function selectionBounds(
   slotIn: (slot: number) => boolean,
   requireRectangle = true,
 ): SelectionBounds | null {
-  if (pureRectangle.value) {
-    const anchor = selectionAnchor.value
-    const extent = selectionExtent.value
-    if (anchor && extent) {
-      // The drawn bounds follow the producing gesture: an eye
-      // rectangle draws only the slots the sweep could see; an
-      // interval rectangle draws its whole run (under the pane too —
-      // the box slides beneath the pane's opaque cells).
-      const followsEye = rectangleFollowsEye.value
-      const fast = rectangleSelectionBounds(anchor, extent, slotOfData.value, (slot) =>
-        (followsEye ? slotVisible(slot) : true) && slotIn(slot),
-      )
-      // The endpoints name the set only if the sweep skipped nothing:
-      // the eye gate reads the scroll of its own moment, and a later
-      // scroll moves the occlusion boundary — the recomputed endpoints
-      // would paint the skipped columns back in (the gap refill). The
-      // candidate must prove its area against the set, or yield to the
-      // walk's per-cell truth.
-      if (
-        fast &&
-        cellSetSize(selectedCells.value) ===
-          (fast.rows[1] - fast.rows[0] + 1) * (fast.slots[1] - fast.slots[0] + 1)
-      ) {
-        return fast
-      }
-    }
-  }
   return walkSelectionBounds(
     selectedCells.value,
     selectedColumns.value,
@@ -1926,15 +1890,10 @@ function selectionBounds(
   )
 }
 
-/** The selection's scrolled range as one box — the follow's home turf.
- *  Derived from the set (occluded slots never joined, so the range is
- *  contiguous by construction); the full-rectangle guard falls back to
- *  per-cell painting for the shapes a box cannot be (the
- *  discontiguous future). A picked column follows the same convention
- *  through the same box. The box's left sliver slides under the pane
- *  naturally — pane cells are opaque and above it. */
-const selectionBox = computed(() => {
-  const bounds = selectionBounds((slot) => slot >= pinnedCount.value)
+/** A slot range's bounds drawn as one content-space rectangle — the
+ *  shared body of the box twins; only the slot predicate differs. */
+function boxFrom(slotIn: (slot: number) => boolean) {
+  const bounds = selectionBounds(slotIn)
   if (!bounds) return null
   const [r1, r2] = bounds.rows
   const [s1, s2] = bounds.slots
@@ -1946,7 +1905,16 @@ const selectionBox = computed(() => {
     width: right - left,
     height: (r2 - r1 + 1) * ROW_HEIGHT,
   }
-})
+}
+
+/** The selection's scrolled range as one box — the follow's home turf.
+ *  Derived from the set (occluded slots never joined, so the range is
+ *  contiguous by construction); the full-rectangle guard falls back to
+ *  per-cell painting for the shapes a box cannot be (the
+ *  discontiguous future). A picked column follows the same convention
+ *  through the same box. The box's left sliver slides under the pane
+ *  naturally — pane cells are opaque and above it. */
+const selectionBox = computed(() => boxFrom((slot) => slot >= pinnedCount.value))
 
 /** Whether the box owns the scrolled range — when it does, scrolled
  *  cells leave selection painting to it (one moving element, the
@@ -1958,20 +1926,7 @@ const boxPaintsScrolled = computed(() => selectionBox.value !== null)
  *  sides (the pane cells used to light up instantly while the box was
  *  still gliding). Same derivation with the slot range capped below
  *  the pinned count, same full-rectangle guard. */
-const selectionPaneBox = computed(() => {
-  const bounds = selectionBounds((slot) => slot < pinnedCount.value)
-  if (!bounds) return null
-  const [r1, r2] = bounds.rows
-  const [s1, s2] = bounds.slots
-  const left = offsets.value[s1]
-  const right = offsets.value[s2 + 1] ?? totalWidth.value
-  return {
-    left,
-    top: r1 * ROW_HEIGHT,
-    width: right - left,
-    height: (r2 - r1 + 1) * ROW_HEIGHT,
-  }
-})
+const selectionPaneBox = computed(() => boxFrom((slot) => slot < pinnedCount.value))
 
 /** Same handoff for the pane's cells. */
 const boxPaintsPane = computed(() => selectionPaneBox.value !== null)

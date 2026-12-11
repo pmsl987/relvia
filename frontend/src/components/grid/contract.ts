@@ -109,6 +109,15 @@ export const DRAG_EDGE_PX = 48
  *  twice. The horizontal pair serves the header drag's scroll too. */
 export const DRAG_SPEED_X_PX = 36
 
+/** The zone's speed ramp: full at the viewport edge and beyond it, at
+ *  rest at the zone's inner edge — a flung pointer leaves the viewport,
+ *  and distance past the edge must not outrun full speed. The one
+ *  formula all three edge scrollers (cell drag, gutter drag, header
+ *  drag) speak. */
+export function edgeRamp(full: number, depth: number): number {
+  return full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
+}
+
 /** The instance's decoration bundle: accessor functions over the
  *  controller's decoration projections. The engine reads them per
  *  rendered cell; the producers live in the controller. */
@@ -136,16 +145,10 @@ export interface GridInstance {
     selectionAnchor: { row: number; column: number } | null
     selectionExtent: { row: number; column: number } | null
     selectedCells: CellSet
-    /** Whether the standing rectangle follows the eye (a pointer drag,
-     *  which skips the slots under the pinned pane) or keeps its
-     *  interval (shift/keyboard spans, which select every slot). */
-    rectangleFollowsEye: boolean
-    pureRectangle: boolean
     isAllSelected: boolean
     selectedColumn: number | null
     selectedRows: number[]
     selectedColumns: Set<number>
-    fillPendingKeys: CellSet
     dragArmed: boolean
     dragStarted: boolean
     pendingFillText(row: number, index: number): string | null

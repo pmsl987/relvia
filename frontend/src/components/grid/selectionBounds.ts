@@ -1,7 +1,8 @@
 /** The selection's box geometry as pure functions: the bounding
- *  row/slot range of the selected cells within a slot range, walked
- *  from the set, or taken from the standing rectangle's endpoints
- *  when the set is exactly that rectangle. */
+ *  row/slot range of the selected cells, walked from the materialized
+ *  set — the set is the only source of truth (the eye gate reads the
+ *  scroll of its own moment, so the endpoints cannot be re-derived
+ *  later against a moved boundary). */
 
 import type { CellSet } from './cellSelection'
 
@@ -53,37 +54,4 @@ export function walkSelectionBounds(
   if (count === 0) return null
   if (requireRectangle && count !== (r2 - r1 + 1) * (s2 - s1 + 1)) return null
   return { rows: [r1, r2], slots: [s1, s2] }
-}
-
-/** The bounds of the anchor-extent rectangle taken from the
- *  endpoints, without walking the set. Valid only when the set is
- *  exactly that rectangle (an empty accumulated base and no picks —
- *  the interaction machine's pureRectangle projection): the slot
- *  span narrows from each end until a slot passes slotJoins (the
- *  set-membership and range filters combined), the row span is the
- *  endpoints' own. A missing slot mapping, no surviving slot, or a
- *  non-joining slot inside the span (a hole — the set is not the
- *  full rectangle, the walk's rectangle guard owns that verdict)
- *  returns null — the caller falls back to the walk. */
-export function rectangleSelectionBounds(
-  anchor: { row: number; column: number },
-  extent: { row: number; column: number },
-  slotOfData: ReadonlyMap<number, number>,
-  slotJoins: (slot: number) => boolean,
-): SelectionBounds | null {
-  const anchorSlot = slotOfData.get(anchor.column)
-  const extentSlot = slotOfData.get(extent.column)
-  if (anchorSlot === undefined || extentSlot === undefined) return null
-  let from = Math.min(anchorSlot, extentSlot)
-  let to = Math.max(anchorSlot, extentSlot)
-  while (from <= to && !slotJoins(from)) from++
-  if (from > to) return null
-  while (to > from && !slotJoins(to)) to--
-  for (let slot = from; slot <= to; slot++) {
-    if (!slotJoins(slot)) return null
-  }
-  return {
-    rows: [Math.min(anchor.row, extent.row), Math.max(anchor.row, extent.row)],
-    slots: [from, to],
-  }
 }

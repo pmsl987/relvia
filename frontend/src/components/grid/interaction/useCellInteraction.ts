@@ -24,7 +24,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { binaryLabel, isBinaryValue, paintCellText } from '@/lib/cellDisplay'
 import type { GridColumn } from '../contract'
 import { copyText } from '@/lib/clipboard'
-import { DRAG_EDGE_PX, DRAG_SPEED_X_PX } from '../contract'
+import { DRAG_SPEED_X_PX, edgeRamp } from '../contract'
 import type { CellMenuPayload, SelectionScope } from '../contract'
 import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
 import { spreadsheetField } from '../draft/paste'
@@ -192,6 +192,16 @@ const DRAG_SWIPE_PX = 16
 const DRAG_DELAY_MS = 120
 const DRAG_SPEED_Y_PX = 24
 
+/** The press-to-drag upgrade gate, shared by the cell drag and the
+ *  gutter drag: past the dead zone, and past the delay window unless
+ *  the move is a wide swipe. A quick click twitches 5–15px well within
+ *  120ms, and with 28px rows that crosses into a neighboring cell —
+ *  reading it as a drag left selections the user never made. */
+function dragGate(distSq: number, elapsedMs: number): boolean {
+  if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return false
+  return distSq >= DRAG_SWIPE_PX * DRAG_SWIPE_PX || elapsedMs >= DRAG_DELAY_MS
+}
+
 export function useCellInteraction(host: CellInteractionHost) {
   const { props } = host
 
@@ -318,10 +328,6 @@ export function useCellInteraction(host: CellInteractionHost) {
     return host.displayOrder?.() ?? props.columns.map((_, index) => index)
   }
 
-  function slotOf(column: number): number {
-    return displayOrder().indexOf(column)
-  }
-
   /** The anchor–extent rectangle expanded through the CURRENT display
    *  order into cell keys. The drag follows the eye: the span is the
    *  display run between the endpoints, whatever their declaration
@@ -336,8 +342,8 @@ export function useCellInteraction(host: CellInteractionHost) {
     const cells = cellSet()
     if (anchor.row === extent.row && anchor.column === extent.column) return cells
     const order = displayOrder()
-    const from = Math.min(slotOf(anchor.column), slotOf(extent.column))
-    const to = Math.max(slotOf(anchor.column), slotOf(extent.column))
+    const from = Math.min(order.indexOf(anchor.column), order.indexOf(extent.column))
+    const to = Math.max(order.indexOf(anchor.column), order.indexOf(extent.column))
     for (let row = Math.min(anchor.row, extent.row); row <= Math.max(anchor.row, extent.row); row++) {
       for (let slot = from; slot <= to; slot++) {
         if (followsEye && host.slotVisible && !host.slotVisible(slot)) continue
@@ -450,6 +456,21 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedCells.value = cellSet()
   }
 
+  /** The standing rectangle folded into a base copy — the shared first
+   *  step of both toggle entries (a cell toggle and a row toggle read
+   *  the selection as the eye sees it before flipping their keys). */
+  function baseWithRectangle(): CellSet {
+    const base = cellSetClone(selectionBase.value)
+    const anchor = selectionAnchor.value
+    const extent = selectionExtent.value
+    if (anchor && extent) {
+      for (const [row, columns] of rectangleCells(anchor, extent)) {
+        for (const column of columns) cellSetAdd(base, row, column)
+      }
+    }
+    return base
+  }
+
   /** Ctrl+click: toggle one cell in or out of the accumulated base —
    *  the split selection's entry. A finished rectangle is merged into
    *  the base first: the toggle's starting point is the selection as
@@ -458,14 +479,7 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  becomes the anchor too, so a later shift+extend draws its
    *  rectangle from here. */
   function toggleCell(cell: { row: number; column: number }): void {
-    const anchor = selectionAnchor.value
-    const extent = selectionExtent.value
-    const base = cellSetClone(selectionBase.value)
-    if (anchor && extent) {
-      for (const [row, columns] of rectangleCells(anchor, extent)) {
-        for (const column of columns) cellSetAdd(base, row, column)
-      }
-    }
+    const base = baseWithRectangle()
     cellSetToggle(base, cell.row, cell.column)
     selectionBase.value = base
     selectionAnchor.value = { ...cell }
@@ -500,17 +514,6 @@ export function useCellInteraction(host: CellInteractionHost) {
       selectionAnchor.value = { ...focusedCell.value }
     }
   }
-
-  /** Whether the set is exactly the current anchor-extent rectangle (an
-   *  empty accumulated base, no picks, distinct endpoints): bounds
-   *  readers may take the endpoints without walking the set. */
-  const pureRectangle = computed(() => {
-    if (selectionBase.value.size !== 0) return false
-    const anchor = selectionAnchor.value
-    const extent = selectionExtent.value
-    if (!anchor || !extent) return false
-    return anchor.row !== extent.row || anchor.column !== extent.column
-  })
 
   // The mutex invariants (SPEC-grid-layers.md §6.3): editing excludes
   // the selection and the pick; a pick excludes the focus and the
@@ -784,16 +787,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (!dragStarted.value) {
       const dx = event.clientX - dragStart.x
       const dy = event.clientY - dragStart.y
-      const distSq = dx * dx + dy * dy
-      if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
-      // Small moves inside the delay window are click twitch; a wide
-      // swipe starts immediately no matter how fast.
-      if (
-        distSq < DRAG_SWIPE_PX * DRAG_SWIPE_PX &&
-        event.timeStamp - dragStart.t < DRAG_DELAY_MS
-      ) {
-        return
-      }
+      if (!dragGate(dx * dx + dy * dy, event.timeStamp - dragStart.t)) return
       dragStarted.value = true
       startDragScroll()
     }
@@ -824,17 +818,12 @@ export function useCellInteraction(host: CellInteractionHost) {
       dragScrollRaf = 0
       return
     }
-    // Clamped ramp: rest at the zone's inner edge, full speed at the
-    // viewport edge and beyond it — a flung pointer leaves the viewport,
-    // and distance past the edge must not outrun full speed.
-    const speed = (full: number, depth: number) =>
-      full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const xDepth = dragPointer.x - rect.left
     const xFromRight = rect.right - dragPointer.x
-    const dx = xDepth < xFromRight ? -speed(DRAG_SPEED_X_PX, xDepth) : speed(DRAG_SPEED_X_PX, xFromRight)
+    const dx = xDepth < xFromRight ? -edgeRamp(DRAG_SPEED_X_PX, xDepth) : edgeRamp(DRAG_SPEED_X_PX, xFromRight)
     const yDepth = dragPointer.y - rect.top
     const yFromBottom = rect.bottom - dragPointer.y
-    const dy = yDepth < yFromBottom ? -speed(DRAG_SPEED_Y_PX, yDepth) : speed(DRAG_SPEED_Y_PX, yFromBottom)
+    const dy = yDepth < yFromBottom ? -edgeRamp(DRAG_SPEED_Y_PX, yDepth) : edgeRamp(DRAG_SPEED_Y_PX, yFromBottom)
     host.scrollBy(dx, dy)
     const cell = host.hitTest(dragPointer.x, dragPointer.y)
     if (cell) extendSelection(cell, true)
@@ -1009,14 +998,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (event.ctrlKey || event.metaKey) {
       // Row-level toggle: merge the current rectangle into the base first,
       // then the row's keys go in or out as one unit.
-      const anchor = selectionAnchor.value
-      const extent = selectionExtent.value
-      const base = cellSetClone(selectionBase.value)
-      if (anchor && extent) {
-        for (const [baseRow, columns] of rectangleCells(anchor, extent)) {
-          for (const column of columns) cellSetAdd(base, baseRow, column)
-        }
-      }
+      const base = baseWithRectangle()
       const allIn = order.every((column) => cellSetHas(base, row, column))
       for (const column of order) {
         if (allIn) cellSetDelete(base, row, column)
@@ -1079,14 +1061,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     if (!rowDragStarted.value) {
       const dx = event.clientX - rowDragStart.x
       const dy = event.clientY - rowDragStart.y
-      const distSq = dx * dx + dy * dy
-      if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return
-      if (
-        distSq < DRAG_SWIPE_PX * DRAG_SWIPE_PX &&
-        event.timeStamp - rowDragStart.t < DRAG_DELAY_MS
-      ) {
-        return
-      }
+      if (!dragGate(dx * dx + dy * dy, event.timeStamp - rowDragStart.t)) return
       rowDragStarted.value = true
       startRowDragScroll()
     }
@@ -1107,11 +1082,9 @@ export function useCellInteraction(host: CellInteractionHost) {
       rowDragRaf = 0
       return
     }
-    const speed = (full: number, depth: number) =>
-      full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
     const yDepth = dragPointer.y - rect.top
     const yFromBottom = rect.bottom - dragPointer.y
-    const dy = yDepth < yFromBottom ? -speed(DRAG_SPEED_Y_PX, yDepth) : speed(DRAG_SPEED_Y_PX, yFromBottom)
+    const dy = yDepth < yFromBottom ? -edgeRamp(DRAG_SPEED_Y_PX, yDepth) : edgeRamp(DRAG_SPEED_Y_PX, yFromBottom)
     host.scrollBy(0, dy)
     const cell = host.hitTest(dragPointer.x, dragPointer.y)
     if (cell) spanRows(rowDragAnchor.value ?? cell.row, cell.row)
@@ -1715,8 +1688,6 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectionAnchor,
     selectionExtent,
     selectedCells,
-    rectangleFollowsEye,
-    pureRectangle,
     isAllSelected,
     selectedColumn,
     selectedRows,
@@ -1725,9 +1696,6 @@ export function useCellInteraction(host: CellInteractionHost) {
     pendingFillText,
     dragArmed,
     dragStarted,
-    // selection checkpoint (batch consumers; the actions below cover
-    // the interactive entries)
-    clearSelection,
     // abort the open edit without committing — for hosts that
     // programmatically replace the focused cell's content (the staged
     // paste); the draft is stale the moment the buffer is written
