@@ -73,6 +73,12 @@ function nameField(wrapper: ReturnType<typeof mountWindow>) {
   return inputs[inputs.length - 1]
 }
 
+/** The resident line's text: the readout is a readonly input — its
+ *  content rides the value, never a text node. */
+function readoutValue(wrapper: ReturnType<typeof mountWindow>): string {
+  return wrapper.findComponent(UiReadoutBar).find('input').element?.value ?? ''
+}
+
 /** The desktop run waits for a directory; picking and typing is the
  *  real user path into the run (the pre-fill can always be
  *  overridden). */
@@ -141,7 +147,7 @@ describe('ExportWindow', () => {
     exportToPathMock.mockRejectedValue(new RpcError('driver.query_failed'))
     const wrapper = mountWindow()
     await startRun(wrapper)
-    expect(wrapper.text()).toContain('Export failed:')
+    expect(readoutValue(wrapper)).toContain('Export failed:')
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
   })
 
@@ -149,13 +155,13 @@ describe('ExportWindow', () => {
     exportToPathMock.mockResolvedValue({ count: 3, path: 'D:\\data\\users-1.csv' })
     const wrapper = mountWindow()
     await startRun(wrapper)
-    expect(wrapper.text()).toContain('Exported 3 rows → D:\\data\\users-1.csv')
+    expect(readoutValue(wrapper)).toContain('Exported 3 rows → D:\\data\\users-1.csv')
     // Done is a row, not a phase — the run button is back immediately
     // and a second run goes straight through.
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledTimes(2)
-    expect(wrapper.text()).toContain('Exported 3 rows → D:\\data\\users-1.csv')
+    expect(readoutValue(wrapper)).toContain('Exported 3 rows → D:\\data\\users-1.csv')
   })
 
   it('the browser shell ships a pre-filled name, streams a temp file, and opens its download', async () => {
@@ -177,7 +183,7 @@ describe('ExportWindow', () => {
     expect(target.path).toBe('')
     expect(target.filename).toBe('report.csv')
     expect(openDownloadMock).toHaveBeenCalledWith('/export/download?token=t1')
-    expect(wrapper.text()).toContain('Exported 5 rows → report.csv')
+    expect(readoutValue(wrapper)).toContain('Exported 5 rows → report.csv')
     expect(button(wrapper, 'Export').attributes('disabled')).toBeUndefined()
   })
 
@@ -261,12 +267,15 @@ describe('ExportWindow', () => {
   it('the readout line is resident and carries the done path without a new row', async () => {
     exportToPathMock.mockResolvedValue({ count: 2, path: 'D:\\data\\app_users.csv' })
     const wrapper = mountWindow()
+    // The pre-fill rides an async lookup — wait for it before the
+    // click, or the run's guard refuses an unarmed name.
+    await flushPromises()
     // The line renders before any run — an empty readout, never a
     // bar that appears with the event.
     expect(wrapper.findComponent(UiReadoutBar).exists()).toBe(true)
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
-    expect(wrapper.findComponent(UiReadoutBar).find('input').element.value).toContain(
+    expect(readoutValue(wrapper)).toContain(
       'Exported 2 rows → D:\\data\\app_users.csv',
     )
   })
