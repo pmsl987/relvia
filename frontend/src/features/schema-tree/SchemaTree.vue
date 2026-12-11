@@ -5,10 +5,10 @@
  * their gestures: the chevron expands columns, a single click selects
  * (anchor for future row actions), a double-click opens the data view.
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { RpcError } from '@/api/rpc'
+import { RpcError, isDesktop } from '@/api/rpc'
 import {
   ChevronsDownUp,
   ChevronRight,
@@ -23,11 +23,13 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Search,
   Settings2,
   FileText,
   SquareCode,
   Table as TableIcon,
   Trash2,
+  X,
 } from 'lucide-vue-next'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import {
@@ -99,6 +101,76 @@ const loadToast = ref('')
 const expandedConnections = ref(new Set<string>())
 const expandedSchemas = ref(new Set<string>())
 const expandedTables = ref(new Set<string>())
+
+// Browser refresh continues the same tab session, so the expansion
+// state persists in sessionStorage — per-tab by platform semantics: a
+// fresh tab and the desktop shell's launch start clean, which keeps
+// the no-startup-restore rule intact where a session really begins.
+// Restoring refetches the restored branches; failures stay silent
+// like any other load.
+const EXPANSION_STORAGE_KEY = 'schema-tree.expansion.v1'
+
+interface StoredExpansion {
+  connections: { id: string }[]
+  schemas: { connectionId: string; schema: string }[]
+  tables: { connectionId: string; schema: string; table: string }[]
+}
+
+/** Same degradation contract as the settings store: an entry with any
+ *  field outside the contract drops that entry; a blob that fails to
+ *  parse or fails the shape check drops the whole restore. */
+function parseStoredExpansion(raw: string | null): StoredExpansion | null {
+  if (!raw) return null
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (typeof parsed !== 'object' || parsed === null) return null
+  const candidate = parsed as Record<string, unknown>
+  const stringEntries = (value: unknown, keys: string[]): Record<string, string>[] => {
+    if (!Array.isArray(value)) return []
+    return value.filter(
+      (entry): entry is Record<string, string> =>
+        typeof entry === 'object' &&
+        entry !== null &&
+        keys.every((key) => typeof (entry as Record<string, unknown>)[key] === 'string'),
+    )
+  }
+  return {
+    connections: stringEntries(candidate.connections, ['id']),
+    schemas: stringEntries(candidate.schemas, ['connectionId', 'schema']) as StoredExpansion['schemas'],
+    tables: stringEntries(candidate.tables, ['connectionId', 'schema', 'table']) as StoredExpansion['tables'],
+  }
+}
+
+function persistExpansion(): void {
+  if (isDesktop()) return
+  const splitKey = (key: string): { connectionId: string; rest: string } => {
+    const i = key.indexOf(':')
+    return { connectionId: key.slice(0, i), rest: key.slice(i + 1) }
+  }
+  const saved: StoredExpansion = {
+    connections: [...expandedConnections.value].map((id) => ({ id })),
+    schemas: [...expandedSchemas.value].map((key) => {
+      const { connectionId, rest } = splitKey(key)
+      return { connectionId, schema: rest }
+    }),
+    tables: [...expandedTables.value].map((key) => {
+      const { connectionId, rest } = splitKey(key)
+      const dot = rest.indexOf('.')
+      return { connectionId, schema: rest.slice(0, dot), table: rest.slice(dot + 1) }
+    }),
+  }
+  try {
+    sessionStorage.setItem(EXPANSION_STORAGE_KEY, JSON.stringify(saved))
+  } catch {
+    // storage unavailable — refresh simply won't restore
+  }
+}
+
+watch([expandedConnections, expandedSchemas, expandedTables], persistExpansion, { deep: true })
 
 const schemasByConnection = ref<Record<string, Schema[]>>({})
 const tablesBySchema = ref<Record<string, TableMeta[]>>({})
@@ -199,46 +271,93 @@ function isColumnInWorkingSet(connectionId: string, schemaName: string, tableNam
   )
 }
 
-// Type-to-search (Navicat convention): when the tree is active, typed
-// characters filter nodes; a transient indicator shows the query.
+// The persistent search bar opens the panel; the tree keeps
+// type-to-search and mirrors the query into the bar. The bar itself is
+// a real input: clicking it moves focus there for editing, paste and
+// IME anchoring. Matching runs over schema and table names.
 const query = ref('')
-const searchActive = ref(false)
+const searchInput = ref<HTMLInputElement | null>(null)
+
+// While an IME composition runs, keydown only reports interim state;
+// the committed text arrives once, in compositionend.
+let composing = false
+
+function onCompositionStart(): void {
+  composing = true
+}
+
+function onCompositionEnd(event: CompositionEvent): void {
+  composing = false
+  if (!event.data) return
+  query.value += event.data
+}
+
+// A non-empty query needs every connection's schema list; the loader
+// fetches only what is missing, so repeat calls settle into no-ops.
+watch(query, (value) => {
+  if (value) void preloadSchemasForSearch()
+})
 
 function onTreeKeydown(event: KeyboardEvent): void {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault()
+    searchInput.value?.focus()
+    return
+  }
   if (event.ctrlKey || event.metaKey || event.altKey) return
+  if (composing || event.isComposing) return
   if (event.key === 'Escape') {
     query.value = ''
-    searchActive.value = false
     return
   }
   if (event.key === 'Backspace') {
     query.value = query.value.slice(0, -1)
-    if (!query.value) searchActive.value = false
     return
   }
   if (event.key.length === 1) {
     event.preventDefault()
     query.value += event.key
-    if (!searchActive.value) {
-      searchActive.value = true
-      void preloadSchemasForSearch()
-    }
   }
 }
 
-/** Searching implies expanding: load schemas of every connection. A
- *  failure stays silent — the user never clicked that connection, so
- *  it keeps its unprobed tone and still matches by name. */
+function onSearchInput(event: Event): void {
+  query.value = (event.target as HTMLInputElement).value
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') {
+    query.value = ''
+    treeScroll.value?.focus()
+  }
+}
+
+function onSearchClear(): void {
+  query.value = ''
+}
+
+/** Searching implies fetching: load the schema list of every
+ *  connection. A failure stays silent — the user never clicked that
+ *  connection, so it keeps its unprobed tone and still matches by
+ *  name. Rendering the branch open is handled at render time; this
+ *  leaves no trace in the expansion state. */
 async function preloadSchemasForSearch(): Promise<void> {
   await Promise.all(
     connections.value
       .filter((connection) => !schemasByConnection.value[connection.id])
       .map(async (connection) => {
-        expandedConnections.value.add(connection.id)
         const reachable = await ensureSchemas(connection.id)
         if (!reachable) delete connectionStates.value[connection.id]
       }),
   )
+}
+
+/** During an active query, a connection with matching schemas renders
+ *  expanded — the connection-level twin of isSearchRevealed: matches
+ *  on children open the branch, matches on the node's own name do
+ *  not. Render-level only; the expansion state is untouched. */
+function isConnectionSearchRevealed(connectionId: string): boolean {
+  if (!namePattern.value) return false
+  return visibleSchemasOf(connectionId).length > 0
 }
 
 const visibleConnections = computed(() => connections.value)
@@ -251,24 +370,53 @@ function tableKey(connectionId: string, schemaName: string, tableName: string): 
   return `${connectionId}:${schemaName}.${tableName}`
 }
 
+/** The query reads as a wildcard pattern: a space, '%' or '*' separates
+ *  segments that must appear in order, and both ends are implicitly
+ *  wildcarded, so plain text behaves as a substring search. SQL's '_'
+ *  is deliberately not a separator — snake_case names must stay
+ *  searchable literally. A literal separator character inside a name is
+ *  indistinguishable from the pattern reading, which wins. */
+function escapePatternText(text: string): string {
+  return text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const namePattern = computed(() => {
+  const text = query.value.trim()
+  if (!text) return null
+  return new RegExp(text.split(/[\s%*]+/).map(escapePatternText).join('.*'), 'i')
+})
+
 function visibleSchemasOf(connectionId: string): Schema[] {
   const schemas = schemasByConnection.value[connectionId] ?? []
-  const keyword = query.value.trim().toLowerCase()
-  if (!keyword) return schemas
+  const pattern = namePattern.value
+  if (!pattern) return schemas
   return schemas.filter(
     (schema) =>
-      schema.name.toLowerCase().includes(keyword) ||
+      pattern.test(schema.name) ||
       (tablesBySchema.value[schemaKey(connectionId, schema.name)] ?? []).some((table) =>
-        table.name.toLowerCase().includes(keyword),
+        pattern.test(table.name),
       ),
   )
 }
 
 function visibleTablesOf(connectionId: string, schemaName: string): TableMeta[] {
   const tables = tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
-  const keyword = query.value.trim().toLowerCase()
-  if (!keyword || schemaName.toLowerCase().includes(keyword)) return tables
-  return tables.filter((table) => table.name.toLowerCase().includes(keyword))
+  const pattern = namePattern.value
+  if (!pattern || pattern.test(schemaName)) return tables
+  return tables.filter((table) => pattern.test(table.name))
+}
+
+/** During an active query, a schema whose loaded tables match renders
+ *  expanded so the matching rows are actually visible. A schema that
+ *  matches by its own name stays collapsed — its matching tables are
+ *  unknown relevance, and expanding it would dump the whole list. The
+ *  real expansion sets are untouched, so clearing the query restores
+ *  the tree shape. */
+function isSearchRevealed(connectionId: string, schemaName: string): boolean {
+  const pattern = namePattern.value
+  if (!pattern || pattern.test(schemaName)) return false
+  const tables = tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
+  return tables.some((table) => pattern.test(table.name))
 }
 
 /** FK edges indexed by table key. */
@@ -450,12 +598,38 @@ async function revealSchema(connectionId: string, schemaName: string): Promise<v
     ?.scrollIntoView({ block: 'center' })
 }
 
+/** Refill the expansion sets from sessionStorage and refetch the
+ *  caches behind the restored branches (browser refresh only). */
+async function restoreExpansion(): Promise<void> {
+  if (isDesktop()) return
+  const saved = parseStoredExpansion(sessionStorage.getItem(EXPANSION_STORAGE_KEY))
+  if (!saved) return
+  const schemas = saved.schemas ?? []
+  const tables = saved.tables ?? []
+  for (const { id } of saved.connections ?? []) {
+    expandedConnections.value.add(id)
+  }
+  for (const { connectionId, schema } of schemas) {
+    expandedSchemas.value.add(schemaKey(connectionId, schema))
+  }
+  for (const { connectionId, schema, table } of tables) {
+    expandedTables.value.add(tableKey(connectionId, schema, table))
+  }
+  await Promise.all(
+    connections.value
+      .filter((connection) => expandedConnections.value.has(connection.id))
+      .map((connection) => ensureSchemas(connection.id)),
+  )
+  await Promise.all(schemas.map(({ connectionId, schema }) => ensureTables(connectionId, schema)))
+  await Promise.all(tables.map(({ connectionId, schema, table }) => ensureColumns(connectionId, schema, table)))
+}
+
 defineExpose({ reloadConnections: loadConnections, revealTable })
 onMounted(async () => {
   await loadConnections()
-  // A reload restores the tab working set but not the tree's
-  // expansion — walk the tree out to the active tab so its context is
-  // visible where it lives.
+  await restoreExpansion()
+  // Beyond the browser-refresh restore, the tree carries itself out to
+  // the active tab so its context is visible where it lives.
   const tab = workspace.activeTab
   const tableContext = tableContextOf(tab)
   if (tableContext) {
@@ -539,6 +713,9 @@ async function refreshConnectionFromMenu(): Promise<void> {
   closeConnectionMenu()
   if (!connection) return
   const prefix = `${connection.id}:`
+  // The refresh drops this connection's caches, so a selected row under
+  // it would re-render later with a stale highlight.
+  if (selectedTableKey.value.startsWith(prefix)) selectedTableKey.value = ''
   delete schemasByConnection.value[connection.id]
   for (const key of Object.keys(tablesBySchema.value)) {
     if (key.startsWith(prefix)) delete tablesBySchema.value[key]
@@ -602,6 +779,8 @@ function onTableContext(
   schemaName: string,
   tableName: string,
 ): void {
+  // The highlight follows the menu: right-click selects the row it targets.
+  selectedTableKey.value = tableKey(connectionId, schemaName, tableName)
   tableMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName, table: tableName }
 }
 
@@ -649,40 +828,56 @@ function openExportFromMenu(): void {
 
 <template>
   <div class="flex h-full flex-col">
-    <!-- section header: connections title + relations / manage / add -->
-    <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">
-      <span class="text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
-        {{ t('schemaTree.sectionTitle') }}
-      </span>
-      <div class="flex items-center gap-0.5">
-        <button
-          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          :title="t('relations.title')"
-          @click="emit('open-relations')"
-        >
-          <Network class="size-3" />
-        </button>
-        <button
-          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          :title="t('connections.title')"
-          @click="emit('open-connections')"
-        >
-          <Settings2 class="size-3" />
-        </button>
-        <button
-          class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          :title="t('connections.new')"
-          @click="emit('create-connection')"
-        >
-          <Plus class="size-3" />
-        </button>
-      </div>
+    <!-- persistent search bar with the panel's three actions beside it:
+         the tree mirrors typed queries into the input; Esc clears (from
+         either surface) -->
+    <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
+      <Search class="size-3 shrink-0 text-muted-foreground" />
+      <input
+        ref="searchInput"
+        :value="query"
+        :placeholder="t('schemaTree.searchPlaceholder')"
+        class="h-full min-w-0 flex-1 bg-transparent text-2xs outline-none placeholder:text-muted-foreground/60"
+        @input="onSearchInput"
+        @keydown="onSearchKeydown"
+      />
+      <button
+        v-if="query"
+        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('schemaTree.searchClear')"
+        @click="onSearchClear"
+      >
+        <X class="size-3" />
+      </button>
+      <button
+        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('relations.title')"
+        @click="emit('open-relations')"
+      >
+        <Network class="size-3" />
+      </button>
+      <button
+        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('connections.title')"
+        @click="emit('open-connections')"
+      >
+        <Settings2 class="size-3" />
+      </button>
+      <button
+        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        :title="t('connections.new')"
+        @click="emit('create-connection')"
+      >
+        <Plus class="size-3" />
+      </button>
     </div>
 
     <div
       ref="treeScroll"
       class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
       tabindex="0"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
       @keydown="onTreeKeydown"
     >
       <p v-if="loadingConnections" class="px-2 py-1 text-3xs text-muted-foreground">
@@ -746,7 +941,10 @@ function openExportFromMenu(): void {
           </div>
 
           <!-- schemas -->
-          <div v-if="expandedConnections.has(connection.id)" class="ml-3">
+          <div
+            v-if="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
+            class="ml-3"
+          >
             <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
               <button
                 class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
@@ -778,7 +976,10 @@ function openExportFromMenu(): void {
               </button>
 
               <!-- tables -->
-              <div v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))" class="ml-3">
+              <div
+                v-if="expandedSchemas.has(schemaKey(connection.id, schema.name)) || isSearchRevealed(connection.id, schema.name)"
+                class="ml-3"
+              >
                 <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
                   <button
                     class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
@@ -866,15 +1067,6 @@ function openExportFromMenu(): void {
           </div>
         </div>
       </template>
-
-      <!-- transient type-to-search indicator -->
-      <div
-        v-if="searchActive"
-        class="sticky bottom-0 mx-1 mb-1 flex items-center justify-between rounded border border-border bg-popover px-2 py-0.5 font-mono text-3xs shadow-2"
-      >
-        <span class="truncate text-muted-foreground">{{ query || ' ' }}</span>
-        <span class="shrink-0 text-muted-foreground/60">Esc</span>
-      </div>
     </div>
 
     <!-- schema context menu: "New Query" -->

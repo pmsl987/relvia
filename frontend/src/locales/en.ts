@@ -67,10 +67,11 @@ export default {
       'An export is still running. Quitting aborts it; the partial file stays on disk.',
   },
   schemaTree: {
-    sectionTitle: 'Connections',
     selectConnection: 'Select Connection',
     loading: 'loading…',
     empty: 'Create a connection first under "Database Connections"',
+    searchPlaceholder: 'Search…',
+    searchClear: 'Clear search',
   },
   cellMenu: {
     related: 'Related',

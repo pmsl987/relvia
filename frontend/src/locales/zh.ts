@@ -65,10 +65,11 @@ export default {
     quitConfirmExporting: '有导出正在进行。退出会中止导出，半成品文件会留在磁盘上。',
   },
   schemaTree: {
-    sectionTitle: '连接',
     selectConnection: '选择连接',
     loading: '加载中…',
     empty: '先在「数据库连接」里创建连接',
+    searchPlaceholder: '搜索…',
+    searchClear: '清除搜索',
   },
   cellMenu: {
     related: '关联表',
