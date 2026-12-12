@@ -23,16 +23,18 @@ export async function launchProbe({ headless = false, width = 1280, height = 800
   return { browser, page }
 }
 
-/** Open the first saved connection -> schema -> table, wait for data. */
+/** Open the first saved connection -> schema -> table, wait for data.
+ *  Expansion lives on the chevrons (a row click only selects); the
+ *  table opens on a double-click. */
 export async function openFirstTable(page) {
   await page.goto(APP_URL)
-  const connection = page.locator('div.group span.truncate.font-medium').first()
+  const connection = page.locator('button.group svg.lucide-chevron-right').first()
   await connection.waitFor()
   await connection.click()
-  const schema = page.locator('button:has(svg.lucide-database)').first()
+  const schema = page.locator('button:has(svg.lucide-database) svg.lucide-chevron-right').first()
   await schema.waitFor()
   await schema.click()
-  const table = page.locator('div.ml-3 button', { has: page.locator('svg.lucide-table') }).first()
+  const table = page.locator('div.ml-4 button', { has: page.locator('svg.lucide-table') }).first()
   await table.waitFor()
   await table.dblclick()
   await page.waitForTimeout(1500) // tab opens, columns and rows stream in

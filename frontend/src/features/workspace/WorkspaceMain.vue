@@ -206,7 +206,7 @@ function copyTabName(): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-muted/40 px-1"
+      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-background px-1"
       @wheel="onTabStripWheel"
       @dblclick="onTabStripDblclick"
     >

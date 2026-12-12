@@ -205,7 +205,7 @@ const treeScroll = ref<HTMLElement | null>(null)
 
 function tableRowClass(key: string): string {
   if (key === activeTableKey.value) return 'bg-accent font-medium text-foreground'
-  if (isSelectedNode('table', key)) return 'bg-accent/60'
+  if (isSelectedNode('table', key)) return 'bg-accent/80'
   return ''
 }
 
@@ -926,7 +926,7 @@ function openExportFromMenu(): void {
           <button
             role="treeitem"
             class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
-            :class="isSelectedNode('connection', connection.id) ? 'bg-accent/60' : ''"
+            :class="isSelectedNode('connection', connection.id) ? 'bg-accent/80' : ''"
             :aria-expanded="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
             :aria-selected="isSelectedNode('connection', connection.id)"
             :title="connectionTitle(connection)"
@@ -988,7 +988,7 @@ function openExportFromMenu(): void {
                 class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
                 :class="
                   isSelectedNode('schema', schemaKey(connection.id, schema.name))
-                    ? 'bg-accent/60'
+                    ? 'bg-accent/80'
                     : ''
                 "
                 :data-schema-key="schemaKey(connection.id, schema.name)"
@@ -1109,7 +1109,7 @@ function openExportFromMenu(): void {
                       class="flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
                       :class="
                         isSelectedNode('column', columnKey(connection.id, schema.name, table.name, column.name))
-                          ? 'bg-accent/60'
+                          ? 'bg-accent/80'
                           : ''
                       "
                       :aria-selected="

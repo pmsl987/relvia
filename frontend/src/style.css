@@ -3,19 +3,19 @@
 /* Dark mode is class-based (.dark on <html>). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Tonal layering: chrome (background) sits a clear step away from
-   content surfaces (card); hairline borders separate by lightness, not
-   by weight. Primary stays rare — selection, relation semantics, and
-   primary actions only. */
-/* Elevation vocabulary: two directional shadows, both honest layering —
-   the content sheet floats above chrome (--sheet-shadow, cast on its
-   left edge), overlay docks float above content (--overlay-shadow).
-   Sibling flat panels never shadow each other; tone and hairlines
-   separate those. Values switch per theme so palettes can retune them. */
+/* Tonal layering: the frame (background — menu bar, tab strip, status
+   bar, pane seams) carries the tone; content panes sit on card.
+   Hairline borders separate by lightness, not by weight. Primary stays
+   rare — selection, relation semantics, and primary actions only. */
+/* Elevation vocabulary: one directional shadow — overlay docks float
+   above content (--overlay-shadow). Sibling flat panes never shadow
+   each other; frame seams and hairlines separate those. Values switch
+   per theme so palettes can retune them. */
 :root {
-  --background: #e4e9f0;
+  /* The frame reads as a neutral band one step deeper than the white
+     panes — no hue cast, so state colors sitting on panes read true. */
+  --background: #dfe1e4;
   --foreground: #0f172a;
-  --sheet-shadow: -10px 0 18px -10px rgba(15, 23, 42, 0.13);
   --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.13);
   --card: #ffffff;
   --card-foreground: #0f172a;
@@ -23,15 +23,17 @@
   --popover-foreground: #0f172a;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --muted: #e9edf3;
+  --muted: #e9eaec;
   --muted-foreground: #64748b;
-  /* One scale step past the surface family: accent marks selection on
-     background surfaces too (the tree, the settings nav), not only on
-     cards — at the surface family's own value it read as nothing. */
-  --accent: #cbd5e1;
+  /* One scale step past the surface family: accent marks hover and
+     selection on both frame and card surfaces. */
+  --accent: #ced1d6;
   --accent-foreground: #0f172a;
-  --border: #e7ebf1;
-  --input: #e7ebf1;
+  --border: #e7e9eb;
+  --input: #e7e9eb;
+  /* The pane seam: the one boundary between same-tone white panes —
+     deliberately one step heavier than a text-rule hairline. */
+  --seam: #d3d6da;
   --ring: #2563eb;
   --success: #10b981;
   --warning: #f59e0b;
@@ -44,10 +46,10 @@
      roles simply mirror the fill colors. */
   --warning-text: #b45309;
   --success-text: #047857;
-  /* Mid step between fill and text: small state glyphs (the tree's
-     open-schema mark) need more presence than the AA text role and
-     less neon than the fill. */
-  --success-icon: #059669;
+  /* Glyph tone for small state marks (the tree's open-schema icon): a
+     true green — the emerald fill reads neon on white panes, the AA
+     text role reads muddy at glyph size. */
+  --success-icon: #16a34a;
   --error-text: #b91c1c;
   --info-text: #1d4ed8;
   /* Row rules in the data grid: the border hue at a user-tunable share
@@ -67,7 +69,6 @@
      read as drift, not hierarchy. */
   --background: #0a0e15;
   --foreground: #e2e8f0;
-  --sheet-shadow: -10px 0 18px -10px rgba(0, 0, 0, 0.65);
   --overlay-shadow: 0 -8px 16px -10px rgba(0, 0, 0, 0.65);
   --card: #161c28;
   --card-foreground: #e2e8f0;
@@ -81,6 +82,7 @@
   --accent-foreground: #e2e8f0;
   --border: #2a3547;
   --input: #2a3547;
+  --seam: #2a3547;
   --ring: #3b82f6;
   --success: #34d399;
   --warning: #fbbf24;
@@ -109,6 +111,7 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-seam: var(--seam);
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
@@ -137,7 +140,6 @@
   --shadow-1: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 1px rgba(15, 23, 42, 0.03);
   --shadow-2: 0 8px 24px -8px rgba(15, 23, 42, 0.18);
   --shadow-3: 0 24px 60px -20px rgba(15, 23, 42, 0.3);
-  --shadow-sheet: var(--sheet-shadow);
   --shadow-overlay: var(--overlay-shadow);
 }
 
@@ -193,36 +195,19 @@ html,
   --syntax-operator: hsl(215 12% 65%);
 }
 
-/* Desktop scrollbars: thin; the thumb carries enough contrast to read
-   on light surfaces (hairline borders alone vanish at UI scaling). */
+/* Desktop scrollbars: the standard thin bar, thumb themed to stay
+   legible on light surfaces (a plain hairline vanishes at UI
+   scaling). The former ::-webkit-scrollbar design was removed on
+   purpose: Chrome 121+ ignores webkit scrollbar styles entirely once
+   a standard scrollbar property is set, so the two cannot coexist. */
 * {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in oklab, var(--muted-foreground) 35%, transparent) transparent;
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--muted-foreground) 35%, transparent);
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
-}
-::-webkit-scrollbar-corner,
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
 /* Wheel-driven scroll containers (tab strip): hide the bar entirely. */
 .scrollbar-none {
   scrollbar-width: none;
-}
-
-.scrollbar-none::-webkit-scrollbar {
-  display: none;
 }
 
 /* Tab busy sweep: a tinted fill advances across the tab while one of

@@ -162,7 +162,7 @@ onMounted(() => void relationsStore.loadEdges())
 
     <div class="flex min-h-0 flex-1">
       <aside
-        class="flex shrink-0 flex-col overflow-hidden bg-background"
+        class="flex shrink-0 flex-col overflow-hidden bg-card"
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
         <!-- The navigation tree is shell-owned chrome: it stays mounted in
@@ -180,10 +180,9 @@ onMounted(() => void relationsStore.loadEdges())
       </aside>
       <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
       <!-- content column: the main area; the value editor overlays its
-           lower edge (between the nav tree and the right dock). The
-           sheet shadow casts on the sidebar — content floats above
-           chrome -->
-      <div class="relative flex min-w-0 flex-1 flex-col shadow-sheet">
+           lower edge (between the nav tree and the right dock). Sibling
+           panes stay flat — the frame seam and hairlines separate them -->
+      <div class="relative flex min-w-0 flex-1 flex-col">
         <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <WorkspaceMain
             @reveal-table="

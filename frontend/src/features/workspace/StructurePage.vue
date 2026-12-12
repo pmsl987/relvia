@@ -1582,7 +1582,7 @@ const planErrorTab = computed(() =>
            the verb bar at the grid's foot (the data tab's), the row
            drag handle lives in the grid's gutter -->
       <div
-        class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2"
+        class="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-muted px-2"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
       >
         <button
@@ -1663,7 +1663,7 @@ const planErrorTab = computed(() =>
                the muted bar, the mono semibold label, and the bottom
                rule are the header row's presentation in Grid.vue's template —
                a change there is a change here. -->
-          <aside class="flex w-72 shrink-0 flex-col border-l border-border">
+          <aside class="flex w-72 shrink-0 flex-col border-l border-seam">
             <div
               class="flex shrink-0 items-center border-b border-border bg-muted/75 px-2"
               :style="{ height: fieldsGridEl?.headerHeight ?? '1.75rem' }"

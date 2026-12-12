@@ -30,8 +30,8 @@ Tailwind 缺省尺度被 token 覆盖）：
 - 轻浮层（菜单、下拉、补全、tooltip）：`rounded-md` 卡片、`bg-popover/90` 毛玻璃、
   `shadow-2`；条目是 `rounded` 全宽行，卡片 `p-1` 提供内缩。
 - 对话框：`rounded-lg` 实色 `bg-card`、`shadow-3`。
-- 覆盖 dock 与内容区：直角实色，投影定向——`shadow-overlay` 朝内容、`shadow-sheet`
-  朝 chrome。
+- 覆盖 dock 与内容区：直角实色，`shadow-overlay` 朝内容；内容区与树面板同为
+  `bg-card`，以 `bg-seam` 分隔。
 - 平面：控件 `rounded`，零投影，平级表面互不投影。
 
 内嵌块的圆角比宿主小一档（4 → 2）；毛玻璃只属于轻浮层。hover 只有两种形态：列表
@@ -77,7 +77,8 @@ FolderOpen；关闭 X；搜索 Search。
 - Schema 树的搜索条常驻于分区头下方：不自动聚焦，树聚焦时直接键入即筛选，键入内
   容同步显示在搜索条；点击或 Ctrl+F 进入输入模式，Esc 清空并把焦点还给树。其余列
   表不设常驻搜索框：获得焦点后直接键入即筛选，左下角显示临时指示条。
-- 滚动条一律细自绘（`scrollbar-width: thin` 加 WebKit 样式），禁用默认粗滚动条。
+- 滚动条一律用标准细样式（`scrollbar-width: thin` 加 `scrollbar-color` 定 thumb
+  颜色），不用 WebKit 自绘样式。
 - 文本选择全局禁用；数据区与输入框豁免。
 - 主区是二叉 pane 树：tab 内容组件不得假设自己独占主区。
 - 禁用原生 `<select>` 与原生日期控件：OS 级弹层在 webview 壳里不可靠，一律用

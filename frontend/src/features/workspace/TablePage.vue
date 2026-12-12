@@ -1282,7 +1282,7 @@ onMounted(async () => {
          buttons join a group; selection-scoped verbs stay in context
          menus. Every item holds its size — nothing appears on demand -->
     <div
-      class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-2 py-0.5"
+      class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border bg-muted px-2 py-0.5"
       :class="loading ? 'relative z-30' : ''"
     >
       <!-- query group: Run is the tab's primary action; a load slow

@@ -67,7 +67,10 @@ function onBlankDblclick(event: MouseEvent): void {
 </script>
 
 <template>
-  <div class="flex flex-1 items-center justify-center overflow-auto p-6" @dblclick="onBlankDblclick">
+  <div
+    class="flex flex-1 items-center justify-center overflow-auto bg-card p-6"
+    @dblclick="onBlankDblclick"
+  >
     <div class="flex w-full max-w-xl flex-col gap-6">
       <!-- the quiet anchor: icon, a heading with actual weight, and a
            one-line greeting — the welcome-page typographic rhythm
