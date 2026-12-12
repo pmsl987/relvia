@@ -1,9 +1,10 @@
 <script setup lang="ts">
 /**
  * The schema tree: connections as roots (desktop convention — Navicat
- * style), schemas and tables lazy-load per node. Table rows separate
- * their gestures: the chevron expands columns, a single click selects
- * (anchor for future row actions), a double-click opens the data view.
+ * style), schemas and tables lazy-load per node. One gesture grammar
+ * on every level: a single click selects and the chevron expands; a
+ * double-click expands connection and schema rows and opens a table's
+ * data view.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -177,8 +178,21 @@ const tablesBySchema = ref<Record<string, TableMeta[]>>({})
 const columnsByTable = ref<Record<string, ColumnMeta[]>>({})
 const foreignKeysByTable = ref<Record<string, FK[]>>({})
 
-/** Clicked table row — anchor for future row actions (context menu). */
-const selectedTableKey = ref('')
+/** The row a single click or right-click selected — one selection for
+ *  the whole tree, tagged by level so the per-level key formats cannot
+ *  collide. Anchor for future row actions (context menu). */
+type TreeLevel = 'connection' | 'schema' | 'table' | 'column'
+
+const selectedNode = ref<{ level: TreeLevel; key: string } | null>(null)
+
+function selectNode(level: TreeLevel, key: string): void {
+  selectedNode.value = { level, key }
+}
+
+function isSelectedNode(level: TreeLevel, key: string): boolean {
+  const selected = selectedNode.value
+  return selected?.level === level && selected.key === key
+}
 
 /** The table open in the workspace (its data or its structure editor)
  *  follows the active tab. */
@@ -191,7 +205,7 @@ const treeScroll = ref<HTMLElement | null>(null)
 
 function tableRowClass(key: string): string {
   if (key === activeTableKey.value) return 'bg-accent font-medium text-foreground'
-  if (key === selectedTableKey.value) return 'bg-accent/60'
+  if (isSelectedNode('table', key)) return 'bg-accent/60'
   return ''
 }
 
@@ -208,6 +222,16 @@ function driverIconState(connectionId: string): 'brand' | 'muted' | 'error' {
   if (status === 'online') return 'brand'
   if (status === 'error') return 'error'
   return 'muted'
+}
+
+/** A loaded schema's icon turns the glyph-role success green — the
+ *  standing "open" signal. The palette's fill and text roles bracket
+ *  it (neon / muddy); the glyph step sits between. Unfetched schemas
+ *  stay dim (never-probed gray). */
+function schemaIconTone(connectionId: string, schemaName: string): string {
+  return tablesBySchema.value[schemaKey(connectionId, schemaName)]
+    ? 'text-success-icon'
+    : 'text-muted-foreground/60'
 }
 
 function connectionTitle(connection: ConnConfig): string {
@@ -370,6 +394,15 @@ function tableKey(connectionId: string, schemaName: string, tableName: string): 
   return `${connectionId}:${schemaName}.${tableName}`
 }
 
+function columnKey(
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+  columnName: string,
+): string {
+  return `${tableKey(connectionId, schemaName, tableName)}::${columnName}`
+}
+
 /** The query reads as a wildcard pattern: a space, '%' or '*' separates
  *  segments that must appear in order, and both ends are implicitly
  *  wildcarded, so plain text behaves as a substring search. SQL's '_'
@@ -518,19 +551,6 @@ async function ensureColumns(
   }
 }
 
-/** First click toggles; the second click of a double-click is ignored,
- *  so the desktop "double-click to open" gesture does not toggle the
- *  row twice (expand then collapse). */
-function onConnectionRowClick(event: MouseEvent, connection: ConnConfig): void {
-  if (event.detail > 1) return
-  void toggleConnection(connection)
-}
-
-function onSchemaRowClick(event: MouseEvent, connectionId: string, schemaName: string): void {
-  if (event.detail > 1) return
-  void toggleSchema(connectionId, schemaName)
-}
-
 async function toggleConnection(connection: ConnConfig): Promise<void> {
   const expanded = expandedConnections.value
   if (expanded.has(connection.id)) {
@@ -573,7 +593,6 @@ async function toggleTable(
  *  clears first, or the row may be filtered out of the render. */
 async function revealTable(connectionId: string, schemaName: string, tableName: string): Promise<void> {
   query.value = ''
-  searchActive.value = false
   expandedConnections.value.add(connectionId)
   if (!(await ensureSchemas(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
@@ -588,7 +607,6 @@ async function revealTable(connectionId: string, schemaName: string, tableName: 
  *  schema level and scroll the schema row into view. */
 async function revealSchema(connectionId: string, schemaName: string): Promise<void> {
   query.value = ''
-  searchActive.value = false
   expandedConnections.value.add(connectionId)
   if (!(await ensureSchemas(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
@@ -645,10 +663,12 @@ const connectionMenu = ref<{ x: number; y: number; connection: ConnConfig } | nu
 const schemaMenu = ref<{ x: number; y: number; connectionId: string; schema: string } | null>(null)
 
 function onConnectionContext(event: MouseEvent, connection: ConnConfig): void {
+  selectNode('connection', connection.id)
   connectionMenu.value = { x: event.clientX, y: event.clientY, connection }
 }
 
 function onSchemaContext(event: MouseEvent, connectionId: string, schemaName: string): void {
+  selectNode('schema', schemaKey(connectionId, schemaName))
   schemaMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
 }
 
@@ -713,9 +733,11 @@ async function refreshConnectionFromMenu(): Promise<void> {
   closeConnectionMenu()
   if (!connection) return
   const prefix = `${connection.id}:`
-  // The refresh drops this connection's caches, so a selected row under
-  // it would re-render later with a stale highlight.
-  if (selectedTableKey.value.startsWith(prefix)) selectedTableKey.value = ''
+  // The refresh drops this connection's caches: selections on its
+  // children would re-render stale, so they die with the prefix match.
+  // The connection row itself stays selected — the refresh does not
+  // change which connection it is, and its key is the bare id.
+  if (selectedNode.value?.key.startsWith(prefix)) selectedNode.value = null
   delete schemasByConnection.value[connection.id]
   for (const key of Object.keys(tablesBySchema.value)) {
     if (key.startsWith(prefix)) delete tablesBySchema.value[key]
@@ -780,7 +802,7 @@ function onTableContext(
   tableName: string,
 ): void {
   // The highlight follows the menu: right-click selects the row it targets.
-  selectedTableKey.value = tableKey(connectionId, schemaName, tableName)
+  selectNode('table', tableKey(connectionId, schemaName, tableName))
   tableMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName, table: tableName }
 }
 
@@ -843,28 +865,28 @@ function openExportFromMenu(): void {
       />
       <button
         v-if="query"
-        class="cursor-pointer rounded p-0.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         :title="t('schemaTree.searchClear')"
         @click="onSearchClear"
       >
         <X class="size-3" />
       </button>
       <button
-        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         :title="t('relations.title')"
         @click="emit('open-relations')"
       >
         <Network class="size-3" />
       </button>
       <button
-        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         :title="t('connections.title')"
         @click="emit('open-connections')"
       >
         <Settings2 class="size-3" />
       </button>
       <button
-        class="cursor-pointer rounded p-1 text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+        class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
         :title="t('connections.new')"
         @click="emit('create-connection')"
       >
@@ -874,6 +896,7 @@ function openExportFromMenu(): void {
 
     <div
       ref="treeScroll"
+      role="tree"
       class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
       tabindex="0"
       @compositionstart="onCompositionStart"
@@ -897,22 +920,35 @@ function openExportFromMenu(): void {
             {{ t('connections.new') }}
           </button>
         </div>
-        <div v-for="connection in visibleConnections" :key="connection.id">
+        <div v-for="connection in visibleConnections" :key="connection.id" role="none">
           <!-- connection root: type icon in a status tone (spinner while
                loading) + name + readonly badge -->
-          <div
-            class="group flex w-full cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
+          <button
+            role="treeitem"
+            class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
+            :class="isSelectedNode('connection', connection.id) ? 'bg-accent/60' : ''"
+            :aria-expanded="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
+            :aria-selected="isSelectedNode('connection', connection.id)"
             :title="connectionTitle(connection)"
-            @click="onConnectionRowClick($event, connection)"
+            @click="selectNode('connection', connection.id)"
+            @dblclick="toggleConnection(connection)"
             @contextmenu.prevent="onConnectionContext($event, connection)"
           >
-            <ChevronRight
-              class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
-              :class="expandedConnections.has(connection.id) ? 'rotate-90' : ''"
-            />
+            <!-- double-click is stopped as well: a rapid chevron
+                 double-click must not bubble to the row's open gesture -->
+            <span
+              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+              @click.stop="toggleConnection(connection)"
+              @dblclick.stop
+            >
+              <ChevronRight
+                class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                :class="expandedConnections.has(connection.id) ? 'rotate-90' : ''"
+              />
+            </span>
             <Loader2
               v-if="connectionStates[connection.id]?.status === 'loading'"
-              class="size-3 shrink-0 animate-spin text-muted-foreground"
+              class="size-4 shrink-0 animate-spin text-muted-foreground"
             />
             <UiDriverIcon
               v-else
@@ -923,13 +959,13 @@ function openExportFromMenu(): void {
             <span class="truncate font-medium">{{ connection.name }}</span>
             <span
               v-if="connection.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning-text"
+              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-3xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
             <span
               v-if="connectionTests[connection.id]"
-              class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
+              class="shrink-0 rounded-full px-1.5 py-px text-3xs font-medium"
               :class="
                 connectionTests[connection.id].ok
                   ? 'bg-success/10 text-success-text'
@@ -938,38 +974,62 @@ function openExportFromMenu(): void {
             >
               {{ connectionTests[connection.id].text }}
             </span>
-          </div>
+          </button>
 
           <!-- schemas -->
           <div
             v-if="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
-            class="ml-3"
+            role="group"
+            class="ml-4"
           >
-            <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name">
+            <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name" role="none">
               <button
-                class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
+                role="treeitem"
+                class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
+                :class="
+                  isSelectedNode('schema', schemaKey(connection.id, schema.name))
+                    ? 'bg-accent/60'
+                    : ''
+                "
                 :data-schema-key="schemaKey(connection.id, schema.name)"
-                @click="onSchemaRowClick($event, connection.id, schema.name)"
+                :aria-expanded="
+                  expandedSchemas.has(schemaKey(connection.id, schema.name)) ||
+                  isSearchRevealed(connection.id, schema.name)
+                "
+                :aria-selected="isSelectedNode('schema', schemaKey(connection.id, schema.name))"
+                @click="selectNode('schema', schemaKey(connection.id, schema.name))"
+                @dblclick="toggleSchema(connection.id, schema.name)"
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
-                <ChevronRight
-                  class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
-                  :class="
-                    expandedSchemas.has(schemaKey(connection.id, schema.name)) ? 'rotate-90' : ''
-                  "
+                <span
+                  class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                  @click.stop="toggleSchema(connection.id, schema.name)"
+                  @dblclick.stop
+                >
+                  <ChevronRight
+                    class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                    :class="
+                      expandedSchemas.has(schemaKey(connection.id, schema.name)) ? 'rotate-90' : ''
+                    "
+                  />
+                </span>
+                <!-- load state reads from two slots: the icon stays dim
+                     until first fetch and turns green once loaded, and
+                     the table count appears with the cache — absent /
+                     0 / N covers unloaded / loaded-but-empty / loaded -->
+                <Database
+                  class="size-4 shrink-0"
+                  :class="schemaIconTone(connection.id, schema.name)"
                 />
-                <Database class="size-3 shrink-0 text-muted-foreground" />
                 <span
                   class="truncate"
                   :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
                 >
                   {{ schema.name }}
                 </span>
-                <!-- table count once fetched: passive — absent until the
-                     schema has been expanded at least once -->
                 <span
                   v-if="tablesBySchema[schemaKey(connection.id, schema.name)]"
-                  class="ml-auto shrink-0 pr-1 text-4xs text-muted-foreground"
+                  class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground"
                 >
                   {{ tablesBySchema[schemaKey(connection.id, schema.name)]?.length }}
                 </span>
@@ -978,15 +1038,22 @@ function openExportFromMenu(): void {
               <!-- tables -->
               <div
                 v-if="expandedSchemas.has(schemaKey(connection.id, schema.name)) || isSearchRevealed(connection.id, schema.name)"
-                class="ml-3"
+                role="group"
+                class="ml-4"
               >
-                <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name">
+                <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name" role="none">
                   <button
-                    class="group mx-1 flex w-[calc(100%-0.5rem)] cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-left hover:bg-foreground/5"
+                    role="treeitem"
+                    class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
                     :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
                     :data-table-key="tableKey(connection.id, schema.name, table.name)"
+                    :aria-expanded="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
+                    :aria-selected="
+                      tableKey(connection.id, schema.name, table.name) === activeTableKey ||
+                      isSelectedNode('table', tableKey(connection.id, schema.name, table.name))
+                    "
                     :draggable="isRelationsScope()"
-                    @click="selectedTableKey = tableKey(connection.id, schema.name, table.name)"
+                    @click="selectNode('table', tableKey(connection.id, schema.name, table.name))"
                     @dblclick="workspace.openTable(connection.id, schema.name, table.name)"
                     @contextmenu.prevent="onTableContext($event, connection.id, schema.name, table.name)"
                     @dragstart="onDragStart(connection.id, schema.name, table.name, $event)"
@@ -996,8 +1063,9 @@ function openExportFromMenu(): void {
                     <!-- sole expansion trigger: keeps single-click free for
                          selection and double-click for opening data -->
                     <span
-                      class="-ml-0.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                      class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
                       @click.stop="toggleTable(connection.id, schema.name, table.name)"
+                      @dblclick.stop
                     >
                       <ChevronRight
                         class="size-3 text-muted-foreground transition-transform group-hover:text-foreground"
@@ -1008,36 +1076,58 @@ function openExportFromMenu(): void {
                         "
                       />
                     </span>
-                    <TableIcon class="size-3 shrink-0 text-muted-foreground" />
+                    <TableIcon class="size-4 shrink-0 text-muted-foreground" />
                     <span class="truncate">{{ table.name }}</span>
                     <!-- passive marker: this table is on the ER canvas -->
                     <span
                       v-if="isTableShown(connection.id, schema.name, table.name)"
                       class="size-1.5 shrink-0 rounded-full bg-primary"
                     />
-                    <span v-if="table.kind === 'view'" class="text-4xs text-info-text">V</span>
-                    <span class="ml-auto shrink-0 pr-1 text-4xs text-muted-foreground">
-                      {{ table.rows_est > 0 ? table.rows_est.toLocaleString() : '' }}
+                    <!-- metadata slot: view mark and row estimate, right
+                         aligned on the shared grid -->
+                    <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
+                      <span v-if="table.kind === 'view'" class="font-medium text-info-text">V</span>
+                      <span v-if="table.rows_est > 0" class="tabular-nums text-muted-foreground">
+                        {{ table.rows_est.toLocaleString() }}
+                      </span>
                     </span>
                   </button>
 
-                  <!-- columns: no extra block indent — the rows mirror
-                       the table row's chevron+icon advance so column
-                       names sit under the table name (text indent,
-                       not container nesting) -->
-                  <div v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))">
-                    <div
+                  <!-- columns: one true indent step (16px) deeper than
+                       their table; the reserved arrow and icon slots
+                       keep the shared row skeleton, so the name sits
+                       exactly one indent step deeper -->
+                  <div
+                    v-if="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
+                    role="group"
+                    class="ml-4"
+                  >
+                    <button
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
                       :key="column.name"
-                      class="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-1 rounded px-1.5 py-0.5 font-mono text-3xs hover:bg-foreground/5"
+                      role="treeitem"
+                      class="flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
+                      :class="
+                        isSelectedNode('column', columnKey(connection.id, schema.name, table.name, column.name))
+                          ? 'bg-accent/60'
+                          : ''
+                      "
+                      :aria-selected="
+                        isSelectedNode('column', columnKey(connection.id, schema.name, table.name, column.name))
+                      "
                       :draggable="isRelationsScope()"
+                      @click="
+                        selectNode('column', columnKey(connection.id, schema.name, table.name, column.name))
+                      "
                       @dragstart="
                         onColumnDragStart(connection.id, schema.name, table.name, column.name, $event)
                       "
                     >
-                      <span class="-ml-0.5 size-4 shrink-0"></span>
-                      <span class="size-3 shrink-0"></span>
-                      <span :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
+                      <span class="size-4 shrink-0"></span>
+                      <span class="size-4 shrink-0"></span>
+                      <span class="truncate" :class="column.is_primary ? 'font-semibold' : ''">
+                        {{ column.name }}
+                      </span>
                       <!-- working-set marker: pinned or connected -->
                       <span
                         v-if="isColumnInWorkingSet(connection.id, schema.name, table.name, column.name)"
@@ -1045,21 +1135,23 @@ function openExportFromMenu(): void {
                       />
                       <span
                         v-if="column.is_primary"
-                        class="inline-flex items-center rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
+                        class="inline-flex items-center gap-0.5 rounded bg-warning/15 px-1 text-3xs font-semibold text-warning-text"
                       >
                         <KeyRound class="size-2.5" />
                         PK
                       </span>
                       <span
                         v-if="foreignKeyOf(tableKey(connection.id, schema.name, table.name), column.name)"
-                        class="inline-flex items-center rounded bg-info/15 px-1 text-4xs font-semibold text-info-text"
+                        class="inline-flex items-center gap-0.5 rounded bg-info/15 px-1 text-3xs font-semibold text-info-text"
                         :title="`${table.name}.${column.name} → ${fkReference(tableKey(connection.id, schema.name, table.name), column.name)}`"
                       >
                         <GitBranch class="size-2.5" />
                         FK
                       </span>
-                      <span class="ml-auto shrink-0 text-muted-foreground">{{ column.type }}</span>
-                    </div>
+                      <span class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground">
+                        {{ column.type }}
+                      </span>
+                    </button>
                   </div>
                 </div>
               </div>
