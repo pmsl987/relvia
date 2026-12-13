@@ -20,9 +20,9 @@ interface Family {
 // stylesheet retunes keep flowing through without stale labels.
 const families: Family[] = [
   { fill: 'success', text: 'success-text', glyph: true, sample: 'Synced' },
-  { fill: 'warning', text: 'warning-text', sample: 'Slow link' },
-  { fill: 'error', text: 'error-text', sample: 'Failed' },
-  { fill: 'info', text: 'info-text', sample: 'Read only' },
+  { fill: 'warning', text: 'warning-text', glyph: true, sample: 'Slow link' },
+  { fill: 'error', text: 'error-text', glyph: true, sample: 'Failed' },
+  { fill: 'info', text: 'info-text', glyph: true, sample: 'Read only' },
   { fill: 'primary', sample: 'Action' },
 ]
 

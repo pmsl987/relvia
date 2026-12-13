@@ -16,6 +16,7 @@ const SRC = 'src'
 // focused wash — selection-state semantics. +1 (2026-11-26): the
 // checkbox primitive's checked fill (border + fill + icon count as one
 // control) — the checked state is the selection indicator's own family.
+// 2026-12-13: the status-color cut lands at 52 uses — budget kept.
 const PRIMARY_BUDGET = 53
 // Semantic spacing (padding/margin/gap) may only use these steps
 // (2/4/6/8/12/16/24px on Tailwind's 4px base). 0 stays free (resets).
@@ -129,10 +130,20 @@ const CONTRAST_MIN = 4.5
 const CONTRAST_PAIRS = [
   ['foreground', 'card'],
   ['muted-foreground', 'card'],
+  ['muted-foreground', 'muted'],
   ['warning-text', 'card'],
   ['success-text', 'card'],
   ['error-text', 'card'],
   ['info-text', 'card'],
+]
+// Text on its own 12% wash — badges composite the base over the pane,
+// so the readable pair is the ink against the mixed back, not the
+// bare card. The mix interpolates in sRGB, matching color-mix(in srgb).
+const WASH_PAIRS = [
+  ['success-text', 'success', 0.12, 'card'],
+  ['warning-text', 'warning', 0.12, 'card'],
+  ['error-text', 'error', 0.12, 'card'],
+  ['info-text', 'info', 0.12, 'card'],
 ]
 
 function blockTokens(css, opener) {
@@ -192,8 +203,10 @@ function evalChannel(expr, kind, value) {
   if (form === kind) return value
   let m = new RegExp(`^${kind}-([\\d.]+)$`).exec(form)
   if (m) return value - parseFloat(m[1])
-  m = new RegExp(`^min\\(${kind}\\+([\\d.]+),1\\)$`).exec(form)
-  if (m) return Math.min(value + parseFloat(m[1]), 1)
+  m = new RegExp(`^min\\(${kind}\\+([\\d.]+),([\\d.]+)\\)$`).exec(form)
+  if (m) return Math.min(value + parseFloat(m[1]), parseFloat(m[2]))
+  m = new RegExp(`^min\\(${kind}-([\\d.]+),([\\d.]+)\\)$`).exec(form)
+  if (m) return Math.min(value - parseFloat(m[1]), parseFloat(m[2]))
   m = new RegExp(`^${kind}\\*([\\d.]+)$`).exec(form)
   if (m) return value * parseFloat(m[1])
   return null
@@ -242,6 +255,35 @@ const lightTokens = blockTokens(styleCss, ':root {')
 // The dark lookup inherits the light table so var() references into
 // :root-only tokens (--success-base and friends) resolve.
 const darkTokens = { ...lightTokens, ...blockTokens(styleCss, '.dark {') }
+
+// Every mapped color must resolve in both themes: a token dropped
+// from one block leaves its utilities inheriting whatever the nearest
+// ancestor paints (the light error-foreground regression).
+for (const match of styleCss
+  .slice(styleCss.indexOf('@theme inline {'))
+  .matchAll(/--color-[a-z-]+:\s*var\(--([a-z-]+)\)/g)) {
+  for (const [theme, tokens] of [
+    ['light', lightTokens],
+    ['dark', darkTokens],
+  ]) {
+    if (!resolveColor(tokens[match[1]], tokens)) {
+      violations.push(`style.css ${theme}: --${match[1]} is mapped in @theme but missing or unresolvable`)
+    }
+  }
+}
+
+// Text on its own 12% wash — badges composite the base over the pane,
+// so the readable pair is the ink against the mixed back, not the
+// bare card. The mix interpolates in sRGB, matching color-mix(in srgb).
+function washOver(base, bg, share) {
+  const channel = (i) =>
+    Math.round(
+      parseInt(base.slice(i, i + 2), 16) * share + parseInt(bg.slice(i, i + 2), 16) * (1 - share),
+    )
+  const hex = (v) => v.toString(16).padStart(2, '0')
+  return `#${hex(channel(1))}${hex(channel(3))}${hex(channel(5))}`
+}
+
 for (const [theme, tokens] of [
   ['light', lightTokens],
   ['dark', darkTokens],
@@ -260,6 +302,29 @@ for (const [theme, tokens] of [
           `(min ${CONTRAST_MIN}) — darken the text role`,
       )
     }
+  }
+}
+
+// The 12% wash pairs run in light only. At the dark card's lightness a
+// 12% pastel-on-pastel composite cannot reach 4.5:1 for the darker
+// bases (error tops out ≈4.1:1 even at full ink lightness) — dark
+// badge text rides the ink-on-card pair instead, and the gap is a
+// recorded trade-off (docs/design.md, 状态色).
+for (const [fg, baseVar, share, bg] of WASH_PAIRS) {
+  const tokens = lightTokens
+  const fgColor = resolveColor(tokens[fg], tokens)
+  const base = resolveColor(tokens[baseVar], tokens)
+  const bgColor = resolveColor(tokens[bg], tokens)
+  if (!fgColor || !base || !bgColor) {
+    violations.push(`style.css light: cannot resolve the --${fg} wash pair for the contrast check`)
+    continue
+  }
+  const ratio = contrast(fgColor, washOver(base, bgColor, share))
+  if (ratio < CONTRAST_MIN) {
+    violations.push(
+      `style.css light: --${fg} on its --${baseVar} wash contrasts ${ratio.toFixed(2)}:1 ` +
+        `(min ${CONTRAST_MIN}) — deepen the ink floor`,
+    )
   }
 }
 
