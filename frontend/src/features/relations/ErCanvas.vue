@@ -818,7 +818,7 @@ onBeforeUnmount(() => {
 <template>
   <div
     ref="container"
-    class="relative h-full w-full bg-background"
+    class="relative h-full w-full bg-board"
     :class="dragDepth > 0 ? 'outline-2 outline-dashed outline-primary/50 outline-offset-[-2px]' : ''"
     @dragenter="onDragEnter"
     @dragleave="onDragLeave"

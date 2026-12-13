@@ -21,6 +21,11 @@
   --background: var(--background-base);
   --tone-shallower: oklch(from var(--background-base) calc(min(l + 0.02, 1)) c h);
   --tone-deeper: oklch(from var(--background-base) calc(l - 0.05) c h);
+  /* The board tier: the ER canvas's workbench, one step deeper than
+     the frame — card-white nodes read as objects sitting on it, not
+     floating in chrome. Derived from the background base, so theme
+     packs and the tone dial carry it along for free. */
+  --board: oklch(from var(--background-base) calc(l - 0.03) c h);
   --foreground: #0f172a;
   --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.13);
   --card: #ffffff;
@@ -80,6 +85,9 @@
   --background: var(--background-base);
   --tone-shallower: oklch(from var(--background-base) calc(min(l + 0.08, 1)) c h);
   --tone-deeper: oklch(from var(--background-base) calc(l - 0.05) c h);
+  /* The board step is smaller in dark: near-black has little headroom,
+     and small deltas stay perceptible at low lightness. */
+  --board: oklch(from var(--background-base) calc(l - 0.02) c h);
   --foreground: #e2e8f0;
   --overlay-shadow: 0 -8px 16px -10px rgba(0, 0, 0, 0.65);
   --card: #161c28;
@@ -128,6 +136,7 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-seam: var(--seam);
+  --color-board: var(--board);
   --color-ring: var(--ring);
   --color-success: var(--success);
   --color-warning: var(--warning);
