@@ -17,7 +17,7 @@
      The tone-dial anchors derive from the shipped tone itself (the
      deltas match the prior dial's spread), so the dial composes a
      color-mix against live values instead of copied colors. */
-  --background-base: #dfe1e4;
+  --background-base: #ececec;
   --background: var(--background-base);
   --tone-shallower: oklch(from var(--background-base) calc(min(l + 0.02, 1)) c h);
   --tone-deeper: oklch(from var(--background-base) calc(l - 0.05) c h);

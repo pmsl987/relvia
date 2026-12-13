@@ -65,7 +65,7 @@ function run(action: MenuAction): void {
 </script>
 
 <template>
-  <div class="flex h-7 shrink-0 items-center gap-0.5 border-b border-border bg-background px-1 text-2xs">
+  <div class="flex h-7 shrink-0 items-center gap-0.5 bg-background px-1 text-2xs">
     <div v-for="menu in menus" :key="menu.key" class="relative">
       <button
         :ref="(el) => setTitleEl(menu.key, el)"
