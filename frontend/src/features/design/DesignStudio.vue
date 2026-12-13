@@ -10,6 +10,7 @@
 import { computed, defineAsyncComponent, ref, type Component } from 'vue'
 import { ArrowLeft } from 'lucide-vue-next'
 import CatalogPage from './CatalogPage.vue'
+import ColorDoc from './refs/ColorDoc.vue'
 import BadgeDoc from './refs/BadgeDoc.vue'
 import ButtonDoc from './refs/ButtonDoc.vue'
 import CheckboxDoc from './refs/CheckboxDoc.vue'
@@ -45,6 +46,10 @@ interface Page {
 }
 
 const groups: { label: string; pages: Page[] }[] = [
+  {
+    label: 'Foundations',
+    pages: [{ key: 'color', label: 'Color', component: ColorDoc }],
+  },
   {
     label: 'Components',
     pages: [
