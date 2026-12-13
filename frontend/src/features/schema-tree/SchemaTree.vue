@@ -4,7 +4,9 @@
  * style), schemas and tables lazy-load per node. One gesture grammar
  * on every level: a single click selects and the chevron expands; a
  * double-click expands connection and schema rows and opens a table's
- * data view.
+ * data view. The keyboard rides the same grammar: the selection is the
+ * cursor, the arrows walk and branch the tree, Enter acts like the
+ * double-click.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -203,10 +205,14 @@ const activeTableKey = computed(() => {
 
 const treeScroll = ref<HTMLElement | null>(null)
 
+/** The table row's state class. The hover tint joins the default
+ *  branch: the :hover variant out-specifies a plain background class,
+ *  so a selected or active row must not also carry it — otherwise its
+ *  highlight only surfaces once the pointer leaves. */
 function tableRowClass(key: string): string {
   if (key === activeTableKey.value) return 'bg-accent font-medium text-foreground'
   if (isSelectedNode('table', key)) return 'bg-accent/80'
-  return ''
+  return 'hover:bg-foreground/5'
 }
 
 /** Error detail for the row's hover title (empty unless failed). */
@@ -295,10 +301,11 @@ function isColumnInWorkingSet(connectionId: string, schemaName: string, tableNam
   )
 }
 
-// The persistent search bar opens the panel; the tree keeps
-// type-to-search and mirrors the query into the bar. The bar itself is
-// a real input: clicking it moves focus there for editing, paste and
-// IME anchoring. Matching runs over schema and table names.
+// Search is locate-mode: the tree keeps its full shape, hit rows stay
+// bright and everything else dims, and ↑/↓ walk the hits. The
+// persistent bar is the typing surface — typing from the tree hands
+// focus to it, ↓ hands it back to the walk. Matching runs over schema
+// and table names.
 const query = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
 
@@ -318,30 +325,77 @@ function onCompositionEnd(event: CompositionEvent): void {
 
 // A non-empty query needs every connection's schema list; the loader
 // fetches only what is missing, so repeat calls settle into no-ops.
+// Appending to the query is narrowing — the located row keeps its
+// place while it still matches; any other edit is a fresh search and
+// re-jumps even if the old selection matches somewhere.
+let lastLocatedQuery = ''
 watch(query, (value) => {
-  if (value) void preloadSchemasForSearch()
+  if (!value) {
+    lastLocatedQuery = ''
+    return
+  }
+  void preloadSchemasForSearch()
+  const appending = lastLocatedQuery !== '' && value.startsWith(lastLocatedQuery)
+  locateFirstHit(!appending)
+  lastLocatedQuery = value
 })
 
 function onTreeKeydown(event: KeyboardEvent): void {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault()
-    searchInput.value?.focus()
+    focusSearchInput()
     return
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
   if (composing || event.isComposing) return
-  if (event.key === 'Escape') {
-    query.value = ''
-    return
-  }
-  if (event.key === 'Backspace') {
-    query.value = query.value.slice(0, -1)
-    return
+  switch (event.key) {
+    case 'ArrowDown':
+      event.preventDefault()
+      moveCursor(1)
+      return
+    case 'ArrowUp':
+      event.preventDefault()
+      moveCursor(-1)
+      return
+    case 'ArrowRight':
+      event.preventDefault()
+      expandCursorRow()
+      return
+    case 'ArrowLeft':
+      event.preventDefault()
+      collapseCursorRow()
+      return
+    case 'Enter':
+      // suppress the focused row button's click activation; Enter
+      // carries the row's double-click meaning instead
+      event.preventDefault()
+      activateCursorRow()
+      return
+    case 'Escape':
+      query.value = ''
+      return
+    case 'Backspace':
+      // nothing to delete — keep the focus where it is
+      if (!query.value) return
+      query.value = query.value.slice(0, -1)
+      focusSearchInput()
+      return
   }
   if (event.key.length === 1) {
     event.preventDefault()
     query.value += event.key
+    focusSearchInput()
   }
+}
+
+/** Take real-input mode: focus the search input with the caret at the
+ *  end of the query — programmatic focus alone may land it elsewhere. */
+function focusSearchInput(): void {
+  const input = searchInput.value
+  if (!input) return
+  input.focus()
+  const end = input.value.length
+  input.setSelectionRange(end, end)
 }
 
 function onSearchInput(event: Event): void {
@@ -349,14 +403,41 @@ function onSearchInput(event: Event): void {
 }
 
 function onSearchKeydown(event: KeyboardEvent): void {
+  // IME composition owns these keys: ↓/↑ pick candidates and Enter
+  // commits the composition text — none of them may walk the tree or
+  // open a row.
+  if (event.isComposing) return
   if (event.key === 'Escape') {
     query.value = ''
     treeScroll.value?.focus()
+    return
+  }
+  // While the box owns the keyboard, ↑/↓ hop the matches and Enter
+  // opens the current one — the first, when nothing is selected yet.
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    moveCursor(1)
+    return
+  }
+  if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    moveCursor(-1)
+    return
+  }
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (namePattern.value && walkIndex.value === 0) moveCursor(1)
+    activateCursorRow()
   }
 }
 
 function onSearchClear(): void {
   query.value = ''
+  // the X button unmounts on clear (v-if="query"); without this the
+  // focus would drop to the body. It returns to the tree — clearing is
+  // not an intent to edit the query, and the arrows and type-ahead
+  // stay live there.
+  treeScroll.value?.focus()
 }
 
 /** Searching implies fetching: load the schema list of every
@@ -373,15 +454,10 @@ async function preloadSchemasForSearch(): Promise<void> {
         if (!reachable) delete connectionStates.value[connection.id]
       }),
   )
-}
-
-/** During an active query, a connection with matching schemas renders
- *  expanded — the connection-level twin of isSearchRevealed: matches
- *  on children open the branch, matches on the node's own name do
- *  not. Render-level only; the expansion state is untouched. */
-function isConnectionSearchRevealed(connectionId: string): boolean {
-  if (!namePattern.value) return false
-  return visibleSchemasOf(connectionId).length > 0
+  // Late-arriving schema lists can add hits; the auto-locate re-runs
+  // (keeping any selection the walk already placed) so a first hit
+  // takes over when none was locatable at keystroke time.
+  locateFirstHit(false)
 }
 
 const visibleConnections = computed(() => connections.value)
@@ -419,37 +495,328 @@ const namePattern = computed(() => {
   return new RegExp(text.split(/[\s%*]+/).map(escapePatternText).join('.*'), 'i')
 })
 
-function visibleSchemasOf(connectionId: string): Schema[] {
-  const schemas = schemasByConnection.value[connectionId] ?? []
+/** The same segments the filter reads, compiled with capture groups and
+ *  the indices flag, so nameParts can locate each segment's match. */
+const highlightPattern = computed(() => {
+  const segments = query.value
+    .trim()
+    .split(/[\s%*]+/)
+    .filter((segment) => segment !== '')
+  if (segments.length === 0) return null
+  return new RegExp(segments.map((segment) => `(${escapePatternText(segment)})`).join('.*'), 'id')
+})
+
+interface NamePart {
+  text: string
+  hit: boolean
+}
+
+/** Split a name around the query's segment matches: matched stretches
+ *  come back flagged, in order, with the between-text kept. Without a
+ *  query (or no match on this name) the name comes back whole. */
+function nameParts(name: string): NamePart[] {
+  const match = highlightPattern.value?.exec(name)
+  const indices = match?.indices
+  if (!indices) return [{ text: name, hit: false }]
+  const parts: NamePart[] = []
+  let cursor = 0
+  for (let group = 1; group < indices.length; group++) {
+    const range = indices[group]
+    if (!range) continue
+    const [start, end] = range
+    if (start > cursor) parts.push({ text: name.slice(cursor, start), hit: false })
+    parts.push({ text: name.slice(start, end), hit: true })
+    cursor = end
+  }
+  if (cursor < name.length) parts.push({ text: name.slice(cursor), hit: false })
+  return parts
+}
+
+function schemasOf(connectionId: string): Schema[] {
+  return schemasByConnection.value[connectionId] ?? []
+}
+
+function tablesOf(connectionId: string, schemaName: string): TableMeta[] {
+  return tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
+}
+
+/** During an active query the hit family keeps full tone and the rest
+ *  of the tree dims. A row stays bright when its own name matches or a
+ *  loaded child does — the path to a hit reads normally, so "where am
+ *  I" survives the dimming. */
+function connectionBright(connectionId: string): boolean {
   const pattern = namePattern.value
-  if (!pattern) return schemas
-  return schemas.filter(
-    (schema) =>
-      pattern.test(schema.name) ||
-      (tablesBySchema.value[schemaKey(connectionId, schema.name)] ?? []).some((table) =>
-        pattern.test(table.name),
-      ),
+  if (!pattern) return true
+  return schemasOf(connectionId).some((schema) => schemaBright(connectionId, schema.name))
+}
+
+function schemaBright(connectionId: string, schemaName: string): boolean {
+  const pattern = namePattern.value
+  if (!pattern) return true
+  return (
+    pattern.test(schemaName) ||
+    tablesOf(connectionId, schemaName).some((table) => pattern.test(table.name))
   )
 }
 
-function visibleTablesOf(connectionId: string, schemaName: string): TableMeta[] {
-  const tables = tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
+function tableBright(tableName: string): boolean {
   const pattern = namePattern.value
-  if (!pattern || pattern.test(schemaName)) return tables
-  return tables.filter((table) => pattern.test(table.name))
+  return !pattern || pattern.test(tableName)
 }
 
-/** During an active query, a schema whose loaded tables match renders
- *  expanded so the matching rows are actually visible. A schema that
- *  matches by its own name stays collapsed — its matching tables are
- *  unknown relevance, and expanding it would dump the whole list. The
- *  real expansion sets are untouched, so clearing the query restores
- *  the tree shape. */
-function isSearchRevealed(connectionId: string, schemaName: string): boolean {
+// --- keyboard navigation (roving tabindex) ---
+// The selection doubles as the cursor: the selected row owns the tree's
+// single tab stop, and the arrows move the selection. Focus visibility
+// rides the same highlight — the cursor row is always the selected row,
+// so no separate focus ring is drawn. The flattened visible tree below
+// is the track they walk — it restates the template's nesting
+// conditions, so the two must change together.
+
+type TreeRow =
+  | { level: 'connection'; key: string; connectionId: string }
+  | { level: 'schema'; key: string; connectionId: string; schema: string }
+  | { level: 'table'; key: string; connectionId: string; schema: string; table: string }
+  | { level: 'column'; key: string; connectionId: string; schema: string; table: string }
+
+const LEVEL_DEPTH: Record<TreeLevel, number> = {
+  connection: 0,
+  schema: 1,
+  table: 2,
+  column: 3,
+}
+
+const visibleRows = computed<TreeRow[]>(() => {
+  const rows: TreeRow[] = []
+  for (const connection of visibleConnections.value) {
+    rows.push({ level: 'connection', key: connection.id, connectionId: connection.id })
+    if (!expandedConnections.value.has(connection.id)) continue
+    for (const schema of schemasOf(connection.id)) {
+      const schemaRowKey = schemaKey(connection.id, schema.name)
+      rows.push({ level: 'schema', key: schemaRowKey, connectionId: connection.id, schema: schema.name })
+      if (!expandedSchemas.value.has(schemaRowKey)) continue
+      for (const table of tablesOf(connection.id, schema.name)) {
+        const tableRowKey = tableKey(connection.id, schema.name, table.name)
+        rows.push({
+          level: 'table',
+          key: tableRowKey,
+          connectionId: connection.id,
+          schema: schema.name,
+          table: table.name,
+        })
+        if (!expandedTables.value.has(tableRowKey)) continue
+        for (const column of columnsByTable.value[tableRowKey] ?? []) {
+          rows.push({
+            level: 'column',
+            key: columnKey(connection.id, schema.name, table.name, column.name),
+            connectionId: connection.id,
+            schema: schema.name,
+            table: table.name,
+          })
+        }
+      }
+    }
+  }
+  return rows
+})
+
+/** The track ↑/↓ walk. During an active query it shrinks to the rows
+ *  whose own name matches — the searched surfaces only, so the walk
+ *  hops hit to hit; connections and columns never name-match. Without
+ *  a query every row walks. */
+const walkRows = computed<TreeRow[]>(() => {
   const pattern = namePattern.value
-  if (!pattern || pattern.test(schemaName)) return false
-  const tables = tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
-  return tables.some((table) => pattern.test(table.name))
+  if (!pattern) return visibleRows.value
+  return visibleRows.value.filter((row) =>
+    row.level === 'schema' ? pattern.test(row.schema) : row.level === 'table' ? pattern.test(row.table) : false,
+  )
+})
+
+/** 1-based position of the selection on the walk track, 0 when nothing
+ *  is selected — the counter's left number. Reads the selection only:
+ *  a computed cannot track DOM focus, so the Tab-landed fallback used
+ *  by the walk itself does not apply here. */
+const walkIndex = computed(() => {
+  const selected = selectedNode.value
+  if (!selected) return 0
+  return walkRows.value.findIndex((row) => row.level === selected.level && row.key === selected.key) + 1
+})
+
+/** The row that owns the tree's single tab stop: the selected row while
+ *  it renders, else the first row — nothing selected, or the selection
+ *  hides inside a collapsed branch. */
+const tabStopRow = computed<TreeRow | null>(() => {
+  const index = cursorIndex()
+  if (index !== -1) return visibleRows.value[index]
+  return visibleRows.value[0] ?? null
+})
+
+function rowTabIndex(level: TreeLevel, key: string): number {
+  const stop = tabStopRow.value
+  return stop !== null && stop.level === level && stop.key === key ? 0 : -1
+}
+
+/** Row identity tag for DOM lookup. The level prefix keeps the four
+ *  per-level key formats from ever colliding in one attribute. */
+function dataRowKey(level: TreeLevel, key: string): string {
+  return `${level}:${key}`
+}
+
+function rowElement(level: TreeLevel, key: string): HTMLElement | null {
+  return (
+    treeScroll.value?.querySelector<HTMLElement>(
+      `[data-row-key="${CSS.escape(dataRowKey(level, key))}"]`,
+    ) ?? null
+  )
+}
+
+/** Move DOM focus to a row and bring it into view; the caller has
+ *  already moved the selection. */
+function focusRow(level: TreeLevel, key: string): void {
+  const el = rowElement(level, key)
+  el?.focus({ preventScroll: true })
+  el?.scrollIntoView({ block: 'nearest' })
+}
+
+/** The selection's index within `track`; -1 when nothing on it is
+ *  selected. With no selection at all, the row holding DOM focus
+ *  counts — Tab can land on a row before anything is selected. */
+function selectedRowIndex(track: TreeRow[]): number {
+  const selected = selectedNode.value
+  if (selected) {
+    return track.findIndex((row) => row.level === selected.level && row.key === selected.key)
+  }
+  const focused = document.activeElement
+  if (focused instanceof HTMLElement && treeScroll.value?.contains(focused)) {
+    const key = focused.getAttribute('data-row-key')
+    if (key) {
+      return track.findIndex((row) => dataRowKey(row.level, row.key) === key)
+    }
+  }
+  return -1
+}
+
+function cursorIndex(): number {
+  return selectedRowIndex(visibleRows.value)
+}
+
+/** The selected row as a visible-rows entry, so the per-level actions
+ *  read its identifiers instead of parsing the key. Null when the
+ *  selection is unset or filtered out of the render. */
+function cursorRow(): TreeRow | null {
+  const index = cursorIndex()
+  return index === -1 ? null : visibleRows.value[index]
+}
+
+/** ↑/↓ walk the track and take the selection with them — the keyboard
+ *  twin of a click. With no selection on the track, ↓ starts at the
+ *  first row and ↑ at the last; both ends clamp. */
+function moveCursor(delta: number): void {
+  const track = walkRows.value
+  if (track.length === 0) return
+  const index = selectedRowIndex(track)
+  const next =
+    index === -1
+      ? delta > 0
+        ? 0
+        : track.length - 1
+      : Math.max(0, Math.min(track.length - 1, index + delta))
+  const row = track[next]
+  selectNode(row.level, row.key)
+  focusRow(row.level, row.key)
+}
+
+/** Typing auto-locates. Forced (a fresh search): the first hit always
+ *  takes the selection. Unforced (append-narrowing): the current
+ *  selection keeps its place while it stays on the track. The jump
+ *  re-frames the view with the hit at the top — nearest-edge scrolling
+ *  would park it cramped at the bottom — and DOM focus stays with the
+ *  query. */
+function locateFirstHit(force: boolean): void {
+  // No query, no locate: a separator-only query (null pattern) or a
+  // cleared one must not grab the first row — including when this runs
+  // after an in-flight preload completes.
+  if (!namePattern.value) return
+  const track = walkRows.value
+  if (track.length === 0) return
+  if (!force && selectedRowIndex(track) !== -1) return
+  const row = track[0]
+  selectNode(row.level, row.key)
+  rowElement(row.level, row.key)?.scrollIntoView({ block: 'start' })
+}
+
+/** →: expand a collapsed branch (the loaders fetch what is missing), or
+ *  step into the first child of an expanded one. Leaf rows stay put. */
+function expandCursorRow(): void {
+  const row = cursorRow()
+  if (!row || row.level === 'column') return
+  const expanded =
+    row.level === 'connection'
+      ? expandedConnections.value.has(row.key)
+      : row.level === 'schema'
+        ? expandedSchemas.value.has(row.key)
+        : expandedTables.value.has(row.key)
+  if (!expanded) {
+    if (row.level === 'connection') {
+      const connection = connections.value.find((entry) => entry.id === row.connectionId)
+      if (connection) void toggleConnection(connection)
+    } else if (row.level === 'schema') {
+      void toggleSchema(row.connectionId, row.schema)
+    } else {
+      void toggleTable(row.connectionId, row.schema, row.table)
+    }
+    return
+  }
+  // Expanded: step in only when a child follows on the walk track —
+  // the same track moveCursor walks. During a query that track is
+  // hits only; judging against the full render instead would step
+  // toward rows moveCursor cannot reach.
+  const index = selectedRowIndex(walkRows.value)
+  const next = index === -1 ? undefined : walkRows.value[index + 1]
+  if (next && LEVEL_DEPTH[next.level] > LEVEL_DEPTH[row.level]) moveCursor(1)
+}
+
+/** ←: collapse an expanded branch, or jump to the parent of a collapsed
+ *  one (a connection row has no parent and stays put). */
+function collapseCursorRow(): void {
+  const row = cursorRow()
+  if (!row || row.level === 'connection') return
+  if (row.level === 'schema' && expandedSchemas.value.has(row.key)) {
+    void toggleSchema(row.connectionId, row.schema)
+    return
+  }
+  if (row.level === 'table' && expandedTables.value.has(row.key)) {
+    void toggleTable(row.connectionId, row.schema, row.table)
+    return
+  }
+  // Collapsed, or a column leaf: back to the parent row.
+  const depth = LEVEL_DEPTH[row.level]
+  const rows = visibleRows.value
+  for (let i = cursorIndex() - 1; i >= 0; i--) {
+    if (LEVEL_DEPTH[rows[i].level] < depth) {
+      selectNode(rows[i].level, rows[i].key)
+      focusRow(rows[i].level, rows[i].key)
+      return
+    }
+  }
+}
+
+/** Enter mirrors the row's double-click: connection and schema rows
+ *  toggle, a table row opens its data. The selection moves first,
+ *  matching the click pair that precedes a double-click. Columns copy
+ *  their name once that action exists; until then Enter only selects. */
+function activateCursorRow(): void {
+  const row = cursorRow()
+  if (!row) return
+  selectNode(row.level, row.key)
+  focusRow(row.level, row.key)
+  if (row.level === 'connection') {
+    const connection = connections.value.find((entry) => entry.id === row.connectionId)
+    if (connection) void toggleConnection(connection)
+  } else if (row.level === 'schema') {
+    void toggleSchema(row.connectionId, row.schema)
+  } else if (row.level === 'table') {
+    workspace.openTable(row.connectionId, row.schema, row.table)
+  }
 }
 
 /** FK edges indexed by table key. */
@@ -598,9 +965,7 @@ async function revealTable(connectionId: string, schemaName: string, tableName: 
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
   if (!(await ensureTables(connectionId, schemaName))) return
   await nextTick()
-  treeScroll.value
-    ?.querySelector(`[data-table-key="${tableKey(connectionId, schemaName, tableName)}"]`)
-    ?.scrollIntoView({ block: 'center' })
+  rowElement('table', tableKey(connectionId, schemaName, tableName))?.scrollIntoView({ block: 'center' })
 }
 
 /** Reveal a schema (a query tab carries no table): expand down to the
@@ -611,9 +976,7 @@ async function revealSchema(connectionId: string, schemaName: string): Promise<v
   if (!(await ensureSchemas(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
   await nextTick()
-  treeScroll.value
-    ?.querySelector(`[data-schema-key="${schemaKey(connectionId, schemaName)}"]`)
-    ?.scrollIntoView({ block: 'center' })
+  rowElement('schema', schemaKey(connectionId, schemaName))?.scrollIntoView({ block: 'center' })
 }
 
 /** Refill the expansion sets from sessionStorage and refetch the
@@ -863,6 +1226,10 @@ function openExportFromMenu(): void {
         @input="onSearchInput"
         @keydown="onSearchKeydown"
       />
+      <!-- hit counter for the locate walk: position / total -->
+      <span v-if="query" class="shrink-0 text-3xs tabular-nums text-muted-foreground">
+        {{ walkIndex }}/{{ walkRows.length }}
+      </span>
       <button
         v-if="query"
         class="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
@@ -898,7 +1265,7 @@ function openExportFromMenu(): void {
       ref="treeScroll"
       role="tree"
       class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
-      tabindex="0"
+      tabindex="-1"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
       @keydown="onTreeKeydown"
@@ -925,9 +1292,14 @@ function openExportFromMenu(): void {
                loading) + name + readonly badge -->
           <button
             role="treeitem"
-            class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
-            :class="isSelectedNode('connection', connection.id) ? 'bg-accent/80' : ''"
-            :aria-expanded="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
+            class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left"
+            :class="[
+              isSelectedNode('connection', connection.id) ? 'bg-accent/80' : 'hover:bg-foreground/5',
+              connectionBright(connection.id) ? '' : 'opacity-50',
+            ]"
+            :tabindex="rowTabIndex('connection', connection.id)"
+            :data-row-key="dataRowKey('connection', connection.id)"
+            :aria-expanded="expandedConnections.has(connection.id)"
             :aria-selected="isSelectedNode('connection', connection.id)"
             :title="connectionTitle(connection)"
             @click="selectNode('connection', connection.id)"
@@ -977,25 +1349,21 @@ function openExportFromMenu(): void {
           </button>
 
           <!-- schemas -->
-          <div
-            v-if="expandedConnections.has(connection.id) || isConnectionSearchRevealed(connection.id)"
-            role="group"
-            class="ml-4"
-          >
-            <div v-for="schema in visibleSchemasOf(connection.id)" :key="schema.name" role="none">
+          <div v-if="expandedConnections.has(connection.id)" role="group" class="ml-4">
+            <div v-for="schema in schemasOf(connection.id)" :key="schema.name" role="none">
               <button
                 role="treeitem"
-                class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
-                :class="
+                class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left"
+                :class="[
                   isSelectedNode('schema', schemaKey(connection.id, schema.name))
                     ? 'bg-accent/80'
-                    : ''
-                "
+                    : 'hover:bg-foreground/5',
+                  schemaBright(connection.id, schema.name) ? '' : 'opacity-50',
+                ]"
+                :tabindex="rowTabIndex('schema', schemaKey(connection.id, schema.name))"
+                :data-row-key="dataRowKey('schema', schemaKey(connection.id, schema.name))"
                 :data-schema-key="schemaKey(connection.id, schema.name)"
-                :aria-expanded="
-                  expandedSchemas.has(schemaKey(connection.id, schema.name)) ||
-                  isSearchRevealed(connection.id, schema.name)
-                "
+                :aria-expanded="expandedSchemas.has(schemaKey(connection.id, schema.name))"
                 :aria-selected="isSelectedNode('schema', schemaKey(connection.id, schema.name))"
                 @click="selectNode('schema', schemaKey(connection.id, schema.name))"
                 @dblclick="toggleSchema(connection.id, schema.name)"
@@ -1025,7 +1393,11 @@ function openExportFromMenu(): void {
                   class="truncate"
                   :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
                 >
-                  {{ schema.name }}
+                  <span
+                    v-for="(part, i) in nameParts(schema.name)"
+                    :key="i"
+                    :class="part.hit ? 'font-semibold' : ''"
+                  >{{ part.text }}</span>
                 </span>
                 <span
                   v-if="tablesBySchema[schemaKey(connection.id, schema.name)]"
@@ -1037,15 +1409,20 @@ function openExportFromMenu(): void {
 
               <!-- tables -->
               <div
-                v-if="expandedSchemas.has(schemaKey(connection.id, schema.name)) || isSearchRevealed(connection.id, schema.name)"
+                v-if="expandedSchemas.has(schemaKey(connection.id, schema.name))"
                 role="group"
                 class="ml-4"
               >
-                <div v-for="table in visibleTablesOf(connection.id, schema.name)" :key="table.name" role="none">
+                <div v-for="table in tablesOf(connection.id, schema.name)" :key="table.name" role="none">
                   <button
                     role="treeitem"
-                    class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
-                    :class="tableRowClass(tableKey(connection.id, schema.name, table.name))"
+                    class="group flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left"
+                    :class="[
+                      tableRowClass(tableKey(connection.id, schema.name, table.name)),
+                      tableBright(table.name) ? '' : 'opacity-50',
+                    ]"
+                    :tabindex="rowTabIndex('table', tableKey(connection.id, schema.name, table.name))"
+                    :data-row-key="dataRowKey('table', tableKey(connection.id, schema.name, table.name))"
                     :data-table-key="tableKey(connection.id, schema.name, table.name)"
                     :aria-expanded="expandedTables.has(tableKey(connection.id, schema.name, table.name))"
                     :aria-selected="
@@ -1077,7 +1454,13 @@ function openExportFromMenu(): void {
                       />
                     </span>
                     <TableIcon class="size-4 shrink-0 text-muted-foreground" />
-                    <span class="truncate">{{ table.name }}</span>
+                    <span class="truncate">
+                      <span
+                        v-for="(part, i) in nameParts(table.name)"
+                        :key="i"
+                        :class="part.hit ? 'font-semibold' : ''"
+                      >{{ part.text }}</span>
+                    </span>
                     <!-- passive marker: this table is on the ER canvas -->
                     <span
                       v-if="isTableShown(connection.id, schema.name, table.name)"
@@ -1106,11 +1489,18 @@ function openExportFromMenu(): void {
                       v-for="column in columnsByTable[tableKey(connection.id, schema.name, table.name)] ?? []"
                       :key="column.name"
                       role="treeitem"
-                      class="flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left hover:bg-foreground/5"
-                      :class="
+                      class="flex h-6 w-full cursor-pointer items-center gap-1 rounded px-1.5 text-left"
+                      :class="[
                         isSelectedNode('column', columnKey(connection.id, schema.name, table.name, column.name))
                           ? 'bg-accent/80'
-                          : ''
+                          : 'hover:bg-foreground/5',
+                        tableBright(table.name) ? '' : 'opacity-50',
+                      ]"
+                      :tabindex="
+                        rowTabIndex('column', columnKey(connection.id, schema.name, table.name, column.name))
+                      "
+                      :data-row-key="
+                        dataRowKey('column', columnKey(connection.id, schema.name, table.name, column.name))
                       "
                       :aria-selected="
                         isSelectedNode('column', columnKey(connection.id, schema.name, table.name, column.name))
