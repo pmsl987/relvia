@@ -140,7 +140,7 @@ function parseStoredExpansion(raw: string | null): StoredExpansion | null {
     )
   }
   return {
-    connections: stringEntries(candidate.connections, ['id']),
+    connections: stringEntries(candidate.connections, ['id']) as StoredExpansion['connections'],
     schemas: stringEntries(candidate.schemas, ['connectionId', 'schema']) as StoredExpansion['schemas'],
     tables: stringEntries(candidate.tables, ['connectionId', 'schema', 'table']) as StoredExpansion['tables'],
   }
