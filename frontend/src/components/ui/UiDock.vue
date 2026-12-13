@@ -59,7 +59,7 @@ onBeforeUnmount(() => {
 
 <template>
   <template v-if="open">
-    <UiResizeHandle direction="col" class="shrink-0" @mousedown="onDragStart" />
+    <UiResizeHandle direction="col" align="start" class="shrink-0" @mousedown="onDragStart" />
     <aside
       ref="panel"
       class="flex shrink-0 flex-col overflow-hidden bg-card"
