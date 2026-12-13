@@ -59,12 +59,12 @@ function isStale(relation: Relation): boolean {
         </span>
         <span
           v-if="relation.from_connection_id !== relation.to_connection_id"
-          class="shrink-0 rounded bg-info/15 px-1 text-4xs text-info-text"
+          class="shrink-0 rounded bg-info/12 px-1 text-4xs text-info-text"
         >
           ×2
         </span>
         <span class="shrink-0 rounded bg-primary/10 px-1 text-4xs text-primary">{{ relation.type }}</span>
-        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/10 px-1 text-4xs text-error-text">
+        <span v-if="isStale(relation)" class="shrink-0 rounded bg-error/12 px-1 text-4xs text-error-text">
           {{ t('relations.stale') }}
         </span>
         <span class="ml-auto flex shrink-0 items-center gap-0.5">

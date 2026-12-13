@@ -121,7 +121,10 @@ if (primaryCount > PRIMARY_BUDGET) {
 // on card in both themes. The semantic fills (warning/success/error/
 // info) are exempt — they tint backs and washes, not text; their -text
 // variants are the readable pair. Parsed from style.css so the check
-// tracks the real tokens, not a copied list.
+// tracks the real tokens, and the resolver evaluates the derivation
+// formulas the status-color rule system ships (var() references and
+// oklch-from channel deltas), so the audit follows the rule, not a
+// copied snapshot of it.
 const CONTRAST_MIN = 4.5
 const CONTRAST_PAIRS = [
   ['foreground', 'card'],
@@ -136,15 +139,95 @@ function blockTokens(css, opener) {
   const start = css.indexOf(opener)
   const end = css.indexOf('}', start)
   const tokens = {}
-  for (const match of css.slice(start, end).matchAll(/--([a-z-]+):\s*(#[0-9a-fA-F]{6})\b/g)) {
-    tokens[match[1]] = match[2]
+  for (const match of css.slice(start, end).matchAll(/--([a-z-]+):\s*([^;]+);/g)) {
+    tokens[match[1]] = match[2].trim()
   }
   return tokens
 }
 
+// sRGB ↔ oklch via the standard oklab transforms.
+function srgbToLinear(c) {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+}
+function linearToSrgb(c) {
+  const v = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055
+  return Math.min(1, Math.max(0, v))
+}
+function hexToOklch(hex) {
+  const rgb = [1, 3, 5].map((i) => srgbToLinear(parseInt(hex.slice(i, i + 2), 16) / 255))
+  const l = 0.4122214708 * rgb[0] + 0.5363325363 * rgb[1] + 0.0514459929 * rgb[2]
+  const m = 0.2119034982 * rgb[0] + 0.6806995451 * rgb[1] + 0.1073969566 * rgb[2]
+  const s = 0.0883024619 * rgb[0] + 0.2817188376 * rgb[1] + 0.6299787005 * rgb[2]
+  const [lr, mr, sr] = [Math.cbrt(l), Math.cbrt(m), Math.cbrt(s)]
+  const L = 0.2104542553 * lr + 0.793617785 * mr - 0.0040720468 * sr
+  const A = 1.9779984951 * lr - 2.428592205 * mr + 0.4505937099 * sr
+  const B = 0.0259040371 * lr + 0.7827717662 * mr - 0.808675766 * sr
+  return { l: L, c: Math.hypot(A, B), h: (Math.atan2(B, A) * 180) / Math.PI }
+}
+function oklchToHex(l, c, h) {
+  const rad = (h * Math.PI) / 180
+  const a = c * Math.cos(rad)
+  const b = c * Math.sin(rad)
+  const lr = l + 0.3963377774 * a + 0.2158037573 * b
+  const mr = l - 0.1055613458 * a - 0.0638541728 * b
+  const sr = l - 0.0894841775 * a - 1.291485548 * b
+  const [lc, mc, sc] = [lr ** 3, mr ** 3, sr ** 3]
+  const rgb = [
+    4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
+    -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
+    -0.0041960863 * lc - 0.7034186147 * mc + 1.707614701 * sc,
+  ]
+  return `#${rgb
+    .map(linearToSrgb)
+    .map((v) => Math.round(v * 255))
+    .map((v) => v.toString(16).padStart(2, '0'))
+    .join('')}`
+}
+
+// The channel deltas the stylesheet ships: `l - 0.2`, `min(l + 0.12, 1)`,
+// `c * 0.85`, or the bare channel. Anything else fails resolution and
+// the check reports it loudly instead of skipping.
+function evalChannel(expr, kind, value) {
+  const form = expr.replaceAll(' ', '')
+  if (form === kind) return value
+  let m = new RegExp(`^${kind}-([\\d.]+)$`).exec(form)
+  if (m) return value - parseFloat(m[1])
+  m = new RegExp(`^min\\(${kind}\\+([\\d.]+),1\\)$`).exec(form)
+  if (m) return Math.min(value + parseFloat(m[1]), 1)
+  m = new RegExp(`^${kind}\\*([\\d.]+)$`).exec(form)
+  if (m) return value * parseFloat(m[1])
+  return null
+}
+
+function resolveColor(value, tokens, depth = 0) {
+  if (depth > 8 || value === undefined) return null
+  const form = value.trim()
+  if (/^#[0-9a-fA-F]{6}$/.test(form)) return form
+  const varRef = /^var\(--([a-z-]+)\)$/.exec(form)
+  if (varRef) {
+    const next = tokens[varRef[1]]
+    return next ? resolveColor(next, tokens, depth + 1) : null
+  }
+  // The calc content allows one nesting level (min(l + 0.12, 1)).
+  const ok =
+    /^oklch\(from\s+(\S+)\s+calc\(((?:[^()]|\([^()]*\))+)\)\s+(calc\(((?:[^()]|\([^()]*\))+)\)|c)\s+h\)$/.exec(
+      form,
+    )
+  if (ok) {
+    const base = resolveColor(ok[1], tokens, depth + 1)
+    if (!base) return null
+    const { l, c, h } = hexToOklch(base)
+    const nl = evalChannel(ok[2], 'l', l)
+    const nc = evalChannel(ok[4] ?? 'c', 'c', c)
+    if (nl === null || nc === null || nl < 0) return null
+    return oklchToHex(nl, nc, h)
+  }
+  return null
+}
+
 function luminance(hex) {
   const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-  const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)))
+  const linear = channels.map(srgbToLinear)
   return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
 }
 
@@ -155,17 +238,22 @@ function contrast(a, b) {
 }
 
 const styleCss = readFileSync(join(SRC, 'style.css'), 'utf8')
-for (const [theme, opener] of [
-  ['light', ':root {'],
-  ['dark', '.dark {'],
+const lightTokens = blockTokens(styleCss, ':root {')
+// The dark lookup inherits the light table so var() references into
+// :root-only tokens (--success-base and friends) resolve.
+const darkTokens = { ...lightTokens, ...blockTokens(styleCss, '.dark {') }
+for (const [theme, tokens] of [
+  ['light', lightTokens],
+  ['dark', darkTokens],
 ]) {
-  const tokens = blockTokens(styleCss, opener)
   for (const [fg, bg] of CONTRAST_PAIRS) {
-    if (!tokens[fg] || !tokens[bg]) {
-      violations.push(`style.css ${theme}: --${fg} or --${bg} missing for the contrast check`)
+    const fgColor = resolveColor(tokens[fg], tokens)
+    const bgColor = resolveColor(tokens[bg], tokens)
+    if (!fgColor || !bgColor) {
+      violations.push(`style.css ${theme}: cannot resolve --${fg} or --${bg} for the contrast check`)
       continue
     }
-    const ratio = contrast(tokens[fg], tokens[bg])
+    const ratio = contrast(fgColor, bgColor)
     if (ratio < CONTRAST_MIN) {
       violations.push(
         `style.css ${theme}: --${fg} on --${bg} contrasts ${ratio.toFixed(2)}:1 ` +

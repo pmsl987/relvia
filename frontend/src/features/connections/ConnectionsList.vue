@@ -126,14 +126,14 @@ onMounted(load)
             <span class="truncate text-sm font-medium">{{ config.name }}</span>
             <span
               v-if="config.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning-text"
+              class="shrink-0 rounded-full bg-warning/12 px-1.5 py-px text-4xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
             <span
               v-if="testResult[config.id]"
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
-              :class="testResult[config.id].ok ? 'bg-success/10 text-success-text' : 'bg-error/10 text-error-text'"
+              :class="testResult[config.id].ok ? 'bg-success/12 text-success-text' : 'bg-error/12 text-error-text'"
             >
               {{ testResult[config.id].text }}
             </span>

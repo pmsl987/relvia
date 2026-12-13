@@ -160,8 +160,8 @@ export function useFontPrefs() {
 
 /** Hierarchy prefs: the chrome tone offset and the shadow strength,
  * per theme — the user-facing successor of the old dev calibration
- * dial. Tone (-100..100) walks the chrome (background) between two
- * fixed endpoints around the shipped token; one shadow knob (0..100,
+ * dial. Tone (-100..100) walks the chrome (background) between the
+ * stylesheet's derived tone anchors; one shadow knob (0..100,
  * the tint's alpha percent) drives both directional shadows. Defaults
  * write no overrides, so stylesheet token changes keep reaching users
  * who never touched the dials. */
@@ -180,13 +180,6 @@ const HIERARCHY_DEFAULT: Record<'light' | 'dark', HierarchyPrefs> = {
   light: { tone: 0, shadow: 13 },
   dark: { tone: 0, shadow: 65 },
 }
-// Tone endpoints as rgb triples (not hex literals — the audit greps
-// those): the values ±100 resolves to, relative to the shipped
-// chrome tone.
-const HIERARCHY_EDGE = {
-  light: { shallower: [0xe9, 0xed, 0xf5], deeper: [0xcc, 0xd4, 0xde] },
-  dark: { shallower: [0x1a, 0x24, 0x33], deeper: [0x06, 0x09, 0x0f] },
-} as const
 
 function initialHierarchy(): Record<'light' | 'dark', HierarchyPrefs> {
   try {
@@ -233,14 +226,15 @@ function applyHierarchy(): void {
   const { tone, shadow } = hierarchy.value[mode]
   if (tone === 0) root.removeProperty('--background')
   else {
-    const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
-    const k = Math.abs(tone) / 100
-    const base = mode === 'dark' ? [0x0a, 0x0e, 0x15] : [0xe4, 0xe9, 0xf0]
-    const hex = base
-      .map((v, i) => Math.round(v + (edge[i] - v) * k))
-      .map((v) => v.toString(16).padStart(2, '0'))
-      .join('')
-    root.setProperty('--background', `#${hex}`)
+    // The dial owns only the share: color-mix composes the
+    // stylesheet's own anchors against its base, so the palette lives
+    // in one place (style.css) and retunes keep flowing through.
+    const share = `${Math.abs(tone).toFixed(1)}%`
+    const anchor = tone < 0 ? 'var(--tone-shallower)' : 'var(--tone-deeper)'
+    root.setProperty(
+      '--background',
+      `color-mix(in oklab, ${anchor} ${share}, var(--background-base))`,
+    )
   }
   if (shadow === HIERARCHY_DEFAULT[mode].shadow) {
     root.removeProperty('--sheet-shadow')

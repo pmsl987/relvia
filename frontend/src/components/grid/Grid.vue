@@ -1606,7 +1606,7 @@ onBeforeUnmount(() => {
  *  zebra stripe is the fallback (a view tint, not a state — odd rows
  *  only, so the first row keeps the card's own). */
 const ROW_TONE_CLASS: Record<RowTone, string> = {
-  'row-deleted': 'bg-error/15',
+  'row-deleted': 'bg-error/12',
   'row-moved': 'bg-muted/50',
   'row-focused': 'bg-primary/10',
   'row-hovered': 'bg-muted/40',
@@ -2313,7 +2313,7 @@ defineExpose({
             />
             <span
               v-if="headerDecorations(view.index).includes('primary-key')"
-              class="ml-0.5 rounded bg-warning/15 px-1 text-4xs font-semibold text-warning-text"
+              class="ml-0.5 rounded bg-warning/12 px-1 text-4xs font-semibold text-warning-text"
             >
               PK
             </span>
@@ -2487,7 +2487,7 @@ defineExpose({
               view.left > 0 ? 'border-l border-border/25' : '',
               isMagnitudeType(view.column.type) ? 'text-right' : '',
               !view.pinned && cellSetHas(changedCells, virtualRow.index, view.index)
-                ? 'bg-success/15'
+                ? 'bg-success/12'
                 : '',
               view.column.name === revealedColumn ? 'column-flash' : '',
               headerDragged === view.column.name ? 'z-10' : '',

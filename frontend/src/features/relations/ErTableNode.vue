@@ -153,7 +153,7 @@ function togglePin(): void {
         {{ table.name }}
       </span>
       <span
-        class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info-text"
+        class="shrink-0 rounded bg-info/12 px-1 text-4xs font-semibold text-info-text"
         :title="connectionLabel"
       >
         {{ connectionLabel }}

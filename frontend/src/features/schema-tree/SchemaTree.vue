@@ -230,7 +230,7 @@ function driverIconState(connectionId: string): 'brand' | 'muted' | 'error' {
  *  stay dim (never-probed gray). */
 function schemaIconTone(connectionId: string, schemaName: string): string {
   return tablesBySchema.value[schemaKey(connectionId, schemaName)]
-    ? 'text-success-icon'
+    ? 'text-success'
     : 'text-muted-foreground/60'
 }
 
@@ -959,7 +959,7 @@ function openExportFromMenu(): void {
             <span class="truncate font-medium">{{ connection.name }}</span>
             <span
               v-if="connection.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-3xs font-medium text-warning-text"
+              class="shrink-0 rounded-full bg-warning/12 px-1.5 py-px text-3xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
@@ -968,8 +968,8 @@ function openExportFromMenu(): void {
               class="shrink-0 rounded-full px-1.5 py-px text-3xs font-medium"
               :class="
                 connectionTests[connection.id].ok
-                  ? 'bg-success/10 text-success-text'
-                  : 'bg-error/10 text-error-text'
+                  ? 'bg-success/12 text-success-text'
+                  : 'bg-error/12 text-error-text'
               "
             >
               {{ connectionTests[connection.id].text }}
@@ -1135,14 +1135,14 @@ function openExportFromMenu(): void {
                       />
                       <span
                         v-if="column.is_primary"
-                        class="inline-flex items-center gap-0.5 rounded bg-warning/15 px-1 text-3xs font-semibold text-warning-text"
+                        class="inline-flex items-center gap-0.5 rounded bg-warning/12 px-1 text-3xs font-semibold text-warning-text"
                       >
                         <KeyRound class="size-2.5" />
                         PK
                       </span>
                       <span
                         v-if="foreignKeyOf(tableKey(connection.id, schema.name, table.name), column.name)"
-                        class="inline-flex items-center gap-0.5 rounded bg-info/15 px-1 text-3xs font-semibold text-info-text"
+                        class="inline-flex items-center gap-0.5 rounded bg-info/12 px-1 text-3xs font-semibold text-info-text"
                         :title="`${table.name}.${column.name} → ${fkReference(tableKey(connection.id, schema.name, table.name), column.name)}`"
                       >
                         <GitBranch class="size-2.5" />
