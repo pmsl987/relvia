@@ -29,7 +29,6 @@ function apply(): void {
   document.documentElement.classList.toggle('dark', dark)
   localStorage.setItem(KEY, mode.value)
   applyPack()
-  applySurface()
   applyHierarchy()
 }
 
@@ -232,24 +231,11 @@ function applyHierarchy(): void {
     return
   }
   const { tone, shadow } = hierarchy.value[mode]
-  if (tone === 0) {
-    // Only clear when no style layer owns the background below —
-    // retro writes its own in both modes, and a blind remove used
-    // to wipe it.
-    if (surface.value !== 'retro') root.removeProperty('--background')
-  } else {
+  if (tone === 0) root.removeProperty('--background')
+  else {
     const edge = tone < 0 ? HIERARCHY_EDGE[mode].shallower : HIERARCHY_EDGE[mode].deeper
     const k = Math.abs(tone) / 100
-    // The tone dial offsets whichever surface preset is active — the
-    // chrome base follows the preset's baseline.
-    const base =
-      mode === 'dark'
-        ? surface.value === 'retro'
-          ? [0x07, 0x0a, 0x10]
-          : [0x0a, 0x0e, 0x15]
-        : surface.value === 'retro'
-          ? [0xdf, 0xe5, 0xee]
-          : [0xe4, 0xe9, 0xf0]
+    const base = mode === 'dark' ? [0x0a, 0x0e, 0x15] : [0xe4, 0xe9, 0xf0]
     const hex = base
       .map((v, i) => Math.round(v + (edge[i] - v) * k))
       .map((v) => v.toString(16).padStart(2, '0'))
@@ -284,7 +270,7 @@ export function useHierarchyPrefs() {
 
 /** Grid line strength: how visible the data grid's row rules are
  *  (0 = none, 100 = full border weight). The color derives from
- *  --border, so themes and presets retune it for free — the knob owns
+ *  --border, so themes and packs retune it for free — the knob owns
  *  only the share. Global on purpose: an alpha percent reads the same
  *  in both themes, unlike tone/shadow whose palettes differ. Default
  *  writes no override, so stylesheet retunes keep reaching users who
@@ -317,83 +303,10 @@ export function useGridLine() {
   }
 }
 
-/** Surface presets: named looks over the surface tokens, owned by the
- * default palette — under a pack they stand down entirely (a pack
- * ships its official colors untouched; the preset resumes when the
- * pack switches off). 'modern' is the shipped palette — it writes
- * nothing, so stylesheet changes keep flowing. 'retro' is the
- * separation-pulled-apart look (the 2026-11-20 retune, kept as a
- * fixed snapshot against later palette drift). Written per active
- * theme — inline overrides beat both stylesheet blocks, so the other
- * theme's entries must be cleared, never left behind. */
-export type SurfacePreset = 'modern' | 'retro'
-
-const SURFACE_KEY = 'kingfisher.surface'
-const SURFACE_PROPS = ['--background', '--muted', '--accent', '--border', '--input'] as const
-const SURFACE_TOKENS: Record<SurfacePreset, Partial<Record<'light' | 'dark', Record<string, string>>>> = {
-  modern: {},
-  retro: {
-    light: {
-      '--background': '#dfe5ee',
-      '--muted': '#d3dbe7',
-      '--accent': '#c2cddd',
-      '--border': '#cbd4e2',
-      '--input': '#cbd4e2',
-    },
-    dark: {
-      '--background': '#070a10',
-      '--muted': '#223046',
-      '--accent': '#2a3c57',
-      '--border': '#33455f',
-      '--input': '#33455f',
-    },
-  },
-}
-
-function initialSurface(): SurfacePreset {
-  const saved = localStorage.getItem(SURFACE_KEY)
-  // Values from the pre-rename build map onto their same look.
-  if (saved === 'solid' || saved === 'retro') return 'retro'
-  if (saved === 'fresh' || saved === 'modern') return 'modern'
-  return 'modern'
-}
-
-const surface = ref<SurfacePreset>(initialSurface())
-
-function applySurface(): void {
-  localStorage.setItem(SURFACE_KEY, surface.value)
-  const el = document.documentElement
-  // The axis owns the default palette only. Under a pack nothing is
-  // written here: applyPack just wrote the pack's own tokens, and the
-  // pack ships its official colors untouched — the preset resumes
-  // through the same apply() once the pack switches off.
-  if (pack.value !== 'default') return
-  const mode = el.classList.contains('dark') ? 'dark' : 'light'
-  const tokens = SURFACE_TOKENS[surface.value][mode] ?? {}
-  for (const prop of SURFACE_PROPS) {
-    if (prop in tokens) el.style.setProperty(prop, tokens[prop])
-    else el.style.removeProperty(prop)
-  }
-}
-
-export function useSurfacePreset() {
-  applySurface()
-  return {
-    surface,
-    setSurface: (next: SurfacePreset) => {
-      surface.value = next
-      // The full apply() repaints the stack — under the default
-      // palette the new preset takes effect, under a pack it stands
-      // down (the pick persists and resumes when the pack is off).
-      apply()
-    },
-  }
-}
-
 /** Theme packs: a named whole-app palette — chrome, primary, and the
  *  editor colors in one table (the IDEA-theme model). 'default' is
- *  the shipped look and writes nothing: the light/dark pick, surface
- *  preset, and tone dial all stay active. Every other pack brings its
+ *  the shipped look and writes nothing: the light/dark pick and tone
+ *  dial all stay active. Every other pack brings its
  *  own brightness (it drives the dark class) and replaces the full
  *  token set while it is on, and those default-look controls stand
  *  down until the pack is switched off — a pack is its official
