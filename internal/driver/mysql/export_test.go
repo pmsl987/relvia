@@ -261,7 +261,7 @@ func TestJsonSinkShapes(t *testing.T) {
 	if got, want := write(jsonRules(false)), "{\"a\":1}\n{\"a\":2}\n"; got != want {
 		t.Errorf("NDJSON: got %q, want %q", got, want)
 	}
-	if got, want := write(jsonRules(true)), "[\n  {\"a\":1},\n  {\"a\":2}\n]\n"; got != want {
+	if got, want := write(jsonRules(true)), "[\n  {\n    \"a\": 1\n  },\n  {\n    \"a\": 2\n  }\n]\n"; got != want {
 		t.Errorf("indented array: got %q, want %q", got, want)
 	}
 }

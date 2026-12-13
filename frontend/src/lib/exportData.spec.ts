@@ -101,7 +101,7 @@ describe('toJsonRecords', () => {
   })
 
   it('escape non-ASCII rewrites string text to \\uXXXX', () => {
-    const json = toJsonRecords(['名'], [['中𝄞']], { escapeNonAscii: true })
+    const json = toJsonRecords(['名'], [['中文𝄞']], { escapeNonAscii: true })
     expect(json).toBe('{"\\u540d":"\\u4e2d\\u6587\\ud834\\udd1e"}\n')
   })
 })
