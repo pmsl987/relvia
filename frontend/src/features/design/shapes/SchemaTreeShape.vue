@@ -34,9 +34,15 @@ const loadingNotes = [
   'A known-empty schema needs no spinner: green icon, no chevron glyph, slot reserved',
 ]
 const searchingNotes = [
-  'Scope = opened connections: no data, no match — unopened and failed connections dim like any non-hit',
-  'The hit bolds, takes the selection, and the counter reports the walk position',
-  'Loading rows dim too — in-flight data is not searchable yet',
+  'Filter, not locate: only the name hits and their ancestor paths render — the candidate list is the tree itself',
+  'No auto-jump: typing never selects, scrolls, or steals focus (the counter reads 0/1 until the user walks)',
+  'The reveal is render-only — clearing restores the tree; a search-time selection adds its own reveal',
+  'Columns are neither hits nor paths: an expanded table reads as a leaf while the query is active',
+  'The hit wash is the warning 40% recipe, the same named step the SQL editor uses',
+]
+const emptyNotes = [
+  'Zero hits say so in one muted line — the tree must not read as broken or as still loading',
+  'Opened-but-quiet connections vanish (searched, genuinely absent); unopened ones stay as muted rows marking the scope',
 ]
 </script>
 
@@ -275,7 +281,7 @@ const searchingNotes = [
         <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
           <Search class="size-3 shrink-0 text-muted-foreground" />
           <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-foreground">use</div>
-          <span class="shrink-0 text-3xs tabular-nums text-muted-foreground">1/1</span>
+          <span class="shrink-0 text-3xs tabular-nums text-muted-foreground">0/1</span>
           <span class="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
             <X class="size-3" />
           </span>
@@ -290,6 +296,8 @@ const searchingNotes = [
           </span>
         </div>
         <div class="relative flex-1 overflow-auto p-1 text-2xs">
+          <!-- the filtered render: only the hit and its ancestor paths
+               exist — everything else is simply not rendered -->
           <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
             <span class="flex size-4 shrink-0 items-center justify-center">
               <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
@@ -311,107 +319,63 @@ const searchingNotes = [
               <span class="truncate font-medium">shop</span>
             </div>
             <div class="ml-4">
-              <div class="group flex h-6 w-full items-center gap-1 rounded bg-accent/80 px-1.5 text-left">
+              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
                 <span class="flex size-4 shrink-0 items-center justify-center">
-                  <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
+                  <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
                 </span>
                 <TableIcon class="size-4 shrink-0 text-primary" />
                 <span class="truncate">
-                  <span class="font-semibold">use</span>rs
+                  <span class="search-hit">use</span>rs
                 </span>
                 <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
                   <span class="tabular-nums text-muted-foreground">1,234</span>
                 </span>
               </div>
-              <div class="ml-4">
-                <div class="flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
-                  <span class="size-4 shrink-0"></span>
-                  <span class="size-4 shrink-0"></span>
-                  <span class="truncate font-semibold">id</span>
-                  <span
-                    class="inline-flex items-center gap-0.5 rounded bg-warning/12 px-1 text-3xs font-semibold text-warning-text"
-                  >
-                    <KeyRound class="size-2.5" />
-                    PK
-                  </span>
-                  <span class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground">int</span>
-                </div>
-                <div class="flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
-                  <span class="size-4 shrink-0"></span>
-                  <span class="size-4 shrink-0"></span>
-                  <span class="truncate">user_id</span>
-                  <span
-                    class="inline-flex items-center gap-0.5 rounded bg-info/12 px-1 text-3xs font-semibold text-info-text"
-                  >
-                    <GitBranch class="size-2.5" />
-                    FK
-                  </span>
-                  <span class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground">int</span>
-                </div>
-                <div class="flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
-                  <span class="size-4 shrink-0"></span>
-                  <span class="size-4 shrink-0"></span>
-                  <span class="truncate">created_at</span>
-                  <span class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground">datetime</span>
-                </div>
-              </div>
-              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-                <span class="flex size-4 shrink-0 items-center justify-center">
-                  <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
-                </span>
-                <TableIcon class="size-4 shrink-0 text-primary" />
-                <span class="truncate">v_sales</span>
-                <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-                  <span class="font-medium text-info-text">V</span>
-                </span>
-              </div>
-              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-                <span class="flex size-4 shrink-0 items-center justify-center">
-                  <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
-                </span>
-                <TableIcon class="size-4 shrink-0 text-primary" />
-                <span class="truncate">order_items</span>
-              </div>
-            </div>
-            <!-- a loading row dims with everything else -->
-            <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-              <span class="flex size-4 shrink-0 items-center justify-center">
-                <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
-              </span>
-              <Loader2 class="size-4 shrink-0 animate-spin text-muted-foreground" />
-              <span class="truncate font-medium">staging</span>
-            </div>
-            <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-              <span class="size-4 shrink-0"></span>
-              <Database class="size-4 shrink-0 text-success" />
-              <span class="truncate font-medium">empty_db</span>
-            </div>
-            <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-              <span class="flex size-4 shrink-0 items-center justify-center">
-                <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
-              </span>
-              <Database class="size-4 shrink-0 text-success" />
-              <span class="truncate text-muted-foreground">information_schema</span>
+              <!-- a hit renders as a leaf: columns hide under the query
+                   and return with the expansion state on clear -->
             </div>
           </div>
-          <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
+          <!-- an unopened connection stays as a muted row: it was never
+               searched, so its silence says nothing (scope boundary) -->
+          <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
             <span class="flex size-4 shrink-0 items-center justify-center">
               <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
             </span>
             <UiDriverIcon driver="mysql" state="muted" class="size-4" />
-            <span class="truncate font-medium">Warehouse</span>
-          </div>
-          <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left opacity-50">
-            <span class="flex size-4 shrink-0 items-center justify-center">
-              <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
-            </span>
-            <UiDriverIcon driver="mysql" state="error" class="size-4" />
-            <span class="truncate font-medium">Broken Host</span>
+            <span class="truncate text-muted-foreground">Warehouse</span>
           </div>
         </div>
       </div>
       <template #notes>
         {{ searchingNotes.join(' · ') }}
+      </template>
+    </DocSection>
+
+    <DocSection title="Empty result">
+      <div class="flex max-w-md flex-col border border-border bg-card">
+        <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
+          <Search class="size-3 shrink-0 text-muted-foreground" />
+          <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-foreground">zzz</div>
+          <span class="shrink-0 text-3xs tabular-nums text-muted-foreground">0/0</span>
+          <span class="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
+            <X class="size-3" />
+          </span>
+          <span class="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
+            <Network class="size-3" />
+          </span>
+          <span class="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
+            <Settings2 class="size-3" />
+          </span>
+          <span class="flex size-6 shrink-0 items-center justify-center text-muted-foreground">
+            <Plus class="size-3" />
+          </span>
+        </div>
+        <div class="relative flex-1 overflow-auto p-1 text-2xs">
+          <p class="px-2 py-1 text-3xs text-muted-foreground">No matches</p>
+        </div>
+      </div>
+      <template #notes>
+        {{ emptyNotes.join(' · ') }}
       </template>
     </DocSection>
   </DocShell>

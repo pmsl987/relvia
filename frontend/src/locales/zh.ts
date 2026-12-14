@@ -70,6 +70,7 @@ export default {
     empty: '先在「数据库连接」里创建连接',
     searchPlaceholder: '搜索…',
     searchClear: '清除搜索',
+    noMatches: '没有匹配',
   },
   cellMenu: {
     related: '关联表',

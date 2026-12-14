@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Schema, TableMeta } from '@/api/metadata'
-import { searchHits } from './schemaTree'
+import { buildSearchFilter } from './schemaTree'
 
 const connections = [{ id: 'c1' }, { id: 'c2' }]
 
@@ -18,32 +18,29 @@ const tables: Record<string, TableMeta[]> = {
   'c2:archive': [{ schema: 'archive', name: 'orders_2023', kind: 'view', rows_est: 0 }],
 }
 
-describe('searchHits', () => {
-  it('collects schema and table hits under an opened connection', () => {
-    const hits = searchHits(connections, schemas, tables, /order/i)
-    expect(hits).toEqual([
-      { connectionId: 'c1', schema: 'shop', table: 'orders' },
-      { connectionId: 'c1', schema: 'shop', table: 'order_items' },
-      { connectionId: 'c2', schema: 'archive', table: 'orders_2023' },
+describe('buildSearchFilter', () => {
+  it('collects matching tables under their schema path', () => {
+    const model = buildSearchFilter(connections, schemas, tables, /order/i)
+    expect(model.get('c1')).toEqual([
+      { schema: { name: 'shop' }, tables: [tables['c1:shop'][0], tables['c1:shop'][1]] },
+    ])
+    expect(model.get('c2')).toEqual([
+      { schema: { name: 'archive' }, tables: [tables['c2:archive'][0]] },
     ])
   })
 
-  it('matches a schema with no tables of its own', () => {
-    const hits = searchHits(connections, schemas, tables, /^audit$/)
-    expect(hits).toEqual([{ connectionId: 'c1', schema: 'audit' }])
+  it('keeps a schema whose own name matches even without matching tables', () => {
+    const model = buildSearchFilter(connections, schemas, tables, /^audit$/)
+    expect(model.get('c1')).toEqual([{ schema: { name: 'audit' }, tables: [] }])
   })
 
-  it('keeps hits inside collapsed branches', () => {
-    // Expansion is a view concern the helper never sees; c2 stays
-    // unexpanded in the tree yet its loaded names must match.
-    const hits = searchHits(connections, schemas, tables, /2023/)
-    expect(hits).toEqual([{ connectionId: 'c2', schema: 'archive', table: 'orders_2023' }])
+  it('never pulls a schema-hit whole table list — only name matches render', () => {
+    const model = buildSearchFilter(connections, schemas, tables, /^shop$/)
+    expect(model.get('c1')).toEqual([{ schema: { name: 'shop' }, tables: [] }])
   })
 
   it('excludes unopened connections by construction', () => {
-    // c3 was never opened: no schema list, no name list — nothing to
-    // match, so a miss over opened connections is a miss on the server.
-    const hits = searchHits([...connections, { id: 'c3' }], schemas, tables, /archive/)
-    expect(hits).toEqual([{ connectionId: 'c2', schema: 'archive' }])
+    const model = buildSearchFilter([...connections, { id: 'c3' }], schemas, tables, /archive/)
+    expect(model.has('c3')).toBe(false)
   })
 })

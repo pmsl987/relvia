@@ -72,6 +72,7 @@ export default {
     empty: 'Create a connection first under "Database Connections"',
     searchPlaceholder: 'Search…',
     searchClear: 'Clear search',
+    noMatches: 'No matches',
   },
   cellMenu: {
     related: 'Related',

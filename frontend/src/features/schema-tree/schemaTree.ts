@@ -21,38 +21,39 @@ export function sortSchemas(schemas: Schema[]): Schema[] {
   })
 }
 
-/** One search hit: a schema, or a table inside its schema. */
-export interface SearchHit {
-  connectionId: string
-  schema: string
-  /** Absent on a schema-level hit. */
-  table?: string
+/** One rendered schema of the filtered tree: the schema row (a name
+ *  match, or the path to matching tables) and the tables that render
+ *  under it — only the tables whose own name matches. */
+export interface SearchFilterEntry {
+  schema: Schema
+  tables: TableMeta[]
 }
 
-/** The query's hit track: every schema and table name match across the
- *  opened connections, collapsed branches included — the opened
- *  connection's whole name list is searchable wherever it sits in the
- *  tree. An unopened connection contributes nothing (no data loaded),
- *  which is what makes the search's scope read true: a miss within
- *  opened connections is a miss on the server. */
-export function searchHits(
+/** The filtered tree over the loaded names: per connection, only the
+ *  schemas that match or carry matching tables, and under each only
+ *  the matching tables — a schema-level hit never pulls its whole
+ *  table list (typing a common letter must not force-render tens of
+ *  thousands of rows). An unopened connection contributes nothing (no
+ *  data loaded), which is what makes the search's scope read true: a
+ *  miss within opened connections is a miss on the server. */
+export function buildSearchFilter(
   connections: { id: string }[],
   schemasByConnection: Record<string, Schema[]>,
   tablesBySchema: Record<string, TableMeta[]>,
   pattern: RegExp,
-): SearchHit[] {
-  const hits: SearchHit[] = []
+): Map<string, SearchFilterEntry[]> {
+  const byConnection = new Map<string, SearchFilterEntry[]>()
   for (const connection of connections) {
+    const entries: SearchFilterEntry[] = []
     for (const schema of schemasByConnection[connection.id] ?? []) {
-      if (pattern.test(schema.name)) {
-        hits.push({ connectionId: connection.id, schema: schema.name })
-      }
-      for (const table of tablesBySchema[`${connection.id}:${schema.name}`] ?? []) {
-        if (pattern.test(table.name)) {
-          hits.push({ connectionId: connection.id, schema: schema.name, table: table.name })
-        }
+      const tables = (tablesBySchema[`${connection.id}:${schema.name}`] ?? []).filter((table) =>
+        pattern.test(table.name),
+      )
+      if (pattern.test(schema.name) || tables.length > 0) {
+        entries.push({ schema, tables })
       }
     }
+    if (entries.length > 0) byConnection.set(connection.id, entries)
   }
-  return hits
+  return byConnection
 }

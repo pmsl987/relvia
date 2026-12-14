@@ -430,3 +430,10 @@ body {
 .pane-edge {
   box-shadow: 2px 0 4px -2px color-mix(in oklab, var(--foreground) 30%, transparent);
 }
+
+/* Search-hit wash (design.md: warning 40%/70% are the named search-hit
+   steps, outside the pale-fill system). The CodeMirror theme carries
+   its own copies for the editor's matches. */
+.search-hit {
+  background: color-mix(in srgb, var(--warning) 40%, transparent);
+}
