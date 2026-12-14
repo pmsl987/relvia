@@ -169,9 +169,24 @@ function parseStoredExpansion(raw: string | null): StoredExpansion | null {
 
 function persistExpansion(): void {
   if (isDesktop()) return
+  // The connection id ends at the key's first ':' and carries no ':'
+  // itself; a table key past that point is ambiguous to split — the
+  // separators are legal inside a name — so its names come back by
+  // matching against the loaded lists instead.
   const splitKey = (key: string): { connectionId: string; rest: string } => {
     const i = key.indexOf(':')
     return { connectionId: key.slice(0, i), rest: key.slice(i + 1) }
+  }
+  const tableEntryOf = (key: string): StoredExpansion['tables'][number] | null => {
+    const { connectionId } = splitKey(key)
+    for (const schema of schemasByConnection.value[connectionId] ?? []) {
+      for (const table of tablesBySchema.value[schemaKey(connectionId, schema.name)] ?? []) {
+        if (tableKey(connectionId, schema.name, table.name) === key) {
+          return { connectionId, schema: schema.name, table: table.name }
+        }
+      }
+    }
+    return null
   }
   const saved: StoredExpansion = {
     connections: [...expandedConnections.value].map((id) => ({ id })),
@@ -179,10 +194,9 @@ function persistExpansion(): void {
       const { connectionId, rest } = splitKey(key)
       return { connectionId, schema: rest }
     }),
-    tables: [...expandedTables.value].map((key) => {
-      const { connectionId, rest } = splitKey(key)
-      const dot = rest.indexOf('.')
-      return { connectionId, schema: rest.slice(0, dot), table: rest.slice(dot + 1) }
+    tables: [...expandedTables.value].flatMap((key) => {
+      const entry = tableEntryOf(key)
+      return entry ? [entry] : []
     }),
   }
   try {
@@ -212,15 +226,25 @@ const loadingNodes = ref(new Set<string>())
  *  collide. Anchor for future row actions (context menu). */
 type TreeLevel = 'connection' | 'schema' | 'table' | 'column'
 
-const selectedNode = ref<{ level: TreeLevel; key: string } | null>(null)
+/** The selection carries the structured names beside the key: the key
+ *  formats collide when an identifier contains a separator (schema
+ *  "a.b" re-parses as table "a" + "b"), so reveal must never recover
+ *  the path from the key. */
+type SelectedNode =
+  | { level: 'connection'; key: string }
+  | { level: 'schema'; key: string; connectionId: string; schema: string }
+  | { level: 'table'; key: string; connectionId: string; schema: string; table: string }
+  | { level: 'column'; key: string; connectionId: string; schema: string; table: string }
+
+const selectedNode = ref<SelectedNode | null>(null)
 
 /** Set when the selection changes under an active query — the search
  *  picked something, so clearing the query owes it a reveal. */
 let pickedDuringSearch = false
 
-function selectNode(level: TreeLevel, key: string): void {
+function selectNode(selection: SelectedNode): void {
   if (queryActive.value) pickedDuringSearch = true
-  selectedNode.value = { level, key }
+  selectedNode.value = selection
 }
 
 function isSelectedNode(level: TreeLevel, key: string): boolean {
@@ -372,9 +396,8 @@ watch(query, (value, previous) => {
 
 /** Reveal the search-time selection: expand its path and scroll the
  *  row into view — the same "take me there" a tab reveal performs.
- *  Row identifiers come from the selection key, whose formats are the
- *  documented per-level ones (the row itself may not render after the
- *  tree is restored). */
+ *  The path comes from the selection's structured names; the row
+ *  itself may not render after the tree is restored. */
 async function revealSelected(): Promise<void> {
   const selected = selectedNode.value
   if (!selected || selected.level === 'column') return
@@ -385,17 +408,11 @@ async function revealSelected(): Promise<void> {
     revealRow('connection', selected.key, 'center')
     return
   }
-  const split = selected.key.indexOf(':')
-  if (split === -1) return
-  const connectionId = selected.key.slice(0, split)
-  const rest = selected.key.slice(split + 1)
-  expandedConnections.value.add(connectionId)
+  expandedConnections.value.add(selected.connectionId)
   if (selected.level === 'schema') {
     expandedSchemas.value.add(selected.key)
   } else {
-    const dot = rest.indexOf('.')
-    if (dot === -1) return
-    expandedSchemas.value.add(schemaKey(connectionId, rest.slice(0, dot)))
+    expandedSchemas.value.add(schemaKey(selected.connectionId, selected.schema))
   }
   await nextTick()
   revealRow(selected.level, selected.key, 'center')
@@ -703,15 +720,31 @@ const visibleRows = computed<TreeRow[]>(() => {
 // a px constant like the grid's ROW_HEIGHT would freeze the tree
 // against the zoom. The window math reads scrollTop relative to the
 // first row (the container's top inset excluded); the ref stores the
-// raw position and the conversions live at the two call sites.
+// raw position and the conversions live at the call sites.
+
+const ROW_HEIGHT_REM = 1.5 // h-6
+const PAD_TOP_REM = 0.25 // p-1's top inset
 
 const rootFontSizePx = computed(() => (Number(uiScale.value) / 100) * SCALE_BASE_PX)
-const rowHeightPx = computed(() => 1.5 * rootFontSizePx.value) // h-6
-const padTopPx = computed(() => 0.25 * rootFontSizePx.value) // p-1's top inset
+const rowHeightPx = computed(() => ROW_HEIGHT_REM * rootFontSizePx.value)
+const padTopPx = computed(() => PAD_TOP_REM * rootFontSizePx.value)
 const totalSizePx = computed(() => visibleRows.value.length * rowHeightPx.value)
 
 const scrollTopPx = ref(0)
 const viewportHeightPx = ref(0)
+
+// A scale change remaps every row's height while scrollTop stays
+// absolute, so a deep scroll would land thousands of rows away from
+// the rows on screen. Keep the row at the viewport's top edge under
+// it: convert its index from the old geometry to the new and rewrite
+// the scroll position (the assignment clamps against the content).
+watch(rootFontSizePx, (_size, previous) => {
+  const el = treeScroll.value
+  if (!el || !previous) return
+  const anchor = Math.round((el.scrollTop - PAD_TOP_REM * previous) / (ROW_HEIGHT_REM * previous))
+  el.scrollTop = Math.max(0, anchor * rowHeightPx.value + padTopPx.value)
+  scrollTopPx.value = el.scrollTop
+})
 
 const windowRange = computed(() =>
   visibleRowRange(
@@ -803,13 +836,16 @@ const walkIndex = computed(() => {
   return walkRows.value.findIndex((row) => row.level === selected.level && row.key === selected.key) + 1
 })
 
-/** The row aria-activedescendant points at: the selected row while it
- *  renders, else the first row — nothing selected, or the selection
- *  hides inside a collapsed branch. */
+/** The row aria-activedescendant points at: the selected row while the
+ *  window mounts it, else the window's first row — nothing selected,
+ *  the selection hidden inside a collapsed branch, or scrolled outside
+ *  the window. The id must name a mounted row; one that left the DOM
+ *  strands the announcement. */
 const activeRow = computed<TreeRow | null>(() => {
   const index = cursorIndex()
-  if (index !== -1) return visibleRows.value[index]
-  return visibleRows.value[0] ?? null
+  const range = windowRange.value
+  if (index !== -1 && index >= range.start && index < range.end) return visibleRows.value[index]
+  return windowRows.value[0] ?? null
 })
 
 const activeRowId = computed<string | undefined>(() => {
@@ -928,7 +964,7 @@ function moveCursor(delta: number): void {
         : track.length - 1
       : Math.max(0, Math.min(track.length - 1, index + delta))
   const row = track[next]
-  selectNode(row.level, row.key)
+  selectNode(row)
   revealRow(row.level, row.key)
 }
 
@@ -980,7 +1016,7 @@ function collapseCursorRow(): void {
   const rows = visibleRows.value
   for (let i = cursorIndex() - 1; i >= 0; i--) {
     if (LEVEL_DEPTH[rows[i].level] < depth) {
-      selectNode(rows[i].level, rows[i].key)
+      selectNode(rows[i])
       revealRow(rows[i].level, rows[i].key)
       return
     }
@@ -995,7 +1031,7 @@ function collapseCursorRow(): void {
 function activateCursorRow(): void {
   const row = cursorRow()
   if (!row) return
-  selectNode(row.level, row.key)
+  selectNode(row)
   revealRow(row.level, row.key)
   if (row.level === 'connection') {
     toggleConnectionRow(row)
@@ -1353,12 +1389,17 @@ const connectionMenu = ref<{ x: number; y: number; connection: ConnConfig } | nu
 const schemaMenu = ref<{ x: number; y: number; connectionId: string; schema: string } | null>(null)
 
 function onConnectionContext(event: MouseEvent, connection: ConnConfig): void {
-  selectNode('connection', connection.id)
+  selectNode({ level: 'connection', key: connection.id })
   connectionMenu.value = { x: event.clientX, y: event.clientY, connection }
 }
 
 function onSchemaContext(event: MouseEvent, connectionId: string, schemaName: string): void {
-  selectNode('schema', schemaKey(connectionId, schemaName))
+  selectNode({
+    level: 'schema',
+    key: schemaKey(connectionId, schemaName),
+    connectionId,
+    schema: schemaName,
+  })
   schemaMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
 }
 
@@ -1536,7 +1577,13 @@ function onTableContext(
   tableName: string,
 ): void {
   // The highlight follows the menu: right-click selects the row it targets.
-  selectNode('table', tableKey(connectionId, schemaName, tableName))
+  selectNode({
+    level: 'table',
+    key: tableKey(connectionId, schemaName, tableName),
+    connectionId,
+    schema: schemaName,
+    table: tableName,
+  })
   tableMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName, table: tableName }
 }
 
@@ -1598,7 +1645,13 @@ function onColumnContext(
   tableName: string,
   columnName: string,
 ): void {
-  selectNode('column', columnKey(connectionId, schemaName, tableName, columnName))
+  selectNode({
+    level: 'column',
+    key: columnKey(connectionId, schemaName, tableName, columnName),
+    connectionId,
+    schema: schemaName,
+    table: tableName,
+  })
   columnMenu.value = {
     x: event.clientX,
     y: event.clientY,
@@ -1755,7 +1808,7 @@ function openExportFromMenu(): void {
            i × rowHeight below the top inset, one rem indent step per
            level (the nested groups' replacement). -->
       <div class="relative" :style="{ height: totalSizePx + 'px' }">
-        <template v-for="(row, i) in windowRows" :key="row.key">
+        <template v-for="(row, i) in windowRows" :key="dataRowKey(row.level, row.key)">
           <!-- connection root: type icon in a status tone (spinner while
                loading) + name + readonly badge -->
           <div
@@ -1769,7 +1822,7 @@ function openExportFromMenu(): void {
             :aria-expanded="expandedConnections.has(row.key) || connectionHasHits(row.connectionId)"
             :aria-selected="isSelectedNode('connection', row.key)"
             :title="connectionTitle(row.meta)"
-            @click="selectNode('connection', row.key)"
+            @click="selectNode(row)"
             @dblclick="toggleConnectionRow(row)"
             @contextmenu.prevent="onRowContext($event, row)"
           >
@@ -1830,7 +1883,7 @@ function openExportFromMenu(): void {
             :class="isSelectedNode('schema', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
             :aria-expanded="schemaRenderOpen(row.connectionId, row.schema)"
             :aria-selected="isSelectedNode('schema', row.key)"
-            @click="selectNode('schema', row.key)"
+            @click="selectNode(row)"
             @dblclick="toggleSchema(row.connectionId, row.schema)"
             @contextmenu.prevent="onRowContext($event, row)"
           >
@@ -1878,7 +1931,7 @@ function openExportFromMenu(): void {
             :aria-expanded="!queryActive && expandedTables.has(row.key)"
             :aria-selected="row.key === activeTableKey || isSelectedNode('table', row.key)"
             :draggable="isRelationsScope()"
-            @click="selectNode('table', row.key)"
+            @click="selectNode(row)"
             @dblclick="openTableFromTree(row.connectionId, row.schema, row.table)"
             @contextmenu.prevent="onRowContext($event, row)"
             @dragstart="onRowDragStart($event, row)"
@@ -1937,7 +1990,7 @@ function openExportFromMenu(): void {
             :class="isSelectedNode('column', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
             :aria-selected="isSelectedNode('column', row.key)"
             :draggable="isRelationsScope()"
-            @click="selectNode('column', row.key)"
+            @click="selectNode(row)"
             @contextmenu.prevent="onRowContext($event, row)"
             @dragstart="onRowDragStart($event, row)"
           >

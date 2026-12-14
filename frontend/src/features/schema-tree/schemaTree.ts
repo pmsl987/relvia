@@ -75,9 +75,8 @@ export type ScrollMode = 'nearest' | 'center'
 
 /** The row-index window covering the viewport, padded by `overscan`
  *  rows on each side. `end` is exclusive — pairs with slice. A
- *  viewport wider than the content (or empty input) yields an empty
- *  window: the math stays honest, mount-order races are the caller's
- *  to smooth over. */
+ *  viewport taller than the content returns the whole list; the only
+ *  empty window is the empty list. The top edge clamps at row 0. */
 export function visibleRowRange(
   scrollTop: number,
   viewportHeight: number,
