@@ -33,6 +33,7 @@ import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
 import IndexPartsShape from './shapes/IndexPartsShape.vue'
 import HeaderShape from './shapes/HeaderShape.vue'
+import SchemaTreeShape from './shapes/SchemaTreeShape.vue'
 import SettingsShape from './shapes/SettingsShape.vue'
 
 // The cell-interaction probe: a live grid over mock data with its
@@ -82,6 +83,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'density', label: 'Density scale', component: DensityRuler },
       { key: 'er-canvas', label: 'ER canvas', component: ErCanvasDoc },
       { key: 'index-parts', label: 'Index parts editor', component: IndexPartsShape },
+      { key: 'schema-tree', label: 'Schema tree', component: SchemaTreeShape },
     ],
   },
   {

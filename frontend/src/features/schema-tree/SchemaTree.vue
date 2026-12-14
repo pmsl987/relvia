@@ -184,6 +184,14 @@ const tablesBySchema = ref<Record<string, TableMeta[]>>({})
 const columnsByTable = ref<Record<string, ColumnMeta[]>>({})
 const foreignKeysByTable = ref<Record<string, FK[]>>({})
 
+/** Row-sized feedback around the child fetches: an in-flight fetch
+ *  spins the row's icon slot. A failed fetch announces through the
+ *  toast and the branch closes again — the failure is transient and
+ *  synchronous with the click, so the standing red icon stays a
+ *  connection-level signal only. Re-expanding is the retry: the cache
+ *  only fills on success, so the next expand refetches. */
+const loadingNodes = ref(new Set<string>())
+
 /** The row a single click or right-click selected — one selection for
  *  the whole tree, tagged by level so the per-level key formats cannot
  *  collide. Anchor for future row actions (context menu). */
@@ -241,6 +249,14 @@ function connectionTitle(connection: ConnConfig): string {
   const base = `${connection.name} · ${connection.driver} · ${connection.host}:${connection.port}`
   const error = connectionError(connection.id)
   return error ? `${base} · ${error}` : base
+}
+
+/** A schema with its table list in hand reads green; without one
+ *  (list still in flight, or its fetch failed) it stays dim. */
+function schemaIconTone(connectionId: string, schemaName: string): string {
+  return tablesBySchema.value[schemaKey(connectionId, schemaName)]
+    ? 'text-success'
+    : 'text-muted-foreground/60'
 }
 
 /** Relations affordances apply to every connection (global canvas). */
@@ -945,12 +961,15 @@ async function ensureOpened(connectionId: string): Promise<boolean> {
 async function ensureTables(connectionId: string, schemaName: string): Promise<boolean> {
   const key = schemaKey(connectionId, schemaName)
   if (tablesBySchema.value[key]) return true
+  loadingNodes.value.add(key)
   try {
     tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
     return true
   } catch (error) {
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     return false
+  } finally {
+    loadingNodes.value.delete(key)
   }
 }
 
@@ -958,9 +977,10 @@ async function ensureColumns(
   connectionId: string,
   schemaName: string,
   tableName: string,
-): Promise<void> {
+): Promise<boolean> {
   const key = tableKey(connectionId, schemaName, tableName)
-  if (columnsByTable.value[key]) return
+  if (columnsByTable.value[key]) return true
+  loadingNodes.value.add(key)
   try {
     const [columns, foreignKeys] = await Promise.all([
       fetchColumns(connectionId, schemaName, tableName),
@@ -968,8 +988,12 @@ async function ensureColumns(
     ])
     columnsByTable.value[key] = columns
     foreignKeysByTable.value[key] = foreignKeys
+    return true
   } catch (error) {
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    return false
+  } finally {
+    loadingNodes.value.delete(key)
   }
 }
 
@@ -983,6 +1007,19 @@ async function toggleConnection(connection: ConnConfig): Promise<void> {
   await ensureOpened(connection.id)
 }
 
+/** A row whose child list is in hand and empty reads as a leaf: no
+ *  chevron, nothing to expand. An absent list is unknown — the
+ *  chevron stays so the expand (and its self-healing fetch) can run. */
+function schemaHasChildren(connectionId: string, schemaName: string): boolean {
+  const list = tablesBySchema.value[schemaKey(connectionId, schemaName)]
+  return list === undefined || list.length > 0
+}
+
+function tableHasChildren(connectionId: string, schemaName: string, tableName: string): boolean {
+  const list = columnsByTable.value[tableKey(connectionId, schemaName, tableName)]
+  return list === undefined || list.length > 0
+}
+
 async function toggleSchema(connectionId: string, schemaName: string): Promise<void> {
   const key = schemaKey(connectionId, schemaName)
   const expanded = expandedSchemas.value
@@ -992,8 +1029,13 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   }
   expanded.add(key)
   // The name list usually filled this already; the per-schema fetch
-  // only runs when it did not (still in flight, or it failed).
-  await ensureTables(connectionId, schemaName)
+  // only runs when it did not (still in flight, or it failed). A fetch
+  // that comes back empty — or fails — closes the branch again: the
+  // row reads as a leaf (empty) or shows its red icon (failed), and
+  // re-expanding is the retry.
+  if (!(await ensureTables(connectionId, schemaName)) || tablesBySchema.value[key].length === 0) {
+    expanded.delete(key)
+  }
 }
 
 async function toggleTable(
@@ -1008,7 +1050,14 @@ async function toggleTable(
     return
   }
   expanded.add(key)
-  await ensureColumns(connectionId, schemaName, tableName)
+  // Same close-on-empty / close-on-failure rule as the schema level:
+  // re-expanding is the retry.
+  if (
+    !(await ensureColumns(connectionId, schemaName, tableName)) ||
+    columnsByTable.value[key].length === 0
+  ) {
+    expanded.delete(key)
+  }
 }
 
 /** Reveal a table in the tree: open its connection if needed (one
@@ -1460,6 +1509,7 @@ function openExportFromMenu(): void {
                 @contextmenu.prevent="onSchemaContext($event, connection.id, schema.name)"
               >
                 <span
+                  v-if="schemaHasChildren(connection.id, schema.name)"
                   class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
                   @click.stop="toggleSchema(connection.id, schema.name)"
                   @dblclick.stop
@@ -1471,7 +1521,18 @@ function openExportFromMenu(): void {
                     "
                   />
                 </span>
-                <Database class="size-4 shrink-0 text-muted-foreground" />
+                <!-- known-empty keeps the slot for the shared row grid:
+                     no glyph reads as "nothing below" -->
+                <span v-else class="size-4 shrink-0"></span>
+                <Loader2
+                  v-if="loadingNodes.has(schemaKey(connection.id, schema.name))"
+                  class="size-4 shrink-0 animate-spin text-muted-foreground"
+                />
+                <Database
+                  v-else
+                  class="size-4 shrink-0"
+                  :class="schemaIconTone(connection.id, schema.name)"
+                />
                 <span
                   class="truncate"
                   :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
@@ -1517,6 +1578,7 @@ function openExportFromMenu(): void {
                     <!-- sole expansion trigger: keeps single-click free for
                          selection and double-click for opening data -->
                     <span
+                      v-if="tableHasChildren(connection.id, schema.name, table.name)"
                       class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
                       @click.stop="toggleTable(connection.id, schema.name, table.name)"
                       @dblclick.stop
@@ -1530,7 +1592,12 @@ function openExportFromMenu(): void {
                         "
                       />
                     </span>
-                    <TableIcon class="size-4 shrink-0 text-muted-foreground" />
+                    <span v-else class="size-4 shrink-0"></span>
+                    <Loader2
+                      v-if="loadingNodes.has(tableKey(connection.id, schema.name, table.name))"
+                      class="size-4 shrink-0 animate-spin text-muted-foreground"
+                    />
+                    <TableIcon v-else class="size-4 shrink-0 text-primary" />
                     <span class="truncate">
                       <span
                         v-for="(part, i) in nameParts(table.name)"
