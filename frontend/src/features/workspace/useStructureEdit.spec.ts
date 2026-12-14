@@ -25,6 +25,7 @@ vi.mock('@/api/metadata', () => ({
   fetchColumns: vi.fn(() => Promise.resolve([])),
   fetchTableInfo: vi.fn(() => Promise.resolve({ properties: [], indexes: [] })),
   invalidateColumns: vi.fn(),
+  invalidateForeignKeys: vi.fn(),
 }))
 vi.mock('@/api/query', () => ({
   cancelQuery: vi.fn(() => Promise.resolve()),
