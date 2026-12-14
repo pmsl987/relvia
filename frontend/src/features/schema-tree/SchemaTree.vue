@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Copy,
   Database,
+  Eye,
   FileOutput,
   GitBranch,
   KeyRound,
@@ -28,6 +29,7 @@ import {
   Plug,
   Plus,
   RotateCw,
+  ScanEye,
   Search,
   Settings2,
   FileText,
@@ -124,6 +126,10 @@ const expandedConnections = ref(new Set<string>())
 const expandedSchemas = ref(new Set<string>())
 const expandedTables = ref(new Set<string>())
 
+/** The view group's expansion, one key per schema that renders the
+ *  group. Default collapsed; the header line alone carries the count. */
+const expandedViewGroups = ref(new Set<string>())
+
 // Browser refresh continues the same tab session, so the expansion
 // state persists in sessionStorage — per-tab by platform semantics: a
 // fresh tab and the desktop shell's launch start clean, which keeps
@@ -135,6 +141,7 @@ const EXPANSION_STORAGE_KEY = 'schema-tree.expansion.v1'
 interface StoredExpansion {
   connections: { id: string }[]
   schemas: { connectionId: string; schema: string }[]
+  viewGroups: { connectionId: string; schema: string }[]
   tables: { connectionId: string; schema: string; table: string }[]
 }
 
@@ -163,6 +170,7 @@ function parseStoredExpansion(raw: string | null): StoredExpansion | null {
   return {
     connections: stringEntries(candidate.connections, ['id']) as StoredExpansion['connections'],
     schemas: stringEntries(candidate.schemas, ['connectionId', 'schema']) as StoredExpansion['schemas'],
+    viewGroups: stringEntries(candidate.viewGroups, ['connectionId', 'schema']) as StoredExpansion['viewGroups'],
     tables: stringEntries(candidate.tables, ['connectionId', 'schema', 'table']) as StoredExpansion['tables'],
   }
 }
@@ -194,6 +202,11 @@ function persistExpansion(): void {
       const { connectionId, rest } = splitKey(key)
       return { connectionId, schema: rest }
     }),
+    viewGroups: [...expandedViewGroups.value].map((key) => {
+      const { connectionId, rest } = splitKey(key)
+      // The group key ends in the `::views` suffix it was built with.
+      return { connectionId, schema: rest.slice(0, -'::views'.length) }
+    }),
     tables: [...expandedTables.value].flatMap((key) => {
       const entry = tableEntryOf(key)
       return entry ? [entry] : []
@@ -206,7 +219,11 @@ function persistExpansion(): void {
   }
 }
 
-watch([expandedConnections, expandedSchemas, expandedTables], persistExpansion, { deep: true })
+watch(
+  [expandedConnections, expandedSchemas, expandedTables, expandedViewGroups],
+  persistExpansion,
+  { deep: true },
+)
 
 const schemasByConnection = ref<Record<string, Schema[]>>({})
 const tablesBySchema = ref<Record<string, TableMeta[]>>({})
@@ -224,7 +241,7 @@ const loadingNodes = ref(new Set<string>())
 /** The row a single click or right-click selected — one selection for
  *  the whole tree, tagged by level so the per-level key formats cannot
  *  collide. Anchor for future row actions (context menu). */
-type TreeLevel = 'connection' | 'schema' | 'table' | 'column'
+type TreeLevel = 'connection' | 'schema' | 'group' | 'table' | 'column'
 
 /** The selection carries the structured names beside the key: the key
  *  formats collide when an identifier contains a separator (schema
@@ -233,6 +250,7 @@ type TreeLevel = 'connection' | 'schema' | 'table' | 'column'
 type SelectedNode =
   | { level: 'connection'; key: string }
   | { level: 'schema'; key: string; connectionId: string; schema: string }
+  | { level: 'group'; key: string; connectionId: string; schema: string }
   | { level: 'table'; key: string; connectionId: string; schema: string; table: string }
   | { level: 'column'; key: string; connectionId: string; schema: string; table: string }
 
@@ -413,6 +431,16 @@ async function revealSelected(): Promise<void> {
     expandedSchemas.value.add(selected.key)
   } else {
     expandedSchemas.value.add(schemaKey(selected.connectionId, selected.schema))
+    // A picked view rides behind its group; the connection is open, so
+    // the name list is in hand and the kind is readable.
+    if (selected.level === 'table') {
+      const picked = tablesBySchema.value[
+        schemaKey(selected.connectionId, selected.schema)
+      ]?.find((table) => table.name === selected.table)
+      if (picked?.kind === 'view') {
+        expandedViewGroups.value.add(viewGroupKey(selected.connectionId, selected.schema))
+      }
+    }
   }
   await nextTick()
   revealRow(selected.level, selected.key, 'center')
@@ -543,6 +571,16 @@ function tableKey(connectionId: string, schemaName: string, tableName: string): 
   return `${connectionId}:${schemaName}.${tableName}`
 }
 
+/** The view group row's key. It can string-collide with another
+ *  format's key — quoted identifiers may carry ':', so schema
+ *  "x::views"'s schema key equals schema "x"'s group key — and that is
+ *  harmless: the formats never compare (separate sets) and never parse
+ *  each other (selection and DOM ids carry the level; persistence
+ *  round-trips each key against its own collection). */
+function viewGroupKey(connectionId: string, schemaName: string): string {
+  return `${connectionId}:${schemaName}::views`
+}
+
 function columnKey(
   connectionId: string,
   schemaName: string,
@@ -654,6 +692,13 @@ function visibleTables(connectionId: string, schemaName: string): TableMeta[] {
   return filtered.find((entry) => entry.schema.name === schemaName)?.tables ?? []
 }
 
+/** Whether the group has members at all — the loaded list decides. An
+ *  empty group renders as a leaf (no chevron) and never expands; the
+ *  tree carries no counts, so emptiness speaks through the chevron. */
+function viewGroupHasMembers(connectionId: string, schemaName: string): boolean {
+  return visibleTables(connectionId, schemaName).some((table) => table.kind === 'view')
+}
+
 // --- keyboard navigation (container-held focus) ---
 // The selection doubles as the cursor: DOM focus lives on the tree
 // container and aria-activedescendant names the cursor row, so a row
@@ -663,29 +708,89 @@ function visibleTables(connectionId: string, schemaName: string): TableMeta[] {
 // no separate focus ring is drawn. visibleRows below is the single
 // render source and the track the arrows walk against.
 
+/** A row's `depth` is its path depth — indent steps and aria-level
+ *  minus one. It cannot derive from the level alone: tables sit at two
+ *  depths (direct schema children vs. members of the view group), and
+ *  so do columns (under a table vs. under a view). */
 type TreeRow =
-  | { level: 'connection'; key: string; connectionId: string; meta: ConnConfig }
-  | { level: 'schema'; key: string; connectionId: string; schema: string }
-  | { level: 'table'; key: string; connectionId: string; schema: string; table: string; meta: TableMeta }
-  | { level: 'column'; key: string; connectionId: string; schema: string; table: string; meta: ColumnMeta }
-
-const LEVEL_DEPTH: Record<TreeLevel, number> = {
-  connection: 0,
-  schema: 1,
-  table: 2,
-  column: 3,
-}
+  | { level: 'connection'; key: string; connectionId: string; depth: number; meta: ConnConfig }
+  | { level: 'schema'; key: string; connectionId: string; schema: string; depth: number }
+  | { level: 'group'; key: string; connectionId: string; schema: string; depth: number }
+  | { level: 'table'; key: string; connectionId: string; schema: string; table: string; depth: number; meta: TableMeta }
+  | { level: 'column'; key: string; connectionId: string; schema: string; table: string; depth: number; meta: ColumnMeta }
 
 const visibleRows = computed<TreeRow[]>(() => {
   const rows: TreeRow[] = []
   for (const connection of visibleConnections.value) {
-    rows.push({ level: 'connection', key: connection.id, connectionId: connection.id, meta: connection })
+    rows.push({
+      level: 'connection',
+      key: connection.id,
+      connectionId: connection.id,
+      depth: 0,
+      meta: connection,
+    })
     if (!expandedConnections.value.has(connection.id) && !connectionHasHits(connection.id)) continue
     for (const schema of visibleSchemas(connection.id)) {
       const schemaRowKey = schemaKey(connection.id, schema.name)
-      rows.push({ level: 'schema', key: schemaRowKey, connectionId: connection.id, schema: schema.name })
+      rows.push({
+        level: 'schema',
+        key: schemaRowKey,
+        connectionId: connection.id,
+        schema: schema.name,
+        depth: 1,
+      })
       if (!schemaRenderOpen(connection.id, schema.name)) continue
-      for (const table of visibleTables(connection.id, schema.name)) {
+      // Views leave the flat list: their group leads, pinned above the
+      // tables — a rule specific to views. At rest the group renders
+      // whenever the name list is in hand, zero views included: the
+      // category stays visible (a loaded-but-empty group reads as a
+      // leaf, chevron slot reserved). Under a query the header renders
+      // only when its kind has hits, and its hits render open — the
+      // filter already picked them, the expansion state stays
+      // untouched.
+      const tables = visibleTables(connection.id, schema.name)
+      const views = tables.filter((table) => table.kind === 'view')
+      const groupKey = viewGroupKey(connection.id, schema.name)
+      const renderGroup = queryActive.value
+        ? views.length > 0
+        : tablesBySchema.value[schemaKey(connection.id, schema.name)] !== undefined
+      if (renderGroup) {
+        rows.push({
+          level: 'group',
+          key: groupKey,
+          connectionId: connection.id,
+          schema: schema.name,
+          depth: 2,
+        })
+        if (views.length > 0 && (queryActive.value || expandedViewGroups.value.has(groupKey))) {
+          for (const view of views) {
+            const viewRowKey = tableKey(connection.id, schema.name, view.name)
+            rows.push({
+              level: 'table',
+              key: viewRowKey,
+              connectionId: connection.id,
+              schema: schema.name,
+              table: view.name,
+              meta: view,
+              depth: 3,
+            })
+            if (queryActive.value || !expandedTables.value.has(viewRowKey)) continue
+            for (const column of columnsByTable.value[viewRowKey] ?? []) {
+              rows.push({
+                level: 'column',
+                key: columnKey(connection.id, schema.name, view.name, column.name),
+                connectionId: connection.id,
+                schema: schema.name,
+                table: view.name,
+                meta: column,
+                depth: 4,
+              })
+            }
+          }
+        }
+      }
+      for (const table of tables) {
+        if (table.kind === 'view') continue
         const tableRowKey = tableKey(connection.id, schema.name, table.name)
         rows.push({
           level: 'table',
@@ -694,6 +799,7 @@ const visibleRows = computed<TreeRow[]>(() => {
           schema: schema.name,
           table: table.name,
           meta: table,
+          depth: 2,
         })
         // Columns are neither hits nor paths — they hide under a query
         // and return with the expansion state on clear.
@@ -706,6 +812,7 @@ const visibleRows = computed<TreeRow[]>(() => {
             schema: schema.name,
             table: table.name,
             meta: column,
+            depth: 3,
           })
         }
       }
@@ -770,7 +877,7 @@ function onTreeScroll(): void {
 function rowStyle(row: TreeRow, index: number): Record<string, string> {
   return {
     top: `${(windowRange.value.start + index) * rowHeightPx.value}px`,
-    left: `${LEVEL_DEPTH[row.level]}rem`,
+    left: `${row.depth}rem`,
     right: '0',
     height: `${rowHeightPx.value}px`,
   }
@@ -811,14 +918,32 @@ const walkRows = computed<TreeRow[]>(() => {
         key: schemaKey(connectionId, entry.schema.name),
         connectionId,
         schema: entry.schema.name,
+        depth: 1,
       })
+      // Views first — the render pins their header above the tables,
+      // and the walk must match what the eye sees. The header itself
+      // is not a hit and stays off the track.
       for (const table of entry.tables) {
+        if (table.kind !== 'view') continue
         rows.push({
           level: 'table',
           key: tableKey(connectionId, entry.schema.name, table.name),
           connectionId,
           schema: entry.schema.name,
           table: table.name,
+          depth: 3,
+          meta: table,
+        })
+      }
+      for (const table of entry.tables) {
+        if (table.kind === 'view') continue
+        rows.push({
+          level: 'table',
+          key: tableKey(connectionId, entry.schema.name, table.name),
+          connectionId,
+          schema: entry.schema.name,
+          table: table.name,
+          depth: 2,
           meta: table,
         })
       }
@@ -916,7 +1041,9 @@ function toggleConnectionRow(row: TreeRow): void {
   if (row.level === 'connection') void toggleConnection(row.meta)
 }
 
-/** Right-click selects the row it targets, then opens its menu. */
+/** Right-click selects the row it targets, then opens its menu. A
+ *  group row takes no menu — it offers no action the schema menu does
+ *  not already cover — so it only takes the selection. */
 function onRowContext(event: MouseEvent, row: TreeRow): void {
   if (row.level === 'connection') {
     onConnectionContext(event, row.meta)
@@ -924,6 +1051,10 @@ function onRowContext(event: MouseEvent, row: TreeRow): void {
   }
   if (row.level === 'schema') {
     onSchemaContext(event, row.connectionId, row.schema)
+    return
+  }
+  if (row.level === 'group') {
+    selectNode(row)
     return
   }
   if (row.level === 'table') {
@@ -978,12 +1109,16 @@ function expandCursorRow(): void {
       ? expandedConnections.value.has(row.key)
       : row.level === 'schema'
         ? expandedSchemas.value.has(row.key)
-        : expandedTables.value.has(row.key)
+        : row.level === 'group'
+          ? expandedViewGroups.value.has(row.key)
+          : expandedTables.value.has(row.key)
   if (!expanded) {
     if (row.level === 'connection') {
       toggleConnectionRow(row)
     } else if (row.level === 'schema') {
       void toggleSchema(row.connectionId, row.schema)
+    } else if (row.level === 'group') {
+      toggleViewGroup(row.connectionId, row.schema)
     } else {
       void toggleTable(row.connectionId, row.schema, row.table)
     }
@@ -995,7 +1130,7 @@ function expandCursorRow(): void {
   // toward rows moveCursor cannot reach.
   const index = selectedRowIndex(walkRows.value)
   const next = index === -1 ? undefined : walkRows.value[index + 1]
-  if (next && LEVEL_DEPTH[next.level] > LEVEL_DEPTH[row.level]) moveCursor(1)
+  if (next && next.depth > row.depth) moveCursor(1)
 }
 
 /** ←: collapse an expanded branch, or jump to the parent of a collapsed
@@ -1007,15 +1142,19 @@ function collapseCursorRow(): void {
     void toggleSchema(row.connectionId, row.schema)
     return
   }
+  if (row.level === 'group' && expandedViewGroups.value.has(row.key)) {
+    toggleViewGroup(row.connectionId, row.schema)
+    return
+  }
   if (row.level === 'table' && expandedTables.value.has(row.key)) {
     void toggleTable(row.connectionId, row.schema, row.table)
     return
   }
   // Collapsed, or a column leaf: back to the parent row.
-  const depth = LEVEL_DEPTH[row.level]
+  const depth = row.depth
   const rows = visibleRows.value
   for (let i = cursorIndex() - 1; i >= 0; i--) {
-    if (LEVEL_DEPTH[rows[i].level] < depth) {
+    if (rows[i].depth < depth) {
       selectNode(rows[i])
       revealRow(rows[i].level, rows[i].key)
       return
@@ -1023,11 +1162,11 @@ function collapseCursorRow(): void {
   }
 }
 
-/** Enter mirrors the row's double-click: connection and schema rows
- *  toggle, a table row opens its data. Column rows have no double-click
- *  action — their copy lives in the right-click menu — so Enter only
- *  selects. The selection moves first, matching the click pair that
- *  precedes a double-click. */
+/** Enter mirrors the row's double-click: connection, schema and group
+ *  rows toggle, a table row opens its data. Column rows have no
+ *  double-click action — their copy lives in the right-click menu —
+ *  so Enter only selects. The selection moves first, matching the
+ *  click pair that precedes a double-click. */
 function activateCursorRow(): void {
   const row = cursorRow()
   if (!row) return
@@ -1037,6 +1176,8 @@ function activateCursorRow(): void {
     toggleConnectionRow(row)
   } else if (row.level === 'schema') {
     void toggleSchema(row.connectionId, row.schema)
+  } else if (row.level === 'group') {
+    toggleViewGroup(row.connectionId, row.schema)
   } else if (row.level === 'table') {
     openTableFromTree(row.connectionId, row.schema, row.table)
   }
@@ -1284,6 +1425,18 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   }
 }
 
+/** The view group's toggle — pure state, no fetch behind it: the
+ *  header only renders once the name list is loaded, so the members
+ *  are already local. An empty group (zero views) is a leaf and does
+ *  not expand. Pinned under a query, like every structure gesture. */
+function toggleViewGroup(connectionId: string, schemaName: string): void {
+  if (queryActive.value) return
+  if (!viewGroupHasMembers(connectionId, schemaName)) return
+  const key = viewGroupKey(connectionId, schemaName)
+  if (expandedViewGroups.value.has(key)) expandedViewGroups.value.delete(key)
+  else expandedViewGroups.value.add(key)
+}
+
 async function toggleTable(
   connectionId: string,
   schemaName: string,
@@ -1321,6 +1474,12 @@ async function revealTable(connectionId: string, schemaName: string, tableName: 
   if (!(await ensureOpened(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
   if (!(await ensureTables(connectionId, schemaName))) return
+  // A view hides inside its collapsed group — the reveal opens the
+  // group too, or the row would not render at all.
+  const target = tablesBySchema.value[schemaKey(connectionId, schemaName)]?.find(
+    (table) => table.name === tableName,
+  )
+  if (target?.kind === 'view') expandedViewGroups.value.add(viewGroupKey(connectionId, schemaName))
   await nextTick()
   revealRow('table', tableKey(connectionId, schemaName, tableName), 'center')
 }
@@ -1352,6 +1511,9 @@ async function restoreExpansion(): Promise<void> {
   }
   for (const { connectionId, schema } of schemas) {
     expandedSchemas.value.add(schemaKey(connectionId, schema))
+  }
+  for (const { connectionId, schema } of saved.viewGroups ?? []) {
+    expandedViewGroups.value.add(viewGroupKey(connectionId, schema))
   }
   for (const { connectionId, schema, table } of tables) {
     expandedTables.value.add(tableKey(connectionId, schema, table))
@@ -1530,6 +1692,9 @@ function dropConnectionState(connectionId: string): void {
   for (const key of [...expandedSchemas.value]) {
     if (key.startsWith(prefix)) expandedSchemas.value.delete(key)
   }
+  for (const key of [...expandedViewGroups.value]) {
+    if (key.startsWith(prefix)) expandedViewGroups.value.delete(key)
+  }
   for (const key of [...expandedTables.value]) {
     if (key.startsWith(prefix)) expandedTables.value.delete(key)
   }
@@ -1568,6 +1733,7 @@ const tableMenu = ref<{
   connectionId: string
   schema: string
   table: string
+  kind: TableMeta['kind']
 } | null>(null)
 
 function onTableContext(
@@ -1584,7 +1750,21 @@ function onTableContext(
     schema: schemaName,
     table: tableName,
   })
-  tableMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName, table: tableName }
+  // The kind rides along — views drop the structure-editor entry (the
+  // editor has nothing to say to a view); the row rendered from the
+  // loaded list, so the lookup always answers.
+  const kind =
+    tablesBySchema.value[schemaKey(connectionId, schemaName)]?.find(
+      (table) => table.name === tableName,
+    )?.kind ?? 'table'
+  tableMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    connectionId,
+    schema: schemaName,
+    table: tableName,
+    kind,
+  }
 }
 
 function openTableFromMenu(): void {
@@ -1815,7 +1995,7 @@ function openExportFromMenu(): void {
             v-if="row.level === 'connection'"
             role="treeitem"
             :id="dataRowKey(row.level, row.key)"
-            :aria-level="LEVEL_DEPTH[row.level] + 1"
+            :aria-level="row.depth + 1"
             :style="rowStyle(row, i)"
             class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
             :class="isSelectedNode('connection', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
@@ -1877,7 +2057,7 @@ function openExportFromMenu(): void {
             v-else-if="row.level === 'schema'"
             role="treeitem"
             :id="dataRowKey(row.level, row.key)"
-            :aria-level="LEVEL_DEPTH[row.level] + 1"
+            :aria-level="row.depth + 1"
             :style="rowStyle(row, i)"
             class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
             :class="isSelectedNode('schema', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
@@ -1919,12 +2099,53 @@ function openExportFromMenu(): void {
             </span>
           </div>
 
+          <!-- view group row: views lead as a collapsible header pinned
+               above the flat table list — a views-specific rule. It
+               keeps the two-slot skeleton, so its label aligns with the
+               table names beside it; the tree carries no counts, so an
+               empty group reads as a leaf (no chevron). -->
+          <div
+            v-else-if="row.level === 'group'"
+            role="treeitem"
+            :id="dataRowKey(row.level, row.key)"
+            :aria-level="row.depth + 1"
+            :style="rowStyle(row, i)"
+            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
+            :class="isSelectedNode('group', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
+            :aria-expanded="
+              viewGroupHasMembers(row.connectionId, row.schema) &&
+              (queryActive || expandedViewGroups.has(row.key))
+            "
+            :aria-selected="isSelectedNode('group', row.key)"
+            @click="selectNode(row)"
+            @dblclick="toggleViewGroup(row.connectionId, row.schema)"
+            @contextmenu.prevent="onRowContext($event, row)"
+          >
+            <span
+              v-if="viewGroupHasMembers(row.connectionId, row.schema)"
+              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+              :class="queryActive ? 'pointer-events-none' : ''"
+              @click.stop="toggleViewGroup(row.connectionId, row.schema)"
+              @dblclick.stop
+            >
+              <ChevronRight
+                class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                :class="queryActive || expandedViewGroups.has(row.key) ? 'rotate-90' : ''"
+              />
+            </span>
+            <!-- known-empty keeps the slot for the shared row grid:
+                 no glyph reads as "nothing below" -->
+            <span v-else class="size-4 shrink-0"></span>
+            <Eye class="size-4 shrink-0 text-info" />
+            <span class="truncate font-medium">{{ t('schemaTree.views') }}</span>
+          </div>
+
           <!-- table row -->
           <div
             v-else-if="row.level === 'table'"
             role="treeitem"
             :id="dataRowKey(row.level, row.key)"
-            :aria-level="LEVEL_DEPTH[row.level] + 1"
+            :aria-level="row.depth + 1"
             :style="rowStyle(row, i)"
             class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
             :class="tableRowClass(row.key)"
@@ -1955,6 +2176,10 @@ function openExportFromMenu(): void {
               v-if="loadingNodes.has(row.key)"
               class="size-4 shrink-0 animate-spin text-muted-foreground"
             />
+            <!-- the icon shape says the object: table vs. view — the
+                 framed eye (ScanEye) marks the member, the plain one
+                 (Eye, on the group header) the category -->
+            <ScanEye v-else-if="row.meta.kind === 'view'" class="size-4 shrink-0 text-info" />
             <TableIcon v-else class="size-4 shrink-0 text-primary" />
             <span class="truncate">
               <span
@@ -1968,10 +2193,9 @@ function openExportFromMenu(): void {
               v-if="isTableShown(row.connectionId, row.schema, row.table)"
               class="size-1.5 shrink-0 rounded-full bg-primary"
             />
-            <!-- metadata slot: view mark and row estimate, right
-                 aligned on the shared grid -->
+            <!-- metadata slot: row estimate, right aligned on the
+                 shared grid -->
             <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-              <span v-if="row.meta.kind === 'view'" class="font-medium text-info-text">V</span>
               <span v-if="row.meta.rows_est > 0" class="tabular-nums text-muted-foreground">
                 {{ row.meta.rows_est.toLocaleString() }}
               </span>
@@ -1984,7 +2208,7 @@ function openExportFromMenu(): void {
             v-else
             role="treeitem"
             :id="dataRowKey(row.level, row.key)"
-            :aria-level="LEVEL_DEPTH[row.level] + 1"
+            :aria-level="row.depth + 1"
             :style="rowStyle(row, i)"
             class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
             :class="isSelectedNode('column', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
@@ -2101,7 +2325,10 @@ function openExportFromMenu(): void {
       </div>
     </UiDialog>
 
-    <!-- table context menu (open data works; DDL opens the shell) -->
+    <!-- table context menu (open data works; DDL opens the shell).
+         Views drop the structure-editor entry — open data / inspect /
+         export / copy / refresh are theirs, design is base-tables'
+         alone. -->
     <UiPopoverMenu
       :open="!!tableMenu"
       :x="tableMenu?.x ?? 0"
@@ -2112,7 +2339,7 @@ function openExportFromMenu(): void {
         <TableIcon class="size-2.5 shrink-0" />
         {{ t('tableMenu.openData') }}
       </UiPopoverItem>
-      <UiPopoverItem @click="designTableFromMenu">
+      <UiPopoverItem v-if="tableMenu?.kind !== 'view'" @click="designTableFromMenu">
         <PencilRuler class="size-2.5 shrink-0" />
         {{ t('tableMenu.designTable') }}
       </UiPopoverItem>

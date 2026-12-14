@@ -12,11 +12,13 @@ import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import {
   ChevronRight,
   Database,
+  Eye,
   GitBranch,
   KeyRound,
   Loader2,
   Network,
   Plus,
+  ScanEye,
   Search,
   Settings2,
   Table as TableIcon,
@@ -25,16 +27,22 @@ import {
 
 const restingNotes = [
   'Row skeleton: one uniform 1.5rem line, gap-1, px-1.5, rounded; two 16px slots (chevron, icon) lead every row, so names align across levels',
-  'Indent: one 1rem positional step per level — schema, table, column each step once (rows sit absolutely placed in the virtual window)',
+  'Indent: one 1rem positional step per path depth — the view group shares the table depth, views sit a step deeper, their columns another',
+  'Views lead as a collapsible group pinned above the flat table list; the group renders whenever the name list is loaded — zero views reads as a leaf line (no chevron, crm)',
+  'The header keeps the two-slot skeleton (chevron, Eye in the type tint, label); default collapsed, expansion is remembered per schema, and the tree carries no counts',
+  'Icon pair, one family in the type tint: the plain Eye on the header names the category, the framed ScanEye on the row the concrete view',
+  'Group interaction mirrors a schema row: click selects, double-click / Enter / arrow-right toggles',
   'Color says data-in-hand only: brand = connection open, green = list in hand (an empty list is still in hand), dim = not in hand, red = connection failure only',
-  'Shape says the object (database / table icon); badges say attributes (V, PK, FK)',
+  'Shape says the object (database / table / view icons); badges say attributes (PK, FK)',
 ]
 const loadingNotes = [
   'Spinners live in the icon slot; the chevron stays and reads expanded while the child list is in flight',
   'A known-empty schema needs no spinner: green icon, no chevron glyph, slot reserved',
+  'A view loads its columns like a table — same spinner slot under the group header, same in-flight read',
 ]
 const searchingNotes = [
   'Filter, not locate: only the name hits and their ancestor paths render — the candidate list is the tree itself',
+  'A group header renders only when its kind has hits; matched tables stay flat (the query below matches no view, so no header)',
   'No auto-jump: typing never selects, scrolls, or steals focus (the counter reads 0/1 until the user walks)',
   'The reveal is render-only — clearing restores the tree; a search-time selection adds its own reveal',
   'Columns are neither hits nor paths: an expanded table reads as a leaf while the query is active',
@@ -88,6 +96,15 @@ const emptyNotes = [
               <span class="truncate font-medium">shop</span>
             </div>
             <div class="ml-4">
+              <!-- the view group, default collapsed: the label alone
+                   marks the category -->
+              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
+                <span class="flex size-4 shrink-0 items-center justify-center">
+                  <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
+                </span>
+                <Eye class="size-4 shrink-0 text-info" />
+                <span class="truncate font-medium">Views</span>
+              </div>
               <div class="group flex h-6 w-full items-center gap-1 rounded bg-accent/80 px-1.5 text-left">
                 <span class="flex size-4 shrink-0 items-center justify-center">
                   <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
@@ -135,17 +152,30 @@ const emptyNotes = [
                   <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
                 </span>
                 <TableIcon class="size-4 shrink-0 text-primary" />
-                <span class="truncate">v_sales</span>
-                <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-                  <span class="font-medium text-info-text">V</span>
-                </span>
+                <span class="truncate">order_items</span>
+              </div>
+            </div>
+            <!-- a schema with zero views: the group still leads, as a
+                 leaf — no chevron, slot reserved -->
+            <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
+              <span class="flex size-4 shrink-0 items-center justify-center">
+                <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
+              </span>
+              <Database class="size-4 shrink-0 text-success" />
+              <span class="truncate font-medium">crm</span>
+            </div>
+            <div class="ml-4">
+              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
+                <span class="size-4 shrink-0"></span>
+                <Eye class="size-4 shrink-0 text-info" />
+                <span class="truncate font-medium">Views</span>
               </div>
               <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
                 <span class="flex size-4 shrink-0 items-center justify-center">
                   <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
                 </span>
                 <TableIcon class="size-4 shrink-0 text-primary" />
-                <span class="truncate">order_items</span>
+                <span class="truncate">customers</span>
               </div>
             </div>
             <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
@@ -230,23 +260,30 @@ const emptyNotes = [
               <span class="truncate font-medium">shop</span>
             </div>
             <div class="ml-4">
-              <!-- columns in flight: spinner, no column rows yet -->
+              <!-- the group expanded: a view loads its columns like a
+                   table — spinner in the icon slot, no rows yet -->
               <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
                 <span class="flex size-4 shrink-0 items-center justify-center">
                   <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
                 </span>
-                <Loader2 class="size-4 shrink-0 animate-spin text-muted-foreground" />
-                <span class="truncate">users</span>
+                <Eye class="size-4 shrink-0 text-info" />
+                <span class="truncate font-medium">Views</span>
               </div>
-              <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
-                <span class="flex size-4 shrink-0 items-center justify-center">
-                  <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
-                </span>
-                <TableIcon class="size-4 shrink-0 text-primary" />
-                <span class="truncate">v_sales</span>
-                <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-                  <span class="font-medium text-info-text">V</span>
-                </span>
+              <div class="ml-4">
+                <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <ChevronRight class="size-3 shrink-0 rotate-90 text-muted-foreground" />
+                  </span>
+                  <Loader2 class="size-4 shrink-0 animate-spin text-muted-foreground" />
+                  <span class="truncate">v_sales</span>
+                </div>
+                <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
+                  <span class="flex size-4 shrink-0 items-center justify-center">
+                    <ChevronRight class="size-3 shrink-0 text-muted-foreground" />
+                  </span>
+                  <ScanEye class="size-4 shrink-0 text-info" />
+                  <span class="truncate">v_monthly</span>
+                </div>
               </div>
               <div class="group flex h-6 w-full items-center gap-1 rounded px-1.5 text-left">
                 <span class="flex size-4 shrink-0 items-center justify-center">

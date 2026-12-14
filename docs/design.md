@@ -88,16 +88,16 @@ SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`
 绘制进 `components/icons/`，对齐 24 viewBox、2px 描边与 currentColor。进行中状态的光标
 用原生 `cursor-progress`。映射：停止 CircleStop；进行中 Loader2 加 `animate-spin`；
 刷新与重试 RotateCw；重置 RotateCcw；撤销 Undo2；提交 Check；删除 Trash2；复制
-Copy；新增 Plus；主键 KeyRound；编辑 SquarePen；展开与收起 ChevronRight 与
+Copy；新增 Plus；主键 KeyRound；视图 ScanEye；视图组 Eye；编辑 SquarePen；展开与收起 ChevronRight 与
 ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；打开或选择文件夹
 FolderOpen；关闭 X；搜索 Search。
 
-树节点图标的颜色分两段语义：连接与库的颜色说状态，表行以下的颜色说对象。连
+树节点图标的颜色分两段语义：连接与库的颜色说状态，其下各行（视图组、表、列）的颜色说对象。连
 接行的驱动品牌色＝已打开，muted＝未打开，error 红＝失败（唯一持续存在的失败
 信号），Loader2＝打开中；库行 success 绿＝表名名单在手，muted（60%）＝名单
-在途或拉取失败；表行 primary＝表的对象色（与 ER 画布的表标识同源）；列行无
-图标。形状说对象，徽章（V、PK、FK）与可空斜体标记（NULL）说属性；视图的图
-标形态另行裁定。
+在途或拉取失败；表行 primary＝表的对象色（与 ER 画布的表标识同源）；视图行
+与视图组头 info＝视图的类型色；列行无图标。形状说对象，徽章（PK、FK）与
+可空斜体标记（NULL）说属性。
 
 ## 交互约定
 

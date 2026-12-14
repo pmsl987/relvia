@@ -71,6 +71,7 @@ export default {
     searchPlaceholder: '搜索…',
     searchClear: '清除搜索',
     noMatches: '没有匹配',
+    views: '视图',
   },
   cellMenu: {
     related: '关联表',

@@ -73,6 +73,7 @@ export default {
     searchPlaceholder: 'Search…',
     searchClear: 'Clear search',
     noMatches: 'No matches',
+    views: 'Views',
   },
   cellMenu: {
     related: 'Related',
