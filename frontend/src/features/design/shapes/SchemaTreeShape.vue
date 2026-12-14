@@ -24,8 +24,8 @@ import {
 } from 'lucide-vue-next'
 
 const restingNotes = [
-  'Row skeleton: h-6, gap-1, px-1.5, rounded; two 16px slots (chevron, icon) lead every row, so names align across levels',
-  'Indent: one ml-4 (16px) per level — schema, table, column each step once',
+  'Row skeleton: one uniform 1.5rem line, gap-1, px-1.5, rounded; two 16px slots (chevron, icon) lead every row, so names align across levels',
+  'Indent: one 1rem positional step per level — schema, table, column each step once (rows sit absolutely placed in the virtual window)',
   'Color says data-in-hand only: brand = connection open, green = list in hand (an empty list is still in hand), dim = not in hand, red = connection failure only',
   'Shape says the object (database / table icon); badges say attributes (V, PK, FK)',
 ]

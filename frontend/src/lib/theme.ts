@@ -51,7 +51,9 @@ export function useTheme() {
 export type UiScale = '80' | '85' | '90' | '95' | '100' | '105' | '110' | '115' | '120' | '125' | '130' | '135' | '140' | '145' | '150'
 
 const SCALE_KEY = 'kingfisher.uiScale'
-const SCALE_BASE_PX = 16
+/** The zoom's base font size — surfaces that must mirror the scale in
+ *  px arithmetic (the schema tree's row geometry) derive from it. */
+export const SCALE_BASE_PX = 16
 const SCALE_MIN = 80
 const SCALE_MAX = 150
 const SCALE_STEP = 5
