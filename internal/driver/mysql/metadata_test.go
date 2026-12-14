@@ -8,6 +8,26 @@ import (
 	"github.com/ykan821/kingfisher/internal/domain"
 )
 
+func TestTableKindOf(t *testing.T) {
+	cases := []struct {
+		name      string
+		tableType string
+		want      domain.TableKind
+	}{
+		{"the base-table word is a table", "BASE TABLE", domain.TableKindTable},
+		{"the view word is a view", "VIEW", domain.TableKindView},
+		{"any other word reads as a view", "SYSTEM VIEW", domain.TableKindView},
+		{"an empty word reads as a view", "", domain.TableKindView},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := tableKindOf(testCase.tableType); got != testCase.want {
+				t.Fatalf("want %s, got %s", testCase.want, got)
+			}
+		})
+	}
+}
+
 func TestColumnInsertRequired(t *testing.T) {
 	ptr := func(value string) *string { return &value }
 

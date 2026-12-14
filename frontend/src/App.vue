@@ -63,7 +63,12 @@ function openConnectionForm(editing: ConnConfig | null): void {
 }
 
 function closeConnectionForm(): void {
+  const editing = connectionForm.value?.editing ?? null
   connectionForm.value = null
+  // An edited connection's tree state is suspect wholesale (host,
+  // port, credentials may all have moved) — back to gray, refetched on
+  // the next open; a created one has no state to drop.
+  if (editing) schemaTree.value?.resetConnection(editing.id)
   schemaTree.value?.reloadConnections()
 }
 

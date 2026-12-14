@@ -89,6 +89,25 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 	})
 
+	// The instance-wide name listing carries the same kinds as the
+	// per-schema read: every fixture object must appear with its kind.
+	t.Run("table_names", func(t *testing.T) {
+		names, err := conn.TableNames(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]domain.TableKind{}
+		for _, entry := range names {
+			if entry.Schema == schema {
+				kinds[entry.Name] = entry.Kind
+			}
+		}
+		if kinds["users"] != domain.TableKindTable || kinds["orders"] != domain.TableKindTable ||
+			kinds["v_users"] != domain.TableKindView {
+			t.Fatalf("name listing kinds wrong: %v", kinds)
+		}
+	})
+
 	t.Run("columns", func(t *testing.T) {
 		columns, err := conn.Columns(ctx, schema, "users")
 		if err != nil {

@@ -6,7 +6,7 @@
  * "quickly open a table".
  */
 import { listConnections } from '@/api/connection'
-import { fetchSchemas, fetchTables } from '@/api/metadata'
+import { fetchTableNames } from '@/api/metadata'
 
 export interface TableRef {
   connectionId: string
@@ -29,22 +29,17 @@ export async function ensureTableIndex(): Promise<TableRef[]> {
   const connections = await listConnections().catch(() => [])
   const perConnection = await Promise.all(
     connections.map(async (connection) => {
-      const schemas = await fetchSchemas(connection.id).catch(() => [])
-      const relevant = schemas.filter((schema) => !SYSTEM_SCHEMAS.has(schema.name))
-      const perSchema = await Promise.all(
-        relevant.map(async (schema) => {
-          const tables = await fetchTables(connection.id, schema.name).catch(() => [])
-          return tables.map(
-            (table): TableRef => ({
-              connectionId: connection.id,
-              connectionName: connection.name,
-              schema: schema.name,
-              table: table.name,
-            }),
-          )
-        }),
-      )
-      return perSchema.flat()
+      const names = await fetchTableNames(connection.id).catch(() => [])
+      return names
+        .filter((entry) => !SYSTEM_SCHEMAS.has(entry.schema))
+        .map(
+          (entry): TableRef => ({
+            connectionId: connection.id,
+            connectionName: connection.name,
+            schema: entry.schema,
+            table: entry.name,
+          }),
+        )
     }),
   )
   cache = perConnection

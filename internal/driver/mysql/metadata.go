@@ -48,6 +48,15 @@ func (conn *Conn) Schemas(ctx context.Context) ([]domain.Schema, error) {
 	return schemas, rows.Err()
 }
 
+// tableKindOf maps the catalog's table_type word onto the domain kind;
+// anything but the base-table word reads as a view.
+func tableKindOf(tableType string) domain.TableKind {
+	if tableType == "BASE TABLE" {
+		return domain.TableKindTable
+	}
+	return domain.TableKindView
+}
+
 // Tables lists tables and views of one schema with estimated row counts.
 func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
 	rows, err := conn.db.QueryContext(ctx, `
@@ -67,10 +76,7 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 		if err := rows.Scan(&name, &tableType, &rowsEst); err != nil {
 			return nil, fmt.Errorf("mysql: scan table: %w", err)
 		}
-		kind := domain.TableKindTable
-		if tableType != "BASE TABLE" {
-			kind = domain.TableKindView
-		}
+		kind := tableKindOf(tableType)
 		var estimated int64
 		if rowsEst != nil {
 			estimated = *rowsEst
@@ -80,6 +86,33 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 		})
 	}
 	return tables, rows.Err()
+}
+
+// TableNames reads every schema's tables and views in one statement.
+// Only name-ish columns read here: a statistics column (table_rows and
+// friends) makes MySQL ≤5.7 open every table against its engine and
+// churn the table cache, so the listing must not select one.
+func (conn *Conn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT table_schema, table_name, table_type
+		FROM information_schema.tables
+		ORDER BY table_schema, table_name`)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	names := make([]domain.TableName, 0)
+	for rows.Next() {
+		var schema, name, tableType string
+		if err := rows.Scan(&schema, &name, &tableType); err != nil {
+			return nil, fmt.Errorf("mysql: scan table name: %w", err)
+		}
+		names = append(names, domain.TableName{
+			Schema: schema, Name: name, Kind: tableKindOf(tableType),
+		})
+	}
+	return names, rows.Err()
 }
 
 // Columns lists columns of one table in definition order.

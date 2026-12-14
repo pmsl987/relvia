@@ -50,6 +50,9 @@ func (conn *blockingConn) ForeignKeys(ctx context.Context, schema, table string)
 func (conn *blockingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
+func (conn *blockingConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
 
 func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	close(conn.entered)
@@ -237,6 +240,9 @@ func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string)
 func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
+func (conn *countingConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
 func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
@@ -328,6 +334,9 @@ func (conn *gatedConn) ForeignKeys(ctx context.Context, schema, table string) ([
 	return nil, nil
 }
 func (conn *gatedConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
+	return nil, nil
+}
+func (conn *gatedConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
 	return nil, nil
 }
 func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {

@@ -50,6 +50,7 @@ HTTP 状态只承载传输层语义：`4xx/5xx` 携带 `rpc.forbidden` / `rpc.un
 | connection.test_config | ConnConfig | ConnectionTestResult |
 | metadata.schemas | SchemaRequest | Schema[] |
 | metadata.tables | TableRequest | TableMeta[] |
+| metadata.table_names | SchemaRequest | TableName[] |
 | metadata.columns | ColumnRequest | ColumnMeta[] |
 | metadata.foreign_keys | ColumnRequest | FK[] |
 | metadata.table_info | ColumnRequest | TableInfo |
@@ -121,6 +122,7 @@ HTTP 状态只承载传输层语义：`4xx/5xx` 携带 `rpc.forbidden` / `rpc.un
 | ColumnRequest | connection_id, schema, table |
 | Schema | name |
 | TableMeta | schema, name, kind（table / view）, rows_est |
+| TableName | schema, name, kind（table / view）——名单查询专用，零统计列 |
 | ColumnMeta | name, type, nullable, is_primary, comment, default?, insert_required?, column_key?, extra?, charset?, collation? |
 | FK | name, schema, table, column, ref_schema, ref_table, ref_column |
 | TableInfo | schema, name, kind, properties（Property[]）, indexes（IndexMeta[]）, foreign_key_constraints?（ForeignKeyMeta[]）, check_constraints?（CheckMeta[]）, triggers?（TriggerMeta[]） |

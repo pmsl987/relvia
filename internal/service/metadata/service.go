@@ -4,10 +4,16 @@ package metadata
 
 import (
 	"context"
+	"time"
 
 	"github.com/ykan821/kingfisher/internal/domain"
 	"github.com/ykan821/kingfisher/internal/service/connector"
 )
+
+// tableNamesTimeout bounds the instance-wide name listing: the
+// statement reads the whole server's catalog, and the client must not
+// wait on a hung listing longer than this.
+const tableNamesTimeout = 10 * time.Second
 
 // Service reads structure metadata through the connection resolver.
 type Service struct {
@@ -35,6 +41,18 @@ func (service *Service) Tables(ctx context.Context, request domain.TableRequest)
 		return nil, err
 	}
 	return conn.Tables(ctx, request.Schema)
+}
+
+// TableNames lists every schema's table names of a connection in one
+// round trip — the tree's open gesture.
+func (service *Service) TableNames(ctx context.Context, request domain.SchemaRequest) ([]domain.TableName, error) {
+	conn, err := service.resolver.Connect(ctx, request.ConnectionID)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, tableNamesTimeout)
+	defer cancel()
+	return conn.TableNames(ctx)
 }
 
 // Columns lists the columns of one table.

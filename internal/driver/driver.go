@@ -31,6 +31,9 @@ type Conn interface {
 	// AllForeignKeys lists the foreign keys of the whole instance (every
 	// user schema, one round trip) — the unified edge source.
 	AllForeignKeys(ctx context.Context) ([]domain.FK, error)
+	// TableNames lists every schema's tables and views in one round
+	// trip: name and kind only, no statistics (see domain.TableName).
+	TableNames(ctx context.Context) ([]domain.TableName, error)
 	Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error)
 	// ExecSql runs one free-form read-only statement; schema, when
 	// non-empty, is the statement's current database. Results stop at

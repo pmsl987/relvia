@@ -1,12 +1,14 @@
 <script setup lang="ts">
 /**
  * The schema tree: connections as roots (desktop convention — Navicat
- * style), schemas and tables lazy-load per node. One gesture grammar
- * on every level: a single click selects and the chevron expands; a
- * double-click expands connection and schema rows and opens a table's
- * data view. The keyboard rides the same grammar: the selection is the
- * cursor, the arrows walk and branch the tree, Enter acts like the
- * double-click.
+ * style). Opening a connection is the one fetch gesture — the schema
+ * list and the instance-wide table-name list load together — and
+ * expanding or collapsing afterwards only shows or hides what is
+ * already in hand. One gesture grammar on every level: a single click
+ * selects and the chevron expands; a double-click expands connection
+ * and schema rows and opens a table's data view. The keyboard rides
+ * the same grammar: the selection is the cursor, the arrows walk and
+ * branch the tree, Enter acts like the double-click.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -57,13 +59,15 @@ import {
   fetchColumns,
   fetchForeignKeys,
   fetchSchemas,
+  fetchTableNames,
   fetchTables,
   type ColumnMeta,
   type FK,
   type Schema,
   type TableMeta,
+  type TableName,
 } from '@/api/metadata'
-import { isSystemSchema, sortSchemas } from './schemaTree'
+import { isSystemSchema, searchHits, sortSchemas, type SearchHit } from './schemaTree'
 
 const emit = defineEmits<{
   'create-connection': []
@@ -221,23 +225,16 @@ function connectionError(connectionId: string): string {
   return state?.status === 'error' ? (state.message ?? '') : ''
 }
 
-/** The icon color IS the status: brand = reachable, muted = never
- *  probed, error = failed (the spinner replaces it while loading). */
+/** The icon color IS the status, and the connection is the only level
+ *  that carries one: brand = opened, muted = never opened, error =
+ *  failed (the spinner replaces it while opening). A visible schema
+ *  row belongs to an opened connection, so schemas carry no state of
+ *  their own. */
 function driverIconState(connectionId: string): 'brand' | 'muted' | 'error' {
   const status = connectionStates.value[connectionId]?.status
   if (status === 'online') return 'brand'
   if (status === 'error') return 'error'
   return 'muted'
-}
-
-/** A loaded schema's icon turns the glyph-role success green — the
- *  standing "open" signal. The palette's fill and text roles bracket
- *  it (neon / muddy); the glyph step sits between. Unfetched schemas
- *  stay dim (never-probed gray). */
-function schemaIconTone(connectionId: string, schemaName: string): string {
-  return tablesBySchema.value[schemaKey(connectionId, schemaName)]
-    ? 'text-success'
-    : 'text-muted-foreground/60'
 }
 
 function connectionTitle(connection: ConnConfig): string {
@@ -301,11 +298,11 @@ function isColumnInWorkingSet(connectionId: string, schemaName: string, tableNam
   )
 }
 
-// Search is locate-mode: the tree keeps its full shape, hit rows stay
-// bright and everything else dims, and ↑/↓ walk the hits. The
-// persistent bar is the typing surface — typing from the tree hands
-// focus to it, ↓ hands it back to the walk. Matching runs over schema
-// and table names.
+// Search is locate-mode and purely local: it matches over the name
+// lists the opened connections already hold, the tree keeps its full
+// shape, hit rows stay bright and everything else dims, and ↑/↓ walk
+// the hits. The persistent bar is the typing surface — typing from the
+// tree hands focus to it, ↓ hands it back to the walk.
 const query = ref('')
 const searchInput = ref<HTMLInputElement | null>(null)
 
@@ -323,8 +320,6 @@ function onCompositionEnd(event: CompositionEvent): void {
   query.value += event.data
 }
 
-// A non-empty query needs every connection's schema list; the loader
-// fetches only what is missing, so repeat calls settle into no-ops.
 // Appending to the query is narrowing — the located row keeps its
 // place while it still matches; any other edit is a fresh search and
 // re-jumps even if the old selection matches somewhere.
@@ -334,7 +329,6 @@ watch(query, (value) => {
     lastLocatedQuery = ''
     return
   }
-  void preloadSchemasForSearch()
   const appending = lastLocatedQuery !== '' && value.startsWith(lastLocatedQuery)
   locateFirstHit(!appending)
   lastLocatedQuery = value
@@ -351,11 +345,11 @@ function onTreeKeydown(event: KeyboardEvent): void {
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault()
-      moveCursor(1)
+      void moveCursor(1)
       return
     case 'ArrowUp':
       event.preventDefault()
-      moveCursor(-1)
+      void moveCursor(-1)
       return
     case 'ArrowRight':
       event.preventDefault()
@@ -416,18 +410,23 @@ function onSearchKeydown(event: KeyboardEvent): void {
   // opens the current one — the first, when nothing is selected yet.
   if (event.key === 'ArrowDown') {
     event.preventDefault()
-    moveCursor(1)
+    void moveCursor(1)
     return
   }
   if (event.key === 'ArrowUp') {
     event.preventDefault()
-    moveCursor(-1)
+    void moveCursor(-1)
     return
   }
   if (event.key === 'Enter') {
     event.preventDefault()
-    if (namePattern.value && walkIndex.value === 0) moveCursor(1)
-    activateCursorRow()
+    // Await the walk: a first hit inside a collapsed branch must have
+    // its path expanded (and rendered) before the activation reads it.
+    const entered = namePattern.value && walkIndex.value === 0
+    void (async () => {
+      if (entered) await moveCursor(1)
+      activateCursorRow()
+    })()
   }
 }
 
@@ -440,26 +439,8 @@ function onSearchClear(): void {
   treeScroll.value?.focus()
 }
 
-/** Searching implies fetching: load the schema list of every
- *  connection. A failure stays silent — the user never clicked that
- *  connection, so it keeps its unprobed tone and still matches by
- *  name. Rendering the branch open is handled at render time; this
- *  leaves no trace in the expansion state. */
-async function preloadSchemasForSearch(): Promise<void> {
-  await Promise.all(
-    connections.value
-      .filter((connection) => !schemasByConnection.value[connection.id])
-      .map(async (connection) => {
-        const reachable = await ensureSchemas(connection.id)
-        if (!reachable) delete connectionStates.value[connection.id]
-      }),
-  )
-  // Late-arriving schema lists can add hits; the auto-locate re-runs
-  // (keeping any selection the walk already placed) so a first hit
-  // takes over when none was locatable at keystroke time.
-  locateFirstHit(false)
-}
-
+/** Searching touches no server: the scope is the opened connections'
+ *  name lists, read from the caches. */
 const visibleConnections = computed(() => connections.value)
 
 function schemaKey(connectionId: string, schemaName: string): string {
@@ -619,16 +600,30 @@ const visibleRows = computed<TreeRow[]>(() => {
   return rows
 })
 
-/** The track ↑/↓ walk. During an active query it shrinks to the rows
- *  whose own name matches — the searched surfaces only, so the walk
- *  hops hit to hit; connections and columns never name-match. Without
- *  a query every row walks. */
+/** The track ↑/↓ walk. During an active query it becomes the hit list
+ *  over the opened connections' loaded names — collapsed branches
+ *  included, since the name list made every loaded row searchable
+ *  wherever it sits; landing on such a hit expands its path. Without a
+ *  query every rendered row walks. */
 const walkRows = computed<TreeRow[]>(() => {
   const pattern = namePattern.value
   if (!pattern) return visibleRows.value
-  return visibleRows.value.filter((row) =>
-    row.level === 'schema' ? pattern.test(row.schema) : row.level === 'table' ? pattern.test(row.table) : false,
-  )
+  const toRow = (hit: SearchHit): TreeRow =>
+    hit.table === undefined
+      ? {
+          level: 'schema',
+          key: schemaKey(hit.connectionId, hit.schema),
+          connectionId: hit.connectionId,
+          schema: hit.schema,
+        }
+      : {
+          level: 'table',
+          key: tableKey(hit.connectionId, hit.schema, hit.table),
+          connectionId: hit.connectionId,
+          schema: hit.schema,
+          table: hit.table,
+        }
+  return searchHits(connections.value, schemasByConnection.value, tablesBySchema.value, pattern).map(toRow)
 })
 
 /** 1-based position of the selection on the walk track, 0 when nothing
@@ -677,6 +672,37 @@ function focusRow(level: TreeLevel, key: string): void {
   el?.scrollIntoView({ block: 'nearest' })
 }
 
+/** Land the cursor on a walk-track row. Without a query the track is
+ *  the rendered tree — the row is on screen, so this is select, focus,
+ *  scroll, and nothing else: branching stays →'s job. During a query
+ *  the track spans collapsed branches, and only such a hit (not on
+ *  screen anywhere) expands its ancestor path first (the reveal rule,
+ *  keyboard edition) and waits for the rows to render. Typing keeps
+ *  DOM focus with the query — the auto-locate scrolls to the hit
+ *  without taking focus, or an IME composition breaks mid-word; the
+ *  arrows take focus onto the walked row. */
+async function goToRow(row: TreeRow, blockAtStart: boolean, takeFocus: boolean): Promise<void> {
+  const rendered =
+    row.level === 'connection' ||
+    (row.level === 'schema'
+      ? expandedConnections.value.has(row.connectionId)
+      : row.level === 'table'
+        ? expandedConnections.value.has(row.connectionId) &&
+          expandedSchemas.value.has(schemaKey(row.connectionId, row.schema))
+        : true)
+  selectNode(row.level, row.key)
+  if (!rendered) {
+    expandedConnections.value.add(row.connectionId)
+    if (row.level === 'schema' || row.level === 'table') {
+      expandedSchemas.value.add(schemaKey(row.connectionId, row.schema))
+    }
+    await nextTick()
+  }
+  const el = rowElement(row.level, row.key)
+  if (takeFocus) el?.focus({ preventScroll: true })
+  el?.scrollIntoView({ block: blockAtStart ? 'start' : 'nearest' })
+}
+
 /** The selection's index within `track`; -1 when nothing on it is
  *  selected. With no selection at all, the row holding DOM focus
  *  counts — Tab can land on a row before anything is selected. */
@@ -710,9 +736,9 @@ function cursorRow(): TreeRow | null {
 /** ↑/↓ walk the track and take the selection with them — the keyboard
  *  twin of a click. With no selection on the track, ↓ starts at the
  *  first row and ↑ at the last; both ends clamp. */
-function moveCursor(delta: number): void {
+function moveCursor(delta: number): Promise<void> {
   const track = walkRows.value
-  if (track.length === 0) return
+  if (track.length === 0) return Promise.resolve()
   const index = selectedRowIndex(track)
   const next =
     index === -1
@@ -720,9 +746,7 @@ function moveCursor(delta: number): void {
         ? 0
         : track.length - 1
       : Math.max(0, Math.min(track.length - 1, index + delta))
-  const row = track[next]
-  selectNode(row.level, row.key)
-  focusRow(row.level, row.key)
+  return goToRow(track[next], false, true)
 }
 
 /** Typing auto-locates. Forced (a fresh search): the first hit always
@@ -733,15 +757,12 @@ function moveCursor(delta: number): void {
  *  query. */
 function locateFirstHit(force: boolean): void {
   // No query, no locate: a separator-only query (null pattern) or a
-  // cleared one must not grab the first row — including when this runs
-  // after an in-flight preload completes.
+  // cleared one must not grab the first row.
   if (!namePattern.value) return
   const track = walkRows.value
   if (track.length === 0) return
   if (!force && selectedRowIndex(track) !== -1) return
-  const row = track[0]
-  selectNode(row.level, row.key)
-  rowElement(row.level, row.key)?.scrollIntoView({ block: 'start' })
+  void goToRow(track[0], true, false)
 }
 
 /** →: expand a collapsed branch (the loaders fetch what is missing), or
@@ -772,7 +793,7 @@ function expandCursorRow(): void {
   // toward rows moveCursor cannot reach.
   const index = selectedRowIndex(walkRows.value)
   const next = index === -1 ? undefined : walkRows.value[index + 1]
-  if (next && LEVEL_DEPTH[next.level] > LEVEL_DEPTH[row.level]) moveCursor(1)
+  if (next && LEVEL_DEPTH[next.level] > LEVEL_DEPTH[row.level]) void moveCursor(1)
 }
 
 /** ←: collapse an expanded branch, or jump to the parent of a collapsed
@@ -864,27 +885,61 @@ function cancelPrefetch(): void {
 
 onBeforeUnmount(cancelPrefetch)
 
-/** Loaders behind the row toggles; each fetches only what is missing.
- *  Connection-level failures show up in the connection's status tone;
- *  node-level ones announce through the toast. The banner (loadError)
- *  stays reserved for the connection list itself failing — the one
- *  case with no tree to show. Connections activate strictly on user
- *  gesture: nothing fetches schemas on its own (no startup restore,
- *  no background probe). */
-async function ensureSchemas(connectionId: string): Promise<boolean> {
-  if (schemasByConnection.value[connectionId]) return true
-  connectionStates.value[connectionId] = { status: 'loading' }
+/** Opening is the fetch gesture, whatever action triggered it — a
+ *  toggle, a reveal, a restore. The schema list renders the rows; the
+ *  instance-wide name list fills every table list; both land in one
+ *  open. Expanding a schema while the list is still in flight
+ *  self-heals through that schema's own fetch. Connection-level
+ *  failures surface in the connection's status tone; a list failure
+ *  alone announces through the toast — the connection opened fine, its
+ *  name list did not arrive. */
+async function openConnection(connection: ConnConfig): Promise<void> {
+  const id = connection.id
+  connectionStates.value[id] = { status: 'loading' }
+  const namesPromise = fetchTableNames(id)
+  namesPromise.catch(() => {}) // the failure surfaces at its own await below
   try {
-    schemasByConnection.value[connectionId] = sortSchemas(await fetchSchemas(connectionId))
-    connectionStates.value[connectionId] = { status: 'online' }
-    return true
+    schemasByConnection.value[id] = sortSchemas(await fetchSchemas(id))
+    connectionStates.value[id] = { status: 'online' }
   } catch (error) {
-    connectionStates.value[connectionId] = {
+    connectionStates.value[id] = {
       status: 'error',
       message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
     }
-    return false
+    return
   }
+  try {
+    applyTableNames(id, await namesPromise)
+  } catch (error) {
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  }
+}
+
+/** File the name list's entries per schema, replacing whatever stood:
+ *  refresh counts on the replacement, and a schema fetched on its own
+ *  while the list was in flight holds the same names anyway — one
+ *  source. */
+function applyTableNames(connectionId: string, names: TableName[]): void {
+  const bySchema = new Map<string, TableMeta[]>()
+  for (const entry of names) {
+    let group = bySchema.get(entry.schema)
+    if (!group) bySchema.set(entry.schema, (group = []))
+    group.push({ schema: entry.schema, name: entry.name, kind: entry.kind, rows_est: 0 })
+  }
+  for (const schema of schemasByConnection.value[connectionId] ?? []) {
+    tablesBySchema.value[schemaKey(connectionId, schema.name)] = bySchema.get(schema.name) ?? []
+  }
+}
+
+/** Open semantics behind any gesture that lands on a connection:
+ *  already-open connections no-op, unknown ids (a tab whose connection
+ *  was deleted) stay closed. */
+async function ensureOpened(connectionId: string): Promise<boolean> {
+  if (schemasByConnection.value[connectionId]) return true
+  const connection = connections.value.find((entry) => entry.id === connectionId)
+  if (!connection) return false
+  await openConnection(connection)
+  return connectionStates.value[connectionId]?.status === 'online'
 }
 
 async function ensureTables(connectionId: string, schemaName: string): Promise<boolean> {
@@ -921,11 +976,11 @@ async function ensureColumns(
 async function toggleConnection(connection: ConnConfig): Promise<void> {
   const expanded = expandedConnections.value
   if (expanded.has(connection.id)) {
-    expanded.delete(connection.id)
+    expanded.delete(connection.id) // collapse is purely visual — the lists stay cached
     return
   }
   expanded.add(connection.id)
-  await ensureSchemas(connection.id)
+  await ensureOpened(connection.id)
 }
 
 async function toggleSchema(connectionId: string, schemaName: string): Promise<void> {
@@ -936,6 +991,8 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
     return
   }
   expanded.add(key)
+  // The name list usually filled this already; the per-schema fetch
+  // only runs when it did not (still in flight, or it failed).
   await ensureTables(connectionId, schemaName)
 }
 
@@ -954,33 +1011,35 @@ async function toggleTable(
   await ensureColumns(connectionId, schemaName, tableName)
 }
 
-/** Reveal a table in the tree: expand the two lazy levels on the way
- *  (the loaders fetch only what is missing) and scroll the row into
- *  view. Reveal implies seeing it — an active type-to-search filter
- *  clears first, or the row may be filtered out of the render. */
+/** Reveal a table in the tree: open its connection if needed (one
+ *  gesture = one open), expand the levels on the way and scroll the
+ *  row into view. Reveal implies seeing it — an active type-to-search
+ *  filter clears first, or the row may be out of the render. */
 async function revealTable(connectionId: string, schemaName: string, tableName: string): Promise<void> {
   query.value = ''
   expandedConnections.value.add(connectionId)
-  if (!(await ensureSchemas(connectionId))) return
+  if (!(await ensureOpened(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
   if (!(await ensureTables(connectionId, schemaName))) return
   await nextTick()
   rowElement('table', tableKey(connectionId, schemaName, tableName))?.scrollIntoView({ block: 'center' })
 }
 
-/** Reveal a schema (a query tab carries no table): expand down to the
- *  schema level and scroll the schema row into view. */
+/** Reveal a schema (a query tab carries no table): open its connection
+ *  if needed, expand down to the schema level and scroll it into view. */
 async function revealSchema(connectionId: string, schemaName: string): Promise<void> {
   query.value = ''
   expandedConnections.value.add(connectionId)
-  if (!(await ensureSchemas(connectionId))) return
+  if (!(await ensureOpened(connectionId))) return
   expandedSchemas.value.add(schemaKey(connectionId, schemaName))
   await nextTick()
   rowElement('schema', schemaKey(connectionId, schemaName))?.scrollIntoView({ block: 'center' })
 }
 
-/** Refill the expansion sets from sessionStorage and refetch the
- *  caches behind the restored branches (browser refresh only). */
+/** Refill the expansion sets from sessionStorage and reopen the
+ *  restored connections — the shape comes back from storage, the name
+ *  lists come back from the server (two queries per connection;
+ *  browser refresh only). */
 async function restoreExpansion(): Promise<void> {
   if (isDesktop()) return
   const saved = parseStoredExpansion(sessionStorage.getItem(EXPANSION_STORAGE_KEY))
@@ -999,13 +1058,16 @@ async function restoreExpansion(): Promise<void> {
   await Promise.all(
     connections.value
       .filter((connection) => expandedConnections.value.has(connection.id))
-      .map((connection) => ensureSchemas(connection.id)),
+      .map((connection) => ensureOpened(connection.id)),
   )
-  await Promise.all(schemas.map(({ connectionId, schema }) => ensureTables(connectionId, schema)))
   await Promise.all(tables.map(({ connectionId, schema, table }) => ensureColumns(connectionId, schema, table)))
 }
 
-defineExpose({ reloadConnections: loadConnections, revealTable })
+defineExpose({
+  reloadConnections: loadConnections,
+  revealTable,
+  resetConnection: dropConnectionState,
+})
 onMounted(async () => {
   await loadConnections()
   await restoreExpansion()
@@ -1089,36 +1151,24 @@ async function testConnectionFromMenu(): Promise<void> {
   }
 }
 
-/** Drop this connection's loaded data and re-fetch the schemas — the
- *  on-demand-dial counterpart of "disconnect / reconnect". */
+/** Refresh re-reads the schema list and the name list, replacing the
+ *  cached values in place: the tree keeps its shape — expansion and
+ *  selection ride through, old rows hold until the new lists land.
+ *  Per-table columns and foreign keys die with the prefix match: the
+ *  structure behind a surviving table may have changed. */
 async function refreshConnectionFromMenu(): Promise<void> {
   const connection = connectionOfMenu()
   closeConnectionMenu()
   if (!connection) return
   const prefix = `${connection.id}:`
-  // The refresh drops this connection's caches: selections on its
-  // children would re-render stale, so they die with the prefix match.
-  // The connection row itself stays selected — the refresh does not
-  // change which connection it is, and its key is the bare id.
-  if (selectedNode.value?.key.startsWith(prefix)) selectedNode.value = null
-  delete schemasByConnection.value[connection.id]
-  for (const key of Object.keys(tablesBySchema.value)) {
-    if (key.startsWith(prefix)) delete tablesBySchema.value[key]
-  }
   for (const key of Object.keys(columnsByTable.value)) {
     if (key.startsWith(prefix)) delete columnsByTable.value[key]
   }
   for (const key of Object.keys(foreignKeysByTable.value)) {
     if (key.startsWith(prefix)) delete foreignKeysByTable.value[key]
   }
-  for (const key of [...expandedSchemas.value]) {
-    if (key.startsWith(prefix)) expandedSchemas.value.delete(key)
-  }
-  for (const key of [...expandedTables.value]) {
-    if (key.startsWith(prefix)) expandedTables.value.delete(key)
-  }
   clearMetadataCache()
-  await ensureSchemas(connection.id)
+  await openConnection(connection)
 }
 
 function collapseConnectionFromMenu(): void {
@@ -1136,12 +1186,52 @@ function askDeleteConnection(): void {
   closeConnectionMenu()
 }
 
+/** Drop every trace of a connection from the tree's state: caches,
+ *  expansion, selection, probe status, and the session-storage shape
+ *  (nothing may outlive the connection). The delete path and the edit
+ *  path share it — an edited connection's cache is suspect wholesale,
+ *  so it resets to gray and refetches on the next open. */
+function dropConnectionState(connectionId: string): void {
+  const prefix = `${connectionId}:`
+  delete connectionStates.value[connectionId]
+  delete schemasByConnection.value[connectionId]
+  for (const key of Object.keys(tablesBySchema.value)) {
+    if (key.startsWith(prefix)) delete tablesBySchema.value[key]
+  }
+  for (const key of Object.keys(columnsByTable.value)) {
+    if (key.startsWith(prefix)) delete columnsByTable.value[key]
+  }
+  for (const key of Object.keys(foreignKeysByTable.value)) {
+    if (key.startsWith(prefix)) delete foreignKeysByTable.value[key]
+  }
+  expandedConnections.value.delete(connectionId)
+  for (const key of [...expandedSchemas.value]) {
+    if (key.startsWith(prefix)) expandedSchemas.value.delete(key)
+  }
+  for (const key of [...expandedTables.value]) {
+    if (key.startsWith(prefix)) expandedTables.value.delete(key)
+  }
+  // Child keys carry the id prefix; the connection row's own key is
+  // the bare id — both die with the connection.
+  if (
+    selectedNode.value &&
+    (selectedNode.value.key.startsWith(prefix) || selectedNode.value.key === connectionId)
+  ) {
+    selectedNode.value = null
+  }
+  // The watcher would persist on the next change anyway; writing now
+  // keeps the storage from outliving the connection past an
+  // uneventful close.
+  persistExpansion()
+}
+
 async function confirmDeleteConnection(): Promise<void> {
   const target = deletingConnection.value
   deletingConnection.value = null
   if (!target) return
   try {
     await deleteConnection(target.id)
+    dropConnectionState(target.id)
     await loadConnections()
   } catch (error) {
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
@@ -1381,14 +1471,7 @@ function openExportFromMenu(): void {
                     "
                   />
                 </span>
-                <!-- load state reads from two slots: the icon stays dim
-                     until first fetch and turns green once loaded, and
-                     the table count appears with the cache — absent /
-                     0 / N covers unloaded / loaded-but-empty / loaded -->
-                <Database
-                  class="size-4 shrink-0"
-                  :class="schemaIconTone(connection.id, schema.name)"
-                />
+                <Database class="size-4 shrink-0 text-muted-foreground" />
                 <span
                   class="truncate"
                   :class="isSystemSchema(schema.name) ? 'text-muted-foreground' : 'font-medium'"
@@ -1398,12 +1481,6 @@ function openExportFromMenu(): void {
                     :key="i"
                     :class="part.hit ? 'font-semibold' : ''"
                   >{{ part.text }}</span>
-                </span>
-                <span
-                  v-if="tablesBySchema[schemaKey(connection.id, schema.name)]"
-                  class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground"
-                >
-                  {{ tablesBySchema[schemaKey(connection.id, schema.name)]?.length }}
                 </span>
               </button>
 

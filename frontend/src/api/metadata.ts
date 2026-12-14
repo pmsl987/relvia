@@ -19,6 +19,14 @@ export interface TableMeta {
   rows_est: number
 }
 
+/** One entry of the instance-wide name listing: a table or view by
+ *  name, with its owning schema and kind. No statistics ride along. */
+export interface TableName {
+  schema: string
+  name: string
+  kind: 'table' | 'view'
+}
+
 export interface ColumnMeta {
   name: string
   type: string
@@ -136,6 +144,12 @@ export function fetchSchemas(connectionId: string): Promise<Schema[]> {
 
 export function fetchTables(connectionId: string, schema: string): Promise<TableMeta[]> {
   return rpc<TableMeta[]>('metadata.tables', { connection_id: connectionId, schema })
+}
+
+/** The instance-wide name listing in one round trip — the tree's open
+ *  gesture loads every schema's table list with it. */
+export function fetchTableNames(connectionId: string): Promise<TableName[]> {
+  return rpc<TableName[]>('metadata.table_names', { connection_id: connectionId })
 }
 
 /** Not memoized: storage stats drift, so every opening refetches. */

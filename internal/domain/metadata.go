@@ -21,6 +21,16 @@ type TableMeta struct {
 	RowsEst int64     `json:"rows_est"`
 }
 
+// TableName is one entry of an instance-wide table-name listing: the
+// schema it lives in, its name, and its kind. It carries no statistics
+// — the listing path stays free of the columns that make old MySQL
+// servers open every table against the engine.
+type TableName struct {
+	Schema string    `json:"schema"`
+	Name   string    `json:"name"`
+	Kind   TableKind `json:"kind"`
+}
+
 // ColumnMeta describes a table column.
 type ColumnMeta struct {
 	Name      string `json:"name"`
