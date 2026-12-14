@@ -95,6 +95,14 @@ export default {
     viewDdl: '检视',
     copyName: '复制表名',
     export: '导出',
+    refresh: '刷新',
+  },
+  schemaMenu: {
+    copyName: '复制库名',
+    refresh: '刷新',
+  },
+  columnMenu: {
+    copyName: '复制列名',
   },
   structure: {
     tabs: {
@@ -486,7 +494,6 @@ export default {
     testOk: '连通（{ms}ms）',
     edit: '编辑',
     refresh: '刷新',
-    collapse: '收起',
     remove: '删除',
     confirmRemove: '确认删除？',
     deleteTitle: '删除连接「{name}」？',

@@ -97,6 +97,14 @@ export default {
     viewDdl: 'Inspect',
     copyName: 'Copy Table Name',
     export: 'Export',
+    refresh: 'Refresh',
+  },
+  schemaMenu: {
+    copyName: 'Copy Schema Name',
+    refresh: 'Refresh',
+  },
+  columnMenu: {
+    copyName: 'Copy Column Name',
   },
   structure: {
     tabs: {
@@ -490,7 +498,6 @@ export default {
     testOk: 'reachable ({ms}ms)',
     edit: 'Edit',
     refresh: 'Refresh',
-    collapse: 'Collapse',
     remove: 'Delete',
     confirmRemove: 'Confirm Delete?',
     deleteTitle: 'Delete connection "{name}"?',

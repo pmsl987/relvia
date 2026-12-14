@@ -17,6 +17,7 @@ import {
   fetchColumns,
   fetchTableInfo,
   invalidateColumns,
+  invalidateForeignKeys,
   type CheckMeta,
   type ColumnMeta,
   type ForeignKeyMeta,
@@ -366,6 +367,7 @@ export function useStructureEdit(tab: {
    *  on what the apply actually changed. */
   async function reload(): Promise<void> {
     invalidateColumns(tab.connectionId, tab.schema, tab.table)
+    invalidateForeignKeys(tab.connectionId, tab.schema, tab.table)
     await load()
   }
 

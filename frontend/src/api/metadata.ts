@@ -180,6 +180,12 @@ export function invalidateColumns(connectionId: string, schema: string, table: s
   columnsCache.delete(`${connectionId}:${schema}.${table}`)
 }
 
+/** Drop one table's memoized foreign keys — the tree's table refresh
+ *  invalidates it alongside the columns. */
+export function invalidateForeignKeys(connectionId: string, schema: string, table: string): void {
+  foreignKeysCache.delete(`${connectionId}:${schema}.${table}`)
+}
+
 export function fetchColumns(
   connectionId: string,
   schema: string,

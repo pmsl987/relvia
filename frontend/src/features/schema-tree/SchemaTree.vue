@@ -15,8 +15,8 @@ import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { RpcError, isDesktop } from '@/api/rpc'
 import {
-  ChevronsDownUp,
   ChevronRight,
+  Copy,
   Database,
   FileOutput,
   GitBranch,
@@ -27,7 +27,7 @@ import {
   PencilRuler,
   Plug,
   Plus,
-  RefreshCw,
+  RotateCw,
   Search,
   Settings2,
   FileText,
@@ -44,7 +44,7 @@ import {
   type ConnConfig,
 } from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
-import { showPlannedNotice } from '@/lib/plannedNotice'
+import { copyText } from '@/lib/clipboard'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -61,6 +61,8 @@ import {
   fetchSchemas,
   fetchTableNames,
   fetchTables,
+  invalidateColumns,
+  invalidateForeignKeys,
   type ColumnMeta,
   type FK,
   type Schema,
@@ -838,9 +840,10 @@ function collapseCursorRow(): void {
 }
 
 /** Enter mirrors the row's double-click: connection and schema rows
- *  toggle, a table row opens its data. The selection moves first,
- *  matching the click pair that precedes a double-click. Columns copy
- *  their name once that action exists; until then Enter only selects. */
+ *  toggle, a table row opens its data. Column rows have no double-click
+ *  action — their copy lives in the right-click menu — so Enter only
+ *  selects. The selection moves first, matching the click pair that
+ *  precedes a double-click. */
 function activateCursorRow(): void {
   const row = cursorRow()
   if (!row) return
@@ -1166,11 +1169,6 @@ function newQueryFromSchemaMenu(): void {
   schemaMenu.value = null
 }
 
-function createConnectionFromMenu(): void {
-  closeConnectionMenu()
-  emit('create-connection')
-}
-
 function editConnectionFromMenu(): void {
   const connection = connectionOfMenu()
   closeConnectionMenu()
@@ -1220,11 +1218,32 @@ async function refreshConnectionFromMenu(): Promise<void> {
   await openConnection(connection)
 }
 
-function collapseConnectionFromMenu(): void {
-  const connection = connectionOfMenu()
-  closeConnectionMenu()
-  if (!connection) return
-  expandedConnections.value.delete(connection.id)
+// --- schema menu: new query, copy name, in-place refresh ---
+function copySchemaFromMenu(): void {
+  const menu = schemaMenu.value
+  if (menu) copyText(menu.schema)
+  schemaMenu.value = null
+}
+
+/** Refresh re-pulls this schema's table list. The old list holds the
+ *  rows until the fresh one lands — no blank-then-refill flicker — and
+ *  a failure keeps the old list and announces through the toast. */
+async function refreshSchemaFromMenu(): Promise<void> {
+  const menu = schemaMenu.value
+  schemaMenu.value = null
+  if (!menu) return
+  const key = schemaKey(menu.connectionId, menu.schema)
+  loadingNodes.value.add(key)
+  try {
+    tablesBySchema.value[key] = await fetchTables(menu.connectionId, menu.schema)
+    // The close-on-empty rule from the expand path applies here too: a
+    // list that comes back empty turns the row into a leaf.
+    if (tablesBySchema.value[key].length === 0) expandedSchemas.value.delete(key)
+  } catch (error) {
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  } finally {
+    loadingNodes.value.delete(key)
+  }
 }
 
 // Deletion is cascading (relations, ER layouts) — confirm first.
@@ -1287,8 +1306,8 @@ async function confirmDeleteConnection(): Promise<void> {
   }
 }
 
-// --- table context menu: open data / inspect (the dock) / copy name
-// (planned actions surface the notice). ---
+// --- table context menu: open data / inspect (the dock) / copy name /
+// refresh ---
 const tableMenu = ref<{
   x: number
   y: number
@@ -1313,6 +1332,74 @@ function openTableFromMenu(): void {
   if (!menu) return
   workspace.openTable(menu.connectionId, menu.schema, menu.table)
   tableMenu.value = null
+}
+
+function copyTableFromMenu(): void {
+  const menu = tableMenu.value
+  if (menu) copyText(menu.table)
+  tableMenu.value = null
+}
+
+/** Refresh re-pulls this table's columns and foreign keys. The old
+ *  lists hold the rows until the fresh ones land — no blank-then-
+ *  refill flicker — and a failure keeps the old lists and announces
+ *  through the toast. */
+async function refreshTableFromMenu(): Promise<void> {
+  const menu = tableMenu.value
+  tableMenu.value = null
+  if (!menu) return
+  const key = tableKey(menu.connectionId, menu.schema, menu.table)
+  invalidateColumns(menu.connectionId, menu.schema, menu.table)
+  invalidateForeignKeys(menu.connectionId, menu.schema, menu.table)
+  loadingNodes.value.add(key)
+  try {
+    const [columns, foreignKeys] = await Promise.all([
+      fetchColumns(menu.connectionId, menu.schema, menu.table),
+      fetchForeignKeys(menu.connectionId, menu.schema, menu.table),
+    ])
+    columnsByTable.value[key] = columns
+    foreignKeysByTable.value[key] = foreignKeys
+    // Same close-on-empty rule as the schema level.
+    if (columns.length === 0) expandedTables.value.delete(key)
+  } catch (error) {
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  } finally {
+    loadingNodes.value.delete(key)
+  }
+}
+
+// --- column menu: copy name ---
+const columnMenu = ref<{
+  x: number
+  y: number
+  connectionId: string
+  schema: string
+  table: string
+  column: string
+} | null>(null)
+
+function onColumnContext(
+  event: MouseEvent,
+  connectionId: string,
+  schemaName: string,
+  tableName: string,
+  columnName: string,
+): void {
+  selectNode('column', columnKey(connectionId, schemaName, tableName, columnName))
+  columnMenu.value = {
+    x: event.clientX,
+    y: event.clientY,
+    connectionId,
+    schema: schemaName,
+    table: tableName,
+    column: columnName,
+  }
+}
+
+function copyColumnFromMenu(): void {
+  const menu = columnMenu.value
+  if (menu) copyText(menu.column)
+  columnMenu.value = null
 }
 
 function designTableFromMenu(): void {
@@ -1653,6 +1740,9 @@ function openExportFromMenu(): void {
                       @click="
                         selectNode('column', columnKey(connection.id, schema.name, table.name, column.name))
                       "
+                      @contextmenu.prevent="
+                        onColumnContext($event, connection.id, schema.name, table.name, column.name)
+                      "
                       @dragstart="
                         onColumnDragStart(connection.id, schema.name, table.name, column.name, $event)
                       "
@@ -1682,8 +1772,12 @@ function openExportFromMenu(): void {
                         <GitBranch class="size-2.5" />
                         FK
                       </span>
-                      <span class="ml-auto shrink-0 text-3xs tabular-nums text-muted-foreground">
-                        {{ column.type }}
+                      <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
+                        <!-- an attribute marker (this column accepts
+                             NULL), not the grid's value-null style —
+                             full-tone gray holds the contrast floor -->
+                        <span v-if="column.nullable" class="italic text-muted-foreground">NULL</span>
+                        <span class="tabular-nums text-muted-foreground">{{ column.type }}</span>
                       </span>
                     </button>
                   </div>
@@ -1695,7 +1789,7 @@ function openExportFromMenu(): void {
       </template>
     </div>
 
-    <!-- schema context menu: "New Query" -->
+    <!-- schema context menu: new query, copy name, in-place refresh -->
     <UiPopoverMenu
       :open="!!schemaMenu"
       :x="schemaMenu?.x ?? 0"
@@ -1706,6 +1800,14 @@ function openExportFromMenu(): void {
         <SquareCode class="size-2.5 shrink-0" />
         {{ t('workspace.newQuery') }}
       </UiPopoverItem>
+      <UiPopoverItem @click="copySchemaFromMenu">
+        <Copy class="size-2.5 shrink-0" />
+        {{ t('schemaMenu.copyName') }}
+      </UiPopoverItem>
+      <UiPopoverItem @click="refreshSchemaFromMenu">
+        <RotateCw class="size-2.5 shrink-0" />
+        {{ t('schemaMenu.refresh') }}
+      </UiPopoverItem>
     </UiPopoverMenu>
 
     <!-- connection context menu -->
@@ -1715,10 +1817,6 @@ function openExportFromMenu(): void {
       :y="connectionMenu?.y ?? 0"
       @close="connectionMenu = null"
     >
-      <UiPopoverItem @click="createConnectionFromMenu">
-        <Plus class="size-2.5 shrink-0" />
-        {{ t('connections.new') }}
-      </UiPopoverItem>
       <UiPopoverItem @click="newQueryFromConnectionMenu">
         <SquareCode class="size-2.5 shrink-0" />
         {{ t('workspace.newQuery') }}
@@ -1734,15 +1832,8 @@ function openExportFromMenu(): void {
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="refreshConnectionFromMenu">
-        <RefreshCw class="size-2.5 shrink-0" />
+        <RotateCw class="size-2.5 shrink-0" />
         {{ t('connections.refresh') }}
-      </UiPopoverItem>
-      <UiPopoverItem
-        v-if="connectionMenu && expandedConnections.has(connectionMenu.connection.id)"
-        @click="collapseConnectionFromMenu"
-      >
-        <ChevronsDownUp class="size-2.5 shrink-0" />
-        {{ t('connections.collapse') }}
       </UiPopoverItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem danger @click="askDeleteConnection">
@@ -1791,11 +1882,27 @@ function openExportFromMenu(): void {
         <FileOutput class="size-2.5 shrink-0" />
         {{ t('tableMenu.export') }}
       </UiPopoverItem>
-      <UiPopoverItem mono @click="showPlannedNotice(); tableMenu = null">
+      <div class="mx-1.5 my-0.5 border-t border-border" />
+      <UiPopoverItem @click="copyTableFromMenu">
+        <Copy class="size-2.5 shrink-0" />
         {{ t('tableMenu.copyName') }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('editorMenu.planned') }}
-        </span>
+      </UiPopoverItem>
+      <UiPopoverItem @click="refreshTableFromMenu">
+        <RotateCw class="size-2.5 shrink-0" />
+        {{ t('tableMenu.refresh') }}
+      </UiPopoverItem>
+    </UiPopoverMenu>
+
+    <!-- column context menu: copy name -->
+    <UiPopoverMenu
+      :open="!!columnMenu"
+      :x="columnMenu?.x ?? 0"
+      :y="columnMenu?.y ?? 0"
+      @close="columnMenu = null"
+    >
+      <UiPopoverItem @click="copyColumnFromMenu">
+        <Copy class="size-2.5 shrink-0" />
+        {{ t('columnMenu.copyName') }}
       </UiPopoverItem>
     </UiPopoverMenu>
 
