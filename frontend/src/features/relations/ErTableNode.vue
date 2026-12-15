@@ -12,6 +12,7 @@ import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, KeyRound, Pin, PinOff } from 'lucide-vue-next'
 import { useRelationsStore } from '@/stores/relations'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import {
@@ -231,11 +232,13 @@ function togglePin(): void {
         :y="rowMenuAt.y"
         @close="rowMenuFor = null"
       >
-        <UiPopoverItem @click="togglePin">
-          <PinOff v-if="menuColumnPinned" class="size-2.5 shrink-0" />
-          <Pin v-else class="size-2.5 shrink-0" />
-          {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
-        </UiPopoverItem>
+        <DropdownMenuItem as-child @select="togglePin">
+          <UiPopoverItem>
+            <PinOff v-if="menuColumnPinned" class="size-2.5 shrink-0" />
+            <Pin v-else class="size-2.5 shrink-0" />
+            {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
       </UiPopoverMenu>
 
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />

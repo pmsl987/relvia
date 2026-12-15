@@ -50,9 +50,10 @@ Tailwind 缺省尺度被 token 覆盖）：
 
 - 轻浮层（菜单 `UiPopoverMenu`、锚定弹层 `UiPopover`、下拉 `UiSelect`、补全弹窗）：
   `rounded-md` 卡片、`bg-popover/90` 毛玻璃、`shadow-2`；列表容器 `p-1`，条目是
-  `rounded` 全宽行。无键盘游标态的菜单用 `UiPopoverItem`；有键盘上下走与回车选的
-  选项列表（`UiSelect`、`FilterBar` 补全、`UiSearchPanel`）统一用 `UiOptionRow`
-  （`px-2 py-1`），分组头统一 `px-2 py-1 text-3xs text-muted-foreground`。
+  `rounded` 全宽行。菜单行用 `UiPopoverItem`（键盘游标态由所在菜单原语注入，
+  自身只承载外观）；键盘游标与回车选择由使用处自行管理的选项列表（`FilterBar`
+  补全、`UiSearchPanel`）统一用 `UiOptionRow`（`px-2 py-1`），分组头统一
+  `px-2 py-1 text-3xs text-muted-foreground`。
   行内主标题占主体（`min-w-0 flex-1 truncate`），右侧辅助信息必须限宽截断
   （如 `max-w-[28%]`–`max-w-[40%] truncate` 配 `title`），绝不挤压主信息。
 - 检索面板（Spotlight `UiSearchPanel`）：`rounded-md`、`bg-popover/90` 毛玻璃、

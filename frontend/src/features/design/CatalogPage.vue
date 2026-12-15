@@ -21,7 +21,8 @@ import UiFileInput from '@/components/ui/UiFileInput.vue'
 import UiSegmented from '@/components/ui/UiSegmented.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
-import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
+import { DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger } from 'reka-ui'
+import { MENU_CARD_CLASS } from '@/components/ui/menuSurface'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiTooltip from '@/components/ui/UiTooltip.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
@@ -237,23 +238,41 @@ const verbBarContract: EditSessionContract = {
       </h2>
       <UiButton variant="default" size="sm" @click="menuOpen = !menuOpen">toggle menu</UiButton>
       <UiPopoverMenu :open="menuOpen" :x="320" :y="420" @close="menuOpen = false">
-        <UiPopoverItem>
-          <SquareCode class="size-2.5 text-primary" />
-          new query
-        </UiPopoverItem>
-        <UiPopoverItem mono>
-          <TableIcon class="size-2.5 text-primary" />
-          shop.orders
-        </UiPopoverItem>
-        <UiSubmenuItem>
-          <Copy class="size-2.5 text-muted-foreground" />
-          copy
-          <template #submenu>
-            <UiPopoverItem>value</UiPopoverItem>
-            <UiPopoverItem>row as CSV</UiPopoverItem>
-          </template>
-        </UiSubmenuItem>
-        <UiPopoverItem disabled>disabled row</UiPopoverItem>
+        <DropdownMenuItem as-child>
+          <UiPopoverItem>
+            <SquareCode class="size-2.5 text-primary" />
+            new query
+          </UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem as-child>
+          <UiPopoverItem mono>
+            <TableIcon class="size-2.5 text-primary" />
+            shop.orders
+          </UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger as-child>
+            <UiPopoverItem>
+              <Copy class="size-2.5 text-muted-foreground" />
+              copy
+            </UiPopoverItem>
+          </DropdownMenuSubTrigger>
+          <DropdownMenuPortal>
+            <DropdownMenuSubContent as-child :side-offset="2">
+              <div :class="MENU_CARD_CLASS">
+                <DropdownMenuItem as-child>
+                  <UiPopoverItem>value</UiPopoverItem>
+                </DropdownMenuItem>
+                <DropdownMenuItem as-child>
+                  <UiPopoverItem>row as CSV</UiPopoverItem>
+                </DropdownMenuItem>
+              </div>
+            </DropdownMenuSubContent>
+          </DropdownMenuPortal>
+        </DropdownMenuSub>
+        <DropdownMenuItem as-child disabled>
+          <UiPopoverItem>disabled row</UiPopoverItem>
+        </DropdownMenuItem>
       </UiPopoverMenu>
     </section>
 

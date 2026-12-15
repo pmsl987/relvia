@@ -32,7 +32,14 @@ import {
   Pin,
 } from 'lucide-vue-next'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import {
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+} from 'reka-ui'
+import { MENU_CARD_CLASS } from '@/components/ui/menuSurface'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
@@ -1761,10 +1768,7 @@ const gutterInner = ref<HTMLElement | null>(null)
  *  and display options that live on the table, not in a settings
  *  page. The corner button toggles it; every item keeps it open —
  *  several flips in one visit, states updating in place. */
-const tableMenu = ref<{ x: number; y: number } | null>(null)
-// The corner button hands itself to the table menu as its trigger: a
-// press there toggles the menu instead of dismissing it.
-const cornerMenuButton = ref<HTMLElement | null>(null)
+const tableMenu = ref(false)
 
 function toggleRowNumbers(): void {
   settings.setRowNumbers(!settings.rowNumbers)
@@ -2238,6 +2242,7 @@ defineExpose({
 
 <template>
   <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-card">
+  <DropdownMenuRoot :open="tableMenu" @update:open="tableMenu = $event">
     <!-- header row: the corner slot (the table's own options menu)
          sits left of the clipped header box, in line with the gutter
          below. The header scrolls its own clipped box in lockstep with
@@ -2249,16 +2254,15 @@ defineExpose({
         class="flex shrink-0 items-center justify-center border-b border-r border-border bg-muted/75"
         :style="{ width: gutterWidth + 'px' }"
       >
-        <button
-          v-if="cornerMenu !== false"
-          ref="cornerMenuButton"
-          type="button"
-          class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-          :title="t('gridMenu.settings')"
-          @click="tableMenu = tableMenu ? null : { x: $event.clientX, y: $event.clientY }"
-        >
-          <MoreHorizontal class="size-3" />
-        </button>
+        <DropdownMenuTrigger v-if="cornerMenu !== false" as-child>
+          <button
+            type="button"
+            class="flex h-full w-full cursor-pointer items-center justify-center text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            :title="t('gridMenu.settings')"
+          >
+            <MoreHorizontal class="size-3" />
+          </button>
+        </DropdownMenuTrigger>
       </div>
       <div
         ref="headerScroll"
@@ -2803,52 +2807,60 @@ defineExpose({
       </div>
     </div>
     <!-- the corner menu: select all's own toggle, then the table's own
-         display options — every item keeps the menu open -->
-    <UiPopoverMenu
-      :open="!!tableMenu"
-      :x="tableMenu?.x ?? 0"
-      :y="tableMenu?.y ?? 0"
-      :trigger="cornerMenuButton"
-      @close="tableMenu = null"
-    >
-      <UiPopoverItem @click="toggleSelectAll">
-        <Grid2x2 class="size-2.5 shrink-0 text-muted-foreground" />
-        <!-- both labels stacked, one invisible: the slot holds the wider
-             of the two, so the flip never resizes the card -->
-        <span class="relative">
-          <span :class="isAllSelected ? 'invisible' : ''">{{ t('gridMenu.selectAll') }}</span>
-          <span class="absolute left-0 top-0" :class="isAllSelected ? '' : 'invisible'">{{
-            t('gridMenu.deselectAll')
-          }}</span>
-        </span>
-      </UiPopoverItem>
-      <div class="mx-2 my-1 h-px bg-border" />
-      <!-- every check's slot stays reserved — a popping check would
-           resize the card mid-visit -->
-      <UiPopoverItem @click="toggleRowNumbers">
-        <ListOrdered class="size-2.5 shrink-0 text-muted-foreground" />
-        {{ t('gridMenu.rowNumbers') }}
-        <Check
-          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
-          :class="settings.rowNumbers ? '' : 'invisible'"
-        />
-      </UiPopoverItem>
-      <UiPopoverItem @click="toggleHeaderTypes">
-        <Braces class="size-2.5 shrink-0 text-muted-foreground" />
-        {{ t('headerMenu.showTypes') }}
-        <Check
-          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
-          :class="settings.headerTypes ? '' : 'invisible'"
-        />
-      </UiPopoverItem>
-      <UiPopoverItem @click="toggleHeaderComments">
-        <MessageSquare class="size-2.5 shrink-0 text-muted-foreground" />
-        {{ t('headerMenu.showComments') }}
-        <Check
-          class="ml-auto size-2.5 shrink-0 text-muted-foreground"
-          :class="settings.headerComments ? '' : 'invisible'"
-        />
-      </UiPopoverItem>
-    </UiPopoverMenu>
+         display options — every item keeps the menu open (the select
+         is prevented from closing; the corner button toggles) -->
+    <DropdownMenuPortal>
+      <DropdownMenuContent as-child align="start">
+        <div :class="MENU_CARD_CLASS">
+          <DropdownMenuItem as-child @select.prevent="toggleSelectAll">
+            <UiPopoverItem>
+              <Grid2x2 class="size-2.5 shrink-0 text-muted-foreground" />
+              <!-- both labels stacked, one invisible: the slot holds the wider
+                   of the two, so the flip never resizes the card -->
+              <span class="relative">
+                <span :class="isAllSelected ? 'invisible' : ''">{{ t('gridMenu.selectAll') }}</span>
+                <span class="absolute left-0 top-0" :class="isAllSelected ? '' : 'invisible'">{{
+                  t('gridMenu.deselectAll')
+                }}</span>
+              </span>
+            </UiPopoverItem>
+          </DropdownMenuItem>
+          <div class="mx-2 my-1 h-px bg-border" />
+          <!-- every check's slot stays reserved — a popping check would
+               resize the card mid-visit -->
+          <DropdownMenuItem as-child @select.prevent="toggleRowNumbers">
+            <UiPopoverItem>
+              <ListOrdered class="size-2.5 shrink-0 text-muted-foreground" />
+              {{ t('gridMenu.rowNumbers') }}
+              <Check
+                class="ml-auto size-2.5 shrink-0 text-muted-foreground"
+                :class="settings.rowNumbers ? '' : 'invisible'"
+              />
+            </UiPopoverItem>
+          </DropdownMenuItem>
+          <DropdownMenuItem as-child @select.prevent="toggleHeaderTypes">
+            <UiPopoverItem>
+              <Braces class="size-2.5 shrink-0 text-muted-foreground" />
+              {{ t('headerMenu.showTypes') }}
+              <Check
+                class="ml-auto size-2.5 shrink-0 text-muted-foreground"
+                :class="settings.headerTypes ? '' : 'invisible'"
+              />
+            </UiPopoverItem>
+          </DropdownMenuItem>
+          <DropdownMenuItem as-child @select.prevent="toggleHeaderComments">
+            <UiPopoverItem>
+              <MessageSquare class="size-2.5 shrink-0 text-muted-foreground" />
+              {{ t('headerMenu.showComments') }}
+              <Check
+                class="ml-auto size-2.5 shrink-0 text-muted-foreground"
+                :class="settings.headerComments ? '' : 'invisible'"
+              />
+            </UiPopoverItem>
+          </DropdownMenuItem>
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenuPortal>
+    </DropdownMenuRoot>
   </div>
 </template>

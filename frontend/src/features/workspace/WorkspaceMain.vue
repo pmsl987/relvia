@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { LocateFixed, Network, PencilRuler, SquareCode, X } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { copyText } from '@/lib/clipboard'
@@ -270,38 +271,42 @@ function copyTabName(): void {
       @close="tabMenu = null"
     >
       <template v-if="menuTab">
-        <UiPopoverItem @click="requestCloseTab(menuTab.id); tabMenu = null">
-          {{ t('workspace.close') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+        <DropdownMenuItem as-child @select="requestCloseTab(menuTab.id)">
+          <UiPopoverItem>{{ t('workspace.close') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="workspace.tabs.length > 1"
-          @click="closeOthers(menuTab.id); tabMenu = null"
+          as-child
+          @select="closeOthers(menuTab.id)"
         >
-          {{ t('workspace.tabMenu.closeOthers') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+          <UiPopoverItem>{{ t('workspace.tabMenu.closeOthers') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="workspace.tabs.indexOf(menuTab) < workspace.tabs.length - 1"
-          @click="closeRight(menuTab.id); tabMenu = null"
+          as-child
+          @select="closeRight(menuTab.id)"
         >
-          {{ t('workspace.tabMenu.closeRight') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+          <UiPopoverItem>{{ t('workspace.tabMenu.closeRight') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="menuTab?.kind === 'table'"
-          @click="
+          as-child
+          @select="
             emit('reveal-table', {
               connectionId: menuTab.connectionId,
               schema: menuTab.schema,
               table: menuTab.table,
-            });
-            tabMenu = null
+            })
           "
         >
-          <LocateFixed class="size-2.5 shrink-0" />
-          {{ t('workspace.tabMenu.revealInTree') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="copyTabName(); tabMenu = null">
-          {{ t('workspace.tabMenu.copyName') }}
-        </UiPopoverItem>
+          <UiPopoverItem>
+            <LocateFixed class="size-2.5 shrink-0" />
+            {{ t('workspace.tabMenu.revealInTree') }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem as-child @select="copyTabName()">
+          <UiPopoverItem>{{ t('workspace.tabMenu.copyName') }}</UiPopoverItem>
+        </DropdownMenuItem>
       </template>
     </UiPopoverMenu>
 

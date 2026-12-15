@@ -31,6 +31,7 @@ import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiToast from '@/components/ui/UiToast.vue'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import Grid from '@/components/grid/Grid.vue'
@@ -1607,32 +1608,34 @@ onMounted(async () => {
         </button>
       </div>
       <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="copyColumnName(headerMenu?.column ?? '')">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('headerMenu.copyName') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
-        <EyeOff class="size-2.5 shrink-0" />
-        {{ t('headerMenu.hide') }}
-      </UiPopoverItem>
-      <UiPopoverItem
-        @click="togglePin(headerMenu?.column ?? ''); headerMenu = null"
-      >
-        <component :is="menuColumnPinned ? PinOff : Pin" class="size-2.5 shrink-0" />
-        {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
-      </UiPopoverItem>
+      <DropdownMenuItem as-child @select="copyColumnName(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <Copy class="size-2.5 shrink-0" />
+          {{ t('headerMenu.copyName') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
+      <DropdownMenuItem as-child @select="hideColumn(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <EyeOff class="size-2.5 shrink-0" />
+          {{ t('headerMenu.hide') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
+      <DropdownMenuItem as-child @select="togglePin(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <component :is="menuColumnPinned ? PinOff : Pin" class="size-2.5 shrink-0" />
+          {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem
-        v-if="!headerMenu?.fromPanel"
-        class="cursor-default text-muted-foreground/60"
-        @click="showPlannedNotice()"
-      >
-        <Filter class="size-2.5 shrink-0" />
-        {{ t('headerMenu.filter') }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('editorMenu.planned') }}
-        </span>
-      </UiPopoverItem>
+      <DropdownMenuItem v-if="!headerMenu?.fromPanel" as-child @select="showPlannedNotice()">
+        <UiPopoverItem muted>
+          <Filter class="size-2.5 shrink-0" />
+          {{ t('headerMenu.filter') }}
+          <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+            {{ t('editorMenu.planned') }}
+          </span>
+        </UiPopoverItem>
+      </DropdownMenuItem>
     </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->

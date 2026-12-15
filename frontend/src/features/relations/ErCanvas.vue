@@ -10,6 +10,9 @@ import { useI18n } from 'vue-i18n'
 import { Graph } from '@antv/x6'
 import { register } from '@antv/x6-vue-shape'
 import { EyeOff, Network, Plus, Trash2 } from 'lucide-vue-next'
+import { DropdownMenuItem } from 'reka-ui'
+import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import ErTableNode from './ErTableNode.vue'
 import { erExpandedTables, erHoveredRelations, useErCardState, visibleColumnsOf } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
@@ -832,27 +835,35 @@ onBeforeUnmount(() => {
       @close="contextMenu = null"
     >
       <template v-if="contextMenu?.kind === 'table'">
-        <UiPopoverItem v-if="contextMenu.direct.length > 0" @click="addRelated(false)">
-          <Plus class="size-2.5 shrink-0" />
-          {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
-        </UiPopoverItem>
-        <UiPopoverItem v-if="contextMenu.whole.length > 0" @click="addRelated(true)">
-          <Network class="size-2.5 shrink-0" />
-          {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
-        </UiPopoverItem>
+        <DropdownMenuItem v-if="contextMenu.direct.length > 0" as-child @select="addRelated(false)">
+          <UiPopoverItem>
+            <Plus class="size-2.5 shrink-0" />
+            {{ t('relations.addRelated', { count: contextMenu.direct.length }) }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem v-if="contextMenu.whole.length > 0" as-child @select="addRelated(true)">
+          <UiPopoverItem>
+            <Network class="size-2.5 shrink-0" />
+            {{ t('relations.addConnected', { count: contextMenu.whole.length }) }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
         <div
           v-if="contextMenu.direct.length > 0 || contextMenu.whole.length > 0"
           class="mx-1.5 my-0.5 border-t border-border"
         />
-        <UiPopoverItem danger @click="hideFromCanvas">
-          <EyeOff class="size-2.5 shrink-0" />
-          {{ t('relations.hideTable') }}
-        </UiPopoverItem>
+        <DropdownMenuItem as-child @select="hideFromCanvas">
+          <UiPopoverItem danger>
+            <EyeOff class="size-2.5 shrink-0" />
+            {{ t('relations.hideTable') }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
       </template>
-      <UiPopoverItem v-else danger @click="removeEdgeFromMenu">
-        <Trash2 class="size-2.5 shrink-0" />
-        {{ t('relations.removeEdge') }}
-      </UiPopoverItem>
+      <DropdownMenuItem v-else as-child @select="removeEdgeFromMenu">
+        <UiPopoverItem danger>
+          <Trash2 class="size-2.5 shrink-0" />
+          {{ t('relations.removeEdge') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
     </UiPopoverMenu>
   </div>
 </template>

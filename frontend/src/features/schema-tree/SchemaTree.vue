@@ -55,7 +55,14 @@ import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
-import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
+import {
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuPortal,
+  ContextMenuRoot,
+  ContextMenuTrigger,
+} from 'reka-ui'
+import { MENU_CARD_CLASS } from '@/components/ui/menuSurface'
 import UiToast from '@/components/ui/UiToast.vue'
 import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
@@ -1153,24 +1160,50 @@ function toggleConnectionRow(row: TreeRow): void {
 /** Right-click selects the row it targets, then opens its menu. A
  *  group row takes no menu — it offers no action the schema menu does
  *  not already cover — so it only takes the selection. */
-function onRowContext(event: MouseEvent, row: TreeRow): void {
-  if (row.level === 'connection') {
-    onConnectionContext(event, row.meta)
-    return
-  }
-  if (row.level === 'schema') {
-    onSchemaContext(event, row.connectionId, row.schema)
-    return
-  }
+function onRowContext(row: TreeRow): void {
   if (row.level === 'group') {
     selectNode(row)
     return
   }
-  if (row.level === 'table') {
-    onTableContext(event, row.connectionId, row.schema, row.table)
+  // Only record-setting rows license the menu: the trigger's own
+  // bubble listener checks this event's flag and suppresses the open
+  // otherwise (group rows, blank areas, the keyboard Menu key).
+  rowMenuSeen = true
+  if (row.level === 'connection') {
+    onConnectionContext(row.meta)
     return
   }
-  onColumnContext(event, row.connectionId, row.schema, row.table, row.meta.name)
+  if (row.level === 'schema') {
+    onSchemaContext(row.connectionId, row.schema)
+    return
+  }
+  if (row.level === 'table') {
+    onTableContext(row.connectionId, row.schema, row.table)
+    return
+  }
+  onColumnContext(row.connectionId, row.schema, row.table, row.meta.name)
+}
+
+// The scroller's bubble listener runs after the row handlers: a right
+// click no row handler claimed offers nothing, so it is prevented and
+// the primitive never opens.
+let rowMenuSeen = false
+function onTreeContext(event: MouseEvent): void {
+  const seen = rowMenuSeen
+  rowMenuSeen = false
+  if (!seen) event.preventDefault()
+}
+
+// Dismissal without a pick clears the record: a later right-click must
+// never resurrect the previous menu (its entries act on stale state —
+// remove included).
+function onMenuOpenChange(open: boolean): void {
+  if (!open) {
+    schemaMenu.value = null
+    connectionMenu.value = null
+    tableMenu.value = null
+    columnMenu.value = null
+  }
 }
 
 function onRowDragStart(event: DragEvent, row: TreeRow): void {
@@ -1731,22 +1764,22 @@ onMounted(async () => {
 })
 
 // --- context menus ---
-const connectionMenu = ref<{ x: number; y: number; connection: ConnConfig } | null>(null)
-const schemaMenu = ref<{ x: number; y: number; connectionId: string; schema: string } | null>(null)
+const connectionMenu = ref<{ connection: ConnConfig } | null>(null)
+const schemaMenu = ref<{ connectionId: string; schema: string } | null>(null)
 
-function onConnectionContext(event: MouseEvent, connection: ConnConfig): void {
+function onConnectionContext(connection: ConnConfig): void {
   selectNode({ level: 'connection', key: connection.id })
-  connectionMenu.value = { x: event.clientX, y: event.clientY, connection }
+  connectionMenu.value = { connection }
 }
 
-function onSchemaContext(event: MouseEvent, connectionId: string, schemaName: string): void {
+function onSchemaContext(connectionId: string, schemaName: string): void {
   selectNode({
     level: 'schema',
     key: schemaKey(connectionId, schemaName),
     connectionId,
     schema: schemaName,
   })
-  schemaMenu.value = { x: event.clientX, y: event.clientY, connectionId, schema: schemaName }
+  schemaMenu.value = { connectionId, schema: schemaName }
 }
 
 function closeConnectionMenu(): void {
@@ -1976,8 +2009,6 @@ async function confirmDeleteConnection(): Promise<void> {
 // --- table context menu: open data / inspect (the dock) / copy name /
 // refresh ---
 const tableMenu = ref<{
-  x: number
-  y: number
   connectionId: string
   schema: string
   table: string
@@ -1985,7 +2016,6 @@ const tableMenu = ref<{
 } | null>(null)
 
 function onTableContext(
-  event: MouseEvent,
   connectionId: string,
   schemaName: string,
   tableName: string,
@@ -2005,14 +2035,7 @@ function onTableContext(
     catalog.tablesBySchema[schemaKey(connectionId, schemaName)]?.find(
       (table) => table.name === tableName,
     )?.kind ?? 'table'
-  tableMenu.value = {
-    x: event.clientX,
-    y: event.clientY,
-    connectionId,
-    schema: schemaName,
-    table: tableName,
-    kind,
-  }
+  tableMenu.value = { connectionId, schema: schemaName, table: tableName, kind }
 }
 
 function openTableFromMenu(): void {
@@ -2061,8 +2084,6 @@ async function refreshTableFromMenu(): Promise<void> {
 
 // --- column menu: copy name ---
 const columnMenu = ref<{
-  x: number
-  y: number
   connectionId: string
   schema: string
   table: string
@@ -2070,7 +2091,6 @@ const columnMenu = ref<{
 } | null>(null)
 
 function onColumnContext(
-  event: MouseEvent,
   connectionId: string,
   schemaName: string,
   tableName: string,
@@ -2083,14 +2103,7 @@ function onColumnContext(
     schema: schemaName,
     table: tableName,
   })
-  columnMenu.value = {
-    x: event.clientX,
-    y: event.clientY,
-    connectionId,
-    schema: schemaName,
-    table: tableName,
-    column: columnName,
-  }
+  columnMenu.value = { connectionId, schema: schemaName, table: tableName, column: columnName }
 }
 
 function copyColumnFromMenu(): void {
@@ -2220,6 +2233,8 @@ function openExportFromMenu(): void {
     <!-- Focus lives on the container (aria-activedescendant names the
          cursor row): rows retire from the DOM on every scroll, so
          focus must not be a row property. -->
+    <ContextMenuRoot @update:open="onMenuOpenChange">
+    <ContextMenuTrigger as-child>
     <div
       ref="treeScroll"
       role="tree"
@@ -2228,6 +2243,7 @@ function openExportFromMenu(): void {
       :aria-activedescendant="activeRowId"
       @compositionstart="onCompositionStart"
       @compositionend="onCompositionEnd"
+      @contextmenu="onTreeContext"
       @keydown="onTreeKeydown"
       @mousedown="onTreeMousedown"
       @scroll.passive="onTreeScroll"
@@ -2265,7 +2281,7 @@ function openExportFromMenu(): void {
                 :title="connectionTitle(row.meta)"
                 @click="selectNode(row)"
                 @dblclick="toggleConnectionRow(row)"
-                @contextmenu.prevent="onRowContext($event, row)"
+                @contextmenu="onRowContext(row)"
               >
                 <!-- double-click is stopped as well: a rapid chevron
                      double-click must not bubble to the row's open gesture -->
@@ -2332,7 +2348,7 @@ function openExportFromMenu(): void {
                 :aria-selected="isSelectedNode('schema', row.key)"
                 @click="selectNode(row)"
                 @dblclick="toggleSchema(row.connectionId, row.schema)"
-                @contextmenu.prevent="onRowContext($event, row)"
+                @contextmenu="onRowContext(row)"
               >
                 <span
                   v-if="schemaHasChildren(row.connectionId, row.schema)"
@@ -2387,7 +2403,7 @@ function openExportFromMenu(): void {
               :aria-selected="isSelectedNode('group', row.key)"
               @click="selectNode(row)"
               @dblclick="toggleViewGroup(row.connectionId, row.schema)"
-              @contextmenu.prevent="onRowContext($event, row)"
+              @contextmenu="onRowContext(row)"
             >
               <span
                 v-if="viewGroupHasMembers(row.connectionId, row.schema)"
@@ -2422,7 +2438,7 @@ function openExportFromMenu(): void {
               :draggable="isRelationsScope()"
               @click="selectNode(row)"
               @dblclick="openTableFromTree(row.connectionId, row.schema, row.table)"
-              @contextmenu.prevent="onRowContext($event, row)"
+              @contextmenu="onRowContext(row)"
               @dragstart="onRowDragStart($event, row)"
             >
               <!-- sole expansion trigger: keeps single-click free for
@@ -2477,7 +2493,7 @@ function openExportFromMenu(): void {
               :aria-selected="isSelectedNode('column', row.key)"
               :draggable="isRelationsScope()"
               @click="selectNode(row)"
-              @contextmenu.prevent="onRowContext($event, row)"
+              @contextmenu="onRowContext(row)"
               @dragstart="onRowDragStart($event, row)"
             >
               <span class="size-4 shrink-0"></span>
@@ -2517,73 +2533,139 @@ function openExportFromMenu(): void {
         </div>
       </div>
     </div>
+    </ContextMenuTrigger>
 
-    <!-- schema context menu: new query, copy name, in-place refresh -->
-    <UiPopoverMenu
-      :open="!!schemaMenu"
-      :x="schemaMenu?.x ?? 0"
-      :y="schemaMenu?.y ?? 0"
-      @close="schemaMenu = null"
-    >
-      <UiPopoverItem @click="newQueryFromSchemaMenu">
-        <SquareCode class="size-2.5 shrink-0" />
-        {{ t('workspace.newQuery') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="copySchemaFromMenu">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('schemaMenu.copyName') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="refreshSchemaFromMenu">
-        <RotateCw class="size-2.5 shrink-0" />
-        {{ t('schemaMenu.refresh') }}
-      </UiPopoverItem>
-    </UiPopoverMenu>
-
-    <!-- connection context menu -->
-    <UiPopoverMenu
-      :open="!!connectionMenu"
-      :x="connectionMenu?.x ?? 0"
-      :y="connectionMenu?.y ?? 0"
-      @close="connectionMenu = null"
-    >
-      <UiPopoverItem
-        v-if="connectionMenu && isConnectionOpened(connectionMenu.connection.id)"
-        @click="closeConnectionFromMenu"
-      >
-        <Unplug class="size-2.5 shrink-0" />
-        {{ t('connections.close') }}
-      </UiPopoverItem>
-      <UiPopoverItem v-else @click="openConnectionFromMenu">
-        <PlugZap class="size-2.5 shrink-0" />
-        {{ t('connections.open') }}
-      </UiPopoverItem>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="newQueryFromConnectionMenu">
-        <SquareCode class="size-2.5 shrink-0" />
-        {{ t('workspace.newQuery') }}
-      </UiPopoverItem>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="editConnectionFromMenu">
-        <Pencil class="size-2.5 shrink-0" />
-        {{ t('connections.edit') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="testConnectionFromMenu">
-        <Plug class="size-2.5 shrink-0" />
-        {{ t('connections.test') }}
-      </UiPopoverItem>
-      <template v-if="connectionMenu && isConnectionOpened(connectionMenu.connection.id)">
-        <div class="mx-1.5 my-0.5 border-t border-border" />
-        <UiPopoverItem @click="refreshConnectionFromMenu">
-          <RotateCw class="size-2.5 shrink-0" />
-          {{ t('connections.refresh') }}
-        </UiPopoverItem>
-      </template>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem danger @click="askDeleteConnection">
-        <Trash2 class="size-2.5 shrink-0" />
-        {{ t('connections.remove') }}
-      </UiPopoverItem>
-    </UiPopoverMenu>
+    <!-- the tree's context menus, one primitive assembly: the row
+         handlers record the targeted row, the content branches on it
+         and the primitive anchors the card at the pointer -->
+    <ContextMenuPortal>
+      <ContextMenuContent as-child>
+        <div :class="MENU_CARD_CLASS">
+          <template v-if="schemaMenu">
+            <ContextMenuItem as-child @select="newQueryFromSchemaMenu">
+              <UiPopoverItem>
+                <SquareCode class="size-2.5 shrink-0" />
+                {{ t('workspace.newQuery') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="copySchemaFromMenu">
+              <UiPopoverItem>
+                <Copy class="size-2.5 shrink-0" />
+                {{ t('schemaMenu.copyName') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="refreshSchemaFromMenu">
+              <UiPopoverItem>
+                <RotateCw class="size-2.5 shrink-0" />
+                {{ t('schemaMenu.refresh') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+          </template>
+          <template v-else-if="connectionMenu">
+            <ContextMenuItem
+              v-if="isConnectionOpened(connectionMenu.connection.id)"
+              as-child
+              @select="closeConnectionFromMenu"
+            >
+              <UiPopoverItem>
+                <Unplug class="size-2.5 shrink-0" />
+                {{ t('connections.close') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem v-else as-child @select="openConnectionFromMenu">
+              <UiPopoverItem>
+                <PlugZap class="size-2.5 shrink-0" />
+                {{ t('connections.open') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <div class="mx-1.5 my-0.5 border-t border-border" />
+            <ContextMenuItem as-child @select="newQueryFromConnectionMenu">
+              <UiPopoverItem>
+                <SquareCode class="size-2.5 shrink-0" />
+                {{ t('workspace.newQuery') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <div class="mx-1.5 my-0.5 border-t border-border" />
+            <ContextMenuItem as-child @select="editConnectionFromMenu">
+              <UiPopoverItem>
+                <Pencil class="size-2.5 shrink-0" />
+                {{ t('connections.edit') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="testConnectionFromMenu">
+              <UiPopoverItem>
+                <Plug class="size-2.5 shrink-0" />
+                {{ t('connections.test') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <template v-if="isConnectionOpened(connectionMenu.connection.id)">
+              <div class="mx-1.5 my-0.5 border-t border-border" />
+              <ContextMenuItem as-child @select="refreshConnectionFromMenu">
+                <UiPopoverItem>
+                  <RotateCw class="size-2.5 shrink-0" />
+                  {{ t('connections.refresh') }}
+                </UiPopoverItem>
+              </ContextMenuItem>
+            </template>
+            <div class="mx-1.5 my-0.5 border-t border-border" />
+            <ContextMenuItem as-child @select="askDeleteConnection">
+              <UiPopoverItem danger>
+                <Trash2 class="size-2.5 shrink-0" />
+                {{ t('connections.remove') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+          </template>
+          <template v-else-if="tableMenu">
+            <ContextMenuItem as-child @select="openTableFromMenu">
+              <UiPopoverItem>
+                <TableIcon class="size-2.5 shrink-0" />
+                {{ t('tableMenu.openData') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem v-if="tableMenu.kind !== 'view'" as-child @select="designTableFromMenu">
+              <UiPopoverItem>
+                <PencilRuler class="size-2.5 shrink-0" />
+                {{ t('tableMenu.designTable') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="inspectTableFromMenu">
+              <UiPopoverItem>
+                <FileText class="size-2.5 shrink-0" />
+                {{ t('tableMenu.viewDdl') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="openExportFromMenu">
+              <UiPopoverItem>
+                <FileOutput class="size-2.5 shrink-0" />
+                {{ t('tableMenu.export') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <div class="mx-1.5 my-0.5 border-t border-border" />
+            <ContextMenuItem as-child @select="copyTableFromMenu">
+              <UiPopoverItem>
+                <Copy class="size-2.5 shrink-0" />
+                {{ t('tableMenu.copyName') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+            <ContextMenuItem as-child @select="refreshTableFromMenu">
+              <UiPopoverItem>
+                <RotateCw class="size-2.5 shrink-0" />
+                {{ t('tableMenu.refresh') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+          </template>
+          <template v-else-if="columnMenu">
+            <ContextMenuItem as-child @select="copyColumnFromMenu">
+              <UiPopoverItem>
+                <Copy class="size-2.5 shrink-0" />
+                {{ t('columnMenu.copyName') }}
+              </UiPopoverItem>
+            </ContextMenuItem>
+          </template>
+        </div>
+      </ContextMenuContent>
+    </ContextMenuPortal>
+    </ContextMenuRoot>
 
     <!-- close confirmation: closing drops open tabs belonging to the
          connection -->
@@ -2637,56 +2719,6 @@ function openExportFromMenu(): void {
         </UiButton>
       </div>
     </UiDialog>
-
-    <!-- table context menu (open data works; DDL opens the shell).
-         Views drop the structure-editor entry — open data / inspect /
-         export / copy / refresh are theirs, design is base-tables'
-         alone. -->
-    <UiPopoverMenu
-      :open="!!tableMenu"
-      :x="tableMenu?.x ?? 0"
-      :y="tableMenu?.y ?? 0"
-      @close="tableMenu = null"
-    >
-      <UiPopoverItem @click="openTableFromMenu">
-        <TableIcon class="size-2.5 shrink-0" />
-        {{ t('tableMenu.openData') }}
-      </UiPopoverItem>
-      <UiPopoverItem v-if="tableMenu?.kind !== 'view'" @click="designTableFromMenu">
-        <PencilRuler class="size-2.5 shrink-0" />
-        {{ t('tableMenu.designTable') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="inspectTableFromMenu">
-        <FileText class="size-2.5 shrink-0" />
-        {{ t('tableMenu.viewDdl') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="openExportFromMenu">
-        <FileOutput class="size-2.5 shrink-0" />
-        {{ t('tableMenu.export') }}
-      </UiPopoverItem>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="copyTableFromMenu">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('tableMenu.copyName') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="refreshTableFromMenu">
-        <RotateCw class="size-2.5 shrink-0" />
-        {{ t('tableMenu.refresh') }}
-      </UiPopoverItem>
-    </UiPopoverMenu>
-
-    <!-- column context menu: copy name -->
-    <UiPopoverMenu
-      :open="!!columnMenu"
-      :x="columnMenu?.x ?? 0"
-      :y="columnMenu?.y ?? 0"
-      @close="columnMenu = null"
-    >
-      <UiPopoverItem @click="copyColumnFromMenu">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('columnMenu.copyName') }}
-      </UiPopoverItem>
-    </UiPopoverMenu>
 
     <UiToast v-if="loadToast" :message="loadToast" @close="loadToast = ''" />
 
