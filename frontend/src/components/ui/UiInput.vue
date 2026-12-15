@@ -19,6 +19,38 @@ withDefaults(
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
+// While an IME composition runs, the DOM value is interim state — the
+// pinyin not yet committed to words. Reporting it would push half-words
+// into the model (a live filter flickers through every intermediate
+// spelling), so input events stay unreported until compositionend
+// delivers the committed text. The same guard the native v-model
+// directive builds in.
+let composing = false
+
+function onInput(event: Event): void {
+  if (composing) {
+    if ((event as InputEvent).isComposing === false) {
+      composing = false
+    } else {
+      return
+    }
+  }
+  emit('update:modelValue', (event.target as HTMLInputElement).value)
+}
+
+function onCompositionStart(): void {
+  composing = true
+}
+
+function onCompositionEnd(event: CompositionEvent): void {
+  composing = false
+  emit('update:modelValue', (event.target as HTMLInputElement).value)
+}
+
+function onBlur(): void {
+  composing = false
+}
+
 // Exposed for hosts that drive the element imperatively (focus,
 // select, caret placement after a popover has measured).
 const inputEl = useTemplateRef<HTMLInputElement>('inputEl')
@@ -35,7 +67,10 @@ defineExpose({ inputEl })
     :required="required"
     class="bg-transparent text-2xs text-foreground outline-none"
     :class="mono ? 'font-mono' : ''"
-    @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+    @input="onInput"
+    @compositionstart="onCompositionStart"
+    @compositionend="onCompositionEnd"
+    @blur="onBlur"
   />
   <input
     v-else
@@ -49,6 +84,9 @@ defineExpose({ inputEl })
       mono ? 'font-mono' : '',
       compact ? 'py-0.5' : size === 'md' ? 'px-3 py-1.5 text-sm' : 'px-2 py-1 text-xs',
     ]"
-    @input="emit('update:modelValue', ($event.target as HTMLInputElement).value)"
+    @input="onInput"
+    @compositionstart="onCompositionStart"
+    @compositionend="onCompositionEnd"
+    @blur="onBlur"
   />
 </template>

@@ -409,7 +409,7 @@ export default {
       'connections': '管理连接',
       'relations': '关系画布',
       'settings': '设置',
-      'commandPalette': '命令面板',
+      'globalSearch': '全局搜索',
     },
     help: {
       'shortcuts': '快捷键',
@@ -511,8 +511,9 @@ export default {
     filterPlaceholder: '搜索名称或主机',
     noMatch: '没有匹配的连接',
   },
-  palette: {
+  search: {
     placeholder: '输入命令或表名…',
+    clear: '清除搜索',
     empty: '无匹配项',
     connections: '连接',
     tables: '表',

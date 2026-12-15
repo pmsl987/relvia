@@ -1,5 +1,5 @@
 /** The segmented wildcard reader shared by the schema tree's search and
- *  the command palette's filter — one syntax, both surfaces. A space,
+ *  the search panel's filter — one syntax, both surfaces. A space,
  *  '%' or '*' separates segments that must appear in order, and both
  *  ends are implicitly wildcarded, so plain text behaves as a substring
  *  search. SQL's '_' is deliberately not a separator — snake_case names

@@ -131,7 +131,7 @@ function requestClose(): void {
             </span>
           </button>
           <p v-if="searchHits.length === 0" class="mt-6 text-center text-xs text-muted-foreground">
-            {{ t('palette.empty') }}
+            {{ t('search.empty') }}
           </p>
         </div>
 

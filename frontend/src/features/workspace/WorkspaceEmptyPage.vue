@@ -17,7 +17,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 
 const emit = defineEmits<{
   'create-connection': []
-  'open-palette': []
+  'open-search': []
 }>()
 
 const { t } = useI18n()
@@ -140,8 +140,8 @@ function onBlankDblclick(event: MouseEvent): void {
         <UiButton variant="default" size="sm" @click="emit('create-connection')">
           {{ t('connections.new') }}
         </UiButton>
-        <UiButton variant="default" size="sm" @click="emit('open-palette')">
-          {{ t('menuItems.tools.commandPalette') }}
+        <UiButton variant="default" size="sm" @click="emit('open-search')">
+          {{ t('menuItems.tools.globalSearch') }}
         </UiButton>
       </div>
 

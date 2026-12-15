@@ -16,6 +16,7 @@ import {
 } from './whereParser'
 import type { ColumnMeta } from '@/api/metadata'
 import UiEditMenu from '@/components/ui/UiEditMenu.vue'
+import UiOptionRow from '@/components/ui/UiOptionRow.vue'
 import { useWhereCompletion } from './useWhereCompletion'
 
 const props = defineProps<{
@@ -165,35 +166,40 @@ function onInputContext(event: MouseEvent): void {
           <div ref="listEl" class="max-h-56 overflow-auto">
             <!-- operator items (after a known column) -->
             <template v-if="session.afterColumn">
-              <button
+              <UiOptionRow
                 v-for="(operator, index) in operatorMatches"
                 :key="operator.insert"
                 :data-index="index"
-                class="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
-                :class="index === session.highlighted ? 'bg-accent' : ''"
-                @mousedown.prevent="pick(operator.insert, true)"
+                :active="index === session.highlighted"
+                @mousedown.left.prevent="pick(operator.insert, true)"
                 @mousemove="session.highlighted = index"
               >
                 <span class="font-mono font-semibold">{{ operator.insert }}</span>
                 <span class="ml-auto text-3xs text-muted-foreground">{{ t(operator.label) }}</span>
-              </button>
+              </UiOptionRow>
             </template>
             <!-- column items -->
             <template v-else>
-              <button
+              <UiOptionRow
                 v-for="(column, index) in columnMatches"
                 :key="column.name"
                 :data-index="index"
-                class="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-foreground/5"
-                :class="index === session.highlighted ? 'bg-accent' : ''"
-                @mousedown.prevent="pick(column.name)"
+                :active="index === session.highlighted"
+                @mousedown.left.prevent="pick(column.name)"
                 @mousemove="session.highlighted = index"
               >
                 <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
-                <span class="font-mono" :class="column.is_primary ? 'font-semibold' : ''">{{ column.name }}</span>
-                <span class="ml-auto shrink-0 font-mono text-3xs text-muted-foreground">{{ column.type }}</span>
-              </button>
+                <span
+                  class="min-w-0 flex-1 truncate font-mono"
+                  :class="column.is_primary ? 'font-semibold' : ''"
+                  :title="column.name"
+                >{{ column.name }}</span>
+                <span
+                  class="ml-auto max-w-[40%] shrink-0 truncate font-mono text-3xs text-muted-foreground"
+                  :title="column.type"
+                >{{ column.type }}</span>
+              </UiOptionRow>
             </template>
           </div>
         </div>

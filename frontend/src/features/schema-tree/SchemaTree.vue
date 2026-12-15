@@ -1705,8 +1705,8 @@ defineExpose({
   openConnectionById,
 })
 
-/** Open a connection from outside the tree (the command palette's
- *  connection entry): the tree owns the open gesture — the palette
+/** Open a connection from outside the tree (the search panel's
+ *  connection entry): the tree owns the open gesture — the panel
  *  routes through here so the row expands, lights, and the lists land
  *  through the one load path. Unknown ids stay closed. */
 async function openConnectionById(connectionId: string): Promise<void> {

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue
 import { useI18n } from 'vue-i18n'
 import { Copy, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
-import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
+import UiSearchPanel from '@/components/ui/UiSearchPanel.vue'
 import UiDock from '@/components/ui/UiDock.vue'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiToast from '@/components/ui/UiToast.vue'
@@ -20,7 +20,7 @@ import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
 import WorkspaceMain from '@/features/workspace/WorkspaceMain.vue'
 import { useShellBehaviors } from '@/components/shell/useShellBehaviors'
 import { useSidebarResize } from '@/components/shell/useSidebarResize'
-import { useCommandPalette } from '@/components/shell/useCommandPalette'
+import { useSearchPanel } from '@/components/shell/useSearchPanel'
 import { useCloseGuard } from '@/components/shell/useCloseGuard'
 import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
@@ -88,8 +88,8 @@ function runMenuAction(action: MenuAction): void {
     openConnectionForm(null)
     return
   }
-  if (action.key === 'commandPalette') {
-    paletteOpen.value = true
+  if (action.key === 'globalSearch') {
+    searchOpen.value = true
     return
   }
   if (action.key === 'settings') {
@@ -117,7 +117,7 @@ function runMenuAction(action: MenuAction): void {
   }
 }
 
-const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({
+const { searchOpen, items, runEntry } = useSearchPanel({
   runAction: runMenuAction,
   openConnection: (connectionId) => void schemaTree.value?.openConnectionById(connectionId),
 })
@@ -205,7 +205,7 @@ onMounted(() => void relationsStore.loadEdges())
               (payload) => schemaTree?.revealTable(payload.connectionId, payload.schema, payload.table)
             "
             @create-connection="openConnectionForm(null)"
-            @open-palette="paletteOpen = true"
+            @open-search="searchOpen = true"
           />
         </main>
         <ValueEditorPanel
@@ -317,8 +317,9 @@ onMounted(() => void relationsStore.loadEdges())
     />
     <SettingsWindow v-if="settingsOpen" @close="settingsOpen = false" />
 
-    <!-- command palette: Ctrl+K opens it, entries from the shell -->
-    <UiCommandPalette :open="paletteOpen" :items="paletteItems" @run="onPaletteRun" @close="paletteOpen = false" />
+    <!-- global search panel: double-Shift opens it, entries from the
+         shell's sources -->
+    <UiSearchPanel :open="searchOpen" :items="items" @run="runEntry" @close="searchOpen = false" />
 
     <!-- global planned-feature notice (shells with unimplemented actions) -->
     <Transition name="fade">

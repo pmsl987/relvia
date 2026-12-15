@@ -1,6 +1,6 @@
 /** The shared name catalog: per connection, the schema list and the
  *  instance-wide table-name list. One session cache, two readers — the
- *  schema tree renders it and the command palette searches it — so both
+ *  schema tree renders it and the search panel searches it — so both
  *  faces read the same names with no second fetch path. Never
  *  persisted: the connection's refresh is the only invalidation exit
  *  (the open-loads-all contract), and the edit/delete/reset path drops

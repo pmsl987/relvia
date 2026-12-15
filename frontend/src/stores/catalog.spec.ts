@@ -12,7 +12,7 @@ vi.mock('@/api/metadata', () => metadata)
 /** The two failure modes worth guarding: a zero-name schema must read
  *  as loaded-empty (its tree row is a leaf, not a permanent chevron),
  *  and a dropped connection must leave nothing behind for the next
- *  reader — tree or palette. */
+ *  reader — tree or search panel. */
 describe('the catalog store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())

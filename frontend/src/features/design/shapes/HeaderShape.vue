@@ -29,7 +29,7 @@ const menus = computed<Entry[][]>(() => [
   [
     { key: 'Connections…' },
     { key: 'Settings…', shortcut: 'Ctrl+,', separatorAfter: true },
-    { key: 'Command Palette…', shortcut: 'Ctrl+K' },
+    { key: 'Global Search…', shortcut: 'Shift Shift' },
   ],
   [{ key: 'Keyboard Shortcuts' }, { key: 'About Kingfisher' }],
 ])

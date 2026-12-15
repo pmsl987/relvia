@@ -1,7 +1,8 @@
 /**
- * Menu registry: the single source the menubar renders and the command
- * palette flattens; a future shortcut-settings page would read it too.
- * Titles stay as i18n keys — every consumer renders in its own locale.
+ * Menu registry: the single source the menubar renders and the search
+ * panel's command source flattens; a future shortcut-settings page
+ * would read it too. Titles stay as i18n keys — every consumer renders
+ * in its own locale.
  */
 import { PACK_KEYS, themeChoice, type ThemeChoice } from '@/lib/theme'
 
@@ -11,7 +12,7 @@ export interface MenuAction {
   planned?: boolean
   /** Submenu children: the row opens a flyout instead of running. */
   children?: MenuAction[]
-  /** Live checkmark state (e.g. the active theme); the palette ignores it. */
+  /** Live checkmark state (e.g. the active theme); the search panel ignores it. */
   checked?: () => boolean
 }
 
@@ -50,7 +51,7 @@ export const menus: Menu[] = [
       { key: 'connections' },
       { key: 'relations' },
       { key: 'settings' },
-      { key: 'commandPalette', shortcut: 'Shift Shift' },
+      { key: 'globalSearch', shortcut: 'Shift Shift' },
     ],
   },
   {
@@ -65,16 +66,16 @@ export const menus: Menu[] = [
   },
 ]
 
-/** Flattened view for the command palette (group headers preserved);
- *  submenu children surface as their own commands. */
-export interface PaletteCommand {
+/** Flattened view for the search panel's command source (group headers
+ *  preserved); submenu children surface as their own commands. */
+export interface SearchCommand {
   id: string
   titleKey: string
   groupKey: string
   action: MenuAction
 }
 
-export function paletteCommands(): PaletteCommand[] {
+export function searchCommands(): SearchCommand[] {
   return menus.flatMap((menu) =>
     menu.items.flatMap((action) => {
       if (!action.children) {

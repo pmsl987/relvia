@@ -29,7 +29,7 @@ const emit = defineEmits<{
   'reveal-table': [payload: { connectionId: string; schema: string; table: string }]
   /** Shell-owned dialogs the empty panel reaches for. */
   'create-connection': []
-  'open-palette': []
+  'open-search': []
 }>()
 
 function tabTitle(tab: WorkspaceTab): string {
@@ -390,7 +390,7 @@ function copyTabName(): void {
       <WorkspaceEmptyPage
         v-if="!workspace.activeTab"
         @create-connection="emit('create-connection')"
-        @open-palette="emit('open-palette')"
+        @open-search="emit('open-search')"
       />
     </div>
   </div>

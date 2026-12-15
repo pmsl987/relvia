@@ -413,7 +413,7 @@ export default {
       'connections': 'Manage Connections',
       'relations': 'Relation Canvas',
       'settings': 'Settings',
-      'commandPalette': 'Command Palette',
+      'globalSearch': 'Global Search',
     },
     help: {
       'shortcuts': 'Keyboard Shortcuts',
@@ -515,8 +515,9 @@ export default {
     filterPlaceholder: 'Search name or host',
     noMatch: 'No matching connections',
   },
-  palette: {
+  search: {
     placeholder: 'Type a command or table name…',
+    clear: 'Clear search',
     empty: 'No matches',
     connections: 'Connections',
     tables: 'Tables',

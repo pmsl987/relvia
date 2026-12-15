@@ -421,7 +421,7 @@ export function useThemePack() {
 }
 
 /** The one theme pick every switcher shares (the settings menu, the
- *  menubar submenu, the command palette): the default palette's
+ *  menubar submenu, the search panel): the default palette's
  *  brightness picks and the packs form one namespace. Writing a pack
  *  switches to it; writing a brightness hands the chrome back to the
  *  default palette first. */

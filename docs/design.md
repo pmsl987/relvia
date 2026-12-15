@@ -48,15 +48,42 @@ success、warning、error、info 四个语义各定一个基色，其余全部�
 token 定值：平面 0、控件 2、浮层 4（`rounded`=2、`rounded-md` 与 `rounded-lg`=4，
 Tailwind 缺省尺度被 token 覆盖）：
 
-- 轻浮层（菜单、下拉、补全、tooltip）：`rounded-md` 卡片、`bg-popover/90` 毛玻璃、
-  `shadow-2`；条目是 `rounded` 全宽行，卡片 `p-1` 提供内缩。
-- 对话框：`rounded-lg` 实色 `bg-card`、`shadow-3`。
+- 轻浮层（菜单 `UiPopoverMenu`、锚定弹层 `UiPopover`、下拉 `UiSelect`、补全弹窗）：
+  `rounded-md` 卡片、`bg-popover/90` 毛玻璃、`shadow-2`；列表容器 `p-1`，条目是
+  `rounded` 全宽行。无键盘游标态的菜单用 `UiPopoverItem`；有键盘上下走与回车选的
+  选项列表（`UiSelect`、`FilterBar` 补全、`UiSearchPanel`）统一用 `UiOptionRow`
+  （`px-2 py-1`），分组头统一 `px-2 py-1 text-3xs text-muted-foreground`。
+  行内主标题占主体（`min-w-0 flex-1 truncate`），右侧辅助信息必须限宽截断
+  （如 `max-w-[28%]`–`max-w-[40%] truncate` 配 `title`），绝不挤压主信息。
+- 检索面板（Spotlight `UiSearchPanel`）：`rounded-md`、`bg-popover/90` 毛玻璃、
+  `shadow-3`、`overflow-hidden`，轻暗遮罩 `bg-black/15`；顶栏 `h-9 px-3`，列表复用
+  `UiOptionRow`（与顶栏/底栏共享 12px 垂直左对齐轴线）。
+- 对话框与窗口（`UiDialog`、`UiWindow`）：`rounded-lg` 实色 `bg-card`、`shadow-3`、
+  `overflow-hidden`，暗遮罩 `bg-black/25`。全屏遮罩一律用黑底透明（`bg-black/*`），
+  禁止用 `bg-foreground/*`（深色主题下会泛白雾）。
+- 瞬态通知（`UiToast`）：`rounded-md` 实色 `bg-card`、`shadow-2`。
 - 覆盖 dock 与内容区：直角实色，`shadow-overlay` 朝内容；内容区为
   `bg-card`，Schema 树与检视器 dock 为 `bg-background`，以 `bg-seam` 分隔。
 - 平面：控件 `rounded`，零投影，平级表面互不投影。
 
-内嵌块的圆角比宿主小一档（4 → 2）；毛玻璃只属于轻浮层。hover 只有两种形态：列表
-条目的内嵌全宽行、图标按钮的 `rounded` 方块，底色都用 `bg-accent`。
+内嵌块的圆角比宿主小一档（4 → 2）；毛玻璃用于轻浮层与 Spotlight。
+
+### 交互状态阶梯
+
+所有可交互控件与列表行遵循同一套互斥状态阶梯，不互相覆盖：
+
+- **悬停轻扫（Hover）**：`bg-foreground/5`（按钮、图标按钮、菜单项、非游标选项行）；
+  不得叠加在 `active` 行上覆盖键盘游标高亮。
+- **按下 / 锁存（Press / Latched）**：按下 `active:bg-foreground/10`，开关锁存态
+  `bg-foreground/5 text-foreground`。
+- **键盘游标（Active）**：`UiOptionRow` 的 `active` 行用 `bg-accent`（圆角内嵌块），
+  优先级高于悬停轻扫。
+- **已选值（Selected）**：枚举型下拉的当前已选项用 `font-medium text-primary`，可与
+  `active` 叠加。
+- **不可用 / 计划中（Disabled / Muted）**：控件用 `opacity-50 pointer-events-none`，
+  列表计划项用 `text-muted-foreground/60`（行本身不硬写 `text-foreground` 造成撞色）。
+- **危险动作（Danger）**：文字 `text-error-text` + `hover:bg-error/10`，实底按钮
+  `bg-error/85 hover:bg-error text-error-foreground`。
 
 ## 节奏
 
@@ -90,7 +117,7 @@ SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`
 刷新与重试 RotateCw；重置 RotateCcw；撤销 Undo2；提交 Check；删除 Trash2；复制
 Copy；新增 Plus；主键 KeyRound；视图 ScanEye；视图组 Eye；编辑 SquarePen；展开与收起 ChevronRight 与
 ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；打开或选择文件夹
-FolderOpen；关闭 X；搜索 Search；打开连接 PlugZap；关闭连接 Unplug。
+FolderOpen；关闭 X；搜索 Search；打开连接 PlugZap；关闭连接 Unplug；表 Table；命令 Command。
 
 树节点图标的颜色分两段语义：连接与库的颜色说状态，其下各行（视图组、表、列）的颜色说对象。连
 接行的驱动品牌色＝已打开，muted＝未打开，error 红＝失败（唯一持续存在的失败

@@ -28,7 +28,7 @@ export interface TableName {
 }
 
 /** The engine's built-in schemas: the tree renders them muted in
- *  place, the command palette keeps them out of its table entries. */
+ *  place, the search panel keeps them out of its table entries. */
 const SYSTEM_SCHEMAS = new Set(['information_schema', 'performance_schema', 'mysql', 'sys'])
 
 export function isSystemSchema(name: string): boolean {
