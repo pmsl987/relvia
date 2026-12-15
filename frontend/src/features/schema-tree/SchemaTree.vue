@@ -552,6 +552,17 @@ function onSearchClear(): void {
   treeScroll.value?.focus()
 }
 
+/** Whether this session's tree holds searchable names for the
+ *  connection: it was opened here (any recorded status) and its
+ *  catalog entry is in hand — a failed refresh keeps the stale entry,
+ *  so its names stay searchable under a query. */
+function treeOpened(connectionId: string): boolean {
+  return (
+    connectionStates.value[connectionId] !== undefined &&
+    catalog.schemasByConnection[connectionId] !== undefined
+  )
+}
+
 /** Searching touches no server: the scope is the opened connections'
  *  name lists, read from the caches. Under a query an opened
  *  connection with no hits vanishes (searched, genuinely absent) while
@@ -564,12 +575,7 @@ function connectionOutsideScope(connectionId: string): boolean {
 const visibleConnections = computed(() =>
   queryActive.value
     ? connections.value.filter(
-        (connection) =>
-          // The search scope is the tree-opened connections' name
-          // lists — the palette may have indexed more, but a gray
-          // connection was never searched, so its silence stays out.
-          connectionHasHits(connection.id) ||
-          connectionStates.value[connection.id]?.status !== 'online',
+        (connection) => connectionHasHits(connection.id) || !treeOpened(connection.id),
       )
     : connections.value,
 )
@@ -634,16 +640,14 @@ function tablesOf(connectionId: string, schemaName: string): TableName[] {
  *  reveal). The whole filter is one computed: the template reads its
  *  cached result per row instead of rescanning the loaded names on
  *  every render — one keystroke, one scan. The input is the
- *  tree-opened connections only: the palette may have indexed more,
- *  but a gray connection was never searched, so its names stay out of
- *  the hits, the counter, and the walk. */
+ *  tree-opened connections only: a connection the tree never opened
+ *  has no entry, so its names cannot enter the hits, the counter, or
+ *  the walk. */
 const filterModel = computed(() => {
   const pattern = namePattern.value
   if (!pattern) return null
-  const online = connections.value.filter(
-    (connection) => connectionStates.value[connection.id]?.status === 'online',
-  )
-  return buildSearchFilter(online, sortedSchemasByConnection.value, catalog.tablesBySchema, pattern)
+  const inScope = connections.value.filter((connection) => treeOpened(connection.id))
+  return buildSearchFilter(inScope, sortedSchemasByConnection.value, catalog.tablesBySchema, pattern)
 })
 
 const queryActive = computed(() => filterModel.value !== null)
