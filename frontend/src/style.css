@@ -3,42 +3,43 @@
 /* Dark mode is class-based (.dark on <html>). */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Tonal layering: the frame (background — menu bar, tab strip, status
-   bar, pane seams) carries the tone; content panes sit on card.
-   Hairline borders separate by lightness, not by weight. Primary stays
-   rare — selection, relation semantics, and primary actions only. */
+/* Surface layering: the shell (background — menu bar, tab strip,
+   navigation tree, inspector dock, status bar) shares one neutral
+   tone; main content panes sit on card. Hairline borders separate by
+   lightness rather than weight. Primary stays reserved for selection,
+   relation semantics, and primary actions. */
 /* Elevation vocabulary: one directional shadow — overlay docks float
    above content (--overlay-shadow). Sibling flat panes never shadow
    each other; frame seams and hairlines separate those. Values switch
    per theme so palettes can retune them. */
 :root {
-  /* The frame reads as a neutral band one step deeper than the white
-     panes — no hue cast, so state colors sitting on panes read true. */
-  --background-base: #ececec;
+  /* Light neutral shell shared by outer chrome and side panels,
+     kept airy so pure-white content panes stay the clear focus. */
+  --background-base: #f7f8f9;
   --background: var(--background-base);
   /* The board tier: the ER canvas's workbench, one step deeper than
      the frame — card-white nodes read as objects sitting on it, not
      floating in chrome. Derived from the background base, so theme
      packs and the tone dial carry it along for free. */
   --board: oklch(from var(--background) calc(l - 0.03) c h);
-  --foreground: #0f172a;
-  --overlay-shadow: 0 -8px 16px -10px rgba(15, 23, 42, 0.13);
+  --foreground: #17191c;
+  --overlay-shadow: 0 -8px 16px -10px rgba(23, 25, 28, 0.12);
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #17191c;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
+  --popover-foreground: #17191c;
   --primary: #2563eb;
   --primary-foreground: #ffffff;
-  --muted: #e9eaec;
-  --muted-foreground: #475569;
+  --muted: #f3f4f6;
+  --muted-foreground: #5c6370;
   /* One scale step past the surface family: accent marks hover and
      selection on both frame and card surfaces. */
   --accent: #ced1d6;
-  --accent-foreground: #0f172a;
-  --border: #e7e9eb;
-  --input: #e7e9eb;
-  /* The pane seam: the one boundary between same-tone white panes —
-     deliberately one step heavier than a text-rule hairline. */
+  --accent-foreground: #17191c;
+  --border: #eaecf0;
+  --input: #eaecf0;
+  /* Boundary line between the shell and content panes (tab strip base
+     and resize seams), one step heavier than interior hairlines. */
   --seam: #d3d6da;
   --ring: #2563eb;
   --success-base: #16a34a;
@@ -244,6 +245,13 @@ html,
    square-cut language — 4px is the popover tier. The feet sit outside
    the tab's own box, so the tab must raise above its siblings and
    the strip's padding must be at least a foot wide. */
+/* Bottom seam along the tab strip: painted via inset shadow so it stays
+   continuous across horizontal scrolling while remaining beneath the
+   raised (z-10) active tab and its .tab-feet corners. */
+.tab-strip {
+  box-shadow: inset 0 -1px 0 var(--seam);
+}
+
 .tab-feet::before,
 .tab-feet::after {
   content: '';

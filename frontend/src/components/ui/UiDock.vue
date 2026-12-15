@@ -17,6 +17,8 @@ defineProps<{
   title: string
   /** Tooltip for the close affordance (caller-localized). */
   closeTitle: string
+  /** Inset the left seam below the 28px tab strip when tabs are open. */
+  seamInset?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -59,10 +61,17 @@ onBeforeUnmount(() => {
 
 <template>
   <template v-if="open">
-    <UiResizeHandle direction="col" align="start" class="shrink-0" @mousedown="onDragStart" />
+    <UiResizeHandle
+      direction="col"
+      align="start"
+      surface="background"
+      :seam-inset="seamInset"
+      class="shrink-0"
+      @mousedown="onDragStart"
+    />
     <aside
       ref="panel"
-      class="flex shrink-0 flex-col overflow-hidden bg-card"
+      class="flex shrink-0 flex-col overflow-hidden bg-background"
       :style="{ width: size + 'px' }"
     >
       <div class="flex h-7 shrink-0 items-center justify-between border-b border-border px-2">

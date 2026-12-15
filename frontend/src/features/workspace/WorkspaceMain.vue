@@ -206,7 +206,7 @@ function copyTabName(): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-background px-1"
+      class="tab-strip scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-background px-1"
       @wheel="onTabStripWheel"
       @dblclick="onTabStripDblclick"
     >
@@ -366,7 +366,10 @@ function copyTabName(): void {
          so survivors keep their state — rows, scroll, staged edits.
          Drag-reorder moves the keyed KeepAlive nodes along with the
          tabs; the cache set is bounded by the open tabs themselves. -->
-    <div class="flex min-h-0 min-w-0 flex-1">
+    <div
+      class="flex min-h-0 min-w-0 flex-1"
+      :class="workspace.tabs.length === 0 ? 'border-t border-seam' : ''"
+    >
       <KeepAlive v-for="tab in workspace.tabs" :key="tab.id">
         <TablePage
           v-if="tab.kind === 'table' && tab.id === workspace.activeTabId"

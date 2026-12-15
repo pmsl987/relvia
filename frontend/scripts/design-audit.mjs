@@ -129,12 +129,18 @@ if (primaryCount > PRIMARY_BUDGET) {
 const CONTRAST_MIN = 4.5
 const CONTRAST_PAIRS = [
   ['foreground', 'card'],
+  ['foreground', 'background'],
   ['muted-foreground', 'card'],
+  ['muted-foreground', 'background'],
   ['muted-foreground', 'muted'],
   ['warning-text', 'card'],
   ['success-text', 'card'],
   ['error-text', 'card'],
   ['info-text', 'card'],
+  ['warning-text', 'background'],
+  ['success-text', 'background'],
+  ['error-text', 'background'],
+  ['info-text', 'background'],
 ]
 // Text on its own 12% wash — badges composite the base over the pane,
 // so the readable pair is the ink against the mixed back, not the

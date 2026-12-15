@@ -60,7 +60,7 @@ const emptyNotes = [
     purpose="One row skeleton, three scenario snapshots — resting, loading, searching. The differences between them are the behavior contract."
   >
     <DocSection title="Resting">
-      <div class="flex max-w-md flex-col border border-border bg-card">
+      <div class="flex max-w-md flex-col border border-border bg-background">
         <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
           <Search class="size-3 shrink-0 text-muted-foreground" />
           <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-muted-foreground/60">Search</div>
@@ -213,7 +213,7 @@ const emptyNotes = [
     </DocSection>
 
     <DocSection title="Loading">
-      <div class="flex max-w-md flex-col border border-border bg-card">
+      <div class="flex max-w-md flex-col border border-border bg-background">
         <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
           <Search class="size-3 shrink-0 text-muted-foreground" />
           <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-muted-foreground/60">Search</div>
@@ -314,7 +314,7 @@ const emptyNotes = [
     </DocSection>
 
     <DocSection title="Searching">
-      <div class="flex max-w-md flex-col border border-border bg-card">
+      <div class="flex max-w-md flex-col border border-border bg-background">
         <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
           <Search class="size-3 shrink-0 text-muted-foreground" />
           <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-foreground">use</div>
@@ -389,7 +389,7 @@ const emptyNotes = [
     </DocSection>
 
     <DocSection title="Empty result">
-      <div class="flex max-w-md flex-col border border-border bg-card">
+      <div class="flex max-w-md flex-col border border-border bg-background">
         <div class="flex h-7 shrink-0 items-center gap-1.5 px-2">
           <Search class="size-3 shrink-0 text-muted-foreground" />
           <div class="h-full min-w-0 flex-1 text-2xs leading-6 text-foreground">zzz</div>

@@ -2749,18 +2749,18 @@ function openExportFromMenu(): void {
 </template>
 
 <style scoped>
-/* Pinnable rows keep an opaque card-composited background at all times so
+/* Pinnable rows keep an opaque shell-composited background at all times so
    rows sliding beneath them never bleed through during compositor-driven
    sticky transitions or on hover. */
 .tree-pin-row {
-  background: var(--card);
+  background: var(--background);
 }
 
 .tree-pin-row:hover {
-  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
+  background: color-mix(in oklab, var(--foreground) 5%, var(--background));
 }
 
 .tree-pin-row[aria-selected='true'] {
-  background: color-mix(in oklab, var(--accent) 80%, var(--card));
+  background: color-mix(in oklab, var(--accent) 80%, var(--background));
 }
 </style>

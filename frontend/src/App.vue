@@ -169,7 +169,7 @@ onMounted(() => void relationsStore.loadEdges())
 
     <div class="flex min-h-0 flex-1">
       <aside
-        class="flex shrink-0 flex-col overflow-hidden bg-card"
+        class="flex shrink-0 flex-col overflow-hidden bg-background"
         :style="{ width: effectiveSidebarWidth + 'px' }"
       >
         <!-- The navigation tree is shell-owned chrome: it stays mounted in
@@ -185,7 +185,13 @@ onMounted(() => void relationsStore.loadEdges())
           @inspect-table="workspace.openDock"
         />
       </aside>
-      <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
+      <UiResizeHandle
+        direction="col"
+        surface="background"
+        :seam-inset="workspace.tabs.length > 0"
+        class="shrink-0"
+        @mousedown="onResizeStart"
+      />
       <!-- content column: the main area; the value editor overlays its
            lower edge (between the nav tree and the right dock). Sibling
            panes stay flat — the frame seam and hairlines separate them -->
@@ -222,6 +228,7 @@ onMounted(() => void relationsStore.loadEdges())
       <UiDock
         :open="workspace.dockOpen"
         :size="effectiveDockWidth"
+        :seam-inset="workspace.tabs.length > 0"
         :title="dockContext ? `${dockContext.schema}.${dockContext.table}` : t('menuItems.view.inspector')"
         :close-title="t('workspace.close')"
         @close="workspace.toggleDock()"
