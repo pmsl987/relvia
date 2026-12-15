@@ -41,11 +41,14 @@ func (service *Service) List(ctx context.Context) ([]domain.ConnConfig, error) {
 
 // Save creates (empty ID) or updates a connection. A non-empty password
 // replaces the stored credential; an empty one keeps the existing.
+// Updating an existing connection evicts any active pool built from the
+// prior parameters.
 func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (domain.ConnConfig, error) {
 	if err := validate(config); err != nil {
 		return domain.ConnConfig{}, err
 	}
-	if config.ID == "" {
+	updating := config.ID != ""
+	if !updating {
 		config.ID = newConnectionID()
 	}
 
@@ -60,7 +63,20 @@ func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (dom
 			return domain.ConnConfig{}, fmt.Errorf("connection: save credential: %w", err)
 		}
 	}
+	if updating {
+		service.manager.Remove(config.ID)
+	}
 	return config, nil
+}
+
+// Close drops the pooled connection for a saved connection without
+// removing its config or credential. Closing an unopened ID is a no-op.
+func (service *Service) Close(_ context.Context, ref domain.ConnectionRef) (struct{}, error) {
+	if ref.ID == "" {
+		return struct{}{}, domain.NewError(domain.ErrCodeConnInvalid, map[string]any{"field": "id"}, "")
+	}
+	service.manager.Remove(ref.ID)
+	return struct{}{}, nil
 }
 
 // Delete removes the credential first, then the config row together with

@@ -109,6 +109,50 @@ describe('closeTabs', () => {
   })
 })
 
+describe('closeConnectionWorkspace', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('closes only that connection tabs, preserves canvas and other connections, and clears stale dock context', () => {
+    const workspace = useWorkspaceStore()
+    workspace.openTable('c1', 'shop', 'orders')
+    workspace.openQuery('c1', 'shop')
+    workspace.openStructure('c1', 'shop', 'orders')
+    workspace.openTable('c2', 'billing', 'invoices')
+    workspace.openCanvas()
+    workspace.openDock({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+    workspace.navigationStack = ['c1:shop.orders', 'c2:billing.invoices']
+    workspace.previewEdit = {
+      tabId: 'c1:shop.orders',
+      row: 0,
+      column: 'id',
+      text: '1',
+      seq: 1,
+    }
+    workspace.bumpStructureApplied({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+
+    expect(workspace.connectionTabIds('c1')).toHaveLength(3)
+    workspace.closeConnectionWorkspace('c1')
+
+    expect(workspace.connectionTabIds('c1')).toEqual([])
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual(['c2:billing.invoices', 'canvas'])
+    expect(workspace.navigationStack).toEqual(['c2:billing.invoices'])
+    expect(workspace.previewEdit).toBeNull()
+    expect(workspace.structureApplied).toBeNull()
+    // Active tab was canvas (no table context), so stale c1 dock context clears to null.
+    expect(workspace.dockContext).toBeNull()
+  })
+
+  it('clears dock context even when no tabs of that connection were open', () => {
+    const workspace = useWorkspaceStore()
+    workspace.openDock({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+    workspace.closeConnectionWorkspace('c1')
+    expect(workspace.dockContext).toBeNull()
+  })
+})
+
 // The right dock inspects one captured object. Contract: an explicit
 // context wins (tree inspection), else the active table or structure
 // tab; while open, the context follows table and structure tab switches

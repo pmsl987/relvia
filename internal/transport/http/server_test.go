@@ -116,6 +116,11 @@ func TestRPCEndToEnd(t *testing.T) {
 		t.Fatalf("test: %+v", test)
 	}
 
+	closed := callRPC(t, testServer, `{"method":"connection.close","params":{"id":"`+connectionID+`"}}`)
+	if closed["ok"] != true {
+		t.Fatalf("close: %+v", closed)
+	}
+
 	deleted := callRPC(t, testServer, `{"method":"connection.delete","params":{"id":"`+connectionID+`"}}`)
 	if deleted["ok"] != true {
 		t.Fatalf("delete: %+v", deleted)

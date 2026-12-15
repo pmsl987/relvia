@@ -46,6 +46,7 @@ HTTP 状态只承载传输层语义：`4xx/5xx` 携带 `rpc.forbidden` / `rpc.un
 | connection.list | — | ConnConfig[] |
 | connection.save | ConnConfig | ConnConfig |
 | connection.delete | ConnectionRef | — |
+| connection.close | ConnectionRef | — |
 | connection.test | ConnectionRef | ConnectionTestResult |
 | connection.test_config | ConnConfig | ConnectionTestResult |
 | metadata.schemas | SchemaRequest | Schema[] |

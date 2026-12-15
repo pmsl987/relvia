@@ -278,6 +278,86 @@ func TestDeleteClosesPooledConnection(t *testing.T) {
 	}
 }
 
+// Closing a connection drops its pooled connection while keeping the
+// saved config intact; repeated closes are no-ops and empty IDs reject.
+func TestCloseDropsPooledConnectionAndIsIdempotent(t *testing.T) {
+	conn := &closeRecordingConn{closed: make(chan struct{})}
+	kingfisherdriver.Register(fakeDriver{name: "fake-close", conn: conn})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	pooled := validConfig()
+	pooled.Driver = "fake-close"
+	saved, err := service.Save(ctx, pooled)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	config, err := LoadConfig(ctx, service.store, service.secrets, saved.ID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := service.manager.Get(ctx, config); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+
+	if _, err := service.Close(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("close must drop the pooled connection")
+	}
+	if list, _ := service.List(ctx); len(list) != 1 {
+		t.Fatal("close must keep the saved connection config")
+	}
+	// Closing again when no pool is live is a no-op.
+	if _, err := service.Close(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("idempotent close: %v", err)
+	}
+
+	_, err = service.Close(ctx, domain.ConnectionRef{})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnInvalid || coded.Params["field"] != "id" {
+		t.Fatalf("expected conn.invalid{field:id}, got %v", err)
+	}
+}
+
+// Updating an existing connection evicts any active pool built from the
+// prior parameters immediately.
+func TestSaveUpdateDropsPooledConnection(t *testing.T) {
+	conn := &closeRecordingConn{closed: make(chan struct{})}
+	kingfisherdriver.Register(fakeDriver{name: "fake-save-evict", conn: conn})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	pooled := validConfig()
+	pooled.Driver = "fake-save-evict"
+	saved, err := service.Save(ctx, pooled)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	config, err := LoadConfig(ctx, service.store, service.secrets, saved.ID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := service.manager.Get(ctx, config); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+
+	edit := pooled
+	edit.ID = saved.ID
+	edit.Host = "127.0.0.2"
+	if _, err := service.Save(ctx, edit); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("save update must evict the prior pooled connection")
+	}
+}
+
 func validConfigWithID(id string) domain.ConnConfig {
 	config := validConfig()
 	config.ID = id

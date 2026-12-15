@@ -174,6 +174,18 @@ export function clearMetadataCache(): void {
   foreignKeysCache.clear()
 }
 
+/** Drop one connection's memoized columns and foreign keys without
+ *  disturbing other open connections. */
+export function invalidateConnectionMetadata(connectionId: string): void {
+  const prefix = `${connectionId}:`
+  for (const key of columnsCache.keys()) {
+    if (key.startsWith(prefix)) columnsCache.delete(key)
+  }
+  for (const key of foreignKeysCache.keys()) {
+    if (key.startsWith(prefix)) foreignKeysCache.delete(key)
+  }
+}
+
 /** Drop one table's memoized columns — the structure editor refetches
  *  after its applies changed the current shape. */
 export function invalidateColumns(connectionId: string, schema: string, table: string): void {

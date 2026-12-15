@@ -574,6 +574,39 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
+    /** Ids of every open tab scoped to a connection (excludes global tabs
+     *  like the ER canvas). */
+    connectionTabIds(connectionId: string): string[] {
+      return this.tabs
+        .filter((tab) => tab.kind !== 'canvas' && tab.connectionId === connectionId)
+        .map((tab) => tab.id)
+    },
+
+    /** Tear down a connection's workspace surface: close its tabs and
+     *  release the inspector dock if it was inspecting an object on that
+     *  connection. */
+    closeConnectionWorkspace(connectionId: string): void {
+      const ids = this.connectionTabIds(connectionId)
+      if (ids.length > 0) {
+        const closing = new Set(ids)
+        this.closeTabs(ids)
+        this.navigationStack = this.navigationStack.filter((id) => !closing.has(id))
+        if (this.previewCell?.tabId && closing.has(this.previewCell.tabId)) {
+          this.previewCell = null
+        }
+        if (this.previewEdit && closing.has(this.previewEdit.tabId)) {
+          this.previewEdit = null
+        }
+      }
+      if (this.structureApplied?.connectionId === connectionId) {
+        this.structureApplied = null
+      }
+      if (this.dockContext?.connectionId === connectionId) {
+        this.dockContext = tableContextOf(this.activeTab)
+        this.persist()
+      }
+    },
+
     /** Per-tab current status for the tab strip (busy sweep, dirty dot);
      *  owned by the mounted tab component, cleared on close. */
     setTabStatus(id: string, status: { busy: boolean; pending: number }): void {

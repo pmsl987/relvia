@@ -90,7 +90,7 @@ SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`
 刷新与重试 RotateCw；重置 RotateCcw；撤销 Undo2；提交 Check；删除 Trash2；复制
 Copy；新增 Plus；主键 KeyRound；视图 ScanEye；视图组 Eye；编辑 SquarePen；展开与收起 ChevronRight 与
 ChevronDown；上移与下移 ArrowUp 与 ArrowDown；警告与错误 TriangleAlert；打开或选择文件夹
-FolderOpen；关闭 X；搜索 Search。
+FolderOpen；关闭 X；搜索 Search；打开连接 PlugZap；关闭连接 Unplug。
 
 树节点图标的颜色分两段语义：连接与库的颜色说状态，其下各行（视图组、表、列）的颜色说对象。连
 接行的驱动品牌色＝已打开，muted＝未打开，error 红＝失败（唯一持续存在的失败

@@ -27,6 +27,7 @@ import {
   Pencil,
   PencilRuler,
   Plug,
+  PlugZap,
   Plus,
   RotateCw,
   ScanEye,
@@ -36,10 +37,12 @@ import {
   SquareCode,
   Table as TableIcon,
   Trash2,
+  Unplug,
   X,
 } from 'lucide-vue-next'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import {
+  closeConnection,
   deleteConnection,
   listConnections,
   testConnection,
@@ -65,6 +68,7 @@ import {
   fetchTableNames,
   fetchTables,
   invalidateColumns,
+  invalidateConnectionMetadata,
   invalidateForeignKeys,
   type ColumnMeta,
   type FK,
@@ -1420,34 +1424,70 @@ function cancelPrefetch(): void {
 
 onBeforeUnmount(cancelPrefetch)
 
+// Per-connection generation counter: closing, deleting, or editing a
+// connection bumps its epoch so in-flight metadata fetches discard
+// stale responses instead of re-populating a closed connection.
+const connectionEpoch = new Map<string, number>()
+const inFlightOpens = new Map<string, Promise<void>>()
+
+function currentConnectionEpoch(connectionId: string): number {
+  return connectionEpoch.get(connectionId) ?? 0
+}
+
+function bumpConnectionEpoch(connectionId: string): number {
+  const next = currentConnectionEpoch(connectionId) + 1
+  connectionEpoch.set(connectionId, next)
+  return next
+}
+
+function isConnectionOpened(connectionId: string): boolean {
+  const status = connectionStates.value[connectionId]?.status
+  return status === 'online' || status === 'loading'
+}
+
 /** Opening is the fetch gesture, whatever action triggered it — a
  *  toggle, a reveal, a restore. The schema list renders the rows; the
  *  instance-wide name list fills every table list; both land in one
- *  open. Expanding a schema while the list is still in flight
- *  self-heals through that schema's own fetch. Connection-level
- *  failures surface in the connection's status tone; a list failure
- *  alone announces through the toast — the connection opened fine, its
- *  name list did not arrive. */
-async function openConnection(connection: ConnConfig): Promise<void> {
+ *  open. Concurrent callers share the in-flight open promise so reveal
+ *  paths wait for the real outcome. Connection-level failures surface
+ *  in the connection's status tone; a list failure alone announces
+ *  through the toast — the connection opened fine, its name list did
+ *  not arrive. */
+function openConnection(connection: ConnConfig): Promise<void> {
   const id = connection.id
-  connectionStates.value[id] = { status: 'loading' }
-  const namesPromise = fetchTableNames(id)
-  namesPromise.catch(() => {}) // the failure surfaces at its own await below
-  try {
-    schemasByConnection.value[id] = sortSchemas(await fetchSchemas(id))
-    connectionStates.value[id] = { status: 'online' }
-  } catch (error) {
-    connectionStates.value[id] = {
-      status: 'error',
-      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+  const existing = inFlightOpens.get(id)
+  if (existing) return existing
+  const epoch = bumpConnectionEpoch(id)
+  const run = (async () => {
+    connectionStates.value[id] = { status: 'loading' }
+    const namesPromise = fetchTableNames(id)
+    namesPromise.catch(() => {}) // the failure surfaces at its own await below
+    try {
+      const schemas = sortSchemas(await fetchSchemas(id))
+      if (currentConnectionEpoch(id) !== epoch) return
+      schemasByConnection.value[id] = schemas
+      connectionStates.value[id] = { status: 'online' }
+    } catch (error) {
+      if (currentConnectionEpoch(id) !== epoch) return
+      connectionStates.value[id] = {
+        status: 'error',
+        message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      }
+      return
     }
-    return
-  }
-  try {
-    applyTableNames(id, await namesPromise)
-  } catch (error) {
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-  }
+    try {
+      const names = await namesPromise
+      if (currentConnectionEpoch(id) !== epoch) return
+      applyTableNames(id, names)
+    } catch (error) {
+      if (currentConnectionEpoch(id) !== epoch) return
+      loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    }
+  })().finally(() => {
+    if (inFlightOpens.get(id) === run) inFlightOpens.delete(id)
+  })
+  inFlightOpens.set(id, run)
+  return run
 }
 
 /** File the name list's entries per schema, replacing whatever stood:
@@ -1480,11 +1520,15 @@ async function ensureOpened(connectionId: string): Promise<boolean> {
 async function ensureTables(connectionId: string, schemaName: string): Promise<boolean> {
   const key = schemaKey(connectionId, schemaName)
   if (tablesBySchema.value[key]) return true
+  const epoch = currentConnectionEpoch(connectionId)
   loadingNodes.value.add(key)
   try {
-    tablesBySchema.value[key] = await fetchTables(connectionId, schemaName)
+    const tables = await fetchTables(connectionId, schemaName)
+    if (currentConnectionEpoch(connectionId) !== epoch) return false
+    tablesBySchema.value[key] = tables
     return true
   } catch (error) {
+    if (currentConnectionEpoch(connectionId) !== epoch) return false
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     return false
   } finally {
@@ -1499,16 +1543,19 @@ async function ensureColumns(
 ): Promise<boolean> {
   const key = tableKey(connectionId, schemaName, tableName)
   if (columnsByTable.value[key]) return true
+  const epoch = currentConnectionEpoch(connectionId)
   loadingNodes.value.add(key)
   try {
     const [columns, foreignKeys] = await Promise.all([
       fetchColumns(connectionId, schemaName, tableName),
       fetchForeignKeys(connectionId, schemaName, tableName),
     ])
+    if (currentConnectionEpoch(connectionId) !== epoch) return false
     columnsByTable.value[key] = columns
     foreignKeysByTable.value[key] = foreignKeys
     return true
   } catch (error) {
+    if (currentConnectionEpoch(connectionId) !== epoch) return false
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
     return false
   } finally {
@@ -1747,6 +1794,60 @@ function connectionOfMenu(): ConnConfig | null {
   return connectionMenu.value?.connection ?? null
 }
 
+async function openConnectionFromMenu(): Promise<void> {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (!connection) return
+  if (!queryActive.value) expandedConnections.value.add(connection.id)
+  await openConnection(connection)
+}
+
+// Closing a connection drops its open tabs along with the pool; when
+// any tab of the connection is open, confirm first.
+const closingConnection = ref<ConnConfig | null>(null)
+
+const closingStakes = computed(() => {
+  const target = closingConnection.value
+  if (!target) return { tabs: 0, dirty: 0, rows: 0 }
+  const ids = workspace.connectionTabIds(target.id)
+  let dirty = 0
+  let rows = 0
+  for (const id of ids) {
+    const status = workspace.tabStatus[id]
+    if (!status) continue
+    if (workspace.tabAtRisk(id)) dirty++
+    rows += status.pending
+  }
+  return { tabs: ids.length, dirty, rows }
+})
+
+function closeConnectionFromMenu(): void {
+  const connection = connectionOfMenu()
+  closeConnectionMenu()
+  if (!connection) return
+  if (workspace.connectionTabIds(connection.id).length > 0) {
+    closingConnection.value = connection
+    return
+  }
+  void executeCloseConnection(connection)
+}
+
+function confirmCloseConnection(): void {
+  const target = closingConnection.value
+  closingConnection.value = null
+  if (target) void executeCloseConnection(target)
+}
+
+async function executeCloseConnection(connection: ConnConfig): Promise<void> {
+  workspace.closeConnectionWorkspace(connection.id)
+  dropConnectionState(connection.id)
+  try {
+    await closeConnection(connection.id)
+  } catch (error) {
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  }
+}
+
 function newQueryFromConnectionMenu(): void {
   const connection = connectionOfMenu()
   if (connection) workspace.openQuery(connection.id, connection.database)
@@ -1804,7 +1905,7 @@ async function refreshConnectionFromMenu(): Promise<void> {
   for (const key of Object.keys(foreignKeysByTable.value)) {
     if (key.startsWith(prefix)) delete foreignKeysByTable.value[key]
   }
-  clearMetadataCache()
+  invalidateConnectionMetadata(connection.id)
   await openConnection(connection)
 }
 
@@ -1823,13 +1924,17 @@ async function refreshSchemaFromMenu(): Promise<void> {
   schemaMenu.value = null
   if (!menu) return
   const key = schemaKey(menu.connectionId, menu.schema)
+  const epoch = currentConnectionEpoch(menu.connectionId)
   loadingNodes.value.add(key)
   try {
-    tablesBySchema.value[key] = await fetchTables(menu.connectionId, menu.schema)
+    const tables = await fetchTables(menu.connectionId, menu.schema)
+    if (currentConnectionEpoch(menu.connectionId) !== epoch) return
+    tablesBySchema.value[key] = tables
     // The close-on-empty rule from the expand path applies here too: a
     // list that comes back empty turns the row into a leaf.
-    if (tablesBySchema.value[key].length === 0) expandedSchemas.value.delete(key)
+    if (tables.length === 0) expandedSchemas.value.delete(key)
   } catch (error) {
+    if (currentConnectionEpoch(menu.connectionId) !== epoch) return
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
   } finally {
     loadingNodes.value.delete(key)
@@ -1851,8 +1956,16 @@ function askDeleteConnection(): void {
  *  so it resets to gray and refetches on the next open. */
 function dropConnectionState(connectionId: string): void {
   const prefix = `${connectionId}:`
+  cancelPrefetch()
+  bumpConnectionEpoch(connectionId)
+  inFlightOpens.delete(connectionId)
+  invalidateConnectionMetadata(connectionId)
+  for (const key of [...loadingNodes.value]) {
+    if (key.startsWith(prefix)) loadingNodes.value.delete(key)
+  }
   collapseTailPx.value = 0
   delete connectionStates.value[connectionId]
+  delete connectionTests.value[connectionId]
   delete schemasByConnection.value[connectionId]
   for (const key of Object.keys(tablesBySchema.value)) {
     if (key.startsWith(prefix)) delete tablesBySchema.value[key]
@@ -1893,6 +2006,7 @@ async function confirmDeleteConnection(): Promise<void> {
   if (!target) return
   try {
     await deleteConnection(target.id)
+    workspace.closeConnectionWorkspace(target.id)
     dropConnectionState(target.id)
     await loadConnections()
   } catch (error) {
@@ -1964,6 +2078,7 @@ async function refreshTableFromMenu(): Promise<void> {
   tableMenu.value = null
   if (!menu) return
   const key = tableKey(menu.connectionId, menu.schema, menu.table)
+  const epoch = currentConnectionEpoch(menu.connectionId)
   invalidateColumns(menu.connectionId, menu.schema, menu.table)
   invalidateForeignKeys(menu.connectionId, menu.schema, menu.table)
   loadingNodes.value.add(key)
@@ -1972,11 +2087,13 @@ async function refreshTableFromMenu(): Promise<void> {
       fetchColumns(menu.connectionId, menu.schema, menu.table),
       fetchForeignKeys(menu.connectionId, menu.schema, menu.table),
     ])
+    if (currentConnectionEpoch(menu.connectionId) !== epoch) return
     columnsByTable.value[key] = columns
     foreignKeysByTable.value[key] = foreignKeys
     // Same close-on-empty rule as the schema level.
     if (columns.length === 0) expandedTables.value.delete(key)
   } catch (error) {
+    if (currentConnectionEpoch(menu.connectionId) !== epoch) return
     loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
   } finally {
     loadingNodes.value.delete(key)
@@ -2476,6 +2593,18 @@ function openExportFromMenu(): void {
       :y="connectionMenu?.y ?? 0"
       @close="connectionMenu = null"
     >
+      <UiPopoverItem
+        v-if="connectionMenu && isConnectionOpened(connectionMenu.connection.id)"
+        @click="closeConnectionFromMenu"
+      >
+        <Unplug class="size-2.5 shrink-0" />
+        {{ t('connections.close') }}
+      </UiPopoverItem>
+      <UiPopoverItem v-else @click="openConnectionFromMenu">
+        <PlugZap class="size-2.5 shrink-0" />
+        {{ t('connections.open') }}
+      </UiPopoverItem>
+      <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem @click="newQueryFromConnectionMenu">
         <SquareCode class="size-2.5 shrink-0" />
         {{ t('workspace.newQuery') }}
@@ -2489,17 +2618,55 @@ function openExportFromMenu(): void {
         <Plug class="size-2.5 shrink-0" />
         {{ t('connections.test') }}
       </UiPopoverItem>
-      <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="refreshConnectionFromMenu">
-        <RotateCw class="size-2.5 shrink-0" />
-        {{ t('connections.refresh') }}
-      </UiPopoverItem>
+      <template v-if="connectionMenu && isConnectionOpened(connectionMenu.connection.id)">
+        <div class="mx-1.5 my-0.5 border-t border-border" />
+        <UiPopoverItem @click="refreshConnectionFromMenu">
+          <RotateCw class="size-2.5 shrink-0" />
+          {{ t('connections.refresh') }}
+        </UiPopoverItem>
+      </template>
       <div class="mx-1.5 my-0.5 border-t border-border" />
       <UiPopoverItem danger @click="askDeleteConnection">
         <Trash2 class="size-2.5 shrink-0" />
         {{ t('connections.remove') }}
       </UiPopoverItem>
     </UiPopoverMenu>
+
+    <!-- close confirmation: closing drops open tabs belonging to the
+         connection -->
+    <UiDialog
+      v-if="closingConnection"
+      :title="t('connections.closeTitle', { name: closingConnection.name })"
+      :dismissable="closingStakes.dirty === 0"
+      @close="closingConnection = null"
+    >
+      <div class="space-y-3">
+        <p class="text-xs">
+          {{
+            closingStakes.rows > 0
+              ? t('workspace.closeConfirmBodyEdits', closingStakes)
+              : closingStakes.dirty > 0
+                ? t('workspace.closeConfirmBodyBusy', closingStakes)
+                : t('connections.closeTabsBody')
+          }}
+        </p>
+        <div class="flex justify-end gap-2 pt-1">
+          <UiButton variant="default" @click="closingConnection = null">
+            {{ t('connections.cancel') }}
+          </UiButton>
+          <UiButton
+            :variant="closingStakes.dirty > 0 ? 'danger' : 'primary'"
+            @click="confirmCloseConnection"
+          >
+            {{
+              closingStakes.dirty > 0
+                ? t('workspace.closeConfirmDiscard')
+                : t('connections.close')
+            }}
+          </UiButton>
+        </div>
+      </div>
+    </UiDialog>
 
     <!-- delete confirmation: removal cascades to relation data -->
     <UiDialog
