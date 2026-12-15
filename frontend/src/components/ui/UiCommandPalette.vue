@@ -1,13 +1,16 @@
 <script setup lang="ts">
 /**
  * Command palette (pattern layer): the spotlight-style prompt for
- * Everything-flavored access — type a substring, arrow to an entry,
- * Enter runs it. The component owns the form only (focus, filtering,
- * keyboard navigation, dismissal); entries and what they do stay with
- * the host — payload is opaque and echoed back on run.
+ * Everything-flavored access — type a fragment of the name, arrow to an
+ * entry, Enter runs it. The query reads through the shared segmented
+ * wildcard reader (lib/searchCore — space, % or * split the segments).
+ * The component owns the form only (focus, filtering, keyboard
+ * navigation, dismissal); entries and what they do stay with the host —
+ * payload is opaque and echoed back on run.
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { patternRegExp } from '@/lib/searchCore'
 
 export interface PaletteItem {
   id: string
@@ -37,13 +40,20 @@ const input = ref<HTMLInputElement | null>(null)
 const list = ref<HTMLElement | null>(null)
 
 const filtered = computed(() => {
-  const needle = query.value.trim().toLowerCase()
-  if (!needle) return props.items
-  return props.items.filter((item) => item.title.toLowerCase().includes(needle))
+  const pattern = patternRegExp(query.value)
+  if (!pattern) return props.items
+  return props.items.filter((item) => pattern.test(item.title))
 })
 
-// Any filter change puts the cursor back on the first entry.
-watch(filtered, () => (highlighted.value = 0))
+// A filter change puts the cursor back on the first entry — unless the
+// entry under the cursor survived the change. Palette entries arrive
+// progressively (per-connection catalog loads), and a landing must not
+// yank the cursor back to the top while the user is already walking.
+watch(filtered, (list, previous) => {
+  const currentId = previous?.[highlighted.value]?.id
+  if (currentId && list.some((item) => item.id === currentId)) return
+  highlighted.value = 0
+})
 
 watch(
   () => props.open,

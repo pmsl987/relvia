@@ -50,6 +50,7 @@ import {
 } from '@/api/connection'
 import { rpcErrorMessage } from '@/lib/errors'
 import { copyText } from '@/lib/clipboard'
+import { highlightRegExp, nameParts, patternRegExp } from '@/lib/searchCore'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiButton from '@/components/ui/UiButton.vue'
@@ -600,65 +601,29 @@ function columnKey(
   return `${tableKey(connectionId, schemaName, tableName)}::${columnName}`
 }
 
-/** The query reads as a wildcard pattern: a space, '%' or '*' separates
- *  segments that must appear in order, and both ends are implicitly
- *  wildcarded, so plain text behaves as a substring search. SQL's '_'
- *  is deliberately not a separator — snake_case names must stay
- *  searchable literally. A literal separator character inside a name is
- *  indistinguishable from the pattern reading, which wins. */
-function escapePatternText(text: string): string {
-  return text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-}
+/** The query reads through the shared segmented wildcard reader — the
+ *  syntax contract lives in lib/searchCore. */
+const namePattern = computed(() => patternRegExp(query.value))
 
-const namePattern = computed(() => {
-  const text = query.value.trim()
-  if (!text) return null
-  return new RegExp(text.split(/[\s%*]+/).map(escapePatternText).join('.*'), 'i')
-})
+const highlightPattern = computed(() => highlightRegExp(query.value))
 
-/** The same segments the filter reads, compiled with capture groups and
- *  the indices flag, so nameParts can locate each segment's match. */
-const highlightPattern = computed(() => {
-  const segments = query.value
-    .trim()
-    .split(/[\s%*]+/)
-    .filter((segment) => segment !== '')
-  if (segments.length === 0) return null
-  return new RegExp(segments.map((segment) => `(${escapePatternText(segment)})`).join('.*'), 'id')
-})
-
-interface NamePart {
-  text: string
-  hit: boolean
-}
-
-/** Split a name around the query's segment matches: matched stretches
- *  come back flagged, in order, with the between-text kept. Without a
- *  query (or no match on this name) the name comes back whole. */
-function nameParts(name: string): NamePart[] {
-  const match = highlightPattern.value?.exec(name)
-  const indices = match?.indices
-  if (!indices) return [{ text: name, hit: false }]
-  const parts: NamePart[] = []
-  let cursor = 0
-  for (let group = 1; group < indices.length; group++) {
-    const range = indices[group]
-    if (!range) continue
-    const [start, end] = range
-    if (start > cursor) parts.push({ text: name.slice(cursor, start), hit: false })
-    parts.push({ text: name.slice(start, end), hit: true })
-    cursor = end
+/** The display order (user schemas first, system schemas last) is a
+ *  read-side concern: catalog entries hold whatever order the shared
+ *  load brought, and every reader normalizes through this view. */
+const sortedSchemasByConnection = computed<Record<string, Schema[]>>(() => {
+  const map: Record<string, Schema[]> = {}
+  for (const [connectionId, schemas] of Object.entries(catalog.schemasByConnection)) {
+    map[connectionId] = sortSchemas(schemas)
   }
-  if (cursor < name.length) parts.push({ text: name.slice(cursor), hit: false })
-  return parts
-}
+  return map
+})
 
 function schemasOf(connectionId: string): Schema[] {
-  return schemasByConnection.value[connectionId] ?? []
+  return sortedSchemasByConnection.value[connectionId] ?? []
 }
 
-function tablesOf(connectionId: string, schemaName: string): TableMeta[] {
-  return tablesBySchema.value[schemaKey(connectionId, schemaName)] ?? []
+function tablesOf(connectionId: string, schemaName: string): TableName[] {
+  return catalog.tablesBySchema[schemaKey(connectionId, schemaName)] ?? []
 }
 
 /** The filtered render: under a query only the name hits and their
@@ -2381,7 +2346,7 @@ function openExportFromMenu(): void {
                   :class="isSystemSchema(row.schema) ? 'text-muted-foreground' : 'font-medium'"
                 >
                   <span
-                    v-for="(part, pi) in nameParts(row.schema)"
+                    v-for="(part, pi) in nameParts(row.schema, highlightPattern)"
                     :key="pi"
                     :class="part.hit ? 'search-hit' : ''"
                   >{{ part.text }}</span>
@@ -2473,7 +2438,7 @@ function openExportFromMenu(): void {
               <TableIcon v-else class="size-4 shrink-0 text-primary" />
               <span class="truncate">
                 <span
-                  v-for="(part, pi) in nameParts(row.table)"
+                  v-for="(part, pi) in nameParts(row.table, highlightPattern)"
                   :key="pi"
                   :class="part.hit ? 'search-hit' : ''"
                 >{{ part.text }}</span>
