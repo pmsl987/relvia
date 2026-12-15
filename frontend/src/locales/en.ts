@@ -17,6 +17,7 @@ export default {
     retry: 'Run again',
     openInTab: 'Open in a New Tab',
     close: 'Close',
+    copy: 'Copy',
     tabMenu: {
       closeOthers: 'Close Other Tabs',
       closeRight: 'Close Tabs to the Right',

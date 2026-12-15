@@ -404,3 +404,48 @@ describe('the reset notice (unreadable persisted state)', () => {
     expect(workspace.workspaceReset).toBe(false)
   })
 })
+
+describe('footer tabReadout and valueEditorInset', () => {
+  beforeEach(() => {
+    memory.clear()
+    setActivePinia(createPinia())
+  })
+
+  it('tracks active tab readout and drops entries when tabs close', () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push(
+      { kind: 'table', id: 'c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'table', id: 'c1:s.b', connectionId: 'c1', schema: 's', table: 'b' },
+      { kind: 'query', id: 'q1', sequence: 1, connectionId: 'c1', schema: 's' },
+    )
+    workspace.activateTab('c1:s.a')
+    workspace.setTabReadout('c1:s.a', { text: 'SELECT * FROM a' })
+    workspace.setTabReadout('c1:s.b', { text: 'apply failed', tone: 'error' })
+
+    expect(workspace.activeTabReadout).toEqual({ text: 'SELECT * FROM a' })
+    workspace.activateTab('c1:s.b')
+    expect(workspace.activeTabReadout).toEqual({ text: 'apply failed', tone: 'error' })
+    workspace.activateTab('q1')
+    expect(workspace.activeTabReadout).toBeNull()
+
+    workspace.closeTab('c1:s.a')
+    expect(workspace.tabReadout['c1:s.a']).toBeUndefined()
+    workspace.closeConnectionWorkspace('c1')
+    expect(workspace.tabReadout['c1:s.b']).toBeUndefined()
+  })
+
+  it('reserves only the verb bar height for table and structure tabs', () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push(
+      { kind: 'table', id: 'c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'structure', id: 'structure:c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'query', id: 'q1', sequence: 1, connectionId: 'c1', schema: 's' },
+    )
+    workspace.activateTab('c1:s.a')
+    expect(workspace.valueEditorInset).toBe('calc(1.75rem + 1px)')
+    workspace.activateTab('structure:c1:s.a')
+    expect(workspace.valueEditorInset).toBe('calc(1.75rem + 1px)')
+    workspace.activateTab('q1')
+    expect(workspace.valueEditorInset).toBe('0px')
+  })
+})

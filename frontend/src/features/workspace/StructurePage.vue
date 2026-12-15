@@ -46,7 +46,6 @@ import UiOverlay from '@/components/ui/UiOverlay.vue'
 import StructurePlanPanel from './StructurePlanPanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
-import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import type { EditSessionContract } from '@/components/ui/verbBar'
 import { rpcErrorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
@@ -96,6 +95,7 @@ import type { StructureField } from '@/lib/structureDiff'
 import type { StructureTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useStructureEdit } from './useStructureEdit'
+import { useTabReadout } from './useTabReadout'
 import { useStructureGrid, usePartsOpen } from './useStructureGrid'
 import { structureCellMenu } from './structureCellMenu'
 
@@ -634,7 +634,7 @@ const confirmLoss = ref(false)
 /** The hash of the plan the dialog answered to. */
 const confirmLossHash = ref('')
 
-/** The last apply run's outcome — the readout footer's resident line:
+/** The last apply run's outcome — the window footer's standing line:
  *  a clean run reads the applied count, failure and stop read their
  *  own words; before the first run the line reads the not-yet word. */
 const applyOutcome = ref<{ text: string; failed: boolean }>({ text: '', failed: false })
@@ -642,15 +642,17 @@ const applyOutcome = ref<{ text: string; failed: boolean }>({ text: '', failed: 
 // footer line keeps the outcome until the next attempt replaces it.
 const applyToast = ref(false)
 
-// Readout footer: one resident line, the last run's outcome — empty
-// until the first run (the plan bar above reviews ahead, this line
-// keeps the run's result).
+// Readout: one standing line in the window footer, the last run's
+// outcome — empty until the first run (the plan bar above reviews
+// ahead, this line keeps the run's result).
 const readoutEntries = computed<ReadoutEntry[]>(() => [
   {
     text: applyOutcome.value.text,
     tone: applyOutcome.value.failed ? 'error' : undefined,
   },
 ])
+
+useTabReadout(props.tab.id, readoutEntries)
 
 /** The inspector panels on this table are stale the moment a run
  *  changed anything — signal them alongside the editor's own refetch. */
@@ -1943,11 +1945,6 @@ const planErrorTab = computed(() =>
           </UiButton>
         </template>
       </UiVerbBar>
-
-      <!-- readout footer: the last apply outcome, persistent until the
-           next attempt — the plan's review surface reads in the bar,
-           the run's result reads here -->
-      <UiReadoutBar resident :entries="readoutEntries" />
     </div>
 
     <!-- the editor's own cell verbs: clipboard, the staged reverts,

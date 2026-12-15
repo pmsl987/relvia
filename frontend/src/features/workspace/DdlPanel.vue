@@ -1,16 +1,17 @@
 <script setup lang="ts">
 /**
  * DDL view of the right dock: SHOW CREATE TABLE for the inspected
- * table, highlighted read-only text (SqlTextView) with a copy action.
- * Follows the captured context — no state of its own beyond the
- * generation guard.
+ * table, highlighted read-only text (SqlTextView). The copy verb
+ * lives in the dock header (App.vue) and reads the exposed
+ * copy/hasDdl. Follows the captured context — no state of its own
+ * beyond the generation guard.
  */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Loader2 } from 'lucide-vue-next'
-import UiIconButton from '@/components/ui/UiIconButton.vue'
+import { Loader2 } from 'lucide-vue-next'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { execSql } from '@/api/query'
+import { copyText } from '@/lib/clipboard'
 import { delayedTrue } from '@/lib/delayedTrue'
 import { useWorkspaceStore } from '@/stores/workspace'
 import SqlTextView from '@/components/sql/SqlTextView.vue'
@@ -89,9 +90,17 @@ watch(
 
 const showText = computed(() => error.value === '' && (hasLoaded.value || loading.value))
 
+// Copyable only while what is shown is current: a context switch or
+// refetch keeps the previous load's text in `ddl` until its own
+// response lands, and a failed load keeps it under the error block —
+// either state would copy stale DDL.
+const hasDdl = computed(() => error.value === '' && !loading.value && ddl.value !== '')
+
 function copy(): void {
-  void navigator.clipboard?.writeText(ddl.value)
+  copyText(ddl.value)
 }
+
+defineExpose({ copy, hasDdl })
 </script>
 
 <template>
@@ -106,9 +115,6 @@ function copy(): void {
       >
         <Loader2 class="size-4 animate-spin text-muted-foreground" />
       </div>
-    </div>
-    <div class="flex h-7 shrink-0 items-center justify-end border-t border-border px-1">
-      <UiIconButton :icon="Copy" :title="t('tableMenu.copyName')" :disabled="!ddl" @click="copy" />
     </div>
   </div>
 </template>

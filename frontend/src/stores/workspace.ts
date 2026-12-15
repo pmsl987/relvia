@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { uuid } from '@/lib/id'
 import { listConnections } from '@/api/connection'
+import type { ReadoutEntry } from '@/components/ui/readoutBar'
 
 export interface TableTab {
   kind: 'table'
@@ -278,6 +279,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     dockContext: DockContext | null
     structureApplied: StructureApplied | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
+    tabReadout: Record<string, ReadoutEntry | null>
     overlayRisk: number
     closeWindowRequested: boolean
     workspaceReset: boolean
@@ -292,6 +294,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     valueEditorFocusTick: 0, // the open verb's focus request (never persisted)
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
+    tabReadout: {}, // per-tab status/SQL line shown in the window footer (never persisted)
     overlayRisk: 0, // window-level risk (the export window), outside any tab (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceMain
     // The persisted state was unreadable and the session started from
@@ -325,19 +328,20 @@ export const useWorkspaceStore = defineStore('workspace', {
     anyTabAtRisk(state): boolean {
       return this.tabs.some((tab) => this.tabAtRisk(tab.id)) || state.overlayRisk > 0
     },
+    activeTabReadout(state): ReadoutEntry | null {
+      return state.activeTabId ? (state.tabReadout[state.activeTabId] ?? null) : null
+    },
     /** The bottom chrome the value editor clears on the active page:
      *  grid pages carry a verb bar (a 1.75rem button row over a 1px
-     *  border) above a readout footer (1.75rem plus a 1px border);
-     *  the pages themselves reserve the panel's height in their layout,
-     *  so the grid's scrollbar rides the panel's top edge. The other
-     *  pages have no strip. Both bars are rem-built, so the inset is a
-     *  CSS length: a fixed px number would fall behind every UI Scale
-     *  step above 100% and let the panel cover the verb bar. Derived
-     *  from the active tab: the pages survive tab switches inside a
-     *  KeepAlive, so their lifecycle cannot track activity. */
+     *  border); their status/SQL readout lives in the window footer.
+     *  The pages themselves reserve the panel's height in their layout,
+     *  so the grid's scrollbar stays flush above the panel. The other
+     *  pages have no strip. Built in rem so the inset tracks UI scale
+     *  above 100%, and derived from the active tab because pages stay
+     *  mounted inside KeepAlive. */
     valueEditorInset(state): string {
       const kind = state.tabs.find((tab) => tab.id === state.activeTabId)?.kind
-      return kind === 'table' || kind === 'structure' ? 'calc(3.5rem + 2px)' : '0px'
+      return kind === 'table' || kind === 'structure' ? 'calc(1.75rem + 1px)' : '0px'
     },
   },
 
@@ -545,6 +549,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.tabs.splice(index, 1)
       delete this.tabFilters[id]
       delete this.tabStatus[id]
+      delete this.tabReadout[id]
       if (this.activeTabId === id) {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
@@ -564,6 +569,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       for (const id of ids) {
         delete this.tabFilters[id]
         delete this.tabStatus[id]
+        delete this.tabReadout[id]
       }
       if (closing.has(this.activeTabId)) {
         this.activeTabId = this.tabs[0]?.id ?? ''
@@ -615,6 +621,17 @@ export const useWorkspaceStore = defineStore('workspace', {
 
     clearTabStatus(id: string): void {
       delete this.tabStatus[id]
+    },
+
+    /** Per-tab readout entry (executed SQL, apply error, or status note)
+     *  displayed in the window footer for the active tab. */
+    setTabReadout(id: string, entry: ReadoutEntry | null): void {
+      if (entry && entry.text !== '') this.tabReadout[id] = entry
+      else delete this.tabReadout[id]
+    },
+
+    clearTabReadout(id: string): void {
+      delete this.tabReadout[id]
     },
 
     /** Clamp the sidebar width without persisting — the drag loop calls

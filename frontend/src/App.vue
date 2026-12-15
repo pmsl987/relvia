@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { TableProperties } from 'lucide-vue-next'
+import { Copy, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
 import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
 import UiDock from '@/components/ui/UiDock.vue'
+import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsWindow from '@/features/connections/ConnectionsWindow.vue'
@@ -119,6 +120,7 @@ function runMenuAction(action: MenuAction): void {
 const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({ runAction: runMenuAction })
 
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
+const ddlPanel = ref<InstanceType<typeof DdlPanel> | null>(null)
 
 function closeConnections(): void {
   connectionsOpen.value = false
@@ -245,12 +247,21 @@ onMounted(() => void relationsStore.loadEdges())
             >
               {{ view === 'ddl' ? 'DDL' : t('workspace.infoTab') }}
             </button>
+            <UiIconButton
+              v-if="workspace.dockView === 'ddl'"
+              :icon="Copy"
+              :title="t('workspace.copy')"
+              :disabled="!ddlPanel?.hasDdl"
+              class="ml-auto"
+              @click="ddlPanel?.copy()"
+            />
           </div>
           <!-- v-show, not v-if: switching sub-views keeps both panels'
                loaded state; the key above already refetches on context
                change -->
           <DdlPanel
             v-show="workspace.dockView === 'ddl'"
+            ref="ddlPanel"
             :connection-id="dockContext.connectionId"
             :schema="dockContext.schema"
             :table="dockContext.table"
@@ -317,12 +328,35 @@ onMounted(() => void relationsStore.loadEdges())
       @close="workspace.acknowledgeWorkspaceReset()"
     />
 
-    <!-- status bar: version/memory readouts only — no contextual text
-         and no action buttons by design; revisit when a real need comes up -->
+    <!-- status bar: left slot aligns its right border with the tree's
+         vertical seam (sidebar width + the resize handle's 0.25rem —
+         rem, so UI scale keeps the two lines aligned), followed by the
+         active tab's SQL/status readout and right-aligned runtime
+         readouts. -->
     <footer
-      class="flex h-7 shrink-0 items-center justify-end border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
+      class="flex h-7 shrink-0 items-center border-t border-seam bg-background font-mono text-2xs text-muted-foreground"
     >
-      <span class="flex select-text items-center gap-2">
+      <div
+        aria-hidden="true"
+        class="h-full shrink-0 border-r border-seam"
+        :style="{ width: `calc(${effectiveSidebarWidth}px + 0.25rem)` }"
+      />
+      <div class="flex h-full min-w-0 flex-1 items-center px-3">
+        <input
+          v-if="workspace.activeTabReadout"
+          class="h-full min-w-0 flex-1 bg-transparent font-mono text-2xs outline-none"
+          :class="
+            workspace.activeTabReadout.tone === 'error'
+              ? 'text-error-text'
+              : 'text-muted-foreground'
+          "
+          :value="workspace.activeTabReadout.text"
+          :title="workspace.activeTabReadout.title ?? workspace.activeTabReadout.text"
+          readonly
+          spellcheck="false"
+        />
+      </div>
+      <span class="flex shrink-0 select-text items-center gap-2 pr-3">
         <template v-if="isDev">
           <span v-if="backendMemory">Go {{ backendMemory }}</span>
           <span v-if="jsMemory">JS {{ jsMemory }}</span>

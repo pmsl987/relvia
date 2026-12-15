@@ -71,10 +71,10 @@ import { delayedTrue } from '@/lib/delayedTrue'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
-import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { ReadoutEntry } from '@/components/ui/readoutBar'
 import type { EditSessionContract } from '@/components/ui/verbBar'
 import { useTableQuery } from './useTableQuery'
+import { useTabReadout } from './useTabReadout'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
 import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
 import { useHeaderMenu } from './useHeaderMenu'
@@ -424,8 +424,8 @@ function onAddRow(): void {
 
 // The last apply's inserted-row count: inserted rows may not be
 // visible (the active WHERE filters them out), so the count needs a
-// channel that does not depend on the grid. The readout footer keeps
-// it as a resident line; the toast is gone — the footer is the record.
+// channel that does not depend on the grid. The window footer keeps
+// it as a standing line; the toast is gone — the footer is the record.
 const appliedNotice = ref('')
 
 function showAppliedNotice(message: string): void {
@@ -575,8 +575,8 @@ async function doApply(): Promise<void> {
   revealInserted(applied.inserted_keys)
 }
 
-// The toast announces an apply failure; the footer keeps the durable
-// readout after it fades.
+// The toast announces an apply failure; the window footer keeps the
+// durable readout after it fades.
 const applyToast = ref(false)
 watch(
   () => edit.applyError.value,
@@ -1162,9 +1162,9 @@ const droppedRows = ref(0)
 const metadataReadonly = ref(false)
 const metadataError = ref('')
 
-// Readout footer entries, priority order: the last apply failure, the
-// rows a replacing load dropped, the stopped apply, the read-only
-// word, the executed SQL — first non-empty wins, one line at a time.
+// Readout entries, priority order: the last apply failure, the rows a
+// replacing load dropped, the stopped apply, the read-only word, the
+// executed SQL — the first non-empty one reads in the window footer.
 const readoutEntries = computed<ReadoutEntry[]>(() => [
   { text: edit.applyError.value ?? '', tone: 'error' },
   {
@@ -1181,6 +1181,8 @@ const readoutEntries = computed<ReadoutEntry[]>(() => [
   { text: appliedNotice.value },
   { text: result.value?.sql ?? '' },
 ])
+
+useTabReadout(props.tab.id, readoutEntries)
 
 // Pending rows, not buffer size: a staged delete must also clear the
 // dropped-rows notice.
@@ -1233,8 +1235,9 @@ function commitPageJump(): void {
 
 // The value editor overlays the shell's lower edge; how much bottom
 // strip it clears is derived per active tab in the store — for this
-// page that strip is the verb bar over the readout footer, and the
-// grid's own scrollbar rides the panel's top edge.
+// page that strip is the verb bar alone (the run's result reads in
+// the window footer), and the grid's own scrollbar rides the panel's
+// top edge.
 
 onMounted(async () => {
   try {
@@ -1428,7 +1431,7 @@ onMounted(async () => {
          same grouping: row verbs | commit verbs); the staged counts
          sit beside their verbs, and the result's stats and pager
          sit at the right — a read-only table's bar carries the view
-         line alone. The footer below stays a pure readout. -->
+         line alone. -->
     <!-- the write verb bar: the row verbs and the commit group live
          on the shared bar (the structure tab's bar — one grammar); the
          counts' breakdown and the view line (stats, pager) are this
@@ -1541,11 +1544,6 @@ onMounted(async () => {
       </div>
       </template>
     </UiVerbBar>
-
-    <!-- readout footer: resident — the executed-SQL text and the
-         apply-failure lines; the stats and the pager live on the verb
-         bar above -->
-    <UiReadoutBar resident :entries="readoutEntries" />
 
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in

@@ -22,7 +22,7 @@ vi.stubGlobal('localStorage', {
 
 const { i18n } = await import('@/lib/i18n')
 const { default: StructurePage } = await import('./StructurePage.vue')
-const { default: UiReadoutBar } = await import('@/components/ui/UiReadoutBar.vue')
+const { useWorkspaceStore } = await import('@/stores/workspace')
 const { isCheckboxEditor } = await import('@/components/grid/interaction/cellEditor')
 
 /**
@@ -556,10 +556,9 @@ describe('the fields grid write verbs', () => {
     await flushPromises()
     expect(captured.applies.length).toBeGreaterThan(0)
     expect(staged(wrapper)).toBe(true) // the buffer survives for the retry
-    // the resident footer line now reads the failure (the idle line is empty)
-    const readout = wrapper.findComponent(UiReadoutBar)
-    expect(readout.exists()).toBe(true)
-    expect(readout.find('input').element.value).not.toBe('')
+    // the standing line now reads the failure (the idle line is empty)
+    const workspace = useWorkspaceStore()
+    expect(workspace.tabReadout[tab.id]?.text).not.toBe('')
   })
 
   it('a failed status in the result reads its raw reason verbatim — the params.detail.code chain', async () => {
@@ -597,8 +596,7 @@ describe('the fields grid write verbs', () => {
     await settlePlan()
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
-    const readout = wrapper.findComponent(UiReadoutBar)
-    expect(readout.find('input').element.value).toContain('1075') // the raw reason, unwrapped
+    expect(useWorkspaceStore().tabReadout[tab.id]?.text).toContain('1075') // the raw reason, unwrapped
     // A payload without params falls back to the error detail verbatim.
     // The first run applied one step, so its reload cleaned the draft —
     // stage again, settle the re-plan, then submit the second run.
@@ -624,8 +622,7 @@ describe('the fields grid write verbs', () => {
     await settlePlan()
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
-    const readout2 = wrapper.findComponent(UiReadoutBar)
-    expect(readout2.find('input').element.value).toContain('the plain phrasing')
+    expect(useWorkspaceStore().tabReadout[tab.id]?.text).toContain('the plain phrasing')
   })
 
   it('during an apply the editing verbs lock; the stop click cancels the query', async () => {

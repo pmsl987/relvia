@@ -17,6 +17,7 @@ export default {
     retry: '重新查询',
     openInTab: '在新标签页打开',
     close: '关闭',
+    copy: '复制',
     tabMenu: {
       closeOthers: '关闭其他标签',
       closeRight: '关闭右侧标签',
