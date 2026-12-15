@@ -117,7 +117,10 @@ function runMenuAction(action: MenuAction): void {
   }
 }
 
-const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({ runAction: runMenuAction })
+const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({
+  runAction: runMenuAction,
+  openConnection: (connectionId) => void schemaTree.value?.openConnectionById(connectionId),
+})
 
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
 const ddlPanel = ref<InstanceType<typeof DdlPanel> | null>(null)

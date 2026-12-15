@@ -1424,12 +1424,12 @@ function isConnectionOpened(connectionId: string): boolean {
 
 /** Opening is the fetch gesture, whatever action triggered it — a
  *  toggle, a reveal, a restore. The fetch itself lives in the catalog
- *  (one path shared with the palette); this wrapper maps the result
- *  onto the tree's own signals: the schema stage fails to the
- *  connection's error tone, a name-list failure alone announces
- *  through the toast — the connection opened fine, its name list did
- *  not arrive. Concurrent callers share the catalog's in-flight load,
- *  so reveal paths wait for the real outcome. */
+ *  (the one load path); this wrapper maps the result onto the tree's
+ *  own signals: the schema stage fails to the connection's error tone,
+ *  a name-list failure alone announces through the toast — the
+ *  connection opened fine, its name list did not arrive. Concurrent
+ *  callers share the catalog's in-flight load, so reveal paths wait
+ *  for the real outcome. */
 async function openConnection(connection: ConnConfig): Promise<void> {
   const id = connection.id
   const epoch = bumpConnectionEpoch(id)
@@ -1458,10 +1458,7 @@ function toNameList(tables: TableMeta[]): TableName[] {
 
 /** Open semantics behind any gesture that lands on a connection:
  *  already-open connections no-op, unknown ids (a tab whose connection
- *  was deleted) stay closed. "Open" here is the tree's own gesture —
- *  the palette may have indexed a connection's names without the tree
- *  ever opening it, and that still counts as closed here: opening
- *  re-reads the lists and lights the row. */
+ *  was deleted) stay closed. */
 async function ensureOpened(connectionId: string): Promise<boolean> {
   if (connectionStates.value[connectionId]?.status !== 'online') {
     const connection = connections.value.find((entry) => entry.id === connectionId)
@@ -1705,7 +1702,19 @@ defineExpose({
   reloadConnections: loadConnections,
   revealTable,
   resetConnection: dropConnectionState,
+  openConnectionById,
 })
+
+/** Open a connection from outside the tree (the command palette's
+ *  connection entry): the tree owns the open gesture — the palette
+ *  routes through here so the row expands, lights, and the lists land
+ *  through the one load path. Unknown ids stay closed. */
+async function openConnectionById(connectionId: string): Promise<void> {
+  const connection = connections.value.find((entry) => entry.id === connectionId)
+  if (!connection) return
+  if (!queryActive.value) expandedConnections.value.add(connectionId)
+  await openConnection(connection)
+}
 onMounted(async () => {
   await loadConnections()
   await restoreExpansion()

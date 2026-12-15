@@ -2,8 +2,12 @@
  * Command palette assembly: commands come from the shared registry,
  * table entries from the catalog store, and double-Shift opens it (the
  * Search Everywhere convention). Action payloads go through the shell's
- * menu dispatch, so both entrances share one execution path. Extracted
- * so the shell stays assembly.
+ * menu dispatch, so both entrances share one execution path. The
+ * palette is a pure local reader: it never touches an instance — its
+ * corpus is what the tree's open gesture already brought in, and a
+ * not-yet-opened connection appears as a connection entry whose run
+ * opens it through the tree (the one authorized fetch). Extracted so
+ * the shell stays assembly.
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -14,16 +18,25 @@ import { isSystemSchema } from '@/api/metadata'
 import { useCatalogStore } from '@/stores/catalog'
 import { useWorkspaceStore } from '@/stores/workspace'
 
-export interface TableRef {
+interface TableRef {
   connectionId: string
   connectionName: string
   schema: string
   table: string
 }
 
-type PalettePayload = { kind: 'action'; action: MenuAction } | { kind: 'table'; table: TableRef }
+type PalettePayload =
+  | { kind: 'action'; action: MenuAction }
+  | { kind: 'table'; table: TableRef }
+  | { kind: 'connection'; connectionId: string }
 
-export function useCommandPalette(options: { runAction: (action: MenuAction) => void }) {
+export function useCommandPalette(options: {
+  runAction: (action: MenuAction) => void
+  /** Run for a connection entry: opens the instance through the tree's
+   *  own gesture (the authorized fetch). The palette stays open — the
+   *  connection's tables appear as their load lands. */
+  openConnection: (connectionId: string) => void
+}) {
   const { t } = useI18n()
   const workspace = useWorkspaceStore()
   const catalog = useCatalogStore()
@@ -31,26 +44,37 @@ export function useCommandPalette(options: { runAction: (action: MenuAction) => 
   const paletteOpen = ref(false)
   const connections = ref<ConnConfig[]>([])
 
-  /** Tables of every indexed connection joined with their names —
-   *  Search Everywhere's global scope. System schemas stay out; they
-   *  are noise for "quickly open a table". Reads the catalog
-   *  reactively, so entries appear as their loads land. */
-  const paletteTables = computed<TableRef[]>(() =>
-    connections.value
-      .filter((connection) => catalog.schemasByConnection[connection.id])
-      .flatMap((connection) =>
-        catalog
-          .namesOfConnection(connection.id)
-          .filter((entry) => !isSystemSchema(entry.schema))
-          .map((entry): TableRef => ({
-            connectionId: connection.id,
-            connectionName: connection.name,
-            schema: entry.schema,
-            table: entry.name,
-          })),
-      )
-      .sort((a, b) => `${a.schema}.${a.table}`.localeCompare(`${b.schema}.${b.table}`)),
-  )
+  /** Tables of every tree-opened connection, joined with their names —
+   *  the local corpus, whatever the session has already loaded. System
+   *  schemas stay out; they are noise for "quickly open a table". One
+   *  pass over the catalog in its key order — connection open order,
+   *  stable within the session. No sort: the store files the server
+   *  response as-is (the tree normalizes at its own read side), and a
+   *  corpus-wide sort on every landing would stutter the open window on
+   *  a many-connection workspace. The render cap cuts this order's
+   *  prefix; typing is the path to anything past it. */
+  const paletteTables = computed<TableRef[]>(() => {
+    const byId = new Map(
+      connections.value
+        .filter((connection) => catalog.schemasByConnection[connection.id])
+        .map((connection) => [connection.id, connection]),
+    )
+    const refs: TableRef[] = []
+    for (const [key, tables] of Object.entries(catalog.tablesBySchema)) {
+      const connection = byId.get(key.slice(0, key.indexOf(':')))
+      if (!connection) continue
+      for (const entry of tables) {
+        if (isSystemSchema(entry.schema)) continue
+        refs.push({
+          connectionId: connection.id,
+          connectionName: connection.name,
+          schema: entry.schema,
+          table: entry.name,
+        })
+      }
+    }
+    return refs
+  })
 
   const paletteItems = computed<PaletteItem[]>(() => [
     ...paletteCommands().map((entry) => ({
@@ -61,6 +85,23 @@ export function useCommandPalette(options: { runAction: (action: MenuAction) => 
       planned: entry.action.planned,
       payload: { kind: 'action', action: entry.action } satisfies PalettePayload,
     })),
+    // Connections the tree has not opened yet: names and hosts are the
+    // saved configs (local), not instance data. Running one opens the
+    // instance through the tree and stays open — its tables join the
+    // list as the load lands.
+    ...connections.value
+      .filter((connection) => !catalog.schemasByConnection[connection.id])
+      .map((connection) => ({
+        id: `conn:${connection.id}`,
+        title: connection.name,
+        label: `${connection.host}:${connection.port}`,
+        group: t('palette.connections'),
+        keepOpen: true,
+        payload: {
+          kind: 'connection',
+          connectionId: connection.id,
+        } satisfies PalettePayload,
+      })),
     ...paletteTables.value.map((table) => ({
       id: `tbl:${table.connectionId}:${table.schema}.${table.table}`,
       title: `${table.schema}.${table.table}`,
@@ -70,30 +111,24 @@ export function useCommandPalette(options: { runAction: (action: MenuAction) => 
     })),
   ])
 
-  // Opening ensures every connection's catalog entry: the loads run in
-  // parallel and nothing awaits them — a slow or dead connection must
-  // not stall the palette. Entries land in the list as they arrive; an
-  // incomplete entry (the name fetch failed, here or in the tree) is
-  // retried by the next open, so nothing failed is ever cached. A
-  // failed connection listing keeps the previous open's list instead of
-  // wiping it.
+  // The connection list is the saved configs — a local read, no
+  // instance access. Refreshed per open so renames and deletions show;
+  // a failed read keeps the previous open's list.
   watch(paletteOpen, (open) => {
     if (!open) return
-    void (async () => {
-      const loaded = await listConnections().catch(() => null)
-      if (!loaded) return
-      connections.value = loaded
-      for (const connection of loaded) {
-        if (catalog.entryComplete(connection.id)) continue
-        void catalog.load(connection.id)
-      }
-    })()
+    void listConnections()
+      .then((loaded) => (connections.value = loaded))
+      .catch(() => {})
   })
 
   function onPaletteRun(item: PaletteItem): void {
     const payload = item.payload as PalettePayload
     if (payload.kind === 'action') {
       options.runAction(payload.action)
+      return
+    }
+    if (payload.kind === 'connection') {
+      options.openConnection(payload.connectionId)
       return
     }
     workspace.openTable(payload.table.connectionId, payload.table.schema, payload.table.table)

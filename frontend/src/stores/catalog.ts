@@ -38,45 +38,15 @@ export const useCatalogStore = defineStore('catalog', {
     tablesBySchema: {} as Record<string, TableName[]>,
   }),
 
-  getters: {
-    /** Every loaded name of one connection, flattened — the palette's
-     *  corpus. The tree reads the per-schema shape instead. */
-    namesOfConnection(state): (connectionId: string) => TableName[] {
-      return (connectionId: string) => {
-        const prefix = `${connectionId}:`
-        const names: TableName[] = []
-        for (const [key, tables] of Object.entries(state.tablesBySchema)) {
-          if (key.startsWith(prefix)) names.push(...tables)
-        }
-        return names
-      }
-    },
-
-    /** Whether every known schema of the connection holds its name
-     *  list. A schemas-only load (the names fetch failed or has not
-     *  run) is incomplete, so the next ensure pass retries it instead
-     *  of skipping the connection forever. */
-    entryComplete(state): (connectionId: string) => boolean {
-      return (connectionId: string) => {
-        const schemas = state.schemasByConnection[connectionId]
-        if (!schemas) return false
-        return schemas.every(
-          (schema) => state.tablesBySchema[schemaKey(connectionId, schema.name)] !== undefined,
-        )
-      }
-    },
-  },
-
   actions: {
     setSchemas(connectionId: string, schemas: Schema[]): void {
       this.schemasByConnection[connectionId] = schemas
     },
 
-    /** The one fetch path into the catalog, shared by the tree's open
-     *  gesture and the palette's ensure pass: the schema list and the
-     *  name list load together (the name fetch starts first), concurrent
-     *  callers share the in-flight promise, and a drop mid-load swallows
-     *  the writes. */
+    /** The one fetch path into the catalog, driven by the tree's open
+     *  gesture: the schema list and the name list load together (the
+     *  name fetch starts first), concurrent callers share the in-flight
+     *  promise, and a drop mid-load swallows the writes. */
     load(connectionId: string): Promise<CatalogLoadResult> {
       const existing = inFlightLoads.get(connectionId)
       if (existing) return existing

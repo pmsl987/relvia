@@ -514,7 +514,9 @@ export default {
   palette: {
     placeholder: '输入命令或表名…',
     empty: '无匹配项',
+    connections: '连接',
     tables: '表',
+    moreResults: '…还有 {n} 项',
   },
   errors: {
     conn: {

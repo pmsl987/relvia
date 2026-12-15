@@ -19,6 +19,9 @@ export interface PaletteItem {
   label?: string
   group: string
   planned?: boolean
+  /** Keep the palette open after running — entries that continue the
+   *  session in place (a connection whose tables land while open). */
+  keepOpen?: boolean
   payload: unknown
 }
 
@@ -39,11 +42,55 @@ const highlighted = ref(0)
 const input = ref<HTMLInputElement | null>(null)
 const list = ref<HTMLElement | null>(null)
 
-const filtered = computed(() => {
-  const pattern = patternRegExp(query.value)
-  if (!pattern) return props.items
-  return props.items.filter((item) => pattern.test(item.title))
+// Typing filters a corpus that can hold tens of thousands of table
+// entries, so the filter waits out a short pause (per keystroke a
+// full scan is wasted when the user is mid-word). Clearing is
+// immediate — Esc and the reopen reset must not lag. Enter flushes a
+// pending filter first so the run reads what the user typed.
+const FILTER_DEBOUNCE_MS = 120
+let debounceTimer = 0
+const debouncedQuery = ref('')
+
+watch(query, (value) => {
+  clearTimeout(debounceTimer)
+  if (!value) {
+    debouncedQuery.value = ''
+    return
+  }
+  debounceTimer = window.setTimeout(() => (debouncedQuery.value = value), FILTER_DEBOUNCE_MS)
 })
+
+function flushFilter(): void {
+  clearTimeout(debounceTimer)
+  if (debouncedQuery.value === query.value) return
+  // Enter reads the list on the next line, but the filtered watcher
+  // only resyncs the cursor in a later microtask — resync here with the
+  // same preserve-or-reset rule, or the run would index the new list
+  // with a position chosen against the old one.
+  const currentId = filtered.value[highlighted.value]?.id
+  debouncedQuery.value = query.value
+  if (currentId && filtered.value.some((item) => item.id === currentId)) return
+  highlighted.value = 0
+}
+
+/** Render cap: the corpus is unbounded (an instance can carry tens of
+ *  thousands of tables) and the list is a plain v-for — the cap is what
+ *  keeps opening and typing off the DOM cliff. The corpus order is
+ *  deterministic (commands first, tables per connection), so the cap
+ *  cuts a stable prefix; the remainder count reads below the list. */
+const MAX_RESULTS = 200
+const matchResult = computed(() => {
+  const pattern = patternRegExp(debouncedQuery.value)
+  const matches = pattern ? props.items.filter((item) => pattern.test(item.title)) : props.items
+  return {
+    list: matches.length > MAX_RESULTS ? matches.slice(0, MAX_RESULTS) : matches,
+    omitted: Math.max(0, matches.length - MAX_RESULTS),
+  }
+})
+
+const filtered = computed(() => matchResult.value.list)
+
+const omittedCount = computed(() => matchResult.value.omitted)
 
 // A filter change puts the cursor back on the first entry — unless the
 // entry under the cursor survived the change. Palette entries arrive
@@ -60,6 +107,7 @@ watch(
   async (open) => {
     if (!open) return
     query.value = ''
+    debouncedQuery.value = ''
     highlighted.value = 0
     await nextTick()
     input.value?.focus()
@@ -82,11 +130,12 @@ function onKeydown(event: KeyboardEvent): void {
     event.preventDefault()
     move(-1)
   } else if (event.key === 'Enter') {
+    flushFilter()
     const item = filtered.value[highlighted.value]
     if (!item) return
     event.preventDefault()
     emit('run', item)
-    emit('close')
+    if (!item.keepOpen) emit('close')
   }
 }
 </script>
@@ -129,7 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
                 item.planned ? 'text-muted-foreground/60' : '',
               ]"
               @mouseenter="highlighted = index"
-              @click="emit('run', item); emit('close')"
+              @click="emit('run', item); !item.keepOpen && emit('close')"
             >
               <span class="min-w-0 flex-1 truncate font-mono">{{ item.title }}</span>
               <span v-if="item.label" class="shrink-0 text-3xs text-muted-foreground/70">
@@ -144,6 +193,12 @@ function onKeydown(event: KeyboardEvent): void {
             </button>
           </template>
         </div>
+        <p
+          v-if="omittedCount > 0"
+          class="border-t border-border px-2 py-1 text-3xs text-muted-foreground"
+        >
+          {{ t('palette.moreResults', { n: omittedCount.toLocaleString() }) }}
+        </p>
       </div>
     </div>
   </Teleport>

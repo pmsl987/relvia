@@ -31,8 +31,7 @@ describe('the catalog store', () => {
     ])
     // audit is known and loaded with zero names — not absent
     expect(catalog.tablesBySchema['c1:audit']).toEqual([])
-    expect(catalog.namesOfConnection('c1')).toHaveLength(2)
-    expect(catalog.entryComplete('c1')).toBe(true)
+    expect(catalog.schemasByConnection['c1']).toEqual([{ name: 'shop' }, { name: 'audit' }])
   })
 
   it('drops every entry of a connection, prefixed keys included', () => {
@@ -44,7 +43,6 @@ describe('the catalog store', () => {
     catalog.dropConnection('c1')
     expect(catalog.schemasByConnection['c1']).toBeUndefined()
     expect(catalog.tablesBySchema['c1:shop']).toBeUndefined()
-    expect(catalog.namesOfConnection('c1')).toEqual([])
     expect(catalog.tablesBySchema['c2:archive']).toEqual([
       { schema: 'archive', name: 'orders_2023', kind: 'view' },
     ])
@@ -58,15 +56,13 @@ describe('catalog.load', () => {
     metadata.fetchTableNames.mockReset()
   })
 
-  it('reports the two stages independently: a failed name list leaves an incomplete entry', async () => {
+  it('reports the two stages independently: a failed name list leaves schemas only', async () => {
     metadata.fetchSchemas.mockResolvedValue([{ name: 'shop' }])
     metadata.fetchTableNames.mockRejectedValue(new Error('timeout'))
     const catalog = useCatalogStore()
     const result = await catalog.load('c1')
     expect(result).toMatchObject({ schemas: 'ok', names: 'failed' })
     expect(catalog.schemasByConnection['c1']).toEqual([{ name: 'shop' }])
-    // schemas alone complete nothing — the next ensure pass must retry
-    expect(catalog.entryComplete('c1')).toBe(false)
   })
 
   it('a drop mid-load swallows the landing results', async () => {

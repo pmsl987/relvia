@@ -518,7 +518,9 @@ export default {
   palette: {
     placeholder: 'Type a command or table name…',
     empty: 'No matches',
+    connections: 'Connections',
     tables: 'Tables',
+    moreResults: '…and {n} more',
   },
   errors: {
     conn: {
