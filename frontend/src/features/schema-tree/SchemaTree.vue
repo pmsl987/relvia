@@ -73,9 +73,13 @@ import {
   type TableName,
 } from '@/api/metadata'
 import {
+  buildPinModel,
   buildSearchFilter,
+  collapseTailHeight,
   isSystemSchema,
+  pinnedLayout,
   scrollForIndex,
+  shrinkCollapseTail,
   sortSchemas,
   TREE_OVERSCAN,
   visibleRowRange,
@@ -835,7 +839,12 @@ const PAD_TOP_REM = 0.25 // p-1's top inset
 const rootFontSizePx = computed(() => (Number(uiScale.value) / 100) * SCALE_BASE_PX)
 const rowHeightPx = computed(() => ROW_HEIGHT_REM * rootFontSizePx.value)
 const padTopPx = computed(() => PAD_TOP_REM * rootFontSizePx.value)
-const totalSizePx = computed(() => visibleRows.value.length * rowHeightPx.value)
+const contentHeightPx = computed(() => visibleRows.value.length * rowHeightPx.value)
+// Temporary tail appended when collapsing a pinned branch near the
+// bottom so the row stays under the pointer instead of dropping to
+// the viewport floor; reclaimed as the user scrolls up or expands.
+const collapseTailPx = ref(0)
+const totalSizePx = computed(() => contentHeightPx.value + collapseTailPx.value)
 
 const scrollTopPx = ref(0)
 const viewportHeightPx = ref(0)
@@ -848,22 +857,101 @@ const viewportHeightPx = ref(0)
 watch(rootFontSizePx, (_size, previous) => {
   const el = treeScroll.value
   if (!el || !previous) return
+  collapseTailPx.value = 0
   const anchor = Math.round((el.scrollTop - PAD_TOP_REM * previous) / (ROW_HEIGHT_REM * previous))
   el.scrollTop = Math.max(0, anchor * rowHeightPx.value + padTopPx.value)
   scrollTopPx.value = el.scrollTop
 })
 
-const windowRange = computed(() =>
-  visibleRowRange(
+watch([scrollTopPx, contentHeightPx, viewportHeightPx], () => {
+  if (collapseTailPx.value <= 0) return
+  if (visibleRows.value.length === 0) {
+    collapseTailPx.value = 0
+    return
+  }
+  collapseTailPx.value = shrinkCollapseTail(
+    collapseTailPx.value,
+    scrollTopPx.value,
+    contentHeightPx.value + 2 * padTopPx.value,
+    viewportHeightPx.value,
+  )
+})
+
+watch(queryActive, () => {
+  collapseTailPx.value = 0
+})
+
+const windowRange = computed<{ start: number; end: number }>((prev) => {
+  const next = visibleRowRange(
     scrollTopPx.value - padTopPx.value,
     viewportHeightPx.value,
     visibleRows.value.length,
     rowHeightPx.value,
     TREE_OVERSCAN,
-  ),
+  )
+  return prev && prev.start === next.start && prev.end === next.end ? prev : next
+})
+
+// --- sticky pinning ---
+// Connection and schema rows render inside per-section wrappers that
+// span `[index, nextShallow[index])`, with CSS `position: sticky` on
+// the row itself. The compositor owns per-frame pinning and push-out so
+// fast scrolling never jitters; `pinLayout` mirrors that geometry to
+// keep scrolled-out ancestors mounted, draw the pin hairline, hit-test
+// hover, and offset keyboard reveal.
+
+const pinModel = computed(() => buildPinModel(visibleRows.value.map((row) => row.depth)))
+
+const pinLayout = computed(() =>
+  pinnedLayout(pinModel.value, rowHeightPx.value, scrollTopPx.value - padTopPx.value),
 )
 
-const windowRows = computed(() => visibleRows.value.slice(windowRange.value.start, windowRange.value.end))
+interface PinEntry {
+  index: number
+  stuck: boolean
+}
+
+/** Structural projection of `pinLayout` without the per-pixel `top`:
+ *  returning the previous array when indices and stuck flags are
+ *  unchanged keeps `mountedRows` idle during within-row scrolling. */
+const pinnedEntries = computed<PinEntry[]>((prev) => {
+  const next = pinLayout.value.rows.map(({ index, stuck }) => ({ index, stuck }))
+  if (
+    prev &&
+    prev.length === next.length &&
+    prev.every((entry, i) => entry.index === next[i].index && entry.stuck === next[i].stuck)
+  ) {
+    return prev
+  }
+  return next
+})
+
+interface MountedRow {
+  row: TreeRow
+  index: number
+  stuck: boolean
+}
+
+/** The window's rows plus any scrolled-out pinned ancestors, strictly
+ *  in ascending index order so crossing the window boundary never
+ *  reorders a pinned DOM node. Pinned ancestors always have index < end
+ *  (end extends TREE_OVERSCAN rows past the top slots). */
+const mountedRows = computed<MountedRow[]>(() => {
+  const rows = visibleRows.value
+  const { start, end } = windowRange.value
+  const stuckSet = new Set<number>()
+  const mounted: MountedRow[] = []
+  for (const entry of pinnedEntries.value) {
+    if (entry.stuck) stuckSet.add(entry.index)
+    if (entry.index < start) {
+      mounted.push({ row: rows[entry.index], index: entry.index, stuck: entry.stuck })
+    }
+  }
+  for (let i = start; i < end; i++) {
+    mounted.push({ row: rows[i], index: i, stuck: stuckSet.has(i) })
+  }
+  return mounted
+})
 
 function onTreeScroll(): void {
   const el = treeScroll.value
@@ -871,16 +959,47 @@ function onTreeScroll(): void {
   onTreeHoverScroll()
 }
 
-/** A rendered row's slot: absolute position by row index, one rem
- *  indent step per level (the nested ml-4 groups' replacement), full
- *  width to the container's right edge. */
+/** Containing block for a pinnable row (connection or schema): spans
+ *  its subtree `[index, nextShallow[index])` so the sticky child pins
+ *  across the subtree and slides out when the next sibling/ancestor
+ *  arrives. Connection sits above schema (`zIndex` 20 vs 10) during a
+ *  push. */
+function pinWrapperStyle(row: TreeRow, index: number): Record<string, string> {
+  const end = pinModel.value.nextShallow[index] ?? index + 1
+  return {
+    top: `${index * rowHeightPx.value}px`,
+    left: `${row.depth}rem`,
+    right: '0',
+    height: `${(end - index) * rowHeightPx.value}px`,
+    zIndex: row.level === 'connection' ? '20' : '10',
+  }
+}
+
+/** Sticky offset for a connection (top 0) or schema (top one row below
+ *  the connection). Constant across scrolls so the compositor tracks it
+ *  with no per-frame style writes. */
+function stickyRowStyle(row: TreeRow): Record<string, string> {
+  return {
+    top: `${row.depth * rowHeightPx.value}px`,
+    height: `${rowHeightPx.value}px`,
+  }
+}
+
+/** Slot for a non-pinnable row (group, table, column): absolute
+ *  position by row index, one rem indent step per level. */
 function rowStyle(row: TreeRow, index: number): Record<string, string> {
   return {
-    top: `${(windowRange.value.start + index) * rowHeightPx.value}px`,
+    top: `${index * rowHeightPx.value}px`,
     left: `${row.depth}rem`,
     right: '0',
     height: `${rowHeightPx.value}px`,
   }
+}
+
+/** Visual chrome for a pinned row: square corners and a bottom hairline
+ *  while stuck, standard rounded corners otherwise. */
+function rowPinClass(stuck: boolean): string {
+  return stuck ? 'border-b border-border' : 'rounded'
 }
 
 let heightObserver: ResizeObserver | undefined
@@ -961,16 +1080,17 @@ const walkIndex = computed(() => {
   return walkRows.value.findIndex((row) => row.level === selected.level && row.key === selected.key) + 1
 })
 
-/** The row aria-activedescendant points at: the selected row while the
- *  window mounts it, else the window's first row — nothing selected,
- *  the selection hidden inside a collapsed branch, or scrolled outside
- *  the window. The id must name a mounted row; one that left the DOM
- *  strands the announcement. */
+/** The row aria-activedescendant points at: the selected row while it
+ *  is mounted (in the window, or pinned above it), else the first
+ *  mounted row — nothing selected, the selection hidden inside a
+ *  collapsed branch, or scrolled outside the window. The id must name
+ *  a mounted row; one that left the DOM strands the announcement. */
 const activeRow = computed<TreeRow | null>(() => {
   const index = cursorIndex()
-  const range = windowRange.value
-  if (index !== -1 && index >= range.start && index < range.end) return visibleRows.value[index]
-  return windowRows.value[0] ?? null
+  if (index !== -1 && mountedRows.value.some((entry) => entry.index === index)) {
+    return visibleRows.value[index]
+  }
+  return mountedRows.value[0]?.row ?? null
 })
 
 const activeRowId = computed<string | undefined>(() => {
@@ -1014,6 +1134,13 @@ function revealRow(level: TreeLevel, key: string, mode: ScrollMode = 'nearest'):
   const index = renderIndexOf(level, key)
   const el = treeScroll.value
   if (index === -1 || !el) return
+  // A row can only sit beneath shallower pinned ancestors: cap topInset by
+  // its own depth so revealing a connection or schema does not overshoot
+  // upward into the preceding branch.
+  const topInset = Math.min(
+    pinLayout.value.bandHeight,
+    visibleRows.value[index].depth * rowHeightPx.value,
+  )
   const next =
     scrollForIndex(
       index,
@@ -1021,6 +1148,7 @@ function revealRow(level: TreeLevel, key: string, mode: ScrollMode = 'nearest'):
       viewportHeightPx.value,
       rowHeightPx.value,
       mode,
+      topInset,
     ) + padTopPx.value
   el.scrollTop = Math.max(0, next)
   // The assignment clamps against the content; read the real value back
@@ -1231,11 +1359,21 @@ let prefetchTimer = 0
 let pointerY = -1
 let hoveredRowIndex = -1
 
-/** The row index under a client y; -1 above the first row. */
+/** The row index under a client y; -1 above the first row. The pinned
+ *  band covers the top strip: a pointer there is over the pinned row,
+ *  not the content row sliding beneath it. */
 function rowAtY(clientY: number): number {
   const el = treeScroll.value
   if (!el) return -1
-  const y = clientY - el.getBoundingClientRect().top + el.scrollTop - padTopPx.value
+  const screenY = clientY - el.getBoundingClientRect().top
+  const y = screenY + el.scrollTop - padTopPx.value
+  // Check stuck rows first in paint order (connection above schema) so
+  // hovering a pinned header never prefetches the row sliding beneath it.
+  for (const entry of pinLayout.value.rows) {
+    if (entry.stuck && y >= entry.top && y < entry.top + rowHeightPx.value) {
+      return entry.index
+    }
+  }
   return y >= 0 ? Math.floor(y / rowHeightPx.value) : -1
 }
 
@@ -1378,6 +1516,35 @@ async function ensureColumns(
   }
 }
 
+/** Keep a collapsed row under the pointer instead of letting the
+ *  viewport jump. If the row is pinned, hand its lift back first so
+ *  the branch folds up toward it; whenever the remaining rows below
+ *  cannot sustain the resulting scrollTop, append a temporary bottom
+ *  tail that reclaims as the user scrolls back up or re-expands. */
+function anchorCollapsedBranch(level: TreeLevel, key: string): void {
+  const index = renderIndexOf(level, key)
+  const el = treeScroll.value
+  if (index === -1 || !el) return
+  scrollTopPx.value = el.scrollTop
+  if (el.clientHeight > 0) viewportHeightPx.value = el.clientHeight
+  const entry = pinLayout.value.rows.find((row) => row.index === index && row.stuck)
+  const lift = entry ? entry.top - index * rowHeightPx.value : 0
+  if (lift > 0) {
+    el.scrollTop = Math.max(0, el.scrollTop - lift)
+    scrollTopPx.value = el.scrollTop
+  }
+  const removed = Math.max(0, (pinModel.value.nextShallow[index] ?? index + 1) - (index + 1))
+  if (removed === 0) return
+  const nextNaturalHeight =
+    (visibleRows.value.length - removed) * rowHeightPx.value + 2 * padTopPx.value
+  collapseTailPx.value = collapseTailHeight(
+    scrollTopPx.value,
+    nextNaturalHeight,
+    viewportHeightPx.value,
+    padTopPx.value,
+  )
+}
+
 async function toggleConnection(connection: ConnConfig): Promise<void> {
   // Under a query the render is pinned by the filter — structure
   // gestures would write expansion the render cannot show. They
@@ -1385,6 +1552,7 @@ async function toggleConnection(connection: ConnConfig): Promise<void> {
   if (queryActive.value) return
   const expanded = expandedConnections.value
   if (expanded.has(connection.id)) {
+    anchorCollapsedBranch('connection', connection.id)
     expanded.delete(connection.id) // collapse is purely visual — the lists stay cached
     return
   }
@@ -1411,6 +1579,7 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   const key = schemaKey(connectionId, schemaName)
   const expanded = expandedSchemas.value
   if (expanded.has(key)) {
+    anchorCollapsedBranch('schema', key)
     expanded.delete(key)
     return
   }
@@ -1433,8 +1602,12 @@ function toggleViewGroup(connectionId: string, schemaName: string): void {
   if (queryActive.value) return
   if (!viewGroupHasMembers(connectionId, schemaName)) return
   const key = viewGroupKey(connectionId, schemaName)
-  if (expandedViewGroups.value.has(key)) expandedViewGroups.value.delete(key)
-  else expandedViewGroups.value.add(key)
+  if (expandedViewGroups.value.has(key)) {
+    anchorCollapsedBranch('group', key)
+    expandedViewGroups.value.delete(key)
+  } else {
+    expandedViewGroups.value.add(key)
+  }
 }
 
 async function toggleTable(
@@ -1447,6 +1620,7 @@ async function toggleTable(
   const key = tableKey(connectionId, schemaName, tableName)
   const expanded = expandedTables.value
   if (expanded.has(key)) {
+    anchorCollapsedBranch('table', key)
     expanded.delete(key)
     return
   }
@@ -1677,6 +1851,7 @@ function askDeleteConnection(): void {
  *  so it resets to gray and refetches on the next open. */
 function dropConnectionState(connectionId: string): void {
   const prefix = `${connectionId}:`
+  collapseTailPx.value = 0
   delete connectionStates.value[connectionId]
   delete schemasByConnection.value[connectionId]
   for (const key of Object.keys(tablesBySchema.value)) {
@@ -1972,7 +2147,7 @@ function openExportFromMenu(): void {
     <div
       ref="treeScroll"
       role="tree"
-      class="relative flex-1 overflow-auto p-1 text-2xs outline-none"
+      class="relative isolate flex-1 overflow-auto text-2xs outline-none"
       tabindex="0"
       :aria-activedescendant="activeRowId"
       @compositionstart="onCompositionStart"
@@ -1983,275 +2158,293 @@ function openExportFromMenu(): void {
       @mousemove.passive="onTreeHoverMove"
       @mouseleave="onTreeHoverLeave"
     >
-      <!-- The spacer owns the scroll height; the window mounts only the
-           rows the scroll geometry calls for. Row i sits at
-           i × rowHeight below the top inset, one rem indent step per
-           level (the nested groups' replacement). -->
-      <div class="relative" :style="{ height: totalSizePx + 'px' }">
-        <template v-for="(row, i) in windowRows" :key="dataRowKey(row.level, row.key)">
-          <!-- connection root: type icon in a status tone (spinner while
-               loading) + name + readonly badge -->
-          <div
-            v-if="row.level === 'connection'"
-            role="treeitem"
-            :id="dataRowKey(row.level, row.key)"
-            :aria-level="row.depth + 1"
-            :style="rowStyle(row, i)"
-            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
-            :class="isSelectedNode('connection', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
-            :aria-expanded="expandedConnections.has(row.key) || connectionHasHits(row.connectionId)"
-            :aria-selected="isSelectedNode('connection', row.key)"
-            :title="connectionTitle(row.meta)"
-            @click="selectNode(row)"
-            @dblclick="toggleConnectionRow(row)"
-            @contextmenu.prevent="onRowContext($event, row)"
-          >
-            <!-- double-click is stopped as well: a rapid chevron
-                 double-click must not bubble to the row's open gesture -->
-            <span
-              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-              :class="queryActive ? 'pointer-events-none' : ''"
-              @click.stop="toggleConnectionRow(row)"
-              @dblclick.stop
+      <!-- Keep p-1 inside the scrollport rather than on the scroller itself:
+           in Chromium/WebView2, padding-top on the scroll container insets
+           sticky top: 0 by that padding, leaving a 4px gap below the search
+           bar. -->
+      <div role="none" class="p-1">
+        <!-- The spacer owns the scroll height; the window mounts the visible
+             rows plus any scrolled-out pinned ancestors. Non-pinnable rows sit
+             at i × rowHeight; connection and schema rows render inside
+             subtree-spanning wrappers with position: sticky. -->
+        <div role="none" class="relative" :style="{ height: totalSizePx + 'px' }">
+          <template v-for="{ row, index, stuck } in mountedRows" :key="dataRowKey(row.level, row.key)">
+            <!-- connection root: type icon in a status tone (spinner while
+                 loading) + name + readonly badge -->
+            <div
+              v-if="row.level === 'connection'"
+              role="none"
+              class="pointer-events-none absolute"
+              :style="pinWrapperStyle(row, index)"
             >
-              <ChevronRight
-                class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
-                :class="expandedConnections.has(row.key) ? 'rotate-90' : ''"
-              />
-            </span>
-            <Loader2
-              v-if="connectionStates[row.key]?.status === 'loading'"
-              class="size-4 shrink-0 animate-spin text-muted-foreground"
-            />
-            <UiDriverIcon
-              v-else
-              :driver="row.meta.driver"
-              :state="driverIconState(row.key)"
-              class="size-4"
-            />
-            <span
-              class="truncate"
-              :class="connectionOutsideScope(row.key) ? 'text-muted-foreground' : 'font-medium'"
-            >{{ row.meta.name }}</span>
-            <span
-              v-if="row.meta.readonly"
-              class="shrink-0 rounded-full bg-warning/12 px-1.5 py-px text-3xs font-medium text-warning-text"
+              <div
+                role="treeitem"
+                :id="dataRowKey(row.level, row.key)"
+                :aria-level="row.depth + 1"
+                :style="stickyRowStyle(row)"
+                class="tree-pin-row pointer-events-auto sticky flex items-center gap-1 px-1.5 text-left group cursor-pointer"
+                :class="rowPinClass(stuck)"
+                :aria-expanded="expandedConnections.has(row.key) || connectionHasHits(row.connectionId)"
+                :aria-selected="isSelectedNode('connection', row.key)"
+                :title="connectionTitle(row.meta)"
+                @click="selectNode(row)"
+                @dblclick="toggleConnectionRow(row)"
+                @contextmenu.prevent="onRowContext($event, row)"
+              >
+                <!-- double-click is stopped as well: a rapid chevron
+                     double-click must not bubble to the row's open gesture -->
+                <span
+                  class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                  :class="queryActive ? 'pointer-events-none' : ''"
+                  @click.stop="toggleConnectionRow(row)"
+                  @dblclick.stop
+                >
+                  <ChevronRight
+                    class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                    :class="expandedConnections.has(row.key) ? 'rotate-90' : ''"
+                  />
+                </span>
+                <Loader2
+                  v-if="connectionStates[row.key]?.status === 'loading'"
+                  class="size-4 shrink-0 animate-spin text-muted-foreground"
+                />
+                <UiDriverIcon
+                  v-else
+                  :driver="row.meta.driver"
+                  :state="driverIconState(row.key)"
+                  class="size-4"
+                />
+                <span
+                  class="truncate"
+                  :class="connectionOutsideScope(row.key) ? 'text-muted-foreground' : 'font-medium'"
+                >{{ row.meta.name }}</span>
+                <span
+                  v-if="row.meta.readonly"
+                  class="shrink-0 rounded-full bg-warning/12 px-1.5 py-px text-3xs font-medium text-warning-text"
+                >
+                  {{ t('connections.readonly') }}
+                </span>
+                <span
+                  v-if="connectionTests[row.key]"
+                  class="shrink-0 rounded-full px-1.5 py-px text-3xs font-medium"
+                  :class="
+                    connectionTests[row.key].ok
+                      ? 'bg-success/12 text-success-text'
+                      : 'bg-error/12 text-error-text'
+                  "
+                >
+                  {{ connectionTests[row.key].text }}
+                </span>
+              </div>
+            </div>
+
+            <!-- schema row -->
+            <div
+              v-else-if="row.level === 'schema'"
+              role="none"
+              class="pointer-events-none absolute"
+              :style="pinWrapperStyle(row, index)"
             >
-              {{ t('connections.readonly') }}
-            </span>
-            <span
-              v-if="connectionTests[row.key]"
-              class="shrink-0 rounded-full px-1.5 py-px text-3xs font-medium"
-              :class="
-                connectionTests[row.key].ok
-                  ? 'bg-success/12 text-success-text'
-                  : 'bg-error/12 text-error-text'
+              <div
+                role="treeitem"
+                :id="dataRowKey(row.level, row.key)"
+                :aria-level="row.depth + 1"
+                :style="stickyRowStyle(row)"
+                class="tree-pin-row pointer-events-auto sticky flex items-center gap-1 px-1.5 text-left group cursor-pointer"
+                :class="rowPinClass(stuck)"
+                :aria-expanded="schemaRenderOpen(row.connectionId, row.schema)"
+                :aria-selected="isSelectedNode('schema', row.key)"
+                @click="selectNode(row)"
+                @dblclick="toggleSchema(row.connectionId, row.schema)"
+                @contextmenu.prevent="onRowContext($event, row)"
+              >
+                <span
+                  v-if="schemaHasChildren(row.connectionId, row.schema)"
+                  class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                  :class="queryActive ? 'pointer-events-none' : ''"
+                  @click.stop="toggleSchema(row.connectionId, row.schema)"
+                  @dblclick.stop
+                >
+                  <ChevronRight
+                    class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                    :class="schemaRenderOpen(row.connectionId, row.schema) ? 'rotate-90' : ''"
+                  />
+                </span>
+                <!-- known-empty keeps the slot for the shared row grid:
+                     no glyph reads as "nothing below" -->
+                <span v-else class="size-4 shrink-0"></span>
+                <Loader2
+                  v-if="loadingNodes.has(row.key)"
+                  class="size-4 shrink-0 animate-spin text-muted-foreground"
+                />
+                <Database v-else class="size-4 shrink-0" :class="schemaIconTone(row.connectionId, row.schema)" />
+                <span
+                  class="truncate"
+                  :class="isSystemSchema(row.schema) ? 'text-muted-foreground' : 'font-medium'"
+                >
+                  <span
+                    v-for="(part, pi) in nameParts(row.schema)"
+                    :key="pi"
+                    :class="part.hit ? 'search-hit' : ''"
+                  >{{ part.text }}</span>
+                </span>
+              </div>
+            </div>
+
+            <!-- view group row: views lead as a collapsible header pinned
+                 above the flat table list — a views-specific rule. It
+                 keeps the two-slot skeleton, so its label aligns with the
+                 table names beside it; the tree carries no counts, so an
+                 empty group reads as a leaf (no chevron). -->
+            <div
+              v-else-if="row.level === 'group'"
+              role="treeitem"
+              :id="dataRowKey(row.level, row.key)"
+              :aria-level="row.depth + 1"
+              :style="rowStyle(row, index)"
+              class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
+              :class="isSelectedNode('group', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
+              :aria-expanded="
+                viewGroupHasMembers(row.connectionId, row.schema) &&
+                (queryActive || expandedViewGroups.has(row.key))
               "
-            >
-              {{ connectionTests[row.key].text }}
-            </span>
-          </div>
-
-          <!-- schema row -->
-          <div
-            v-else-if="row.level === 'schema'"
-            role="treeitem"
-            :id="dataRowKey(row.level, row.key)"
-            :aria-level="row.depth + 1"
-            :style="rowStyle(row, i)"
-            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
-            :class="isSelectedNode('schema', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
-            :aria-expanded="schemaRenderOpen(row.connectionId, row.schema)"
-            :aria-selected="isSelectedNode('schema', row.key)"
-            @click="selectNode(row)"
-            @dblclick="toggleSchema(row.connectionId, row.schema)"
-            @contextmenu.prevent="onRowContext($event, row)"
-          >
-            <span
-              v-if="schemaHasChildren(row.connectionId, row.schema)"
-              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-              :class="queryActive ? 'pointer-events-none' : ''"
-              @click.stop="toggleSchema(row.connectionId, row.schema)"
-              @dblclick.stop
-            >
-              <ChevronRight
-                class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
-                :class="schemaRenderOpen(row.connectionId, row.schema) ? 'rotate-90' : ''"
-              />
-            </span>
-            <!-- known-empty keeps the slot for the shared row grid:
-                 no glyph reads as "nothing below" -->
-            <span v-else class="size-4 shrink-0"></span>
-            <Loader2
-              v-if="loadingNodes.has(row.key)"
-              class="size-4 shrink-0 animate-spin text-muted-foreground"
-            />
-            <Database v-else class="size-4 shrink-0" :class="schemaIconTone(row.connectionId, row.schema)" />
-            <span
-              class="truncate"
-              :class="isSystemSchema(row.schema) ? 'text-muted-foreground' : 'font-medium'"
+              :aria-selected="isSelectedNode('group', row.key)"
+              @click="selectNode(row)"
+              @dblclick="toggleViewGroup(row.connectionId, row.schema)"
+              @contextmenu.prevent="onRowContext($event, row)"
             >
               <span
-                v-for="(part, pi) in nameParts(row.schema)"
-                :key="pi"
-                :class="part.hit ? 'search-hit' : ''"
-              >{{ part.text }}</span>
-            </span>
-          </div>
-
-          <!-- view group row: views lead as a collapsible header pinned
-               above the flat table list — a views-specific rule. It
-               keeps the two-slot skeleton, so its label aligns with the
-               table names beside it; the tree carries no counts, so an
-               empty group reads as a leaf (no chevron). -->
-          <div
-            v-else-if="row.level === 'group'"
-            role="treeitem"
-            :id="dataRowKey(row.level, row.key)"
-            :aria-level="row.depth + 1"
-            :style="rowStyle(row, i)"
-            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
-            :class="isSelectedNode('group', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
-            :aria-expanded="
-              viewGroupHasMembers(row.connectionId, row.schema) &&
-              (queryActive || expandedViewGroups.has(row.key))
-            "
-            :aria-selected="isSelectedNode('group', row.key)"
-            @click="selectNode(row)"
-            @dblclick="toggleViewGroup(row.connectionId, row.schema)"
-            @contextmenu.prevent="onRowContext($event, row)"
-          >
-            <span
-              v-if="viewGroupHasMembers(row.connectionId, row.schema)"
-              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-              :class="queryActive ? 'pointer-events-none' : ''"
-              @click.stop="toggleViewGroup(row.connectionId, row.schema)"
-              @dblclick.stop
-            >
-              <ChevronRight
-                class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
-                :class="queryActive || expandedViewGroups.has(row.key) ? 'rotate-90' : ''"
-              />
-            </span>
-            <!-- known-empty keeps the slot for the shared row grid:
-                 no glyph reads as "nothing below" -->
-            <span v-else class="size-4 shrink-0"></span>
-            <Eye class="size-4 shrink-0 text-info" />
-            <span class="truncate font-medium">{{ t('schemaTree.views') }}</span>
-          </div>
-
-          <!-- table row -->
-          <div
-            v-else-if="row.level === 'table'"
-            role="treeitem"
-            :id="dataRowKey(row.level, row.key)"
-            :aria-level="row.depth + 1"
-            :style="rowStyle(row, i)"
-            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
-            :class="tableRowClass(row.key)"
-            :aria-expanded="!queryActive && expandedTables.has(row.key)"
-            :aria-selected="row.key === activeTableKey || isSelectedNode('table', row.key)"
-            :draggable="isRelationsScope()"
-            @click="selectNode(row)"
-            @dblclick="openTableFromTree(row.connectionId, row.schema, row.table)"
-            @contextmenu.prevent="onRowContext($event, row)"
-            @dragstart="onRowDragStart($event, row)"
-          >
-            <!-- sole expansion trigger: keeps single-click free for
-                 selection and double-click for opening data -->
-            <span
-              v-if="tableHasChildren(row.connectionId, row.schema, row.table)"
-              class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
-              :class="queryActive ? 'pointer-events-none' : ''"
-              @click.stop="toggleTable(row.connectionId, row.schema, row.table)"
-              @dblclick.stop
-            >
-              <ChevronRight
-                class="size-3 text-muted-foreground transition-transform group-hover:text-foreground"
-                :class="!queryActive && expandedTables.has(row.key) ? 'rotate-90' : ''"
-              />
-            </span>
-            <span v-else class="size-4 shrink-0"></span>
-            <Loader2
-              v-if="loadingNodes.has(row.key)"
-              class="size-4 shrink-0 animate-spin text-muted-foreground"
-            />
-            <!-- the icon shape says the object: table vs. view — the
-                 framed eye (ScanEye) marks the member, the plain one
-                 (Eye, on the group header) the category -->
-            <ScanEye v-else-if="row.meta.kind === 'view'" class="size-4 shrink-0 text-info" />
-            <TableIcon v-else class="size-4 shrink-0 text-primary" />
-            <span class="truncate">
-              <span
-                v-for="(part, pi) in nameParts(row.table)"
-                :key="pi"
-                :class="part.hit ? 'search-hit' : ''"
-              >{{ part.text }}</span>
-            </span>
-            <!-- passive marker: this table is on the ER canvas -->
-            <span
-              v-if="isTableShown(row.connectionId, row.schema, row.table)"
-              class="size-1.5 shrink-0 rounded-full bg-primary"
-            />
-            <!-- metadata slot: row estimate, right aligned on the
-                 shared grid -->
-            <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-              <span v-if="row.meta.rows_est > 0" class="tabular-nums text-muted-foreground">
-                {{ row.meta.rows_est.toLocaleString() }}
+                v-if="viewGroupHasMembers(row.connectionId, row.schema)"
+                class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                :class="queryActive ? 'pointer-events-none' : ''"
+                @click.stop="toggleViewGroup(row.connectionId, row.schema)"
+                @dblclick.stop
+              >
+                <ChevronRight
+                  class="size-3 shrink-0 text-muted-foreground transition-transform group-hover:text-foreground"
+                  :class="queryActive || expandedViewGroups.has(row.key) ? 'rotate-90' : ''"
+                />
               </span>
-            </span>
-          </div>
+              <!-- known-empty keeps the slot for the shared row grid:
+                   no glyph reads as "nothing below" -->
+              <span v-else class="size-4 shrink-0"></span>
+              <Eye class="size-4 shrink-0 text-info" />
+              <span class="truncate font-medium">{{ t('schemaTree.views') }}</span>
+            </div>
 
-          <!-- column row: the reserved arrow and icon slots keep the
-               shared row skeleton at every level -->
-          <div
-            v-else
-            role="treeitem"
-            :id="dataRowKey(row.level, row.key)"
-            :aria-level="row.depth + 1"
-            :style="rowStyle(row, i)"
-            class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
-            :class="isSelectedNode('column', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
-            :aria-selected="isSelectedNode('column', row.key)"
-            :draggable="isRelationsScope()"
-            @click="selectNode(row)"
-            @contextmenu.prevent="onRowContext($event, row)"
-            @dragstart="onRowDragStart($event, row)"
-          >
-            <span class="size-4 shrink-0"></span>
-            <span class="size-4 shrink-0"></span>
-            <span class="truncate" :class="row.meta.is_primary ? 'font-semibold' : ''">
-              {{ row.meta.name }}
-            </span>
-            <!-- working-set marker: pinned or connected -->
-            <span
-              v-if="isColumnInWorkingSet(row.connectionId, row.schema, row.table, row.meta.name)"
-              class="size-1.5 shrink-0 rounded-full bg-primary"
-            />
-            <span
-              v-if="row.meta.is_primary"
-              class="inline-flex items-center gap-0.5 rounded bg-warning/12 px-1 text-3xs font-semibold text-warning-text"
+            <!-- table row -->
+            <div
+              v-else-if="row.level === 'table'"
+              role="treeitem"
+              :id="dataRowKey(row.level, row.key)"
+              :aria-level="row.depth + 1"
+              :style="rowStyle(row, index)"
+              class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
+              :class="tableRowClass(row.key)"
+              :aria-expanded="!queryActive && expandedTables.has(row.key)"
+              :aria-selected="row.key === activeTableKey || isSelectedNode('table', row.key)"
+              :draggable="isRelationsScope()"
+              @click="selectNode(row)"
+              @dblclick="openTableFromTree(row.connectionId, row.schema, row.table)"
+              @contextmenu.prevent="onRowContext($event, row)"
+              @dragstart="onRowDragStart($event, row)"
             >
-              <KeyRound class="size-2.5" />
-              PK
-            </span>
-            <span
-              v-if="foreignKeyOf(tableKey(row.connectionId, row.schema, row.table), row.meta.name)"
-              class="inline-flex items-center gap-0.5 rounded bg-info/12 px-1 text-3xs font-semibold text-info-text"
-              :title="`${row.table}.${row.meta.name} → ${fkReference(tableKey(row.connectionId, row.schema, row.table), row.meta.name)}`"
+              <!-- sole expansion trigger: keeps single-click free for
+                   selection and double-click for opening data -->
+              <span
+                v-if="tableHasChildren(row.connectionId, row.schema, row.table)"
+                class="flex size-4 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-foreground/5"
+                :class="queryActive ? 'pointer-events-none' : ''"
+                @click.stop="toggleTable(row.connectionId, row.schema, row.table)"
+                @dblclick.stop
+              >
+                <ChevronRight
+                  class="size-3 text-muted-foreground transition-transform group-hover:text-foreground"
+                  :class="!queryActive && expandedTables.has(row.key) ? 'rotate-90' : ''"
+                />
+              </span>
+              <span v-else class="size-4 shrink-0"></span>
+              <Loader2
+                v-if="loadingNodes.has(row.key)"
+                class="size-4 shrink-0 animate-spin text-muted-foreground"
+              />
+              <!-- the icon shape says the object: table vs. view — the
+                   framed eye (ScanEye) marks the member, the plain one
+                   (Eye, on the group header) the category -->
+              <ScanEye v-else-if="row.meta.kind === 'view'" class="size-4 shrink-0 text-info" />
+              <TableIcon v-else class="size-4 shrink-0 text-primary" />
+              <span class="truncate">
+                <span
+                  v-for="(part, pi) in nameParts(row.table)"
+                  :key="pi"
+                  :class="part.hit ? 'search-hit' : ''"
+                >{{ part.text }}</span>
+              </span>
+              <!-- passive marker: this table is on the ER canvas -->
+              <span
+                v-if="isTableShown(row.connectionId, row.schema, row.table)"
+                class="size-1.5 shrink-0 rounded-full bg-primary"
+              />
+              <!-- metadata slot: row estimate, right aligned on the
+                   shared grid -->
+              <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
+                <span v-if="row.meta.rows_est > 0" class="tabular-nums text-muted-foreground">
+                  {{ row.meta.rows_est.toLocaleString() }}
+                </span>
+              </span>
+            </div>
+
+            <!-- column row: the reserved arrow and icon slots keep the
+                 shared row skeleton at every level -->
+            <div
+              v-else
+              role="treeitem"
+              :id="dataRowKey(row.level, row.key)"
+              :aria-level="row.depth + 1"
+              :style="rowStyle(row, index)"
+              class="absolute flex items-center gap-1 rounded px-1.5 text-left group cursor-pointer"
+              :class="isSelectedNode('column', row.key) ? 'bg-accent/80' : 'hover:bg-foreground/5'"
+              :aria-selected="isSelectedNode('column', row.key)"
+              :draggable="isRelationsScope()"
+              @click="selectNode(row)"
+              @contextmenu.prevent="onRowContext($event, row)"
+              @dragstart="onRowDragStart($event, row)"
             >
-              <GitBranch class="size-2.5" />
-              FK
-            </span>
-            <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-              <!-- an attribute marker (this column accepts
-                   NULL), not the grid's value-null style —
-                   full-tone gray holds the contrast floor -->
-              <span v-if="row.meta.nullable" class="italic text-muted-foreground">NULL</span>
-              <span class="tabular-nums text-muted-foreground">{{ row.meta.type }}</span>
-            </span>
-          </div>
-        </template>
+              <span class="size-4 shrink-0"></span>
+              <span class="size-4 shrink-0"></span>
+              <span class="truncate" :class="row.meta.is_primary ? 'font-semibold' : ''">
+                {{ row.meta.name }}
+              </span>
+              <!-- working-set marker: pinned or connected -->
+              <span
+                v-if="isColumnInWorkingSet(row.connectionId, row.schema, row.table, row.meta.name)"
+                class="size-1.5 shrink-0 rounded-full bg-primary"
+              />
+              <span
+                v-if="row.meta.is_primary"
+                class="inline-flex items-center gap-0.5 rounded bg-warning/12 px-1 text-3xs font-semibold text-warning-text"
+              >
+                <KeyRound class="size-2.5" />
+                PK
+              </span>
+              <span
+                v-if="foreignKeyOf(tableKey(row.connectionId, row.schema, row.table), row.meta.name)"
+                class="inline-flex items-center gap-0.5 rounded bg-info/12 px-1 text-3xs font-semibold text-info-text"
+                :title="`${row.table}.${row.meta.name} → ${fkReference(tableKey(row.connectionId, row.schema, row.table), row.meta.name)}`"
+              >
+                <GitBranch class="size-2.5" />
+                FK
+              </span>
+              <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
+                <!-- an attribute marker (this column accepts
+                     NULL), not the grid's value-null style —
+                     full-tone gray holds the contrast floor -->
+                <span v-if="row.meta.nullable" class="italic text-muted-foreground">NULL</span>
+                <span class="tabular-nums text-muted-foreground">{{ row.meta.type }}</span>
+              </span>
+            </div>
+          </template>
+        </div>
       </div>
     </div>
 
@@ -2387,3 +2580,20 @@ function openExportFromMenu(): void {
     />
   </div>
 </template>
+
+<style scoped>
+/* Pinnable rows keep an opaque card-composited background at all times so
+   rows sliding beneath them never bleed through during compositor-driven
+   sticky transitions or on hover. */
+.tree-pin-row {
+  background: var(--card);
+}
+
+.tree-pin-row:hover {
+  background: color-mix(in oklab, var(--foreground) 5%, var(--card));
+}
+
+.tree-pin-row[aria-selected='true'] {
+  background: color-mix(in oklab, var(--accent) 80%, var(--card));
+}
+</style>
