@@ -27,6 +27,14 @@ export interface TableName {
   kind: 'table' | 'view'
 }
 
+/** The engine's built-in schemas: the tree renders them muted in
+ *  place, the command palette keeps them out of its table entries. */
+const SYSTEM_SCHEMAS = new Set(['information_schema', 'performance_schema', 'mysql', 'sys'])
+
+export function isSystemSchema(name: string): boolean {
+  return SYSTEM_SCHEMAS.has(name)
+}
+
 export interface ColumnMeta {
   name: string
   type: string

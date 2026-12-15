@@ -58,18 +58,18 @@ import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
+import { useCatalogStore } from '@/stores/catalog'
 import { SCALE_BASE_PX, useUiScale } from '@/lib/theme'
 import { tableRefKey } from '@/lib/relationModel'
 import {
   clearMetadataCache,
   fetchColumns,
   fetchForeignKeys,
-  fetchSchemas,
-  fetchTableNames,
   fetchTables,
   invalidateColumns,
   invalidateConnectionMetadata,
   invalidateForeignKeys,
+  isSystemSchema,
   type ColumnMeta,
   type FK,
   type Schema,
@@ -80,7 +80,6 @@ import {
   buildPinModel,
   buildSearchFilter,
   collapseTailHeight,
-  isSystemSchema,
   pinnedLayout,
   scrollForIndex,
   shrinkCollapseTail,
@@ -110,6 +109,7 @@ const { t } = useI18n()
 const { scale: uiScale } = useUiScale()
 const workspace = useWorkspaceStore()
 const relationsStore = useRelationsStore()
+const catalog = useCatalogStore()
 const { connectedColumnSets, pinnedColumnSets } = storeToRefs(relationsStore)
 
 const connections = ref<ConnConfig[]>([])
@@ -195,8 +195,8 @@ function persistExpansion(): void {
   }
   const tableEntryOf = (key: string): StoredExpansion['tables'][number] | null => {
     const { connectionId } = splitKey(key)
-    for (const schema of schemasByConnection.value[connectionId] ?? []) {
-      for (const table of tablesBySchema.value[schemaKey(connectionId, schema.name)] ?? []) {
+    for (const schema of catalog.schemasByConnection[connectionId] ?? []) {
+      for (const table of catalog.tablesBySchema[schemaKey(connectionId, schema.name)] ?? []) {
         if (tableKey(connectionId, schema.name, table.name) === key) {
           return { connectionId, schema: schema.name, table: table.name }
         }
@@ -233,8 +233,6 @@ watch(
   { deep: true },
 )
 
-const schemasByConnection = ref<Record<string, Schema[]>>({})
-const tablesBySchema = ref<Record<string, TableMeta[]>>({})
 const columnsByTable = ref<Record<string, ColumnMeta[]>>({})
 const foreignKeysByTable = ref<Record<string, FK[]>>({})
 
@@ -324,7 +322,7 @@ function connectionTitle(connection: ConnConfig): string {
 /** A schema with its table list in hand reads green; without one
  *  (list still in flight, or its fetch failed) it stays dim. */
 function schemaIconTone(connectionId: string, schemaName: string): string {
-  return tablesBySchema.value[schemaKey(connectionId, schemaName)]
+  return catalog.tablesBySchema[schemaKey(connectionId, schemaName)]
     ? 'text-success'
     : 'text-muted-foreground/60'
 }
@@ -442,7 +440,7 @@ async function revealSelected(): Promise<void> {
     // A picked view rides behind its group; the connection is open, so
     // the name list is in hand and the kind is readable.
     if (selected.level === 'table') {
-      const picked = tablesBySchema.value[
+      const picked = catalog.tablesBySchema[
         schemaKey(selected.connectionId, selected.schema)
       ]?.find((table) => table.name === selected.table)
       if (picked?.kind === 'view') {
@@ -566,7 +564,11 @@ const visibleConnections = computed(() =>
   queryActive.value
     ? connections.value.filter(
         (connection) =>
-          connectionHasHits(connection.id) || !schemasByConnection.value[connection.id],
+          // The search scope is the tree-opened connections' name
+          // lists — the palette may have indexed more, but a gray
+          // connection was never searched, so its silence stays out.
+          connectionHasHits(connection.id) ||
+          connectionStates.value[connection.id]?.status !== 'online',
       )
     : connections.value,
 )
@@ -666,11 +668,17 @@ function tablesOf(connectionId: string, schemaName: string): TableMeta[] {
  *  back the tree from before (a search-time selection adds its own
  *  reveal). The whole filter is one computed: the template reads its
  *  cached result per row instead of rescanning the loaded names on
- *  every render — one keystroke, one scan. */
+ *  every render — one keystroke, one scan. The input is the
+ *  tree-opened connections only: the palette may have indexed more,
+ *  but a gray connection was never searched, so its names stay out of
+ *  the hits, the counter, and the walk. */
 const filterModel = computed(() => {
   const pattern = namePattern.value
   if (!pattern) return null
-  return buildSearchFilter(connections.value, schemasByConnection.value, tablesBySchema.value, pattern)
+  const online = connections.value.filter(
+    (connection) => connectionStates.value[connection.id]?.status === 'online',
+  )
+  return buildSearchFilter(online, sortedSchemasByConnection.value, catalog.tablesBySchema, pattern)
 })
 
 const queryActive = computed(() => filterModel.value !== null)
@@ -694,7 +702,7 @@ function visibleSchemas(connectionId: string): Schema[] {
   return filtered.map((entry) => entry.schema)
 }
 
-function visibleTables(connectionId: string, schemaName: string): TableMeta[] {
+function visibleTables(connectionId: string, schemaName: string): TableName[] {
   const filtered = filterModel.value?.get(connectionId)
   if (!filtered) return tablesOf(connectionId, schemaName)
   return filtered.find((entry) => entry.schema.name === schemaName)?.tables ?? []
@@ -724,7 +732,7 @@ type TreeRow =
   | { level: 'connection'; key: string; connectionId: string; depth: number; meta: ConnConfig }
   | { level: 'schema'; key: string; connectionId: string; schema: string; depth: number }
   | { level: 'group'; key: string; connectionId: string; schema: string; depth: number }
-  | { level: 'table'; key: string; connectionId: string; schema: string; table: string; depth: number; meta: TableMeta }
+  | { level: 'table'; key: string; connectionId: string; schema: string; table: string; depth: number; meta: TableName }
   | { level: 'column'; key: string; connectionId: string; schema: string; table: string; depth: number; meta: ColumnMeta }
 
 const visibleRows = computed<TreeRow[]>(() => {
@@ -761,7 +769,7 @@ const visibleRows = computed<TreeRow[]>(() => {
       const groupKey = viewGroupKey(connection.id, schema.name)
       const renderGroup = queryActive.value
         ? views.length > 0
-        : tablesBySchema.value[schemaKey(connection.id, schema.name)] !== undefined
+        : catalog.tablesBySchema[schemaKey(connection.id, schema.name)] !== undefined
       if (renderGroup) {
         rows.push({
           level: 'group',
@@ -1426,9 +1434,9 @@ onBeforeUnmount(cancelPrefetch)
 
 // Per-connection generation counter: closing, deleting, or editing a
 // connection bumps its epoch so in-flight metadata fetches discard
-// stale responses instead of re-populating a closed connection.
+// stale responses instead of re-populating a closed connection. The
+// catalog's own loads carry their guard inside the store.
 const connectionEpoch = new Map<string, number>()
-const inFlightOpens = new Map<string, Promise<void>>()
 
 function currentConnectionEpoch(connectionId: string): number {
   return connectionEpoch.get(connectionId) ?? 0
@@ -1446,86 +1454,63 @@ function isConnectionOpened(connectionId: string): boolean {
 }
 
 /** Opening is the fetch gesture, whatever action triggered it — a
- *  toggle, a reveal, a restore. The schema list renders the rows; the
- *  instance-wide name list fills every table list; both land in one
- *  open. Concurrent callers share the in-flight open promise so reveal
- *  paths wait for the real outcome. Connection-level failures surface
- *  in the connection's status tone; a list failure alone announces
+ *  toggle, a reveal, a restore. The fetch itself lives in the catalog
+ *  (one path shared with the palette); this wrapper maps the result
+ *  onto the tree's own signals: the schema stage fails to the
+ *  connection's error tone, a name-list failure alone announces
  *  through the toast — the connection opened fine, its name list did
- *  not arrive. */
-function openConnection(connection: ConnConfig): Promise<void> {
+ *  not arrive. Concurrent callers share the catalog's in-flight load,
+ *  so reveal paths wait for the real outcome. */
+async function openConnection(connection: ConnConfig): Promise<void> {
   const id = connection.id
-  const existing = inFlightOpens.get(id)
-  if (existing) return existing
   const epoch = bumpConnectionEpoch(id)
-  const run = (async () => {
-    connectionStates.value[id] = { status: 'loading' }
-    const namesPromise = fetchTableNames(id)
-    namesPromise.catch(() => {}) // the failure surfaces at its own await below
-    try {
-      const schemas = sortSchemas(await fetchSchemas(id))
-      if (currentConnectionEpoch(id) !== epoch) return
-      schemasByConnection.value[id] = schemas
-      connectionStates.value[id] = { status: 'online' }
-    } catch (error) {
-      if (currentConnectionEpoch(id) !== epoch) return
-      connectionStates.value[id] = {
-        status: 'error',
-        message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-      }
-      return
+  const result = await catalog.load(id)
+  if (currentConnectionEpoch(id) !== epoch) return
+  if (result.schemas === 'failed') {
+    const error = result.schemasError
+    connectionStates.value[id] = {
+      status: 'error',
+      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
     }
-    try {
-      const names = await namesPromise
-      if (currentConnectionEpoch(id) !== epoch) return
-      applyTableNames(id, names)
-    } catch (error) {
-      if (currentConnectionEpoch(id) !== epoch) return
-      loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
-    }
-  })().finally(() => {
-    if (inFlightOpens.get(id) === run) inFlightOpens.delete(id)
-  })
-  inFlightOpens.set(id, run)
-  return run
+    return
+  }
+  connectionStates.value[id] = { status: 'online' }
+  if (result.names === 'failed') {
+    const error = result.namesError
+    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+  }
 }
 
-/** File the name list's entries per schema, replacing whatever stood:
- *  refresh counts on the replacement, and a schema fetched on its own
- *  while the list was in flight holds the same names anyway — one
- *  source. */
-function applyTableNames(connectionId: string, names: TableName[]): void {
-  const bySchema = new Map<string, TableMeta[]>()
-  for (const entry of names) {
-    let group = bySchema.get(entry.schema)
-    if (!group) bySchema.set(entry.schema, (group = []))
-    group.push({ schema: entry.schema, name: entry.name, kind: entry.kind, rows_est: 0 })
-  }
-  for (const schema of schemasByConnection.value[connectionId] ?? []) {
-    tablesBySchema.value[schemaKey(connectionId, schema.name)] = bySchema.get(schema.name) ?? []
-  }
+/** The per-schema fetch returns the wider table meta; the catalog keeps
+ *  names only — the tree renders no statistics. */
+function toNameList(tables: TableMeta[]): TableName[] {
+  return tables.map(({ schema, name, kind }) => ({ schema, name, kind }))
 }
 
 /** Open semantics behind any gesture that lands on a connection:
  *  already-open connections no-op, unknown ids (a tab whose connection
- *  was deleted) stay closed. */
+ *  was deleted) stay closed. "Open" here is the tree's own gesture —
+ *  the palette may have indexed a connection's names without the tree
+ *  ever opening it, and that still counts as closed here: opening
+ *  re-reads the lists and lights the row. */
 async function ensureOpened(connectionId: string): Promise<boolean> {
-  if (schemasByConnection.value[connectionId]) return true
-  const connection = connections.value.find((entry) => entry.id === connectionId)
-  if (!connection) return false
-  await openConnection(connection)
+  if (connectionStates.value[connectionId]?.status !== 'online') {
+    const connection = connections.value.find((entry) => entry.id === connectionId)
+    if (!connection) return false
+    await openConnection(connection)
+  }
   return connectionStates.value[connectionId]?.status === 'online'
 }
 
 async function ensureTables(connectionId: string, schemaName: string): Promise<boolean> {
   const key = schemaKey(connectionId, schemaName)
-  if (tablesBySchema.value[key]) return true
+  if (catalog.tablesBySchema[key]) return true
   const epoch = currentConnectionEpoch(connectionId)
   loadingNodes.value.add(key)
   try {
     const tables = await fetchTables(connectionId, schemaName)
     if (currentConnectionEpoch(connectionId) !== epoch) return false
-    tablesBySchema.value[key] = tables
+    catalog.setSchemaTables(connectionId, schemaName, toNameList(tables))
     return true
   } catch (error) {
     if (currentConnectionEpoch(connectionId) !== epoch) return false
@@ -1611,7 +1596,7 @@ async function toggleConnection(connection: ConnConfig): Promise<void> {
  *  chevron, nothing to expand. An absent list is unknown — the
  *  chevron stays so the expand (and its self-healing fetch) can run. */
 function schemaHasChildren(connectionId: string, schemaName: string): boolean {
-  const list = tablesBySchema.value[schemaKey(connectionId, schemaName)]
+  const list = catalog.tablesBySchema[schemaKey(connectionId, schemaName)]
   return list === undefined || list.length > 0
 }
 
@@ -1636,7 +1621,7 @@ async function toggleSchema(connectionId: string, schemaName: string): Promise<v
   // that comes back empty — or fails — closes the branch again: the
   // row reads as a leaf (empty) or shows its red icon (failed), and
   // re-expanding is the retry.
-  if (!(await ensureTables(connectionId, schemaName)) || tablesBySchema.value[key].length === 0) {
+  if (!(await ensureTables(connectionId, schemaName)) || catalog.tablesBySchema[key].length === 0) {
     expanded.delete(key)
   }
 }
@@ -1697,7 +1682,7 @@ async function revealTable(connectionId: string, schemaName: string, tableName: 
   if (!(await ensureTables(connectionId, schemaName))) return
   // A view hides inside its collapsed group — the reveal opens the
   // group too, or the row would not render at all.
-  const target = tablesBySchema.value[schemaKey(connectionId, schemaName)]?.find(
+  const target = catalog.tablesBySchema[schemaKey(connectionId, schemaName)]?.find(
     (table) => table.name === tableName,
   )
   if (target?.kind === 'view') expandedViewGroups.value.add(viewGroupKey(connectionId, schemaName))
@@ -1929,7 +1914,7 @@ async function refreshSchemaFromMenu(): Promise<void> {
   try {
     const tables = await fetchTables(menu.connectionId, menu.schema)
     if (currentConnectionEpoch(menu.connectionId) !== epoch) return
-    tablesBySchema.value[key] = tables
+    catalog.setSchemaTables(menu.connectionId, menu.schema, toNameList(tables))
     // The close-on-empty rule from the expand path applies here too: a
     // list that comes back empty turns the row into a leaf.
     if (tables.length === 0) expandedSchemas.value.delete(key)
@@ -1958,7 +1943,6 @@ function dropConnectionState(connectionId: string): void {
   const prefix = `${connectionId}:`
   cancelPrefetch()
   bumpConnectionEpoch(connectionId)
-  inFlightOpens.delete(connectionId)
   invalidateConnectionMetadata(connectionId)
   for (const key of [...loadingNodes.value]) {
     if (key.startsWith(prefix)) loadingNodes.value.delete(key)
@@ -1966,10 +1950,7 @@ function dropConnectionState(connectionId: string): void {
   collapseTailPx.value = 0
   delete connectionStates.value[connectionId]
   delete connectionTests.value[connectionId]
-  delete schemasByConnection.value[connectionId]
-  for (const key of Object.keys(tablesBySchema.value)) {
-    if (key.startsWith(prefix)) delete tablesBySchema.value[key]
-  }
+  catalog.dropConnection(connectionId)
   for (const key of Object.keys(columnsByTable.value)) {
     if (key.startsWith(prefix)) delete columnsByTable.value[key]
   }
@@ -2022,7 +2003,7 @@ const tableMenu = ref<{
   connectionId: string
   schema: string
   table: string
-  kind: TableMeta['kind']
+  kind: TableName['kind']
 } | null>(null)
 
 function onTableContext(
@@ -2043,7 +2024,7 @@ function onTableContext(
   // editor has nothing to say to a view); the row rendered from the
   // loaded list, so the lookup always answers.
   const kind =
-    tablesBySchema.value[schemaKey(connectionId, schemaName)]?.find(
+    catalog.tablesBySchema[schemaKey(connectionId, schemaName)]?.find(
       (table) => table.name === tableName,
     )?.kind ?? 'table'
   tableMenu.value = {
@@ -2502,13 +2483,7 @@ function openExportFromMenu(): void {
                 v-if="isTableShown(row.connectionId, row.schema, row.table)"
                 class="size-1.5 shrink-0 rounded-full bg-primary"
               />
-              <!-- metadata slot: row estimate, right aligned on the
-                   shared grid -->
-              <span class="ml-auto flex shrink-0 items-center gap-1 text-3xs">
-                <span v-if="row.meta.rows_est > 0" class="tabular-nums text-muted-foreground">
-                  {{ row.meta.rows_est.toLocaleString() }}
-                </span>
-              </span>
+              <!-- metadata slot: none — the tree carries no counts -->
             </div>
 
             <!-- column row: the reserved arrow and icon slots keep the

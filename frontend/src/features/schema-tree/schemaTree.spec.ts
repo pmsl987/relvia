@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Schema, TableMeta } from '@/api/metadata'
+import type { Schema, TableName } from '@/api/metadata'
 import {
   buildPinModel,
   buildSearchFilter,
@@ -17,13 +17,13 @@ const schemas: Record<string, Schema[]> = {
   c2: [{ name: 'archive' }],
 }
 
-const tables: Record<string, TableMeta[]> = {
+const tables: Record<string, TableName[]> = {
   'c1:shop': [
-    { schema: 'shop', name: 'orders', kind: 'table', rows_est: 0 },
-    { schema: 'shop', name: 'order_items', kind: 'table', rows_est: 0 },
+    { schema: 'shop', name: 'orders', kind: 'table' },
+    { schema: 'shop', name: 'order_items', kind: 'table' },
   ],
   'c1:audit': [],
-  'c2:archive': [{ schema: 'archive', name: 'orders_2023', kind: 'view', rows_est: 0 }],
+  'c2:archive': [{ schema: 'archive', name: 'orders_2023', kind: 'view' }],
 }
 
 describe('buildSearchFilter', () => {
