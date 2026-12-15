@@ -404,8 +404,32 @@ body {
   }
 }
 
+/* The toast arrives with one back-out rise from the bottom-left — the
+   same curve and distance the old enter transition ran, now riding
+   the primitive's mount. */
+@keyframes toast-slide-in {
+  from {
+    opacity: 0;
+    translate: 0 1rem;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.toast-slide-in {
+  animation: toast-slide-in 300ms var(--ease-back-out);
+}
+
+/* The error tone runs both: the arrival rise plus the two ripple
+   pulses. Animation does not compose across rules — the pair rides
+   one declaration, and the rule sits after .toast-slide-in so the
+   cascade picks it up. */
 .toast-attention {
-  animation: toast-pulse 700ms ease-out 250ms 2;
+  animation:
+    toast-slide-in 300ms var(--ease-back-out),
+    toast-pulse 700ms ease-out 250ms 2;
 }
 
 /* The located column's header breathes once: a tint that rises and

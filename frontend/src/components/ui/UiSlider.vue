@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+/**
+ * Slider: the scale control. Behavior — ARIA slider semantics,
+ * keyboard steps (arrows, Home/End, page), pointer drag — comes from
+ * Reka UI's Slider primitive; the painted track, fill and thumb keep
+ * the token system. Single-thumb by contract.
+ */
+import { SliderRange, SliderRoot, SliderThumb, SliderTrack } from 'reka-ui'
 
-const props = withDefaults(
+withDefaults(
   defineProps<{
     modelValue: number
     min: number
@@ -13,66 +19,32 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 
-// The filled share of the track, as a CSS percentage — the gradient
-// hard stop sits there, so the fill follows the thumb exactly.
-const fill = computed(() =>
-  props.max === props.min ? '0%' : `${((props.modelValue - props.min) / (props.max - props.min)) * 100}%`,
-)
+// The primitive is array-shaped even for one thumb: the shell binds
+// the single value as a one-element array and unwraps on the way out.
+function onUpdate(value: number | number[]): void {
+  emit('update:modelValue', Array.isArray(value) ? value[0] : value)
+}
 </script>
 
 <template>
-  <input
-    type="range"
+  <!-- The root fills the row (flex-1) — the primitive renders a span
+       with no intrinsic width, so a fixed width class here collides
+       with the consumer's own and can cascade to a zero-width
+       collapse; the fill makes that impossible. -->
+  <SliderRoot
+    :model-value="[modelValue]"
     :min="min"
     :max="max"
     :step="step"
-    :value="modelValue"
     :disabled="disabled"
-    class="ui-slider h-4 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-    :style="{ '--fill': fill }"
-    @input="emit('update:modelValue', Number(($event.target as HTMLInputElement).value))"
-  />
+    class="relative flex h-4 flex-1 cursor-pointer touch-none select-none items-center disabled:cursor-not-allowed disabled:opacity-50"
+    @update:model-value="onUpdate"
+  >
+    <SliderTrack class="relative h-1 w-full grow overflow-hidden rounded-full bg-muted">
+      <SliderRange class="absolute h-full bg-primary" />
+    </SliderTrack>
+    <SliderThumb
+      class="block size-3 rounded-full bg-primary shadow-1 outline-none transition-transform duration-100 ease-back-out active:scale-125 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+    />
+  </SliderRoot>
 </template>
-
-<!-- Unscoped on purpose: the ::-webkit-slider pseudo-elements do not
-     match under Vue's scoped attribute suffix; the .ui-slider class is
-     the namespace. -->
-<style>
-input.ui-slider {
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-}
-
-input.ui-slider::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 9999px;
-  background: linear-gradient(
-    to right,
-    var(--color-primary) var(--fill),
-    var(--color-muted) var(--fill)
-  );
-}
-
-input.ui-slider::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
-  border-radius: 9999px;
-  background: var(--color-primary);
-  border: none;
-  box-shadow: var(--shadow-1);
-  transition: transform 100ms var(--ease-back-out);
-}
-
-input.ui-slider:active::-webkit-slider-thumb {
-  transform: scale(1.25);
-}
-
-input.ui-slider:focus-visible::-webkit-slider-thumb {
-  outline: 2px solid var(--color-ring);
-  outline-offset: 1px;
-}
-</style>

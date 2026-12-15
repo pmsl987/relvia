@@ -66,6 +66,15 @@ function button(wrapper: ReturnType<typeof mountWindow>, label: string) {
   return found
 }
 
+/** The segmented axes: painted reka radio items — the button, not an
+ *  input, is the interactive element; groups and items are addressed
+ *  by their option order (the format group rides first). */
+function radio(wrapper: ReturnType<typeof mountWindow>, group: number, item: number) {
+  const items = wrapper.findAll('[role="radiogroup"]')[group]?.findAll('[role="radio"]')
+  if (!items || !items[item]) throw new Error(`radio ${group}/${item} not rendered`)
+  return items[item]
+}
+
 /** The name field: the last input of the file rows (the directory
  *  field rides first when the shell shows it). */
 function nameField(wrapper: ReturnType<typeof mountWindow>) {
@@ -286,14 +295,12 @@ describe('ExportWindow', () => {
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
     await nameField(wrapper).setValue('D:\\data\\demo.csv')
-    // The axes are painted segments over sr-only radios - the radio,
-    // not a button, is the interactive element.
-    await wrapper.find('input[value="xlsx"]').setValue()
+    await radio(wrapper, 0, 1).trigger('click')
     // The csv-only controls leave; the cell-typing axis takes their
     // place.
     expect(wrapper.text()).not.toContain('Delimiter')
     expect(wrapper.text()).toContain('Cell values')
-    await wrapper.find('input[value="text"]').setValue()
+    await radio(wrapper, 1, 1).trigger('click')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenCalledWith(
@@ -311,7 +318,7 @@ describe('ExportWindow', () => {
     await button(wrapper, 'Browse…').trigger('click')
     await flushPromises()
     await nameField(wrapper).setValue('D:\\data\\demo.csv')
-    await wrapper.find('input[value="sql"]').setValue()
+    await radio(wrapper, 0, 2).trigger('click')
     // The axis is live: no planned tag on the sql segment.
     expect(wrapper.text()).not.toContain('planned')
     expect(wrapper.text()).toContain('Insert verb')
@@ -328,10 +335,10 @@ describe('ExportWindow', () => {
 
     // A non-default verb, a typed batch, and the DDL flag ride the
     // next run.
-    await wrapper.find('input[value="replace"]').setValue()
+    await radio(wrapper, 1, 2).trigger('click')
     const batchField = wrapper.find('input[placeholder="100"]')
     await batchField.setValue('250')
-    await wrapper.find('input[type="checkbox"]').setValue()
+    await wrapper.find('[role="checkbox"]').trigger('click')
     await button(wrapper, 'Export').trigger('click')
     await flushPromises()
     expect(exportToPathMock).toHaveBeenLastCalledWith(
