@@ -17,7 +17,11 @@ const SRC = 'src'
 // checkbox primitive's checked fill (border + fill + icon count as one
 // control) — the checked state is the selection indicator's own family.
 // 2026-12-13: the status-color cut lands at 52 uses — budget kept.
-const PRIMARY_BUDGET = 53
+// 2026-12-13: the status-color cut lands at 52 uses — budget kept.
+// 2026-12-16: the reka slider rebuild lands at 55 — the fill and thumb
+// moved from raw CSS variables to token classes; the slider's value
+// indication is its own control family (the checkbox-fill precedent).
+const PRIMARY_BUDGET = 55
 // Semantic spacing (padding/margin/gap) may only use these steps
 // (2/4/6/8/12/16/24px on Tailwind's 4px base). 0 stays free (resets).
 // Functional reserves (an input padding aside for inline overlay

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { mount, flushPromises, DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { computed, defineComponent, h, ref } from 'vue'
 import { http, HttpResponse } from 'msw'
@@ -302,7 +302,19 @@ function textInput(value: string): Event {
 }
 
 function verbButton(wrapper: VueWrapper, label: string) {
-  return wrapper.findAll('button').find((button) => button.text().includes(label))
+  // Portal surfaces (the Reka dialog, the cell menu) live in the real
+  // document, outside the wrapper's subtree — the lookup spans both.
+  const inWrapper = wrapper.findAll('button').find((button) => button.text().includes(label))
+  if (inWrapper) return inWrapper
+  const el = [...document.querySelectorAll('button')].find(
+    (button) => button.textContent?.includes(label),
+  )
+  return el ? new DOMWrapper(el) : undefined
+}
+
+/** The dialog copy is portal'd to body — the wrapper never sees it. */
+function bodyText(): string {
+  return document.body.textContent ?? ''
 }
 
 function staged(wrapper: VueWrapper): boolean {
@@ -1320,7 +1332,7 @@ describe('the drop confirm gate', () => {
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBe(0) // the confirm holds the run
-    expect(wrapper.text()).toContain('确认执行') // the dialog reads its title
+    expect(bodyText()).toContain('确认执行') // the dialog reads its title
     await verbButton(wrapper, '执行')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBe(1) // the confirm's verb runs the same apply
@@ -1335,7 +1347,7 @@ describe('the drop confirm gate', () => {
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBe(1)
-    expect(wrapper.text()).not.toContain('确认执行')
+    expect(bodyText()).not.toContain('确认执行')
   })
 
   it('a data_loss grade without a drop clause applies without the confirm', async () => {
@@ -1372,7 +1384,7 @@ describe('the drop confirm gate', () => {
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBe(1)
-    expect(wrapper.text()).not.toContain('确认执行')
+    expect(bodyText()).not.toContain('确认执行')
   })
 
   it('cancel closes the confirm and commits nothing; Esc does the same', async () => {
@@ -1384,14 +1396,16 @@ describe('the drop confirm gate', () => {
     await flushPromises()
     await verbButton(wrapper, '取消')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).not.toContain('确认执行')
+    expect(bodyText()).not.toContain('确认执行')
     expect(captured.applies.length).toBe(0)
 
     await verbButton(wrapper, '提交')!.trigger('click')
     await flushPromises()
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    // The dialog's escape listener rides the window (reka's own
+    // target); dispatching on document never reaches it in happy-dom.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
-    expect(wrapper.text()).not.toContain('确认执行')
+    expect(bodyText()).not.toContain('确认执行')
     expect(captured.applies.length).toBe(0)
   })
 
@@ -1430,6 +1444,7 @@ describe('the drop confirm gate', () => {
     await verbButton(wrapper, '执行')!.trigger('click')
     await flushPromises()
     expect(captured.applies.length).toBe(0) // the yes named A, B never ran
-    expect(wrapper.text()).toContain('草稿在生成计划后又有改动') // the refusal's own words
+    // the refusal announces through the toast, which rides the portal
+    expect(bodyText()).toContain('草稿在生成计划后又有改动')
   })
 })

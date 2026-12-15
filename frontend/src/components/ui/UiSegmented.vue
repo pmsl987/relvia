@@ -31,6 +31,13 @@ withDefaults(
   { disabled: false, wrap: false },
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+
+// The primitive's payload is its AcceptableValue union; this group
+// only ever feeds it strings (a radio has no deselect path), and
+// anything else is ignored rather than coerced.
+function onUpdate(value: unknown): void {
+  if (typeof value === 'string') emit('update:modelValue', value)
+}
 </script>
 
 <template>
@@ -39,7 +46,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
     :disabled="disabled"
     class="inline-flex items-center gap-0.5 rounded border border-border bg-card p-0.5"
     :class="wrap ? 'flex-wrap' : ''"
-    @update:model-value="emit('update:modelValue', $event)"
+    @update:model-value="onUpdate"
   >
     <RadioGroupItem
       v-for="option in options"

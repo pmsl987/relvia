@@ -20,8 +20,10 @@ withDefaults(
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
 
 // The primitive is array-shaped even for one thumb: the shell binds
-// the single value as a one-element array and unwraps on the way out.
-function onUpdate(value: number | number[]): void {
+// the single value as a one-element array and unwraps on the way out;
+// an undefined payload (the primitive's empty-group edge) is a no-op.
+function onUpdate(value: number | number[] | undefined): void {
+  if (value === undefined) return
   emit('update:modelValue', Array.isArray(value) ? value[0] : value)
 }
 </script>
