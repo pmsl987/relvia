@@ -195,6 +195,19 @@ function move(delta: number): void {
     list.value?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' }),
   )
 }
+
+// Hover takes the highlight only on a real pointer displacement: when
+// rows scroll under a stationary cursor, Chromium fires hover events
+// with the same coordinates, and letting them through steals the
+// keyboard walk back to the hovered row (the down-arrow bounce).
+let lastHoverX = -1
+let lastHoverY = -1
+function hoverRow(index: number, event: MouseEvent): void {
+  if (event.clientX === lastHoverX && event.clientY === lastHoverY) return
+  lastHoverX = event.clientX
+  lastHoverY = event.clientY
+  highlighted.value = index
+}
 </script>
 
 <template>
@@ -249,7 +262,7 @@ function move(delta: number): void {
               :data-active="index === highlighted ? '' : undefined"
               :active="index === highlighted"
               :muted="item.planned"
-              @mouseenter="highlighted = index"
+              @mousemove="hoverRow(index, $event)"
               @mousedown.left.prevent="emit('run', item); !item.keepOpen && emit('close')"
             >
               <TableIcon

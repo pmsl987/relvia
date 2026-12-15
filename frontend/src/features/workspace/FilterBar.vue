@@ -38,6 +38,19 @@ const draft = ref(props.text)
 const inputEl = ref<HTMLInputElement | null>(null)
 const listEl = ref<HTMLElement | null>(null)
 
+// Hover takes the highlight only on a real pointer displacement: when
+// rows scroll under a stationary cursor, Chromium fires a synthetic
+// mousemove with the same coordinates, and letting it through steals
+// the keyboard walk back to the hovered row (the down-arrow bounce).
+let lastHoverX = -1
+let lastHoverY = -1
+function hoverRow(index: number, event: MouseEvent): void {
+  if (event.clientX === lastHoverX && event.clientY === lastHoverY) return
+  lastHoverX = event.clientX
+  lastHoverY = event.clientY
+  session.highlighted = index
+}
+
 function run(): void {
   reset() // committing the text ends the suggestion session
   emit('run', draft.value.trim())
@@ -172,7 +185,7 @@ function onInputContext(event: MouseEvent): void {
                 :data-index="index"
                 :active="index === session.highlighted"
                 @mousedown.left.prevent="pick(operator.insert, true)"
-                @mousemove="session.highlighted = index"
+                @mousemove="hoverRow(index, $event)"
               >
                 <span class="font-mono font-semibold">{{ operator.insert }}</span>
                 <span class="ml-auto text-3xs text-muted-foreground">{{ t(operator.label) }}</span>
@@ -186,7 +199,7 @@ function onInputContext(event: MouseEvent): void {
                 :data-index="index"
                 :active="index === session.highlighted"
                 @mousedown.left.prevent="pick(column.name)"
-                @mousemove="session.highlighted = index"
+                @mousemove="hoverRow(index, $event)"
               >
                 <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
                 <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
