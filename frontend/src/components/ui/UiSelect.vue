@@ -1,16 +1,25 @@
 <script setup lang="ts">
 /**
- * Custom dropdown (not a native <select>): native select popups are an
- * OS-level window that webview shells (Wails) render unreliably, and a
- * custom layer also keeps full token styling. Keyboard: arrows, enter,
- * escape; closes on outside click — the outside press is taken in
- * capture phase, since a bubble-phase channel is blind to every
- * `mousedown.stop` on the way (see UiPopoverMenu). The trigger sits
- * inside the root, so its press is the toggle's business, never a
- * dismissal.
+ * Select: the form dropdown. Behavior — the floating panel with
+ * collision flip, arrows, typeahead, enter/escape, ARIA listbox
+ * semantics — comes from Reka UI's Select primitive; the shell keeps
+ * the trigger chrome (two variants, three sizes), the fitContent
+ * measurement (widest label, measured in a hidden off-flow layer —
+ * canvas text metrics would not account for the applied font stack)
+ * and the popover surface treatment. Still not a native <select>:
+ * OS-drawn popups render unreliably in webview shells (Wails).
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
+import {
+  SelectContent,
+  SelectItem,
+  SelectItemText,
+  SelectPortal,
+  SelectRoot,
+  SelectTrigger,
+  SelectValue,
+} from 'reka-ui'
 
 export interface SelectOption {
   value: string
@@ -42,13 +51,8 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
-const open = ref(false)
-const activeIndex = ref(-1)
-const root = ref<HTMLElement | null>(null)
 const measureHost = ref<HTMLElement | null>(null)
 const contentWidth = ref(0)
-
-const selected = computed(() => props.options.find((option) => option.value === props.modelValue))
 
 // Width of the widest label, measured in a hidden off-flow layer —
 // canvas text metrics would not account for the applied font stack.
@@ -65,9 +69,7 @@ watch(() => props.options, () => void measure(), { immediate: true })
 onMounted(() => void measure())
 
 /** Padding + gap + chevron around the label, per variant. */
-const chromeWidth = computed(() =>
-  props.variant === 'ghost' ? 28 : 34,
-)
+const chromeWidth = computed(() => (props.variant === 'ghost' ? 28 : 34))
 
 const buttonStyle = computed(() =>
   props.fitContent && contentWidth.value > 0
@@ -75,62 +77,23 @@ const buttonStyle = computed(() =>
     : undefined,
 )
 
-function toggle(): void {
-  if (props.disabled) return
-  if (open.value) {
-    close()
-    return
-  }
-  activeIndex.value = props.options.findIndex((option) => option.value === props.modelValue)
-  open.value = true
-}
+const selected = computed(() => props.options.find((option) => option.value === props.modelValue))
 
-function close(): void {
-  open.value = false
+// Reka refuses empty-string item values; '' is a legal option value
+// here (the "no override" entries ride on it), so the empty value
+// crosses the primitive boundary under a sentinel the shell maps in
+// and out. An unknown value (no matching option) still shows the
+// placeholder, as before.
+const EMPTY = '\u0000empty'
+const innerValue = computed(() => (props.modelValue === '' ? EMPTY : props.modelValue))
+function onInnerUpdate(value: string): void {
+  emit('update:modelValue', value === EMPTY ? '' : value)
 }
-
-function choose(option: SelectOption): void {
-  emit('update:modelValue', option.value)
-  close()
-}
-
-function onKeydown(event: KeyboardEvent): void {
-  if (!open.value) {
-    if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      toggle()
-    }
-    return
-  }
-  switch (event.key) {
-    case 'Escape':
-      close()
-      break
-    case 'ArrowDown':
-      event.preventDefault()
-      activeIndex.value = Math.min(activeIndex.value + 1, props.options.length - 1)
-      break
-    case 'ArrowUp':
-      event.preventDefault()
-      activeIndex.value = Math.max(activeIndex.value - 1, 0)
-      break
-    case 'Enter':
-      event.preventDefault()
-      if (activeIndex.value >= 0) choose(props.options[activeIndex.value])
-      break
-  }
-}
-
-function onDocumentClick(event: MouseEvent): void {
-  if (root.value && !root.value.contains(event.target as Node)) close()
-}
-
-onMounted(() => document.addEventListener('mousedown', onDocumentClick, true))
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick, true))
 </script>
 
 <template>
-  <div ref="root" class="relative" @keydown="onKeydown">
+  <!-- attrs (width classes) land here, as they did on the old root -->
+  <div>
     <!-- hidden label-measuring layer, off the layout -->
     <span
       ref="measureHost"
@@ -139,68 +102,71 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentClick,
     >
       <span v-for="option in options" :key="option.value">{{ option.label }}</span>
     </span>
-    <button
-      type="button"
-      class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none disabled:cursor-not-allowed disabled:opacity-60"
-      :style="buttonStyle"
+    <SelectRoot
+      :model-value="innerValue"
       :disabled="disabled"
-      :class="[
-        variant === 'ghost'
-          ? size === '2xs'
-            ? 'h-6 justify-start px-1.5 font-mono text-2xs hover:bg-foreground/5'
-            : 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
-          : 'justify-between border border-input bg-card focus:border-ring' +
-              (compact
-                ? ' py-0.5 px-2 text-xs'
-                : size === 'md'
-                  ? ' px-3 py-1.5 text-sm'
-                  : size === '2xs'
-                    ? ' h-6 px-2 font-mono text-2xs'
-                    : ' px-2 py-1 text-xs'),
-      ]"
-      @click="toggle"
+      @update:model-value="onInnerUpdate"
     >
-      <span
-        class="truncate"
+      <SelectTrigger
+        class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none disabled:cursor-not-allowed disabled:opacity-60"
+        :style="buttonStyle"
         :class="[
-          variant === 'ghost' && selected && size !== '2xs' ? 'font-medium' : '',
-          selected ? '' : 'text-muted-foreground',
+          variant === 'ghost'
+            ? size === '2xs'
+              ? 'h-6 justify-start px-1.5 font-mono text-2xs hover:bg-foreground/5'
+              : 'justify-start px-1.5 py-1 text-xs hover:bg-foreground/5'
+            : 'justify-between border border-input bg-card focus:border-ring' +
+                (compact
+                  ? ' py-0.5 px-2 text-xs'
+                  : size === 'md'
+                    ? ' px-3 py-1.5 text-sm'
+                    : size === '2xs'
+                      ? ' h-6 px-2 font-mono text-2xs'
+                      : ' px-2 py-1 text-xs'),
         ]"
       >
-        {{ selected?.label ?? placeholder }}
-      </span>
-      <!-- ghost follows breadcrumb grammar: the chevron surfaces with the
-           hover background — chrome hides until the control is addressed -->
-      <ChevronDown
-        class="size-3 shrink-0 text-muted-foreground transition"
-        :class="[
-          open ? 'rotate-180' : '',
-          variant === 'ghost' && !open ? 'opacity-0 group-hover:opacity-100' : '',
-        ]"
-      />
-    </button>
-
-    <div
-      v-if="open"
-      :class="[
-        'absolute z-40 mt-1 max-h-60 w-full overflow-auto rounded-md border border-border bg-popover/90 p-1 shadow-2 backdrop-blur-md',
-        size === '2xs' ? 'font-mono text-3xs' : 'text-2xs',
-      ]"
-    >
-      <button
-        v-for="(option, index) in options"
-        :key="option.value"
-        type="button"
-        class="flex w-full cursor-pointer items-center rounded px-1.5 py-1 text-left hover:bg-foreground/5"
-        :class="[
-          index === activeIndex ? 'bg-accent' : '',
-          option.value === modelValue ? 'font-medium text-primary' : '',
-        ]"
-        @click="choose(option)"
-        @mouseenter="activeIndex = index"
-      >
-        {{ option.label }}
-      </button>
-    </div>
+        <SelectValue
+          :placeholder="placeholder"
+          class="truncate"
+          :class="[
+            variant === 'ghost' && selected && size !== '2xs' ? 'font-medium' : '',
+            selected ? '' : 'text-muted-foreground',
+          ]"
+        />
+        <!-- ghost follows breadcrumb grammar: the chevron surfaces with
+             the hover background — chrome hides until the control is
+             addressed -->
+        <ChevronDown
+          class="size-3 shrink-0 text-muted-foreground transition group-data-[state=open]:rotate-180"
+          :class="
+            variant === 'ghost'
+              ? 'opacity-0 group-hover:opacity-100 group-data-[state=open]:opacity-100'
+              : ''
+          "
+        />
+      </SelectTrigger>
+      <SelectPortal>
+        <!-- z-50: the float tier shared with the modal card — the
+             portal node sits body-last, so an open dropdown inside a
+             dialog or a z-50 shell paints on top; the toast tier
+             (z-60) stays above it -->
+        <SelectContent
+          position="popper"
+          align="start"
+          :side-offset="4"
+          class="z-50 max-h-60 w-[var(--reka-select-trigger-width)] overflow-auto rounded-md border border-border bg-popover/90 p-1 shadow-2 backdrop-blur-md"
+          :class="size === '2xs' ? 'font-mono text-3xs' : 'text-2xs'"
+        >
+          <SelectItem
+            v-for="option in options"
+            :key="option.value"
+            :value="option.value === '' ? EMPTY : option.value"
+            class="flex w-full cursor-pointer items-center rounded px-1.5 py-1 text-left outline-none data-[highlighted]:bg-accent data-[state=checked]:font-medium data-[state=checked]:text-primary"
+          >
+            <SelectItemText>{{ option.label }}</SelectItemText>
+          </SelectItem>
+        </SelectContent>
+      </SelectPortal>
+    </SelectRoot>
   </div>
 </template>
