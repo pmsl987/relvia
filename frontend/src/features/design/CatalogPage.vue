@@ -23,6 +23,7 @@ import UiSlider from '@/components/ui/UiSlider.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiSubmenuItem from '@/components/ui/UiSubmenuItem.vue'
 import UiToast from '@/components/ui/UiToast.vue'
+import UiTooltip from '@/components/ui/UiTooltip.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
 import type { EditSessionContract } from '@/components/ui/verbBar'
@@ -340,6 +341,25 @@ const verbBarContract: EditSessionContract = {
       <UiDialog v-if="dialogOpen" title="Dialog" @close="dialogOpen = false">
         <p class="text-sm text-muted-foreground">dialog content</p>
       </UiDialog>
+    </section>
+
+    <section class="mb-6">
+      <h2 class="mb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+        Tooltip
+      </h2>
+      <div class="flex flex-wrap items-center gap-2">
+        <UiTooltip text="opens above the trigger">
+          <UiButton variant="default" size="sm">top</UiButton>
+        </UiTooltip>
+        <UiTooltip text="opens below the trigger" side="bottom">
+          <UiButton variant="default" size="sm">bottom</UiButton>
+        </UiTooltip>
+        <UiTooltip text="hover and keyboard focus both show it">
+          <span class="inline-flex cursor-not-allowed">
+            <UiButton variant="default" size="sm" disabled>disabled, wrapped</UiButton>
+          </span>
+        </UiTooltip>
+      </div>
     </section>
   </div>
 </template>

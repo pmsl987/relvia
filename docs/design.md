@@ -61,7 +61,10 @@ Tailwind 缺省尺度被 token 覆盖）：
 - 对话框与窗口（`UiDialog`、`UiWindow`）：`rounded-lg` 实色 `bg-card`、`shadow-3`、
   `overflow-hidden`，暗遮罩 `bg-black/25`。全屏遮罩一律用黑底透明（`bg-black/*`），
   禁止用 `bg-foreground/*`（深色主题下会泛白雾）。
-- 瞬态通知（`UiToast`）：`rounded-md` 实色 `bg-card`、`shadow-2`。
+- 瞬态通知（`UiToast`）：`rounded-md` 实色 `bg-card`、`shadow-2`；层级恒在
+  模态之上。
+- 提示气泡（`UiTooltip`）：`rounded-md` 实色 `bg-popover`、`shadow-2`、
+  `text-2xs`；单条短句，悬停与键盘聚焦显现，贴边自动翻转。
 - 覆盖 dock 与内容区：直角实色，`shadow-overlay` 朝内容；内容区为
   `bg-card`，Schema 树与检视器 dock 为 `bg-background`，以 `bg-seam` 分隔。
 - 平面：控件 `rounded`，零投影，平级表面互不投影。

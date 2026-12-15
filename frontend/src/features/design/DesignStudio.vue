@@ -29,6 +29,7 @@ import SliderDoc from './refs/SliderDoc.vue'
 import WindowDoc from './refs/WindowDoc.vue'
 import StateBlockDoc from './refs/StateBlockDoc.vue'
 import TabDoc from './refs/TabDoc.vue'
+import TooltipDoc from './refs/TooltipDoc.vue'
 import DensityRuler from './shapes/DensityRuler.vue'
 import ErCanvasDoc from './shapes/ErCanvasDoc.vue'
 import IndexPartsShape from './shapes/IndexPartsShape.vue'
@@ -73,6 +74,7 @@ const groups: { label: string; pages: Page[] }[] = [
       { key: 'window', label: 'Window', component: WindowDoc },
       { key: 'state', label: 'State Panel', component: StateBlockDoc },
       { key: 'tab', label: 'Tab', component: TabDoc },
+      { key: 'tooltip', label: 'Tooltip', component: TooltipDoc },
     ],
   },
   {

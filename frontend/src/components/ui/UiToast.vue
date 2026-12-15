@@ -34,9 +34,12 @@ onBeforeUnmount(() => window.clearTimeout(timer))
     leave-active-class="transition duration-150 ease-in"
     leave-to-class="translate-y-2 opacity-0"
   >
+    <!-- the toast tier sits above the modal scrim (z-50): a notice
+         stays readable and its close stays clickable while a dialog
+         is open -->
     <div
       v-if="visible"
-      class="fixed bottom-3 left-3 z-50 flex max-w-md items-start gap-1.5 rounded border bg-card px-3 py-2 text-xs shadow-2"
+      class="fixed bottom-3 left-3 z-60 flex max-w-md items-start gap-1.5 rounded border bg-card px-3 py-2 text-xs shadow-2"
       :class="[
         tone === 'success'
           ? 'border-success/40 text-success-text'
