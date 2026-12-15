@@ -28,13 +28,13 @@ export async function launchProbe({ headless = false, width = 1280, height = 800
  *  table opens on a double-click. */
 export async function openFirstTable(page) {
   await page.goto(APP_URL)
-  const connection = page.locator('button.group svg.lucide-chevron-right').first()
+  const connection = page.locator('[role="treeitem"][aria-expanded] svg.lucide-chevron-right').first()
   await connection.waitFor()
   await connection.click()
-  const schema = page.locator('button:has(svg.lucide-database) svg.lucide-chevron-right').first()
+  const schema = page.locator('[role="treeitem"]:has(svg.lucide-database) svg.lucide-chevron-right').first()
   await schema.waitFor()
   await schema.click()
-  const table = page.locator('div.ml-4 button', { has: page.locator('svg.lucide-table') }).first()
+  const table = page.locator('[role="treeitem"]:has(svg.lucide-table)').first()
   await table.waitFor()
   await table.dblclick()
   await page.waitForTimeout(1500) // tab opens, columns and rows stream in
