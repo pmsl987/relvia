@@ -6,18 +6,20 @@
  * segmented wildcard reader (lib/searchCore — space, % or * split the
  * segments); matches rank by quality (searchFilter: title prefix,
  * title infix, keyword-only) and the render cap cuts the ranked list.
- * The component owns the form only (focus, debounce, filtering,
- * keyboard navigation, dismissal); entries and what they do stay with
- * the host sources — run carries the item back untouched, and the
- * panel reads only the display fields.
+ * Focus, the keyboard walk, enter/escape and outside-press dismissal
+ * come from Reka UI's Combobox primitive (ignore-filter: the ranked
+ * list is ours); the panel keeps the filter debounce and decides what
+ * a run means. Entries and their actions stay with the host sources —
+ * run carries the item back untouched, and the panel reads only the
+ * display fields.
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Command, PlugZap, Search, Table as TableIcon, X } from 'lucide-vue-next'
-import UiInput from './UiInput.vue'
-import UiOptionRow from './UiOptionRow.vue'
+import { ComboboxContent, ComboboxInput, ComboboxItem, ComboboxRoot } from 'reka-ui'
 import { highlightRegExp, nameParts } from '@/lib/searchCore'
 import { filterEntries } from './searchFilter'
+import { OPTION_HEADER_CLASS, OPTION_ROW_CLASS, useListHoverGuard } from './optionRow'
 
 export interface SearchItem {
   id: string
@@ -55,15 +57,17 @@ const emit = defineEmits<{
 const { t } = useI18n()
 
 const query = ref('')
-const highlighted = ref(0)
-const input = ref<InstanceType<typeof UiInput> | null>(null)
-const list = ref<HTMLElement | null>(null)
+/** The walk's cursor element — the no-highlight Enter path reads it. */
+const comboboxRoot = useTemplateRef<{
+  highlightedElement?: HTMLElement
+  highlightItem?: (value: unknown) => void
+}>('comboboxRoot')
+const onListPointerMove = useListHoverGuard()
 
 // Typing filters a corpus that can hold tens of thousands of table
 // entries, so the filter waits out a short pause (per keystroke a
 // full scan is wasted when the user is mid-word). Clearing is
-// immediate — Esc and the reopen reset must not lag. Enter flushes a
-// pending filter first so the run reads what the user typed.
+// immediate — Esc and the reopen reset must not lag.
 const FILTER_DEBOUNCE_MS = 120
 let debounceTimer = 0
 const debouncedQuery = ref('')
@@ -76,19 +80,6 @@ watch(query, (value) => {
   }
   debounceTimer = window.setTimeout(() => (debouncedQuery.value = value), FILTER_DEBOUNCE_MS)
 })
-
-function flushFilter(): void {
-  clearTimeout(debounceTimer)
-  if (debouncedQuery.value === query.value) return
-  // Enter reads the list on the next line, but the filtered watcher
-  // only resyncs the cursor in a later microtask — resync here with the
-  // same preserve-or-reset rule, or the run would index the new list
-  // with a position chosen against the old one.
-  const currentId = filtered.value[highlighted.value]?.id
-  debouncedQuery.value = query.value
-  const nextIndex = currentId ? filtered.value.findIndex((item) => item.id === currentId) : -1
-  highlighted.value = nextIndex >= 0 ? nextIndex : 0
-}
 
 /** Render cap: the corpus is unbounded (an instance can carry tens of
  *  thousands of tables) and the list is a plain v-for — the cap is what
@@ -106,164 +97,200 @@ const omittedCount = computed(() => filterResult.value.omitted)
 const highlightPattern = computed(() => highlightRegExp(debouncedQuery.value))
 const isSearching = computed(() => highlightPattern.value !== null)
 
-// A filter change puts the cursor back on the first entry — unless the
-// entry under the cursor survived the change. Panel entries arrive
-// progressively (per-connection catalog loads), and a landing must not
-// yank the cursor back to the top while the user is already walking.
-watch(filtered, (current, previous) => {
-  const currentId = previous?.[highlighted.value]?.id
-  const nextIndex = currentId ? current.findIndex((item) => item.id === currentId) : -1
-  highlighted.value = nextIndex >= 0 ? nextIndex : 0
+/** The walk cursor as an entry id (@highlight). */
+const cursorId = ref<string | null>(null)
+/** The cursor at the last keystroke — the debounced re-rank restores
+ *  it when the entry survived: the primitive puts the cursor back on
+ *  the first row at every keystroke, and neither a re-rank nor a
+ *  landing while walking may yank the cursor away. */
+const typedCursorId = ref<string | null>(null)
+
+function onHighlight(item: { value: unknown } | undefined): void {
+  cursorId.value = typeof item?.value === 'string' ? item.value : null
+}
+
+/** Snapshot before the primitive's reset fires (its highlight-first
+ *  lands on the next tick; this handler runs inside the input
+ *  event). */
+function onInputSnapshot(): void {
+  typedCursorId.value = cursorId.value
+}
+
+watch(filtered, () => {
+  void nextTick(() => {
+    const id = typedCursorId.value
+    typedCursorId.value = null
+    if (!id) return
+    if (filtered.value.some((entry) => entry.id === id)) {
+      comboboxRoot.value?.highlightItem?.(id)
+    }
+  })
 })
+
+/** True while the walk's Enter is dispatching its select: that run
+ *  goes through the flush resolution (the cursor names a position,
+ *  and Enter can land inside the debounce window). A pointer click
+ *  names its row and runs it as-is. */
+let enterSelect = false
+
+/** Capture-phase interception before the input's primitive-bound
+ *  handlers: Home/End keep their native caret movement (the primitive
+ *  would spend them on the walk), and a clean Enter marks the select
+ *  it is about to trigger as a keyboard run. */
+function onKeyCapture(event: KeyboardEvent): void {
+  if (event.key === 'Home' || event.key === 'End') {
+    event.stopPropagation()
+  } else if (event.key === 'Enter' && !composing.value && !event.isComposing) {
+    enterSelect = true
+  }
+}
+
+/** Enter can land inside the debounce window (type, Enter, fast), so
+ *  a run never reads the stale list: the flush applies the typed
+ *  query first, then the entry under the cursor runs if it survived,
+ *  otherwise the top-ranked one does. */
+function resolveRunTarget(item: SearchItem | null): SearchItem | null {
+  clearTimeout(debounceTimer)
+  debouncedQuery.value = query.value
+  const fresh = filtered.value
+  if (item && fresh.some((entry) => entry.id === item.id)) return item
+  return fresh[0] ?? null
+}
+
+function runEntry(item: SearchItem): void {
+  emit('run', item)
+  if (!item.keepOpen) emit('close')
+}
+
+/** The walk's Enter selects the highlighted row and lands here (the
+ *  .prevent keeps the primitive from closing the panel or writing a
+ *  selection — the run decides both). */
+function onRowSelect(item: SearchItem): void {
+  if (!enterSelect) {
+    runEntry(item)
+    return
+  }
+  enterSelect = false
+  const target = resolveRunTarget(item)
+  if (target) runEntry(target)
+}
+
+/** Enter with no row under the walk's cursor: the walk has not
+ *  highlighted yet, or the last keystroke filtered the cursor's entry
+ *  out — the run still reads the flushed list's top entry. */
+function onEnter(event: KeyboardEvent): void {
+  enterSelect = false
+  if (composing.value || event.isComposing) return
+  if (comboboxRoot.value?.highlightedElement) return
+  event.preventDefault()
+  const target = resolveRunTarget(null)
+  if (target) runEntry(target)
+}
+
+/** The panel owns Escape (stopPropagation: nothing behind the panel
+ *  may react to it); during a composition the key belongs to the
+ *  IME's cancel. */
+function onEscape(event: KeyboardEvent): void {
+  if (composing.value || event.isComposing) return
+  event.preventDefault()
+  event.stopPropagation()
+  emit('close')
+}
+
+function onRootOpenChange(value: boolean): void {
+  if (!value) emit('close')
+}
 
 // While an IME composition runs, keydown only reports interim state —
 // Enter committing the composition must not run an entry and Escape
 // must not close the panel. The flag clears on compositionend, blur,
 // and open-state transitions (unmounting the input mid-composition
-// can skip compositionend). isComposing covers keydowns before it.
-let composing = false
-
-function onCompositionStart(): void {
-  composing = true
-}
-
-function onCompositionEnd(): void {
-  composing = false
-}
+// can skip compositionend).
+const composing = ref(false)
 
 function onInputBlur(): void {
-  composing = false
-}
-
-function onWindowKeydown(event: KeyboardEvent): void {
-  if (composing || event.isComposing) return
-  if (event.key === 'ArrowDown') {
-    event.preventDefault()
-    event.stopPropagation()
-    move(1)
-  } else if (event.key === 'ArrowUp') {
-    event.preventDefault()
-    event.stopPropagation()
-    move(-1)
-  } else if (event.key === 'Enter') {
-    flushFilter()
-    const item = filtered.value[highlighted.value]
-    if (!item) return
-    event.preventDefault()
-    event.stopPropagation()
-    emit('run', item)
-    if (!item.keepOpen) emit('close')
-  } else if (event.key === 'Escape') {
-    event.preventDefault()
-    event.stopPropagation()
-    emit('close')
-  }
+  composing.value = false
 }
 
 watch(
   () => props.open,
-  async (open) => {
+  (open) => {
     clearTimeout(debounceTimer)
-    composing = false
-    window.removeEventListener('keydown', onWindowKeydown, true)
+    composing.value = false
+    cursorId.value = null
+    typedCursorId.value = null
     if (!open) return
-    window.addEventListener('keydown', onWindowKeydown, true)
     query.value = ''
     debouncedQuery.value = ''
-    highlighted.value = 0
-    await nextTick()
-    input.value?.inputEl?.focus()
   },
   { immediate: true },
 )
 
 onBeforeUnmount(() => {
   clearTimeout(debounceTimer)
-  window.removeEventListener('keydown', onWindowKeydown, true)
 })
-
-function clearQuery(): void {
-  query.value = ''
-  input.value?.inputEl?.focus()
-}
-
-function move(delta: number): void {
-  if (filtered.value.length === 0) return
-  highlighted.value =
-    (highlighted.value + delta + filtered.value.length) % filtered.value.length
-  void nextTick(() =>
-    list.value?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest' }),
-  )
-}
-
-// Hover takes the highlight only on a real pointer displacement: when
-// rows scroll under a stationary cursor, Chromium fires hover events
-// with the same coordinates, and letting them through steals the
-// keyboard walk back to the hovered row (the down-arrow bounce).
-let lastHoverX = -1
-let lastHoverY = -1
-function hoverRow(index: number, event: MouseEvent): void {
-  if (event.clientX === lastHoverX && event.clientY === lastHoverY) return
-  lastHoverX = event.clientX
-  lastHoverY = event.clientY
-  highlighted.value = index
-}
 </script>
 
 <template>
   <Teleport to="body">
-    <div
-      v-if="open"
-      class="fixed inset-0 z-40 bg-black/15"
-      @mousedown.self="emit('close')"
-    >
-      <div
+    <div v-if="open" class="fixed inset-0 z-40 bg-black/15">
+      <ComboboxRoot
+        ref="comboboxRoot"
         class="absolute top-[15%] left-1/2 w-[40rem] max-w-[90vw] -translate-x-1/2 overflow-hidden rounded-md border border-border bg-popover/90 shadow-3 backdrop-blur-md"
+        :open="open"
+        ignore-filter
+        loop
+        :reset-search-term-on-blur="false"
+        :reset-search-term-on-select="false"
+        @update:open="onRootOpenChange"
+        @highlight="onHighlight"
+        @keydown.capture="onKeyCapture"
       >
         <div class="flex h-9 items-center gap-2 border-b border-border px-3">
           <Search class="size-3.5 shrink-0 text-muted-foreground/70" />
-          <UiInput
-            ref="input"
+          <ComboboxInput
             v-model="query"
-            bare
-            class="h-full min-w-0 flex-1 placeholder:text-muted-foreground/60"
+            auto-focus
+            class="h-full min-w-0 flex-1 bg-transparent text-2xs outline-none placeholder:text-muted-foreground/60"
             :placeholder="t('search.placeholder')"
             spellcheck="false"
-            @compositionstart="onCompositionStart"
-            @compositionend="onCompositionEnd"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
             @blur="onInputBlur"
+            @input="onInputSnapshot"
+            @keydown.enter="onEnter"
+            @keydown.esc="onEscape"
           />
+          <!-- The press keeps the prompt focused (prevent) — clearing
+               never moves focus off the typing surface. -->
           <button
             v-if="query"
             type="button"
             class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             :aria-label="t('search.clear')"
-            @mousedown.left.prevent="clearQuery"
+            @mousedown.left.prevent="query = ''"
           >
             <X class="size-3" />
           </button>
         </div>
-        <div ref="list" class="max-h-96 overflow-auto p-1 text-2xs">
+        <ComboboxContent class="max-h-96 overflow-auto p-1 text-2xs" @pointermove.capture="onListPointerMove">
           <p v-if="filtered.length === 0" class="px-2 py-4 text-center text-2xs text-muted-foreground">
             {{ t('search.empty') }}
           </p>
           <template v-for="(item, index) in filtered" :key="item.id">
             <div
               v-if="!isSearching && (index === 0 || filtered[index - 1].group !== item.group)"
-              class="px-2 py-1 text-3xs text-muted-foreground"
-              :class="index > 0 ? 'mt-1 border-t border-border/60 pt-1.5' : ''"
+              :class="[OPTION_HEADER_CLASS, index > 0 ? 'mt-1 border-t border-border/60 pt-1.5' : '']"
             >
               {{ item.group }}
             </div>
-            <!-- The press keeps the prompt focused (mousedown.left.prevent) —
-                 running from the keyboard never blurs the typing
-                 surface; hover walks the cursor's row. -->
-            <UiOptionRow
-              :data-active="index === highlighted ? '' : undefined"
-              :active="index === highlighted"
-              :muted="item.planned"
-              @mousemove="hoverRow(index, $event)"
-              @mousedown.left.prevent="emit('run', item); !item.keepOpen && emit('close')"
+            <!-- The press keeps the prompt focused; both the click and
+                 the walk's Enter select through the row's select. -->
+            <ComboboxItem
+              :value="item.id"
+              :class="[OPTION_ROW_CLASS, item.planned ? 'text-muted-foreground/60' : '']"
+              @mousedown.left.prevent
+              @select.prevent="onRowSelect(item)"
             >
               <TableIcon
                 v-if="item.kind === 'table'"
@@ -309,16 +336,16 @@ function hoverRow(index: number, event: MouseEvent): void {
               >
                 {{ item.group }}
               </span>
-            </UiOptionRow>
+            </ComboboxItem>
           </template>
-        </div>
+        </ComboboxContent>
         <p
           v-if="omittedCount > 0"
           class="border-t border-border px-3 py-1.5 text-3xs text-muted-foreground"
         >
           {{ t('search.moreResults', { n: omittedCount.toLocaleString() }) }}
         </p>
-      </div>
+      </ComboboxRoot>
     </div>
   </Teleport>
 </template>

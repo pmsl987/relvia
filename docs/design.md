@@ -51,14 +51,14 @@ Tailwind 缺省尺度被 token 覆盖）：
 - 轻浮层（菜单 `UiPopoverMenu`、锚定弹层 `UiPopover`、下拉 `UiSelect`、补全弹窗）：
   `rounded-md` 卡片、`bg-popover/90` 毛玻璃、`shadow-2`；列表容器 `p-1`，条目是
   `rounded` 全宽行。菜单行用 `UiPopoverItem`（键盘游标态由所在菜单原语注入，
-  自身只承载外观）；键盘游标与回车选择由使用处自行管理的选项列表（`FilterBar`
-  补全、`UiSearchPanel`）统一用 `UiOptionRow`（`px-2 py-1`），分组头统一
-  `px-2 py-1 text-3xs text-muted-foreground`。
+  自身只承载外观）；键盘游标与回车选择由 Combobox 原语驱动的选项列表（`FilterBar`
+  补全、`UiSearchPanel`）统一用共享选项行（`optionRow.ts`，`px-2 py-1`），分组头
+  统一 `px-2 py-1 text-3xs text-muted-foreground`。
   行内主标题占主体（`min-w-0 flex-1 truncate`），右侧辅助信息必须限宽截断
   （如 `max-w-[28%]`–`max-w-[40%] truncate` 配 `title`），绝不挤压主信息。
 - 检索面板（Spotlight `UiSearchPanel`）：`rounded-md`、`bg-popover/90` 毛玻璃、
-  `shadow-3`、`overflow-hidden`，轻暗遮罩 `bg-black/15`；顶栏 `h-9 px-3`，列表复用
-  `UiOptionRow`（与顶栏/底栏共享 12px 垂直左对齐轴线）。
+  `shadow-3`、`overflow-hidden`，轻暗遮罩 `bg-black/15`；顶栏 `h-9 px-3`，列表用
+  共享选项行（与顶栏/底栏同一条 12px 垂直左对齐轴线）。
 - 对话框与窗口（`UiDialog`、`UiWindow`）：`rounded-lg` 实色 `bg-card`、`shadow-3`、
   `overflow-hidden`，暗遮罩 `bg-black/25`。全屏遮罩一律用黑底透明（`bg-black/*`），
   禁止用 `bg-foreground/*`（深色主题下会泛白雾）。
@@ -76,11 +76,12 @@ Tailwind 缺省尺度被 token 覆盖）：
 
 所有可交互控件与列表行遵循同一套互斥状态阶梯，不互相覆盖：
 
-- **悬停轻扫（Hover）**：`bg-foreground/5`（按钮、图标按钮、菜单项、非游标选项行）；
-  不得叠加在 `active` 行上覆盖键盘游标高亮。
+- **悬停轻扫（Hover）**：`bg-foreground/5`（按钮、图标按钮、菜单项）；不得叠加在
+  游标行上覆盖键盘游标高亮。
 - **按下 / 锁存（Press / Latched）**：按下 `active:bg-foreground/10`，开关锁存态
   `bg-foreground/5 text-foreground`。
-- **键盘游标（Active）**：`UiOptionRow` 的 `active` 行用 `bg-accent`（圆角内嵌块），
+- **键盘游标（Active）**：选项列表的游标行（Combobox 的 `data-highlighted`；指针
+  悬停同样驱动游标，行上没有独立的悬停轻扫层）用 `bg-accent`（圆角内嵌块），
   优先级高于悬停轻扫。
 - **已选值（Selected）**：枚举型下拉的当前已选项用 `font-medium text-primary`，可与
   `active` 叠加。

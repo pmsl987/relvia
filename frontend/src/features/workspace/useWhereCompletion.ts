@@ -1,10 +1,14 @@
 /**
- * WHERE-input completion session: the popup's state (fragment,
- * highlight, stage flags), the two suggestion stages (columns, then
- * operators after a known one), and their keyboard consumption. The
- * host owns the text, the input element, and what "run" means.
+ * WHERE-input completion session: the popup's state (fragment, stage
+ * flags), the two suggestion stages (columns, then operators after a
+ * known one), and the splice a pick performs. The keyboard walk —
+ * arrows, Home/End, the walk's Enter, the Esc dismissal, hover — is
+ * the Combobox primitive's; the session keeps the keys the primitive
+ * leaves to the host (Tab completion, Enter-run with the popup
+ * closed). The host owns the text, the input element, and what "run"
+ * means.
  */
-import { computed, reactive, watch, nextTick, type Ref } from 'vue'
+import { computed, reactive, nextTick, type Ref } from 'vue'
 import { insideStringLiteral } from './whereParser'
 import type { ColumnMeta } from '@/api/metadata'
 
@@ -30,23 +34,22 @@ export function useWhereCompletion(options: {
   draft: Ref<string>
   /** The host input — caret position and focus after a pick. */
   inputEl: Ref<HTMLInputElement | null>
-  /** The popup list element, for highlight scroll-follow. */
-  listEl: Ref<HTMLElement | null>
+  /** The value the walk's cursor sits on (the Combobox highlight
+   *  event); Tab completion resolves against it. */
+  highlighted: Ref<string | null>
   /** Column metadata of the table (suggestions + existence check). */
   columns: Ref<ColumnMeta[]>
   /** Enter outside the popup runs the query. */
   onRun: () => void
 }) {
-  const { draft, inputEl, listEl, columns, onRun } = options
+  const { draft, inputEl, highlighted, columns, onRun } = options
 
   /** Completion session state — one concept, one shape (the popup's
-   *  word fragment, keyboard highlight, and stage flags change
-   *  together). */
+   *  word fragment and stage flags change together; the walk cursor
+   *  lives in the primitive). */
   const completion = reactive({
     /** Identifier fragment under the caret ('' while inside strings). */
     word: '',
-    /** Highlighted popup item; -1 = none (fresh focus means Enter=RUN). */
-    highlighted: 0,
     /** Focus-on-empty opened the full column list. */
     forceOpen: false,
     /** Caret right after a known column → operator suggestions. */
@@ -54,20 +57,6 @@ export function useWhereCompletion(options: {
     /** Caret in a value position (after = / , / LIKE / IN / BETWEEN). */
     inValue: false,
   })
-
-  // The popup list is queried by data-index after patch, NOT via a
-  // per-item :ref — when the highlight moves, the old item's ref
-  // unbind fires fn(null) AFTER the new item's bind when moving up,
-  // nulling the value and silently killing the scroll.
-  watch(
-    () => completion.highlighted,
-    () => {
-      listEl.value
-        ?.querySelector<HTMLElement>(`[data-index="${completion.highlighted}"]`)
-        ?.scrollIntoView({ block: 'nearest' })
-    },
-    { flush: 'post' },
-  )
 
   const columnSet = computed(() => new Set(columns.value.map((column) => column.name)))
 
@@ -128,22 +117,13 @@ export function useWhereCompletion(options: {
       !inString && !completion.inValue && detectOperatorStage(word === '' ? before : prefix)
   }
 
-  // A new fragment restarts the selection; moving within it does not.
-  watch(
-    () => completion.word,
-    () => {
-      completion.highlighted = 0
-    },
-  )
-
-  /** First focus on an empty input opens the full column list — with
-   *  nothing preselected: Enter means RUN here, not "take a column". */
+  /** First focus on an empty input opens the full column list — the
+   *  walk highlights its first row, Enter accepts it. */
   function onFocus(event: FocusEvent): void {
     const el = event.target as HTMLInputElement
     if (el.value === '') {
       completion.forceOpen = true
       completion.word = ''
-      completion.highlighted = -1
     } else {
       sync(event)
     }
@@ -175,47 +155,30 @@ export function useWhereCompletion(options: {
     })
   }
 
+  /** The keys the primitive leaves to the session. Tab completes the
+   *  cursor's suggestion instead of leaving the field; Enter runs
+   *  whenever the walk has no cursor row (popup closed, or the pointer
+   *  left and cleared it) — the primitive's Enter needs a cursor and
+   *  lands in the row's select handler otherwise. */
   function onKeydown(event: KeyboardEvent): void {
-    if (active.value) {
-      const matchCount = completion.afterColumn
-        ? operatorMatches.value.length
-        : columnMatches.value.length
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        event.preventDefault()
-        if (completion.highlighted < 0) {
-          completion.highlighted = event.key === 'ArrowDown' ? 0 : matchCount - 1
-        } else {
-          completion.highlighted =
-            (completion.highlighted + (event.key === 'ArrowDown' ? 1 : -1) + matchCount) % matchCount
-        }
-        return
-      }
-      // With nothing highlighted (fresh focus popup), Enter falls
-      // through to run and Tab keeps its native focus move.
-      if (completion.highlighted >= 0 && (event.key === 'Tab' || event.key === 'Enter')) {
-        event.preventDefault()
-        const picked = completion.afterColumn
-          ? operatorMatches.value[completion.highlighted]!.insert
-          : columnMatches.value[completion.highlighted]!.name
-        // Accept only when it would change the text — a fully typed
-        // name means Enter wants to RUN, not "complete" into itself.
-        if (picked !== completion.word) {
-          if (completion.afterColumn) pick(picked, true)
-          else pick(picked)
-        } else {
-          onRun()
-        }
-        return
-      }
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        reset()
-        return
-      }
-    }
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && (!active.value || highlighted.value === null)) {
       event.preventDefault()
       onRun()
+      return
+    }
+    if (event.key === 'Tab' && active.value) {
+      const picked = completion.afterColumn
+        ? operatorMatches.value.find((operator) => operator.insert === highlighted.value)?.insert
+        : columnMatches.value.find((column) => column.name === highlighted.value)?.name
+      if (picked === undefined) return // no cursor — Tab keeps its native focus move
+      event.preventDefault()
+      // Accept only when it would change the text — a fully typed
+      // name means the key wants to RUN, not "complete" into itself.
+      if (picked !== completion.word) {
+        pick(picked, completion.afterColumn)
+      } else {
+        onRun()
+      }
     }
   }
 

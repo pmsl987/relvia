@@ -1,0 +1,50 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import type { ColumnMeta } from '@/api/metadata'
+
+// happy-dom's localStorage clashes with the runner's file-backed one;
+// the stub pins the locale and answers null for every other key.
+vi.stubGlobal('localStorage', {
+  getItem: (key: string) => (key === 'kingfisher.locale' ? 'zh' : null),
+  setItem: () => {},
+  removeItem: () => {},
+})
+
+const { i18n } = await import('@/lib/i18n')
+const { default: FilterBar } = await import('./FilterBar.vue')
+
+// The bar's boundary against the Combobox primitive: the field text is
+// the host's, and the primitive must never rewrite it.
+
+const columns: ColumnMeta[] = [
+  { name: 'id', type: 'int', nullable: false, is_primary: true, comment: '' },
+  { name: 'price', type: 'decimal', nullable: true, is_primary: false, comment: '' },
+]
+
+const wrappers: VueWrapper[] = []
+
+function mountBar(text: string): VueWrapper {
+  const wrapper = mount(FilterBar, {
+    props: { text, columns, relationColumns: [] },
+    global: { plugins: [i18n] },
+  })
+  wrappers.push(wrapper)
+  return wrapper
+}
+
+afterEach(() => {
+  for (const wrapper of wrappers.splice(0)) wrapper.unmount()
+})
+
+describe('FilterBar', () => {
+  it('a bar mounted over an existing WHERE keeps the text', async () => {
+    const wrapper = mountBar('price > 100')
+    await flushPromises()
+    const input = wrapper.find('input')
+    expect((input.element as HTMLInputElement).value).toBe('price > 100')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.emitted('run')?.[0]).toEqual(['price > 100'])
+  })
+})
