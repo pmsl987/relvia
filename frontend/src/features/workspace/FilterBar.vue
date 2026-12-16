@@ -41,6 +41,23 @@ const { t } = useI18n()
 const draft = ref(props.text)
 const inputEl = ref<HTMLInputElement | null>(null)
 
+// --- IME composition: the backdrop hides while a composition runs ---
+const composing = ref(false)
+
+/** A programmatic draft write (a pick splice, injected text) replaces
+ *  the DOM value under any live IME composition; Chromium then drops
+ *  the composition WITHOUT a compositionend, and the primitive's
+ *  input deferral wedges on its stale composing flag — every later
+ *  keystroke lands in the DOM but never reaches the draft, and each
+ *  re-render patches the frozen draft back (the "deletion won't
+ *  stick" loop). Dispatching compositionend ourselves clears the
+ *  regime on both sides; the real composition is already gone — the
+ *  value write killed it. */
+function endComposition(): void {
+  if (!composing.value || !inputEl.value) return
+  inputEl.value.dispatchEvent(new CompositionEvent('compositionend'))
+}
+
 function run(): void {
   reset() // committing the text ends the suggestion session
   emit('run', draft.value.trim())
@@ -68,6 +85,7 @@ const {
   highlighted,
   columns: computed(() => props.columns),
   onRun: run,
+  onSplice: endComposition,
 })
 
 /** The dismissal channel (outside press, Esc, blur-away): closing the
@@ -119,6 +137,7 @@ watch(
   () => props.text,
   (text) => {
     draft.value = text
+    endComposition() // injected text replaces the DOM value the same way a splice does
     reset() // injected text resets the suggestion session
   },
 )
@@ -132,7 +151,6 @@ const onListPointerMove = useListHoverGuard()
 
 // --- syntax highlight: transparent input text over a colored backdrop
 // (same font/padding → mono glyphs align exactly) ---
-const composing = ref(false)
 const backdropEl = ref<HTMLElement | null>(null)
 const highlightSegments = computed(() => highlightSpans(draft.value))
 const parseError = computed<ParseFailure | null>(() => validateWhere(draft.value))

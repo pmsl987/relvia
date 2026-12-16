@@ -41,8 +41,11 @@ export function useWhereCompletion(options: {
   columns: Ref<ColumnMeta[]>
   /** Enter outside the popup runs the query. */
   onRun: () => void
+  /** A splice just replaced DOM text under the host's field — the
+   *  host ends any IME composition regime it killed (see FilterBar). */
+  onSplice?: () => void
 }) {
-  const { draft, inputEl, highlighted, columns, onRun } = options
+  const { draft, inputEl, highlighted, columns, onRun, onSplice } = options
 
   /** Completion session state — one concept, one shape (the popup's
    *  word fragment and stage flags change together; the walk cursor
@@ -149,6 +152,7 @@ export function useWhereCompletion(options: {
     const inserted = isOperator ? name + ' ' : name
     reset()
     draft.value = draft.value.slice(0, start) + inserted + draft.value.slice(caret)
+    onSplice?.()
     void nextTick(() => {
       el.focus()
       const after = start + inserted.length

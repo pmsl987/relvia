@@ -82,4 +82,33 @@ describe('FilterBar', () => {
     expect(wrapper.emitted('run')).toBeUndefined()
     expect((input.element as HTMLInputElement).value).toBe('price')
   })
+
+  it('a pick during an interrupted IME composition unwedges input edits', async () => {
+    const wrapper = mountBar('')
+    await flushPromises()
+    const input = wrapper.find('input')
+    const el = input.element as HTMLInputElement
+    await input.trigger('focus')
+    await flushPromises()
+    // the IME opens a composition; the pick below aborts it — Chromium
+    // drops the composition without a compositionend
+    el.dispatchEvent(new CompositionEvent('compositionstart'))
+    el.value = 'pri'
+    await input.trigger('input')
+    await flushPromises()
+    // pointer pick mid-composition: splice replaces the DOM value
+    const row = wrapper.findAll('[role="option"]').find((node) => node.text().includes('price'))
+    await row!.trigger('click', { detail: 1 })
+    await flushPromises()
+    expect(el.value).toBe('price')
+    // the unwedge: real edits reach the draft and stay
+    el.value = 'pric'
+    await input.trigger('input')
+    await flushPromises()
+    expect(el.value).toBe('pric')
+    el.value = 'pr'
+    await input.trigger('input')
+    await flushPromises()
+    expect(el.value).toBe('pr')
+  })
 })
