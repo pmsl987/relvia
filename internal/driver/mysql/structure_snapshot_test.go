@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The snapshot's wire round-trip must survive the conversion: what the

@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
  *  happen. */
 export type ThemeMode = 'light' | 'dark' | 'system'
 
-const KEY = 'kingfisher.theme'
+const KEY = 'relvia.theme'
 
 function initial(): ThemeMode {
   const saved = localStorage.getItem(KEY)
@@ -50,7 +50,7 @@ export function useTheme() {
  *  spacing alike) make this a uniform UI zoom. */
 export type UiScale = '80' | '85' | '90' | '95' | '100' | '105' | '110' | '115' | '120' | '125' | '130' | '135' | '140' | '145' | '150'
 
-const SCALE_KEY = 'kingfisher.uiScale'
+const SCALE_KEY = 'relvia.uiScale'
 /** The zoom's base font size — surfaces that must mirror the scale in
  *  px arithmetic (the schema tree's row geometry) derive from it. */
 export const SCALE_BASE_PX = 16
@@ -93,7 +93,7 @@ export function useUiScale() {
  *  default stack) and the data text step. Applied by writing the theme
  *  variables on :root — the utilities reference them, not the inline
  *  values (see the plain @theme block in style.css). */
-const FONT_KEY = 'kingfisher.fontPrefs'
+const FONT_KEY = 'relvia.fontPrefs'
 
 export interface FontPrefs {
   mono: string
@@ -166,7 +166,7 @@ export function useFontPrefs() {
  *  in both themes, unlike tone/shadow whose palettes differ. Default
  *  writes no override, so stylesheet retunes keep reaching users who
  *  never touched the slider. */
-const GRID_LINE_KEY = 'kingfisher.gridLine'
+const GRID_LINE_KEY = 'relvia.gridLine'
 const GRID_LINE_DEFAULT = 50
 
 function initialGridLine(): number {
@@ -214,7 +214,7 @@ export type ThemePack =
   | 'solarizedLight'
   | 'solarizedDark'
 
-const PACK_KEY = 'kingfisher.themePack'
+const PACK_KEY = 'relvia.themePack'
 
 // The roles a pack may carry: the chrome + primary set plus the two
 // editor palette (SQL syntax).

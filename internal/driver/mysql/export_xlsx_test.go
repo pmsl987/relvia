@@ -8,7 +8,7 @@ import (
 
 	"github.com/xuri/excelize/v2"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The xlsx writer contract (spec-api §8 导出编码): typed cells, literal

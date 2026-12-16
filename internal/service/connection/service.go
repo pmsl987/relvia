@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // Service orchestrates connection configs (store), credentials (secret
@@ -26,11 +26,11 @@ import (
 type Service struct {
 	store   *store.Store
 	secrets secret.Store
-	manager *kingfisherdriver.Manager
+	manager *relviadriver.Manager
 }
 
 // New builds the connection service.
-func New(store *store.Store, secrets secret.Store, manager *kingfisherdriver.Manager) *Service {
+func New(store *store.Store, secrets secret.Store, manager *relviadriver.Manager) *Service {
 	return &Service{store: store, secrets: secrets, manager: manager}
 }
 
@@ -151,7 +151,7 @@ func (service *Service) TestConfig(ctx context.Context, config domain.ConnConfig
 }
 
 func probe(ctx context.Context, config domain.ConnConfig) (domain.ConnectionTestResult, error) {
-	drv, err := kingfisherdriver.Lookup(config.Driver)
+	drv, err := relviadriver.Lookup(config.Driver)
 	if err != nil {
 		return domain.ConnectionTestResult{}, err
 	}

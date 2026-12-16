@@ -1,4 +1,4 @@
-// Command kingfisher-desktop runs Kingfisher as a native desktop application.
+// Command relvia-desktop runs Relvia as a native desktop application.
 // The Wails shell only hosts the window and bridges native capabilities;
 // all business logic lives behind the shared service layer.
 package main
@@ -9,27 +9,27 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
-	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
-	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
-	kingfisherwails "github.com/ykan821/kingfisher/internal/transport/wails"
+	relviaapp "github.com/ykan821/relvia/internal/app"
+	relviahttp "github.com/ykan821/relvia/internal/transport/http"
+	relviawails "github.com/ykan821/relvia/internal/transport/wails"
 )
 
 func main() {
-	kingfisher, err := kingfisherapp.New(kingfisherapp.DefaultDataDir())
+	relvia, err := relviaapp.New(relviaapp.DefaultDataDir())
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer func() {
-		if err := kingfisher.Close(); err != nil {
+		if err := relvia.Close(); err != nil {
 			log.Printf("close store: %v", err)
 		}
 	}()
 
-	bridge := kingfisherwails.NewBridge(kingfisherhttp.NewAppDispatcher(kingfisher))
-	app := application.New(kingfisherwails.Options(bridge))
+	bridge := relviawails.NewBridge(relviahttp.NewAppDispatcher(relvia))
+	app := application.New(relviawails.Options(bridge))
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:   "main",
-		Title:  "Kingfisher",
+		Title:  "Relvia",
 		Width:  1280,
 		Height: 800,
 		// The layouts degrade gracefully but not infinitely — below

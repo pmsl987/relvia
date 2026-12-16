@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/app"
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/app"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/exportdownloads"
 )
 
 // Server wires the assembled services to HTTP.
@@ -54,7 +54,7 @@ func (server *Server) Run(ctx context.Context) error {
 			errCh <- err
 		}
 	}()
-	slog.Info("kingfisher server listening", "addr", listener.Addr().String())
+	slog.Info("relvia server listening", "addr", listener.Addr().String())
 
 	select {
 	case <-ctx.Done():

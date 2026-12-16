@@ -38,7 +38,7 @@ var sweepOnce sync.Once
 // startup, before any export can register.
 func SweepAll() {
 	sweepOnce.Do(func() {
-		dir := filepath.Join(os.TempDir(), "kingfisher-export")
+		dir := filepath.Join(os.TempDir(), "relvia-export")
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return // the dir not existing means nothing to sweep
@@ -54,7 +54,7 @@ func SweepAll() {
 // TempPath hands out one temp file name per export; the caller writes
 // it and registers the download.
 func TempPath(format string) string {
-	dir := filepath.Join(os.TempDir(), "kingfisher-export")
+	dir := filepath.Join(os.TempDir(), "relvia-export")
 	_ = os.MkdirAll(dir, 0o755)
 	return filepath.Join(dir, uuid.NewString()+"."+format)
 }

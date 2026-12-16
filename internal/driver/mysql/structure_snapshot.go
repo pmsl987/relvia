@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // ReadStructureSnapshot reads the table's whole current state as the

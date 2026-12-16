@@ -18,9 +18,9 @@ import (
 // executing the query. The cleanup KILL QUERY proves the server-side
 // stop mechanism works.
 func TestCancelLeavesServerQueryRunningIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -39,7 +39,7 @@ func TestCancelLeavesServerQueryRunningIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cancelled.Close() })
 
-	marker := fmt.Sprintf("kingfisher_wd_%d", time.Now().UnixNano())
+	marker := fmt.Sprintf("relvia_wd_%d", time.Now().UnixNano())
 	query := "SELECT SLEEP(30) /* " + marker + " */"
 	probe := func() (int, int) {
 		t.Helper()

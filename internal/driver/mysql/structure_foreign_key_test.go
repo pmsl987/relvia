@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 func currentForeignKey(name string, columns []string, refTable string, refColumns []string, onUpdate, onDelete string) domain.ForeignKeyMeta {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // countingDriver records dials and closes for pool assertions.

@@ -8,17 +8,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestApplyChangesIntegration verifies the edit applier against a real
 // MySQL: committed updates/deletes/inserts, the vanished-row no-op,
 // type casts from JSON values, and the whole-set rollback on a
-// statement error. Set KF_TEST_MYSQL_DSN to run.
+// statement error. Set RV_TEST_MYSQL_DSN to run.
 func TestApplyChangesIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -31,7 +31,7 @@ func TestApplyChangesIntegration(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	schema := fmt.Sprintf("kingfisher_cit_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_cit_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

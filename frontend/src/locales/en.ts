@@ -1,6 +1,6 @@
 export default {
   app: {
-    title: 'Kingfisher',
+    title: 'Relvia',
   },
   workspace: {
     emptyTitle: 'Start querying',
@@ -62,7 +62,7 @@ export default {
       '{tabs} tab(s) will close; {dirty} still have a query running. Closing aborts it on the server.',
     closeConfirmCancel: 'Cancel',
     closeConfirmDiscard: 'Discard and Close',
-    quitConfirmTitle: 'Quit Kingfisher?',
+    quitConfirmTitle: 'Quit Relvia?',
     quitConfirmDiscard: 'Discard and Quit',
     quitConfirmExporting:
       'An export is still running. Quitting aborts it; the partial file stays on disk.',
@@ -417,7 +417,7 @@ export default {
     },
     help: {
       'shortcuts': 'Keyboard Shortcuts',
-      'about': 'About Kingfisher',
+      'about': 'About Relvia',
       'designStudio': 'Design Studio',
     },
   },

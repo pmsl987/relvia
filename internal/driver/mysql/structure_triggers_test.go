@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 func currentTrigger(name, timing, event, body string, order int64) triggerDefinition {

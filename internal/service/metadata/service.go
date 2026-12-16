@@ -6,8 +6,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/connector"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/service/connector"
 )
 
 // tableNamesTimeout bounds the instance-wide name listing: the

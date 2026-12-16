@@ -7,9 +7,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connector"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connector"
 )
 
 // Service runs structure plans and applies through the resolver.

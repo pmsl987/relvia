@@ -4,7 +4,7 @@ import zh from '../locales/zh'
 
 export type Locale = 'en' | 'zh'
 
-const KEY = 'kingfisher.locale'
+const KEY = 'relvia.locale'
 
 function initial(): Locale {
   const saved = localStorage.getItem(KEY)

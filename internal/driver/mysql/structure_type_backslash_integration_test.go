@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestStructureTypeBackslashAdjudication pins how a type text whose
@@ -31,9 +31,9 @@ import (
 // turns the tail into a clause spelling, and the parentheses still
 // contain it. The canary column and the table's row are the oracle.
 func TestStructureTypeBackslashAdjudication(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -87,7 +87,7 @@ func TestStructureTypeBackslashAdjudication(t *testing.T) {
 		t.Skipf("server sql_mode %q disables backslash escapes; the default-dialect leg needs them on", serverMode)
 	}
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

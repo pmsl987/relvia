@@ -32,7 +32,7 @@ export interface ColumnEndpoint {
   column: string
 }
 
-const SHOWN_KEY = 'kingfisher.relations.shown'
+const SHOWN_KEY = 'relvia.relations.shown'
 
 /** A pinned working-set entry: the card ref (so a reload can re-fetch
  *  metadata and deleted connections can be pruned) plus its columns. */

@@ -272,7 +272,7 @@ describe('dockView persistence', () => {
   })
 
   it('falls back to ddl for unknown values', () => {
-    memory.set('kingfisher.workspace', JSON.stringify({ dockView: 'bogus' }))
+    memory.set('relvia.workspace', JSON.stringify({ dockView: 'bogus' }))
     setActivePinia(createPinia())
     expect(useWorkspaceStore().dockView).toBe('ddl')
   })
@@ -305,7 +305,7 @@ describe('dock restore', () => {
 
   it('a junk context reopens contextless', () => {
     memory.set(
-      'kingfisher.workspace',
+      'relvia.workspace',
       JSON.stringify({ dockOpen: true, dockContext: { connectionId: 3 } }),
     )
     setActivePinia(createPinia())
@@ -388,7 +388,7 @@ describe('the reset notice (unreadable persisted state)', () => {
   })
 
   it('flags a corrupt workspace and clears the blob on acknowledge', () => {
-    memory.set('kingfisher.workspace', '{not json')
+    memory.set('relvia.workspace', '{not json')
     const workspace = useWorkspaceStore()
     expect(workspace.tabs).toHaveLength(0)
     expect(workspace.workspaceReset).toBe(true)
@@ -396,7 +396,7 @@ describe('the reset notice (unreadable persisted state)', () => {
     workspace.acknowledgeWorkspaceReset()
     expect(workspace.workspaceReset).toBe(false)
     // the unreadable blob is gone — the next reload starts quiet
-    expect(JSON.parse(memory.get('kingfisher.workspace') ?? '""')).toHaveProperty('tabs')
+    expect(JSON.parse(memory.get('relvia.workspace') ?? '""')).toHaveProperty('tabs')
   })
 
   it('a healthy workspace stays quiet', () => {

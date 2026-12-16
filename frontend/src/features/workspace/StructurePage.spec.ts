@@ -15,7 +15,7 @@ import { PLAN_DEBOUNCE_MS } from './useStructureEdit'
 // the stub pins the locale and answers null for every other key (the
 // workspace store's corrupted-state path must not trigger).
 vi.stubGlobal('localStorage', {
-  getItem: (key: string) => (key === 'kingfisher.locale' ? 'zh' : null),
+  getItem: (key: string) => (key === 'relvia.locale' ? 'zh' : null),
   setItem: () => {},
   removeItem: () => {},
 })

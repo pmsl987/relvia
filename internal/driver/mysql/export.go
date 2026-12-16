@@ -18,7 +18,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"golang.org/x/text/encoding/simplifiedchinese"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // exportPageLimit is the fetch batch of the export loop: rows stream to

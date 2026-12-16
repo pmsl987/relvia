@@ -40,7 +40,7 @@ const menus = computed<Entry[][]>(() => [
     { key: 'Settings…', shortcut: 'Ctrl+,', separatorAfter: true },
     { key: 'Global Search…', shortcut: 'Shift Shift' },
   ],
-  [{ key: 'Keyboard Shortcuts' }, { key: 'About Kingfisher' }],
+  [{ key: 'Keyboard Shortcuts' }, { key: 'About Relvia' }],
 ])
 const titles = ['File', 'View', 'Tools', 'Help']
 

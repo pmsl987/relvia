@@ -25,7 +25,7 @@ export interface ExportOptionsMemory {
   ddl: boolean
 }
 
-const STORAGE_KEY = 'kingfisher.settings'
+const STORAGE_KEY = 'relvia.settings'
 
 const PAGE_SIZES = [200, 500, 1000] as const
 

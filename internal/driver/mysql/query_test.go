@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The wire cell-encoding contract (spec-api §3): the integration suite

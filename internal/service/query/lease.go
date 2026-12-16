@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/cancel"
 )
 
 // leaseTTL is the presence window one renewal buys: a read query whose

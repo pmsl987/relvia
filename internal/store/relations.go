@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 const relationColumns = `id, from_connection_id, from_schema, from_table, from_column, from_card,

@@ -342,8 +342,8 @@ function isRelationsScope(): boolean {
 
 /** Drag a table onto the ER canvas (relations mode's add gesture), or a
  *  single column to pin it onto its card (working set). */
-const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
-const COLUMN_DRAG_MIME = 'application/x-kingfisher-column'
+const TABLE_DRAG_MIME = 'application/x-relvia-table'
+const COLUMN_DRAG_MIME = 'application/x-relvia-column'
 
 function onDragStart(connectionId: string, schemaName: string, tableName: string, event: DragEvent): void {
   if (!event.dataTransfer) return

@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestStructureDefaultExpressionAdjudication pins what an expression
@@ -28,9 +28,9 @@ import (
 // outer parens, parenthesized expressions gain a second pair in SHOW
 // CREATE). The expression survives apply whole.
 func TestStructureDefaultExpressionAdjudication(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -40,7 +40,7 @@ func TestStructureDefaultExpressionAdjudication(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

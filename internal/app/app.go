@@ -8,20 +8,20 @@ import (
 	"os"
 	"path/filepath"
 
-	_ "github.com/ykan821/kingfisher/internal/driver/mysql" // register the mysql driver
+	_ "github.com/ykan821/relvia/internal/driver/mysql" // register the mysql driver
 
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/exportdownloads"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connection"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/service/metadata"
-	"github.com/ykan821/kingfisher/internal/service/query"
-	"github.com/ykan821/kingfisher/internal/service/relation"
-	"github.com/ykan821/kingfisher/internal/service/structure"
-	"github.com/ykan821/kingfisher/internal/service/system"
-	"github.com/ykan821/kingfisher/internal/store"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connection"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/service/metadata"
+	"github.com/ykan821/relvia/internal/service/query"
+	"github.com/ykan821/relvia/internal/service/relation"
+	"github.com/ykan821/relvia/internal/service/structure"
+	"github.com/ykan821/relvia/internal/service/system"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // App holds every constructed service for registration by transports.
@@ -34,13 +34,13 @@ type App struct {
 	Structure  *structure.Service
 
 	store   *store.Store
-	manager *kingfisherdriver.Manager
+	manager *relviadriver.Manager
 }
 
 // New assembles the application. dataDir holds the SQLite database and,
 // in the server form, the encrypted secrets file.
 func New(dataDir string) (*App, error) {
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		return nil, fmt.Errorf("app: open store: %w", err)
 	}
@@ -49,7 +49,7 @@ func New(dataDir string) (*App, error) {
 		_ = storeInstance.Close() // cleanup path: the open error is what matters
 		return nil, err
 	}
-	manager := kingfisherdriver.NewManager(trackedConnectionIDs(storeInstance))
+	manager := relviadriver.NewManager(trackedConnectionIDs(storeInstance))
 	resolver := connector.New(manager, storeInstance, secrets)
 	cancels := cancel.New()
 	// The temp export dir may hold leftovers from a crashed or
@@ -77,7 +77,7 @@ func (application *App) Close() error {
 // directory when the platform provides one, ./data otherwise.
 func DefaultDataDir() string {
 	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "kingfisher")
+		return filepath.Join(dir, "relvia")
 	}
 	return "data"
 }
@@ -85,7 +85,7 @@ func DefaultDataDir() string {
 // trackedConnectionIDs adapts the store to the pool's orphan sweep:
 // pooled connections whose config row is gone are closed on the next
 // reaper tick.
-func trackedConnectionIDs(storeInstance *store.Store) kingfisherdriver.Tracker {
+func trackedConnectionIDs(storeInstance *store.Store) relviadriver.Tracker {
 	return func(ctx context.Context) (map[string]struct{}, error) {
 		configs, err := storeInstance.ListConnections(ctx)
 		if err != nil {
@@ -100,11 +100,11 @@ func trackedConnectionIDs(storeInstance *store.Store) kingfisherdriver.Tracker {
 }
 
 // openSecrets picks the credential backend: a master-passphrase file when
-// KF_PASSPHRASE is set (server form), the OS keyring otherwise (desktop).
+// RV_PASSPHRASE is set (server form), the OS keyring otherwise (desktop).
 func openSecrets(dataDir string) (secret.Store, error) {
-	passphrase := os.Getenv("KF_PASSPHRASE")
+	passphrase := os.Getenv("RV_PASSPHRASE")
 	if passphrase == "" {
-		return secret.NewKeyringStore("kingfisher"), nil
+		return secret.NewKeyringStore("relvia"), nil
 	}
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), passphrase)
 	if err != nil {

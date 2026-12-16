@@ -174,8 +174,8 @@ defineExpose({ zoomToFit, placeTableAt })
 
 // ---- drag-drop from the schema tree ----
 
-const TABLE_DRAG_MIME = 'application/x-kingfisher-table'
-const COLUMN_DRAG_MIME = 'application/x-kingfisher-column'
+const TABLE_DRAG_MIME = 'application/x-relvia-table'
+const COLUMN_DRAG_MIME = 'application/x-relvia-column'
 
 const dragDepth = ref(0)
 
@@ -246,7 +246,7 @@ function onDrop(event: DragEvent): void {
 }
 
 register({
-  shape: 'kingfisher-er-table',
+  shape: 'relvia-er-table',
   component: ErTableNode,
   width: 192,
   height: 100,
@@ -596,7 +596,7 @@ function addOrUpdateNodes(): number {
     const gridColumn = index % gridCols
     const gridRow = Math.floor(index / gridCols)
     graph!.addNode({
-      shape: 'kingfisher-er-table',
+      shape: 'relvia-er-table',
       id: nodeKey,
       x: saved?.x ?? topo?.x ?? 20 + gridColumn * 220,
       y: saved?.y ?? topo?.y ?? 20 + gridRow * 280,

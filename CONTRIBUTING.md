@@ -1,10 +1,10 @@
-# Contributing to Kingfisher
+# Contributing to Relvia
 
 Thank you for your interest in contributing.
 
 ## Reporting issues
 
-- **Bugs**: include the Kingfisher version, OS, database type/version, and steps to reproduce.
+- **Bugs**: include the Relvia version, OS, database type/version, and steps to reproduce.
 - **Feature requests**: open an issue describing the *use case* — not just a proposed solution.
 - Issues in English or Chinese are both welcome.
 

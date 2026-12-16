@@ -46,7 +46,7 @@ func runWatchedKillScenario(t *testing.T, dsn string) {
 	}
 	defer conn.Close()
 
-	marker := fmt.Sprintf("kingfisher_wd_%d", time.Now().UnixNano())
+	marker := fmt.Sprintf("relvia_wd_%d", time.Now().UnixNano())
 	statement := "SELECT SLEEP(30) /* " + marker + " */"
 
 	queryCtx, cancel := context.WithCancel(ctx)
@@ -89,9 +89,9 @@ func runWatchedKillScenario(t *testing.T, dsn string) {
 // cancelled watched statement stops on the server within a bounded
 // wait, on a default session and on a read-only session alike.
 func TestKillWatchdogIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	t.Run("default session", func(t *testing.T) {
 		runWatchedKillScenario(t, dsn)
@@ -106,9 +106,9 @@ func TestKillWatchdogIntegration(t *testing.T) {
 // statements untouched — the watchdog may not kill a thread whose lease
 // has returned it.
 func TestKillWatchdogNoLateKillIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -127,7 +127,7 @@ func TestKillWatchdogNoLateKillIntegration(t *testing.T) {
 	}
 	defer conn.Close()
 
-	marker := fmt.Sprintf("kingfisher_wd_%d", time.Now().UnixNano())
+	marker := fmt.Sprintf("relvia_wd_%d", time.Now().UnixNano())
 	queryCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	outcome := make(chan error, 1)

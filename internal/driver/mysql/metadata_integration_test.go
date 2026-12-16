@@ -11,17 +11,17 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestMetadataIntegration verifies the information_schema queries against
-// a real MySQL server. Set KF_TEST_MYSQL_DSN to run, e.g.
+// a real MySQL server. Set RV_TEST_MYSQL_DSN to run, e.g.
 //
-//	KF_TEST_MYSQL_DSN='root:123456@tcp(127.0.0.1:3306)/' go test ./internal/driver/mysql/
+//	RV_TEST_MYSQL_DSN='root:123456@tcp(127.0.0.1:3306)/' go test ./internal/driver/mysql/
 func TestMetadataIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -35,7 +35,7 @@ func TestMetadataIntegration(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -348,9 +348,9 @@ func TestMetadataIntegration(t *testing.T) {
 // and the cache keeps serving the value computed at priming time, so
 // only a live read tracks the table.
 func TestTableInfoFreshAutoIncrement(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -363,7 +363,7 @@ func TestTableInfoFreshAutoIncrement(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

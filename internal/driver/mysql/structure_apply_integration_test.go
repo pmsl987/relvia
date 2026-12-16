@@ -11,7 +11,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestStructureIndexApplyIntegration verifies the index grid
@@ -22,9 +22,9 @@ import (
 // parts need 8.0.13+; the 5.7/MariaDB false negatives fall under the
 // ROADMAP's registered acceptance debt.
 func TestStructureIndexApplyIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -34,7 +34,7 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -213,9 +213,9 @@ func TestStructureIndexApplyIntegration(t *testing.T) {
 // catalog (reference_table_missing, reference_column_missing, and the
 // schema-scoped constraint_name_exists).
 func TestStructureForeignKeyApplyIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -225,7 +225,7 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -406,9 +406,9 @@ func TestStructureForeignKeyApplyIntegration(t *testing.T) {
 // ALTER CHECK flip, and the schema-scoped name refusal the unit
 // fixtures cannot prove against a real catalog.
 func TestStructureCheckApplyIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -418,7 +418,7 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -605,9 +605,9 @@ func TestStructureCheckApplyIntegration(t *testing.T) {
 // group mover's unpinned append, and the schema-scoped name refusal
 // the unit fixtures cannot prove against a real catalog.
 func TestStructureTriggerApplyIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -617,7 +617,7 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -867,9 +867,9 @@ func TestStructureTriggerApplyIntegration(t *testing.T) {
 // row format as rebuilds, and the three refusal codes fire before any
 // statement runs.
 func TestStructureTableOptionsApplyIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -879,7 +879,7 @@ func TestStructureTableOptionsApplyIntegration(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

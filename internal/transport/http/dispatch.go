@@ -8,8 +8,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ykan821/kingfisher/internal/app"
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/app"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // methodHandler executes one wire method.

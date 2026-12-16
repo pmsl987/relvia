@@ -3,7 +3,7 @@ package mysql
 import (
 	"context"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // planFromCurrent reads the table's snapshot and plans the draft against

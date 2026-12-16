@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The sql writer contract (spec-api §8 导出编码): batched multi-row

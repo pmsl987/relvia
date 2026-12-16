@@ -32,7 +32,7 @@ interface HttpEnvelope<T> {
 
 /** The single IPC binding: the Go-side bridge forwards {method, params}
  *  through the same dispatcher the HTTP endpoint uses. */
-const IPC_BRIDGE_METHOD = 'github.com/ykan821/kingfisher/internal/transport/wails.Bridge.Call'
+const IPC_BRIDGE_METHOD = 'github.com/ykan821/relvia/internal/transport/wails.Bridge.Call'
 
 /** Default call timeout: a dead backend must not hang the UI forever. */
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -55,7 +55,7 @@ export function isDesktop(): boolean {
 
 /** Bridge bindings outside the dispatcher (window-close handshake).
  *  Names mirror the Go-side wails.Bridge methods. */
-const IPC_BRIDGE_PACKAGE = 'github.com/ykan821/kingfisher/internal/transport/wails.Bridge.'
+const IPC_BRIDGE_PACKAGE = 'github.com/ykan821/relvia/internal/transport/wails.Bridge.'
 
 /** Subscribe to the desktop shell's close-request event; returns an
  *  unsubscribe. Browser mode: a no-op subscription. */

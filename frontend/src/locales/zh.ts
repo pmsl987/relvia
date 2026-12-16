@@ -1,6 +1,6 @@
 export default {
   app: {
-    title: 'Kingfisher',
+    title: 'Relvia',
   },
   workspace: {
     emptyTitle: '开始查询',
@@ -61,7 +61,7 @@ export default {
     closeConfirmBodyBusy: '将关闭 {tabs} 个标签页，其中 {dirty} 个仍有请求在运行；关闭将中止服务端查询。',
     closeConfirmCancel: '取消',
     closeConfirmDiscard: '放弃并关闭',
-    quitConfirmTitle: '退出 Kingfisher？',
+    quitConfirmTitle: '退出 Relvia？',
     quitConfirmDiscard: '放弃并退出',
     quitConfirmExporting: '有导出正在进行。退出会中止导出，半成品文件会留在磁盘上。',
   },
@@ -413,7 +413,7 @@ export default {
     },
     help: {
       'shortcuts': '快捷键',
-      'about': '关于 Kingfisher',
+      'about': '关于 Relvia',
       'designStudio': '设计工作室',
     },
   },

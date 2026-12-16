@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The wire convention is lower snake_case: multi-word Go method names

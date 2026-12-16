@@ -111,7 +111,7 @@ chrome 区基于 rem；缩放时两区不同步是刻意的设计。
 按钮、菜单项、对话框与窗口标题用 Title Case（短介词与冠词小写）；完整句子（提示、
 toast、确认正文、占位符）用 sentence case；分区小标签的 ALL CAPS 由 CSS 的
 `uppercase` 实现，文案源保持 Title Case。格式标识符小写（`csv`、`json`、`xlsx`）；
-SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`Kingfisher`）。
+SQL 关键词短语保持原样（`is null`、`LIKE`）；专名保持原样（`Relvia`）。
 
 ## 图标语义
 

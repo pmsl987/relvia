@@ -9,7 +9,7 @@ import (
 // passphrase env forces the file-backed secrets store — the test never
 // touches a real OS keyring.
 func TestNewAssemblesAndCloses(t *testing.T) {
-	t.Setenv("KF_PASSPHRASE", "test-passphrase")
+	t.Setenv("RV_PASSPHRASE", "test-passphrase")
 
 	application, err := New(t.TempDir())
 	if err != nil {

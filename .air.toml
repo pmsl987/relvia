@@ -4,10 +4,10 @@ root = "."
 tmp_dir = "tmp"
 
 [build]
-cmd = "go build -o ./tmp/kingfisher-server.exe ./cmd/kingfisher-server"
-bin = "tmp/kingfisher-server.exe"
+cmd = "go build -o ./tmp/relvia-server.exe ./cmd/relvia-server"
+bin = "tmp/relvia-server.exe"
 # ReclaimPort in the binary recycles a stale instance before binding.
-full_bin = "./tmp/kingfisher-server.exe"
+full_bin = "./tmp/relvia-server.exe"
 include_ext = ["go"]
 exclude_dir = ["frontend", "tmp", "node_modules"]
 delay = 1000

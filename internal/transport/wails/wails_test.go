@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 func TestMarshalErrorCoded(t *testing.T) {

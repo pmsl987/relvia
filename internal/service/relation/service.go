@@ -8,9 +8,9 @@ package relation
 import (
 	"context"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // canvasLayoutKey addresses the single global ER canvas layout row.

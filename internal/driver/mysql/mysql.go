@@ -12,8 +12,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
 )
 
 // Driver connects to MySQL servers.
@@ -31,7 +31,7 @@ func (Driver) Name() string { return "mysql" }
 // database/sql queues instead of rejecting.
 const maxOpenConnections = 32
 
-func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (Driver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	dsn, err := buildDSN(config)
 	if err != nil {
 		return nil, err
@@ -199,5 +199,5 @@ func buildDSN(config domain.ConnConfig) (string, error) {
 }
 
 func init() {
-	kingfisherdriver.Register(Driver{})
+	relviadriver.Register(Driver{})
 }

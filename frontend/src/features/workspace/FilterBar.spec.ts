@@ -6,7 +6,7 @@ import type { ColumnMeta } from '@/api/metadata'
 // happy-dom's localStorage clashes with the runner's file-backed one;
 // the stub pins the locale and answers null for every other key.
 vi.stubGlobal('localStorage', {
-  getItem: (key: string) => (key === 'kingfisher.locale' ? 'zh' : null),
+  getItem: (key: string) => (key === 'relvia.locale' ? 'zh' : null),
   setItem: () => {},
   removeItem: () => {},
 })

@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/exportdownloads"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	relviaapp "github.com/ykan821/relvia/internal/app"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/exportdownloads"
 )
 
 // fakeConn and fakeDriver keep the endpoint test network-free.
-type fakeConn struct{ kingfisherdriver.Conn }
+type fakeConn struct{ relviadriver.Conn }
 
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }
@@ -42,16 +42,16 @@ func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain
 type fakeDriver struct{}
 
 func (fakeDriver) Name() string { return "fake" }
-func (fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return fakeConn{}, nil
 }
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	t.Setenv("KF_PASSPHRASE", "test-passphrase") // deterministic secret backend
-	kingfisherdriver.Register(fakeDriver{})
+	t.Setenv("RV_PASSPHRASE", "test-passphrase") // deterministic secret backend
+	relviadriver.Register(fakeDriver{})
 
-	application, err := kingfisherapp.New(t.TempDir())
+	application, err := relviaapp.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("assemble app: %v", err)
 	}
@@ -236,7 +236,7 @@ func TestExportDownloadFileLifecycle(t *testing.T) {
 		t.Fatalf("write export: %v", err)
 	}
 	exportdownloads.Register("token-healthy", healthy, "orders.csv")
-	res, err := testServer.Client().Get(testServer.URL+"/export/download?token=token-healthy")
+	res, err := testServer.Client().Get(testServer.URL + "/export/download?token=token-healthy")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -257,7 +257,7 @@ func TestExportDownloadFileLifecycle(t *testing.T) {
 	if err := os.Remove(lost); err != nil {
 		t.Fatalf("remove export: %v", err)
 	}
-	res, err = testServer.Client().Get(testServer.URL+"/export/download?token=token-lost")
+	res, err = testServer.Client().Get(testServer.URL + "/export/download?token=token-lost")
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -344,10 +344,10 @@ func (conn planRecordingConn) PlanStructureChange(ctx context.Context, snapshot 
 	return domain.StructurePlan{}, nil
 }
 
-type recordingDriver struct{ conn kingfisherdriver.Conn }
+type recordingDriver struct{ conn relviadriver.Conn }
 
 func (driver recordingDriver) Name() string { return "fake" }
-func (driver recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return driver.conn, nil
 }
 
@@ -356,7 +356,7 @@ func TestStructurePlanSurvivesDisconnectedRequest(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	seen := make(chan error, 1)
-	kingfisherdriver.Register(recordingDriver{conn: planRecordingConn{
+	relviadriver.Register(recordingDriver{conn: planRecordingConn{
 		entered: entered, release: release, seen: seen,
 	}})
 

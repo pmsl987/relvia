@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/kingfisher-logo.png" width="140" alt="Kingfisher" />
+  <img src="docs/assets/relvia-logo.png" width="140" alt="Relvia" />
 </p>
 
-<h1 align="center">Kingfisher</h1>
+<h1 align="center">Relvia</h1>
 
 <p align="center">A relational database exploration tool — browse, filter, and query your data, with table relationships made visible.</p>
 

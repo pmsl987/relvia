@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The sql writer (spec-api §8 导出编码): a header comment naming the
@@ -75,7 +75,7 @@ func (sink *sqlSink) begin(columns, columnTypes []string) error {
 	}
 	sink.columnRefs = strings.Join(quoted, ", ")
 	if _, err := fmt.Fprintf(sink.writer,
-		"-- Kingfisher export of %s.%s (%d rows per statement)\n\nUSE %s;\n\n",
+		"-- Relvia export of %s.%s (%d rows per statement)\n\nUSE %s;\n\n",
 		sink.schema, sink.table, sink.rules.batchRows, quoteIdent(sink.schema)); err != nil {
 		return err
 	}

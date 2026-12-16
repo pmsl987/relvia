@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	path := filepath.Join(t.TempDir(), "relvia.db")
 	store, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -165,7 +165,7 @@ func TestConnectionNilParamsAndTimestamps(t *testing.T) {
 }
 
 func TestMigrationsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	path := filepath.Join(t.TempDir(), "relvia.db")
 	ctx := context.Background()
 
 	first, err := Open(ctx, path)

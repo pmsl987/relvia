@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // idleTimeout closes pooled connections that went unused for a while;

@@ -45,7 +45,7 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     needs: frontend
-    # Real-MySQL integration tests are env-gated (KF_TEST_MYSQL_DSN;
+    # Real-MySQL integration tests are env-gated (RV_TEST_MYSQL_DSN;
     # they self-skip when unset), so the service container is all it
     # takes to run the whole suite against a disposable instance.
     services:
@@ -62,7 +62,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      KF_TEST_MYSQL_DSN: root:ci-mysql-check@tcp(127.0.0.1:3306)/
+      RV_TEST_MYSQL_DSN: root:ci-mysql-check@tcp(127.0.0.1:3306)/
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -77,14 +77,14 @@ jobs:
       # The Wails transport (only the desktop entry imports it) needs
       # gtk4 system libraries to compile on Linux; the windows job owns
       # that check. These steps cover every other package.
-      - run: go vet $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
+      - run: go vet $(go list ./internal/... ./cmd/relvia-server | grep -v transport/wails)
       - run: test -z "$(gofmt -l internal cmd)"
         # Supply-chain gate: reachable Go vulnerabilities fail the build.
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest && govulncheck $(go list ./internal/... ./cmd/relvia-server | grep -v transport/wails)
       # -race needs a C toolchain on Windows (CONTRIBUTING), so Linux CI
       # is where the discipline lands.
-      - run: go test -race $(go list ./internal/... ./cmd/kingfisher-server | grep -v transport/wails)
-      - run: go build -o /tmp/kingfisher-server ./cmd/kingfisher-server
+      - run: go test -race $(go list ./internal/... ./cmd/relvia-server | grep -v transport/wails)
+      - run: go build -o /tmp/relvia-server ./cmd/relvia-server
 
   desktop:
     runs-on: windows-latest
@@ -101,4 +101,4 @@ jobs:
       # The Windows webview bridge is pure Go — a plain build verifies
       # the desktop form compiles. Cross-platform release packaging is
       # M3 scope.
-      - run: go build ./cmd/kingfisher-desktop
+      - run: go build ./cmd/relvia-desktop

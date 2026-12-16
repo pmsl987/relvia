@@ -14,18 +14,18 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestExportIntegration verifies the export writer against a real
 // MySQL: multi-page keyset streaming, the shared encoding rules, the
 // stream path when the order column carries NULLs or is absent, and
 // partial-file cleanup on cancelled runs (pre-cancelled and
-// mid-stream). Set KF_TEST_MYSQL_DSN to run.
+// mid-stream). Set RV_TEST_MYSQL_DSN to run.
 func TestExportIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -34,7 +34,7 @@ func TestExportIntegration(t *testing.T) {
 		t.Fatalf("open control: %v", err)
 	}
 	t.Cleanup(func() { _ = control.Close() })
-	schema := fmt.Sprintf("kingfisher_exp_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_exp_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {

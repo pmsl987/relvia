@@ -11,17 +11,17 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestStructureIntegration verifies plan and apply against a real
 // MySQL server: the full-definition carry-over on a real table, the
 // drift guard, and the apply channel's stop-on-failure reporting. Set
-// KF_TEST_MYSQL_DSN to run.
+// RV_TEST_MYSQL_DSN to run.
 func TestStructureIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -34,7 +34,7 @@ func TestStructureIntegration(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -392,9 +392,9 @@ func removeDraftColumn(columns []domain.StructureColumn, origin string) []domain
 // silently turns the column plain — the pitfall the carry-over exists
 // for), and drops move like any other column's.
 func TestStructureGeneratedColumnEdits(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 	control, err := sql.Open("mysql", dsn)
@@ -403,7 +403,7 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
 		t.Fatal(err)
 	}
@@ -479,9 +479,9 @@ func TestStructureGeneratedColumnEdits(t *testing.T) {
 // carry it — the plan's statement and the surviving table both keep
 // it.
 func TestStructureSridCarry(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 	control, err := sql.Open("mysql", dsn)
@@ -490,7 +490,7 @@ func TestStructureSridCarry(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
 		t.Fatal(err)
 	}
@@ -544,9 +544,9 @@ func TestStructureSridCarry(t *testing.T) {
 // scale narrowing grades as data loss — strict mode rounds the extra
 // digits away without an error, so the tier is the only warning.
 func TestStructureCarryEdgeCases(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 	control, err := sql.Open("mysql", dsn)
@@ -555,7 +555,7 @@ func TestStructureCarryEdgeCases(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
 		t.Fatal(err)
 	}
@@ -707,9 +707,9 @@ func concat(carry map[string][]string) []string {
 }
 
 func TestStructureAllTypes(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 	control, err := sql.Open("mysql", dsn)
@@ -718,7 +718,7 @@ func TestStructureAllTypes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = control.Close() })
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	if _, err := control.ExecContext(ctx, "CREATE DATABASE `"+schema+"`"); err != nil {
 		t.Fatal(err)
 	}

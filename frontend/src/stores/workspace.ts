@@ -148,7 +148,7 @@ export interface PreviewEdit {
   origin?: 'insert'
 }
 
-const STORAGE_KEY = 'kingfisher.workspace'
+const STORAGE_KEY = 'relvia.workspace'
 
 /** A table the user opened — the empty panel's resume list. */
 export interface RecentTableRef {

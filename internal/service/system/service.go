@@ -6,7 +6,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // Service answers runtime-level questions (liveness, version, memory).

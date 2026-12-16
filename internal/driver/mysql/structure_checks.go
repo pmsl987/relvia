@@ -17,7 +17,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // checkLine matches one SHOW CREATE TABLE constraint line for a check:

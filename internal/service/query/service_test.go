@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/exportdownloads"
-	"github.com/ykan821/kingfisher/internal/exportprogress"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/exportprogress"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // The happy paths of Exec are covered end-to-end by the transport
@@ -79,26 +79,26 @@ func (conn *blockingConn) ApplyChanges(ctx context.Context, changes domain.Chang
 // test so global registrations never collide.
 type scriptableDriver struct {
 	name string
-	conn kingfisherdriver.Conn
+	conn relviadriver.Conn
 }
 
 func (driver *scriptableDriver) Name() string { return driver.name }
-func (driver *scriptableDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver *scriptableDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return driver.conn, nil
 }
 
-func newTestService(t *testing.T, conn kingfisherdriver.Conn) *Service {
+func newTestService(t *testing.T, conn relviadriver.Conn) *Service {
 	t.Helper()
 	dataDir := t.TempDir()
 
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { storeInstance.Close() })
 
 	driverName := "fake-query-" + t.Name()
-	kingfisherdriver.Register(&scriptableDriver{name: driverName, conn: conn})
+	relviadriver.Register(&scriptableDriver{name: driverName, conn: conn})
 	config := domain.ConnConfig{
 		ID: "conn-q", Name: "Query test", Driver: driverName,
 		Host: "h", Port: 1, User: "u", Database: "d",
@@ -107,7 +107,7 @@ func newTestService(t *testing.T, conn kingfisherdriver.Conn) *Service {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager()
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {
@@ -456,7 +456,7 @@ func TestExportTempMode(t *testing.T) {
 	if result.Download == "" || filepath.ToSlash(result.Download)[:len("/export/download?token=")] != "/export/download?token=" {
 		t.Fatalf("temp export must carry the download token, got %q", result.Download)
 	}
-	if !strings.Contains(filepath.ToSlash(result.Path), "kingfisher-export") {
+	if !strings.Contains(filepath.ToSlash(result.Path), "relvia-export") {
 		t.Fatalf("temp export must land in the server's export temp dir, got %q", result.Path)
 	}
 

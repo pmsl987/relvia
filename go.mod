@@ -1,4 +1,4 @@
-module github.com/ykan821/kingfisher
+module github.com/ykan821/relvia
 
 go 1.26.11
 

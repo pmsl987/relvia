@@ -7,7 +7,7 @@
  */
 import { ref } from 'vue'
 
-const HEIGHT_KEY = 'kingfisher.structurePlanHeight'
+const HEIGHT_KEY = 'relvia.structurePlanHeight'
 
 /** -1 = nothing stored; the panel measures its fallback instead. */
 function initialHeight(): number {

@@ -1,4 +1,4 @@
-// Command kingfisher-server runs Kingfisher as a self-hosted web service.
+// Command relvia-server runs Relvia as a self-hosted web service.
 package main
 
 import (
@@ -10,19 +10,19 @@ import (
 	"os/signal"
 	"syscall"
 
-	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
-	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
+	relviaapp "github.com/ykan821/relvia/internal/app"
+	relviahttp "github.com/ykan821/relvia/internal/transport/http"
 )
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
-	dataDir := flag.String("data", kingfisherapp.DefaultDataDir(), "data directory")
+	dataDir := flag.String("data", relviaapp.DefaultDataDir(), "data directory")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	application, err := kingfisherapp.New(*dataDir)
+	application, err := relviaapp.New(*dataDir)
 	if err != nil {
 		slog.Error("assemble application", "err", err)
 		os.Exit(1)
@@ -36,11 +36,11 @@ func main() {
 	// Fail fast when the port is held by a previous instance instead of
 	// lingering silently (dev habit: stale processes on 8787 caused five
 	// debugging detours already).
-	if err := kingfisherhttp.ClaimPort(*addr, *dataDir); err != nil {
+	if err := relviahttp.ClaimPort(*addr, *dataDir); err != nil {
 		slog.Error("claim port", "err", err)
 		os.Exit(1)
 	}
-	defer kingfisherhttp.ReleasePidFile(*dataDir)
+	defer relviahttp.ReleasePidFile(*dataDir)
 
 	// A non-loopback bind puts the RPC — and every saved connection's
 	// reach — on the network, and there is no authentication yet.
@@ -48,7 +48,7 @@ func main() {
 		slog.Warn("non-loopback bind: no authentication; anyone who can reach this address can use the server", "addr", *addr)
 	}
 
-	server := kingfisherhttp.New(application, *addr)
+	server := relviahttp.New(application, *addr)
 	if err := server.Run(ctx); err != nil {
 		slog.Error("server exited", "err", err)
 		os.Exit(1)

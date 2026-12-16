@@ -9,15 +9,15 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
+	"github.com/ykan821/relvia/internal/domain"
+	relviahttp "github.com/ykan821/relvia/internal/transport/http"
 )
 
 // Options builds the Wails application options over the assembled
 // bridge.
 func Options(bridge *Bridge) application.Options {
 	return application.Options{
-		Name: "Kingfisher",
+		Name: "Relvia",
 		Services: []application.Service{
 			// One bridge binding covers every wire method; the shared
 			// dispatcher is the same one the HTTP transport uses.
@@ -25,7 +25,7 @@ func Options(bridge *Bridge) application.Options {
 		},
 		MarshalError: marshalError,
 		Assets: application.AssetOptions{
-			Handler: kingfisherhttp.AssetsHandler(),
+			Handler: relviahttp.AssetsHandler(),
 		},
 	}
 }

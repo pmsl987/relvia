@@ -7,27 +7,27 @@ package connector
 import (
 	"context"
 
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/connection"
-	"github.com/ykan821/kingfisher/internal/store"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/connection"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // Resolver assembles credentials and hands out pooled connections.
 type Resolver struct {
-	manager *kingfisherdriver.Manager
+	manager *relviadriver.Manager
 	store   *store.Store
 	secrets secret.Store
 }
 
 // New builds the resolver.
-func New(manager *kingfisherdriver.Manager, store *store.Store, secrets secret.Store) *Resolver {
+func New(manager *relviadriver.Manager, store *store.Store, secrets secret.Store) *Resolver {
 	return &Resolver{manager: manager, store: store, secrets: secrets}
 }
 
 // Connect returns the pooled connection for a saved connection ID. The
 // pool is owned by the manager: never close it.
-func (resolver *Resolver) Connect(ctx context.Context, connectionID string) (kingfisherdriver.Conn, error) {
+func (resolver *Resolver) Connect(ctx context.Context, connectionID string) (relviadriver.Conn, error) {
 	config, err := connection.LoadConfig(ctx, resolver.store, resolver.secrets, connectionID)
 	if err != nil {
 		return nil, err

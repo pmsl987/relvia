@@ -36,7 +36,7 @@ export function useShellBehaviors() {
   const onPopState = () => {
     const backTabId = workspace.backTab()
     if (backTabId) workspace.activateTab(backTabId)
-    window.history.pushState({ kingfisher: true }, '')
+    window.history.pushState({ relvia: true }, '')
   }
 
   // WebView2 quirk: after hovering the window resize border, the cursor
@@ -85,7 +85,7 @@ export function useShellBehaviors() {
     document.addEventListener('contextmenu', onContextMenu)
     window.addEventListener('popstate', onPopState)
     window.addEventListener('mousemove', onCursorFix)
-    window.history.pushState({ kingfisher: true }, '')
+    window.history.pushState({ relvia: true }, '')
     void (async () => {
       try {
         backendVersion.value = (await ping()).version

@@ -11,11 +11,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/exportdownloads"
-	"github.com/ykan821/kingfisher/internal/exportprogress"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connector"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/exportprogress"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connector"
 )
 
 // Service runs queries through pooled driver connections.
