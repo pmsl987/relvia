@@ -11,6 +11,12 @@
  * to UiSelect.
  */
 import { RadioGroupItem, RadioGroupRoot } from 'reka-ui'
+import { useFormFieldLabel } from './formField'
+
+// Inside a labeled UiFormField row the group is named by the row's
+// label (`aria-labelledby` — a radiogroup div is not labelable, `for`
+// cannot reach it; the radio items stay self-named by their labels).
+const field = useFormFieldLabel()
 
 export interface SegmentedOption {
   value: string
@@ -42,6 +48,7 @@ function onUpdate(value: unknown): void {
 
 <template>
   <RadioGroupRoot
+    :aria-labelledby="field?.labelId"
     :model-value="modelValue"
     :disabled="disabled"
     class="inline-flex items-center gap-0.5 rounded border border-border bg-card p-0.5"

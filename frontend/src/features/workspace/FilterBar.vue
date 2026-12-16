@@ -90,11 +90,27 @@ function onWalkLeave(): void {
   highlighted.value = null
 }
 
+/** The ComboboxItem select payload: a CustomEvent whose detail wraps
+ *  the origin — the walk's Enter arrives as the primitive's synthetic
+ *  click on the highlighted row (detail 0), a pointer pick as a real
+ *  click (detail >= 1). */
+type ColumnSelectEvent = CustomEvent<{ originalEvent: MouseEvent }>
+
 /** Enter on a column row: accept only when it would change the text —
  *  a fully typed name means the key wants to RUN, not "complete" into
- *  itself. (Operator rows always change the text; the splice handles
- *  the fragment.) */
-function onColumnSelect(column: ColumnMeta): void {
+ *  itself. The empty field reads the same way: the list opened on its
+ *  own when the field took focus, so the walk's auto-park on the
+ *  first row carries no intent — Enter there runs (walking back to
+ *  that row reads as no intent too; a walked-to other row still
+ *  accepts). The rule is a keyboard rule: a pointer pick always
+ *  accepts, parked row or not. (Operator rows always change the text;
+ *  the splice handles the fragment.) */
+function onColumnSelect(event: ColumnSelectEvent, column: ColumnMeta): void {
+  const keyboard = event.detail.originalEvent.detail === 0
+  if (keyboard && draft.value === '' && column.name === columnMatches.value[0]?.name) {
+    run()
+    return
+  }
   if (column.name !== session.word) pick(column.name)
   else run()
 }
@@ -240,7 +256,7 @@ function onInputContext(event: MouseEvent): void {
                   :value="column.name"
                   :class="OPTION_ROW_CLASS"
                   @mousedown.left.prevent
-                  @select.prevent="onColumnSelect(column)"
+                  @select.prevent="onColumnSelect($event, column)"
                 >
                   <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
                   <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />

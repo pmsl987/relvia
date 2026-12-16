@@ -7,9 +7,13 @@
  * come from Reka UI's Toast primitive; the slide-in is the named
  * toast-slide-in animation. Attention pulses twice, success appears
  * once and leaves. Mounted-when-open contract: the parent v-if's the
- * toast and unmounts it on `close`.
+ * toast and unmounts it on `close`. The read-screen labels come from
+ * the locales (Reka's defaults are English): the viewport's
+ * aria-label and the announce prefix — a zh toast announces
+ * 「通知 <message>」.
  */
 import { Check, TriangleAlert, X } from 'lucide-vue-next'
+import { useI18n } from 'vue-i18n'
 import {
   ToastClose,
   ToastDescription,
@@ -18,6 +22,8 @@ import {
   ToastRoot,
   ToastViewport,
 } from 'reka-ui'
+
+const { t } = useI18n()
 
 withDefaults(
   defineProps<{ message: string; duration?: number; tone?: 'attention' | 'success' }>(),
@@ -34,12 +40,12 @@ function onOpenChange(open: boolean): void {
 </script>
 
 <template>
-  <ToastProvider>
+  <ToastProvider :label="t('toast.announcePrefix')">
     <ToastPortal>
       <!-- the toast tier sits above the modal scrim (z-50): a notice
            stays readable and its close stays clickable while a dialog
            is open -->
-      <ToastViewport class="fixed bottom-3 left-3 z-60">
+      <ToastViewport :label="t('toast.viewportLabel')" class="fixed bottom-3 left-3 z-60">
         <ToastRoot
           :open="true"
           :duration="duration"

@@ -16,8 +16,17 @@
  * directly (the structure editor's attribute panel).
  * The label uses the same type step as the controls — the form reads
  * as one surface, not a caption column beside an editor column.
+ * The label is Reka UI's Label primitive — a real <label for> named
+ * by the formField wiring (the shells attach the ids on their own
+ * roots), so a screen reader speaks the field name at the control and
+ * a label click lands in it. An empty-label row (a checkbox cluster)
+ * wires nothing — there is no name to point at.
  */
-withDefaults(
+import { computed, useId } from 'vue'
+import { Label } from 'reka-ui'
+import { provideFormFieldLabel } from './formField'
+
+const props = withDefaults(
   defineProps<{
     label: string
     /** The row's value diverges from its current source (an unsaved
@@ -28,14 +37,23 @@ withDefaults(
   { staged: false, disabled: false },
 )
 
+// The label wiring: ids exist only for a named row — an empty-label
+// row provides nothing to attach.
+const labeled = computed(() => props.label !== '')
+const labelId = useId()
+const controlId = useId()
+if (labeled.value) provideFormFieldLabel({ labelId, controlId })
+
 </script>
 
 <template>
   <div class="flex h-7 items-center gap-2 rounded px-1">
-    <span
+    <Label
+      :id="labelId"
+      :for="labeled ? controlId : undefined"
       class="w-24 shrink-0 truncate text-2xs"
       :class="staged ? 'text-success-text' : 'text-muted-foreground'"
-    >{{ label }}</span>
+    >{{ label }}</Label>
     <div class="flex min-w-0 flex-1 items-center gap-2" :class="disabled ? 'opacity-60' : ''">
       <slot />
     </div>

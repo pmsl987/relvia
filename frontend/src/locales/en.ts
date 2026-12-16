@@ -2,6 +2,10 @@ export default {
   app: {
     title: 'Relvia',
   },
+  toast: {
+    viewportLabel: 'Notification',
+    announcePrefix: 'Notification',
+  },
   workspace: {
     emptyTitle: 'Start querying',
     emptySubtitle: 'Pick up where you left off, or start something new',

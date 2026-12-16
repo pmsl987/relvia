@@ -118,7 +118,8 @@ export function useWhereCompletion(options: {
   }
 
   /** First focus on an empty input opens the full column list — the
-   *  walk highlights its first row, Enter accepts it. */
+   *  walk highlights its first row; what Enter does with it is the
+   *  host's call (FilterBar's onColumnSelect). */
   function onFocus(event: FocusEvent): void {
     const el = event.target as HTMLInputElement
     if (el.value === '') {
@@ -159,9 +160,15 @@ export function useWhereCompletion(options: {
    *  cursor's suggestion instead of leaving the field; Enter runs
    *  whenever the walk has no cursor row (popup closed, or the pointer
    *  left and cleared it) — the primitive's Enter needs a cursor and
-   *  lands in the row's select handler otherwise. */
+   *  lands in the row's select handler otherwise. The walk's own Enter
+   *  preventDefaults the keydown before it selects, so a key it
+   *  already consumed never reaches this fallback as a run. */
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && (!active.value || highlighted.value === null)) {
+    if (
+      event.key === 'Enter' &&
+      !event.defaultPrevented &&
+      (!active.value || highlighted.value === null)
+    ) {
       event.preventDefault()
       onRun()
       return

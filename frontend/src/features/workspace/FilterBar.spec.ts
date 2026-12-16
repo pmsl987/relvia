@@ -25,7 +25,10 @@ const columns: ColumnMeta[] = [
 const wrappers: VueWrapper[] = []
 
 function mountBar(text: string): VueWrapper {
+  // attachTo: the primitive's Enter entry guards on the highlighted
+  // row's isConnected — a detached mount turns Enter into a no-op.
   const wrapper = mount(FilterBar, {
+    attachTo: document.body,
     props: { text, columns, relationColumns: [] },
     global: { plugins: [i18n] },
   })
@@ -46,5 +49,37 @@ describe('FilterBar', () => {
     await input.trigger('keydown', { key: 'Enter' })
     await flushPromises()
     expect(wrapper.emitted('run')?.[0]).toEqual(['price > 100'])
+  })
+
+  it('an empty field focused open runs on Enter — the auto-parked first row is not an accept', async () => {
+    const wrapper = mountBar('')
+    await flushPromises()
+    const input = wrapper.find('input')
+    await input.trigger('focus')
+    await flushPromises()
+    // the walk is live: the primitive parked its cursor on the first row
+    const parked = wrapper.find('[data-highlighted]')
+    expect(parked.exists()).toBe(true)
+    expect(parked.text()).toContain('id')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.emitted('run')?.[0]).toEqual([''])
+    // no column spliced in, whatever path the primitive's cursor took
+    expect((input.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('a walked-to row still accepts on Enter — only the parked first row runs', async () => {
+    const wrapper = mountBar('')
+    await flushPromises()
+    const input = wrapper.find('input')
+    await input.trigger('focus')
+    await flushPromises()
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(wrapper.find('[data-highlighted]').text()).toContain('price')
+    await input.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(wrapper.emitted('run')).toBeUndefined()
+    expect((input.element as HTMLInputElement).value).toBe('price')
   })
 })

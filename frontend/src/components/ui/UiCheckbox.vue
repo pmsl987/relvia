@@ -9,6 +9,11 @@
  */
 import { Check } from 'lucide-vue-next'
 import { CheckboxIndicator, CheckboxRoot } from 'reka-ui'
+import { useFormFieldLabel } from './formField'
+
+// Inside a labeled UiFormField row the control carries the row's id —
+// the label's `for` names it (the root is the labelable button).
+const field = useFormFieldLabel()
 
 withDefaults(
   defineProps<{
@@ -22,6 +27,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 <template>
   <CheckboxRoot
+    :id="field?.controlId"
     :model-value="modelValue"
     :disabled="disabled"
     class="group flex cursor-pointer items-center gap-1.5 text-xs text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-50"

@@ -20,6 +20,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from 'reka-ui'
+import { useFormFieldLabel } from './formField'
+
+// Inside a labeled UiFormField row the trigger carries the row's
+// control id — the label's `for` names it (the trigger is the
+// labelable button; the outer div keeps the caller's width attrs).
+const field = useFormFieldLabel()
 
 export interface SelectOption {
   value: string
@@ -108,6 +114,7 @@ function onInnerUpdate(value: string): void {
       @update:model-value="onInnerUpdate"
     >
       <SelectTrigger
+        :id="field?.controlId"
         class="group flex w-full cursor-pointer items-center gap-1 rounded outline-none disabled:cursor-not-allowed disabled:opacity-60"
         :style="buttonStyle"
         :class="[

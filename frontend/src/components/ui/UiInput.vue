@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { useTemplateRef } from 'vue'
+import { useFormFieldLabel } from './formField'
+
+// Inside a labeled UiFormField row the shell carries the row's control
+// id — the label's `for` names this input (outside a row it stays
+// unwired; a caller-passed id still wins over the wiring).
+const field = useFormFieldLabel()
 
 withDefaults(
   defineProps<{
@@ -61,6 +67,7 @@ defineExpose({ inputEl })
   <input
     v-if="bare"
     ref="inputEl"
+    :id="field?.controlId"
     :type="type"
     :value="modelValue"
     :placeholder="placeholder"
@@ -75,6 +82,7 @@ defineExpose({ inputEl })
   <input
     v-else
     ref="inputEl"
+    :id="field?.controlId"
     :type="type"
     :value="modelValue"
     :placeholder="placeholder"

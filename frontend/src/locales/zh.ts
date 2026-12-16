@@ -2,6 +2,10 @@ export default {
   app: {
     title: 'Relvia',
   },
+  toast: {
+    viewportLabel: '通知',
+    announcePrefix: '通知',
+  },
   workspace: {
     emptyTitle: '开始查询',
     emptySubtitle: '从上次停下的地方继续，或开始一段新的查询',
