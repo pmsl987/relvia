@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateInputPrefixTolerable, mergePanelTime, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
+import { applyPanelDatePick, dateInputPrefixTolerable, mergePanelTime, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
 
 // Fixed clock: 2026-11-22 14:30:05 local.
 const NOW = new Date(2026, 10, 22, 14, 30, 5)
@@ -35,10 +35,10 @@ describe('parseDateInput — date columns', () => {
     expect(parse('2026-11-22 10:00', 'date')).toBeNull() // time does not fit
     expect(parse('', 'date')).toBeNull()
     expect(parse('   ', 'date')).toBeNull()
-    // Year 0 is beyond the library's range: its leap-day rejects where
-    // the old hand-rolled table accepted it; the 28th still parses.
+    // Year 0 rejects outright: MySQL strict mode takes no such date,
+    // and the calendar library has no year 0 to render one with.
     expect(parse('0000-02-29', 'date')).toBeNull()
-    expect(parse('0000-02-28', 'date')).toBe('0000-02-28')
+    expect(parse('0000-02-28', 'date')).toBeNull()
   })
 
   it('expands the keywords', () => {
@@ -184,5 +184,27 @@ describe('mergePanelTime', () => {
 
   it('the now keyword resolves to the clock time', () => {
     expect(mergePanelTime('2026-01-02 10:00:00', 'now', NOW)).toBe('2026-01-02 14:30:05')
+  })
+})
+
+describe('applyPanelDatePick', () => {
+  it('a date column takes the picked date verbatim', () => {
+    expect(applyPanelDatePick('2026-11-22', 'date', '2026-12-01', NOW)).toBe('2026-12-01')
+  })
+
+  it('a datetime draft keeps its valid time part', () => {
+    expect(applyPanelDatePick('2026-11-22 09:15', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 09:15:00',
+    )
+    expect(applyPanelDatePick('14:30', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 14:30:00',
+    )
+  })
+
+  it('a datetime draft without a time starts at midnight', () => {
+    expect(applyPanelDatePick('', 'datetime', '2026-12-01', NOW)).toBe('2026-12-01 00:00:00')
+    expect(applyPanelDatePick('garbage', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 00:00:00',
+    )
   })
 })

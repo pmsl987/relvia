@@ -48,10 +48,11 @@ export function slotInView(
   return top < scrollTop + viewportHeight + rowHeight && top + rowHeight > scrollTop - rowHeight
 }
 
-/** Where a row's flight starts: its pre-move offset plus any residual
- *  motion it still carried. The residual is the mid-flight transform of
+/** Where a row's slide starts: its pre-move offset plus any residual
+ *  transform it still carried. The residual is the offset transform of
  *  the slot its content just left — carried over, a rapid swap chain
- *  (the active drag) glides instead of restarting every 28px step. */
+ *  (the active drag) slides smoothly instead of restarting every 28px
+ *  step. */
 export function slideFromOffset(
   oldIndex: number,
   newIndex: number,

@@ -61,7 +61,9 @@ function hms(date: Date): string {
 
 /** `2026-11-22`, `11/22`, `2026.11.2` → `YYYY-MM-DD`, or null. A
  *  two-part input is month-day in `now`'s year; the year must be four
- *  digits (two-digit years are ambiguity we refuse). */
+ *  digits (two-digit years are ambiguity we refuse) and never 0 —
+ *  MySQL strict mode takes no such date, and the calendar library has
+ *  no year 0 to render one with. */
 function parseDatePart(text: string, now: Date): string | null {
   const separator = DATE_SEPARATORS.find((candidate) => text.includes(candidate))
   if (separator === undefined) return null
@@ -78,7 +80,7 @@ function parseDatePart(text: string, now: Date): string | null {
     year = now.getFullYear()
     ;[month, day] = parts.map(Number) as [number, number]
   }
-  if (month < 1 || month > 12) return null
+  if (year < 1 || month < 1 || month > 12) return null
   if (day < 1 || day > daysInMonthOf(year, month)) return null
   return `${pad(year, 4)}-${pad(month)}-${pad(day)}`
 }
@@ -271,4 +273,19 @@ export function mergePanelTime(draft: string, timeText: string, now: Date): stri
       ? ''
       : draftParsed.normalized.slice(19)
   return `${date} ${time.normalized}${fraction}`
+}
+
+/** Merge a picked calendar date into the draft: a datetime draft
+ *  keeps its own valid time part (the calendar changed the date, not
+ *  the clock); a draft without one starts at midnight. */
+export function applyPanelDatePick(
+  draft: string,
+  kind: 'date' | 'datetime',
+  dateText: string,
+  now: Date,
+): string {
+  if (kind === 'date') return dateText
+  const parsed = parseDateInput(draft, 'datetime', now)
+  const time = parsed === null ? '00:00:00' : parsed.normalized.slice(11)
+  return `${dateText} ${time}`
 }

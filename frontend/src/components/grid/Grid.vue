@@ -52,13 +52,13 @@ import { DRAG_SPEED_X_PX, edgeRamp } from './contract'
 import type { GridInstance, RowTone } from './contract'
 import { walkSelectionBounds, type SelectionBounds } from './selectionBounds'
 import {
+  applyPanelDatePick,
   dateInputPrefixTolerable,
   dateYmd,
   mergePanelTime,
   parseDateInput,
   type DateInputKind,
 } from '@/lib/dateInput'
-import { applyPanelDatePick } from './interaction/calendarGrid'
 import { dateKindOf, comboOptionsOf, isCheckboxEditor, checkboxDisabledOf, textActionOf, type CellEditorFn } from './interaction/cellEditor'
 import { locateComboOption, moveComboHighlight } from './interaction/comboBoxList'
 import ComboCellOverlay from './interaction/ComboCellOverlay.vue'
@@ -1556,7 +1556,7 @@ function revealColumn(name: string): void {
   if (left < element.scrollLeft + paneWidth.value) target = Math.max(0, left - paneWidth.value)
   else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
   // The flash starts when the travel ends — starting it with the
-  // follow would spend it mid-flight, before the eye arrives.
+  // follow would leave it half over before the eye arrives.
   if (target !== element.scrollLeft) animateScroll(element, target, () => flashColumn(name))
   else flashColumn(name)
 }
