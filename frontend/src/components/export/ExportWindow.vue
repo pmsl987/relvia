@@ -222,14 +222,15 @@ const insertVerbOptions = computed<SegmentedOption[]>(() => [
   { value: 'replace', label: t('export.verbReplace') },
 ])
 
-// The batch field is free-typed: keep only digits, clamp past the
-// server cap (spec-api §8), and an empty field stays null — the wire
-// omits it and the server applies its own default.
+// The batch field is free-typed: keep only digits, clamp into the
+// server's 1–1000 range — 0 would fall back to the driver's default —
+// and an empty field stays null: the wire omits it and the server
+// applies its own default.
 const batchRowsText = computed({
   get: () => (batchRows.value === null ? '' : String(batchRows.value)),
   set: (value: string) => {
     const digits = value.replace(/\D/g, '')
-    batchRows.value = digits === '' ? null : Math.min(Number(digits), 1000)
+    batchRows.value = digits === '' ? null : Math.max(1, Math.min(Number(digits), 1000))
   },
 })
 
