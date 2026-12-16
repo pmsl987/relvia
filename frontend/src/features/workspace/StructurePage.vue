@@ -43,6 +43,7 @@ import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
+import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import StructurePlanPanel from './StructurePlanPanel.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
@@ -1582,35 +1583,40 @@ const planErrorTab = computed(() =>
            panel below inert (pointer-events off, the cursor carries
            the progress word). The row verbs and the commit verbs share
            the verb bar at the grid's foot (the data tab's), the row
-           drag handle lives in the grid's gutter -->
-      <div
-        class="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-muted px-2"
-        :class="edit.applying.value ? 'pointer-events-none' : ''"
-      >
-        <button
-          v-for="tab in tabs"
-          :key="tab"
-          class="relative flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
-          :class="
-            activeTab === tab
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-          "
-          @click="activeTab = tab"
+           drag handle lives in the grid's gutter. The strip is built
+           on the reka Tabs primitives (roving focus, arrows with
+           loop, Home/End, tablist aria; manual activation — Enter
+           switches, arrows only move the cursor); the content switch
+           stays the activeTab v-if chain below, the one panel whose
+           contents swap -->
+      <TabsRoot v-model="activeTab" activation-mode="manual">
+        <TabsList
+          class="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-muted px-2"
+          :class="edit.applying.value ? 'pointer-events-none' : ''"
         >
-          <span
-            v-if="planErrorTab === tab"
-            class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-error"
-          />
-          {{ t(`structure.tabs.${tab}`) }}
-        </button>
-      </div>
+          <TabsTrigger
+            v-for="tab in tabs"
+            :key="tab"
+            :value="tab"
+            class="relative flex h-5 cursor-pointer items-center rounded px-2 text-2xs text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground data-[state=active]:bg-accent data-[state=active]:text-foreground"
+          >
+            <span
+              v-if="planErrorTab === tab"
+              class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-error"
+            />
+            {{ t(`structure.tabs.${tab}`) }}
+          </TabsTrigger>
+        </TabsList>
+      </TabsRoot>
 
       <!-- upper region: the grid's main content (the working list) — the
            body of the tab, always open; grid tabs reserve the value
            editor's strip so the grid's scrollbar rides the panel's top
-           edge (non-grid tabs have no mirror cell and keep their height) -->
+           edge (non-grid tabs have no mirror cell and keep their height).
+           One tabpanel whose contents swap, named by the active tab -->
       <div
+        role="tabpanel"
+        :aria-label="t(`structure.tabs.${activeTab}`)"
         class="flex min-h-0 flex-1 flex-col"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
         :style="onGridTab && workspace.valueEditorOpen ? { marginBottom: workspace.valueEditorHeight + 'px' } : undefined"

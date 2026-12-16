@@ -369,7 +369,7 @@ function withSecondaryIndex(): void {
 async function openIndexesTab(wrapper: VueWrapper): Promise<void> {
   const pill = wrapper.findAll('button').find((button) => button.text() === '索引')
   if (!pill) throw new Error('the indexes pill not found')
-  await pill.trigger('click')
+  await pill.trigger('mousedown')
   await flushPromises()
 }
 
@@ -399,6 +399,20 @@ afterEach(async () => {
   await flushPromises()
   server.resetHandlers()
   server.close()
+})
+
+describe('the tab strip', () => {
+  it('carries the tablist semantics; selection follows the pressed pill', async () => {
+    const wrapper = await mountPage()
+    const triggers = wrapper.findAll('[role="tab"]')
+    expect(wrapper.find('[role="tablist"]').exists()).toBe(true)
+    expect(triggers).toHaveLength(6)
+    expect(triggers[0].attributes('aria-selected')).toBe('true')
+    await triggers[1].trigger('mousedown')
+    await flushPromises()
+    expect(triggers[1].attributes('aria-selected')).toBe('true')
+    expect(triggers[0].attributes('aria-selected')).toBe('false')
+  })
 })
 
 describe('the fields grid write verbs', () => {
@@ -668,6 +682,11 @@ describe('the fields grid write verbs', () => {
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(verbButton(wrapper, '停止')).toBeDefined()
     expect(verbButton(wrapper, '添加列')!.attributes('disabled')).toBeDefined()
+    // The tab strip's pin rides attribute fallthrough through the
+    // reka render chain — a primitive upgrade that drops it would let
+    // a running apply accept mouse tab switches again.
+    const tablist = wrapper.find('[role="tablist"]')
+    expect(tablist.classes()).toContain('pointer-events-none')
     await verbButton(wrapper, '停止')!.trigger('click')
     await flushPromises()
     expect(captured.cancels.length).toBeGreaterThan(0)
@@ -881,7 +900,7 @@ describe('the foreign keys grid write verbs', () => {
   async function openForeignKeysTab(wrapper: VueWrapper): Promise<void> {
     const pill = wrapper.findAll('button').find((button) => button.text() === '外键')
     if (!pill) throw new Error('the foreign keys pill not found')
-    await pill.trigger('click')
+    await pill.trigger('mousedown')
     await flushPromises()
   }
 
@@ -1025,7 +1044,7 @@ describe('the checks grid write verbs', () => {
   async function openChecksTab(wrapper: VueWrapper): Promise<void> {
     const pill = wrapper.findAll('button').find((button) => button.text() === '检查')
     if (!pill) throw new Error('the checks pill not found')
-    await pill.trigger('click')
+    await pill.trigger('mousedown')
     await flushPromises()
   }
 
@@ -1154,7 +1173,7 @@ describe('the triggers grid write verbs', () => {
   async function openTriggersTab(wrapper: VueWrapper): Promise<void> {
     const pill = wrapper.findAll('button').find((button) => button.text() === '触发器')
     if (!pill) throw new Error('the triggers pill not found')
-    await pill.trigger('click')
+    await pill.trigger('mousedown')
     await flushPromises()
   }
 
@@ -1233,7 +1252,7 @@ describe('the options form tab', () => {
   async function openOptionsTab(wrapper: VueWrapper): Promise<void> {
     const pill = wrapper.findAll('button').find((button) => button.text() === '选项')
     if (!pill) throw new Error('the options pill not found')
-    await pill.trigger('click')
+    await pill.trigger('mousedown')
     await flushPromises()
   }
 
