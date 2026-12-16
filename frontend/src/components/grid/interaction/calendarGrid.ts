@@ -6,7 +6,7 @@
  * not name).
  */
 
-import { dateYmd, parseDateInput } from '@/lib/dateInput'
+import { parseDateInput } from '@/lib/dateInput'
 
 export interface CalendarDay {
   /** 1–31 */
@@ -47,24 +47,4 @@ export function applyPanelDatePick(
   const parsed = parseDateInput(draft, 'datetime', now)
   const time = parsed === null ? '00:00:00' : parsed.normalized.slice(11)
   return `${dateText} ${time}`
-}
-
-/** Merge the panel's time row into a datetime draft: the row's text
- *  parses by the shared lenient time rules (the keywords included);
- *  the date part comes from the draft (today when the draft does not
- *  parse). A row without fractional seconds keeps the draft's own —
- *  the same never-narrow rule the main input honors. Null rejects:
- *  the draft keeps its time and the row rings. An empty
- *  `initialTime` revert rejects the same way, leaving the last valid
- *  time in place. */
-export function mergePanelTime(draft: string, timeText: string, now: Date): string | null {
-  const time = parseDateInput(timeText, 'time', now)
-  if (time === null) return null
-  const draftParsed = parseDateInput(draft, 'datetime', now)
-  const date = draftParsed === null ? dateYmd(now) : draftParsed.normalized.slice(0, 10)
-  const fraction =
-    time.normalized.includes('.') || draftParsed === null
-      ? ''
-      : draftParsed.normalized.slice(19)
-  return `${date} ${time.normalized}${fraction}`
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateInputPrefixTolerable, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
+import { dateInputPrefixTolerable, mergePanelTime, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
 
 // Fixed clock: 2026-11-22 14:30:05 local.
 const NOW = new Date(2026, 10, 22, 14, 30, 5)
@@ -35,6 +35,10 @@ describe('parseDateInput — date columns', () => {
     expect(parse('2026-11-22 10:00', 'date')).toBeNull() // time does not fit
     expect(parse('', 'date')).toBeNull()
     expect(parse('   ', 'date')).toBeNull()
+    // Year 0 is beyond the library's range: its leap-day rejects where
+    // the old hand-rolled table accepted it; the 28th still parses.
+    expect(parse('0000-02-29', 'date')).toBeNull()
+    expect(parse('0000-02-28', 'date')).toBe('0000-02-28')
   })
 
   it('expands the keywords', () => {
@@ -158,5 +162,27 @@ describe('dateInputPrefixTolerable — the red ring waits for typing', () => {
     expect(tolerable('2026-11-22 14:3', 'datetime')).toBe(true)
     expect(tolerable('2026-11-22 25:', 'datetime')).toBe(false)
     expect(tolerable('2026-13-01 10:', 'datetime')).toBe(false)
+  })
+})
+
+describe('mergePanelTime', () => {
+  it('replaces the clock and pads, keeping the draft fraction when the row has none', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00.500', '9:5', NOW)).toBe('2026-01-02 09:05:00.500')
+    expect(mergePanelTime('2026-01-02 10:00:00', '14:30:45.25', NOW)).toBe(
+      '2026-01-02 14:30:45.25',
+    )
+  })
+
+  it('a rejecting row text merges nothing', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', '25:00', NOW)).toBeNull()
+    expect(mergePanelTime('2026-01-02 10:00:00', '', NOW)).toBeNull()
+  })
+
+  it('a draft that does not parse rides today', () => {
+    expect(mergePanelTime('garbage', '9:5', NOW)).toBe('2026-11-22 09:05:00')
+  })
+
+  it('the now keyword resolves to the clock time', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', 'now', NOW)).toBe('2026-01-02 14:30:05')
   })
 })
