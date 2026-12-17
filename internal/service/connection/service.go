@@ -97,14 +97,11 @@ func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (s
 	return struct{}{}, nil
 }
 
-// LoadConfig returns a saved connection's config with its credential
-// attached; a missing credential means passwordless. Every dial site
-// (pooled or probe) resolves through this one path.
-func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, connectionID string) (domain.ConnConfig, error) {
-	config, err := store.GetConnection(ctx, connectionID)
-	if err != nil {
-		return domain.ConnConfig{}, err
-	}
+// attachStoredCredential fills the config's password from the secret
+// store: a stored credential rides in, a missing one dials passwordless,
+// and a failing store aborts with the coded conn.credential error — the
+// one switch every dial site resolves through.
+func attachStoredCredential(secrets secret.Store, config domain.ConnConfig) (domain.ConnConfig, error) {
 	password, err := secrets.Get(config.ID)
 	switch {
 	case err == nil:
@@ -113,9 +110,20 @@ func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, c
 		// No stored credential: connect passwordless.
 	default:
 		return domain.ConnConfig{}, domain.NewError(domain.ErrCodeConnCredential,
-			map[string]any{"id": connectionID}, err.Error())
+			map[string]any{"id": config.ID}, err.Error())
 	}
 	return config, nil
+}
+
+// LoadConfig returns a saved connection's config with its credential
+// attached; a missing credential means passwordless. Every dial site
+// (pooled or probe) resolves through this one path.
+func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, connectionID string) (domain.ConnConfig, error) {
+	config, err := store.GetConnection(ctx, connectionID)
+	if err != nil {
+		return domain.ConnConfig{}, err
+	}
+	return attachStoredCredential(secrets, config)
 }
 
 // Test dials the saved connection and reports liveness and true
@@ -136,15 +144,10 @@ func (service *Service) TestConfig(ctx context.Context, config domain.ConnConfig
 		return domain.ConnectionTestResult{}, err
 	}
 	if config.ID != "" && config.Password == "" {
-		password, err := service.secrets.Get(config.ID)
-		switch {
-		case err == nil:
-			config.Password = password
-		case errors.Is(err, secret.ErrNotFound):
-			// No stored credential: connect passwordless.
-		default:
-			return domain.ConnectionTestResult{}, domain.NewError(domain.ErrCodeConnCredential,
-				map[string]any{"id": config.ID}, err.Error())
+		var err error
+		config, err = attachStoredCredential(service.secrets, config)
+		if err != nil {
+			return domain.ConnectionTestResult{}, err
 		}
 	}
 	return probe(ctx, config)

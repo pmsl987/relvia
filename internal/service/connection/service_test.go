@@ -160,7 +160,15 @@ func TestSaveValidation(t *testing.T) {
 type flakySecret struct {
 	secret.Store
 	failSet    bool
+	failGet    bool
 	failDelete bool
+}
+
+func (flaky *flakySecret) Get(key string) (string, error) {
+	if flaky.failGet {
+		return "", errors.New("keyring down")
+	}
+	return flaky.Store.Get(key)
 }
 
 func (flaky *flakySecret) Set(key, value string) error {
@@ -424,6 +432,53 @@ func TestTestConfigDialsUnsavedConfig(t *testing.T) {
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeDriverDial {
 		t.Fatalf("wrong password must fail the dial, got %v", err)
+	}
+}
+
+// An existing ID with no stored credential dials passwordless — the
+// not-found read is a tolerated shape, not an error.
+func TestTestConfigDialsPasswordlessWhenNoCredentialStored(t *testing.T) {
+	relviadriver.Register(fakeDriver{name: "fake-open"})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	passwordless := validConfig()
+	passwordless.Password = ""
+	saved, err := service.Save(ctx, passwordless)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := service.secrets.Get(saved.ID); !errors.Is(err, secret.ErrNotFound) {
+		t.Fatalf("seed must store no credential: %v", err)
+	}
+
+	edit := validConfigWithID(saved.ID)
+	edit.Password = ""
+	if _, err := service.TestConfig(ctx, edit); err != nil {
+		t.Fatalf("a credential-less id must dial passwordless, got %v", err)
+	}
+}
+
+// A failing secret store aborts the dial with the coded conn.credential
+// error — an unavailable credential is not a passwordless dial.
+func TestTestConfigReportsCredentialStoreFailure(t *testing.T) {
+	relviadriver.Register(fakeDriver{name: "fake-open"})
+	base := newTestService(t)
+	flaky := &flakySecret{Store: base.secrets, failGet: true}
+	service := New(base.store, flaky, base.manager)
+	ctx := context.Background()
+
+	saved, err := base.Save(ctx, validConfig())
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	edit := validConfigWithID(saved.ID)
+	edit.Password = ""
+	_, err = service.TestConfig(ctx, edit)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnCredential {
+		t.Fatalf("expected conn.credential_unavailable, got %v", err)
 	}
 }
 
