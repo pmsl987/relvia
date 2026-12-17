@@ -261,7 +261,7 @@ export function report(run, base, historyRuns = history(run)) {
         '<tr><td>' +
         escape(name) +
         '<small>' +
-        run.config.sets[name].join(' × ') +
+        run.config.sets[name.replace(/-canvas$/, '')].join(' × ') +
         '</small></td><td>' +
         detail +
         '</td><td>' +

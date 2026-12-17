@@ -65,6 +65,7 @@ async function instrumentation() {
       'displayOrder',
       'onScroll',
     ],
+    'GridCanvas.vue': ['draw'],
     'cellSelection.ts': ['cellSetAdd', 'cellSetHas', 'cellSetSize'],
     'interaction/useCellInteraction.ts': ['rectangleCells', 'expandSelection', 'commitEdit'],
   }
@@ -75,7 +76,7 @@ async function instrumentation() {
       const path = id.split('/src/components/grid/')[1]
       const wanted = targets[path]
       if (!wanted) return
-      const vue = path === 'Grid.vue'
+      const vue = path === 'Grid.vue' || path === 'GridCanvas.vue'
       const start = vue ? source.indexOf('>', source.indexOf('<script setup')) + 1 : 0
       const end = vue ? source.indexOf('</script>', start) : source.length
       let code = source.slice(start, end)
@@ -111,7 +112,7 @@ async function instrumentation() {
           '\n' +
           code.slice(where)
       }
-      if (vue)
+      if (path === 'Grid.vue')
         code +=
           '\n' +
           track('hoveredRow,scrollLeft') +
@@ -125,7 +126,9 @@ async function instrumentation() {
 }
 
 async function bundleGrid(debug) {
-  const plugin = debug ? await instrumentation() : null
+  // Counters ship in every bundle: an uncaptured call costs two optional
+  // chains, and the results run captures only the canvas draw.
+  const plugin = await instrumentation()
   const bundle = await build({
     define: debug ? { 'process.env.NODE_ENV': JSON.stringify('development') } : undefined,
     logLevel: 'error',
@@ -185,7 +188,8 @@ function prepare({ name, size, width, pins, region }) {
   const { createApp, h, ref, shallowRef, createPinia, Star, Grid, useGridInstance, i18n } =
     window.fixture
   const [count, n] = size
-  const mixed = name === 'mixed'
+  const base = name.replace(/-canvas$/, '')
+  const mixed = base === 'mixed'
   const columns = Array.from({ length: n }, (_, i) => ({
     name: 'c' + i,
     type: 'VARCHAR',
@@ -223,7 +227,7 @@ function prepare({ name, size, width, pins, region }) {
   const rows = shallowRef(data)
   const order = ref(columns.map((c) => c.name))
   const widths = ref(
-    width === 72 || name === 'dense' ? Object.fromEntries(columns.map((c) => [c.name, 72])) : {},
+    width === 72 || base === 'dense' ? Object.fromEntries(columns.map((c) => [c.name, 72])) : {},
   )
   const edits = []
   let app
@@ -337,7 +341,16 @@ function prepare({ name, size, width, pins, region }) {
   }
   state.start = async (label) => {
     await tick()
-    const capture = (state.capture = { frames: [], latency: [], start: performance.now() })
+    // Only the canvas draw is captured: the other instrumented wrappers
+    // see no metric and stay at optional-chain cost.
+    const capture = (state.capture = {
+      frames: [],
+      latency: [],
+      start: performance.now(),
+      calls: { draw: { count: 0, ms: 0 } },
+      changes: {},
+      triggers: {},
+    })
     let previous = capture.start
     const sample = () => {
       if (state.capture !== capture) return
@@ -364,6 +377,7 @@ function prepare({ name, size, width, pins, region }) {
       duration: performance.now() - capture.start,
       nodes: document.getElementsByTagName('*').length,
       cells: document.querySelectorAll('[data-cell]').length,
+      counts: state.counts ?? null,
     }
   }
 }
@@ -397,7 +411,8 @@ async function drag(from, to) {
 }
 
 async function exercise(name, round) {
-  const [count, n] = sets[name]
+  const canvas = name.endsWith('-canvas')
+  const [count, n] = sets[name.replace(/-canvas$/, '')]
   const trace = []
   const record = (e) => trace.push(...e.value)
   const file = name + '-' + round + '.json.gz'
@@ -413,7 +428,7 @@ async function exercise(name, round) {
     await action()
     const data = await page.evaluate((k) => window.bench.stop(k), label)
     const after = await metrics()
-    const valid = await page.evaluate(check, { count, n, label })
+    const valid = await page.evaluate(check, { count, n, label, canvas })
     if (!valid || errors.length || !data.frames.length)
       throw Error(name + '/' + label + ' verification failed ' + errors.join('; '))
     const sample = { name, round, label, file, ...data, heap: after.JSHeapUsedSize / 1048576 }
@@ -427,7 +442,17 @@ async function exercise(name, round) {
     await measure(
       'mount',
       () => page.evaluate(() => window.bench.mount()),
-      () => !!document.querySelector('[data-cell="0,0"]'),
+      ({ canvas }) => {
+        if (!canvas) return !!document.querySelector('[data-cell="0,0"]')
+        const c = document.querySelector('canvas')
+        const v = window.bench.engine().viewport
+        if (!c) throw Error('no canvas element')
+        if (!(c.width > 0)) throw Error('canvas bitmap empty')
+        const t = c.style.transform
+        const want = `translate(${v.scrollLeft}px, ${v.scrollTop}px)`
+        if (t !== want) throw Error('canvas transform ' + JSON.stringify(t) + ' != ' + want)
+        return true
+      },
     )
     // Window-swap pacing: a real fling moves ~10 rows or ~2 columns per
     // frame, so every frame re-renders the virtual window. One-row steps
@@ -451,8 +476,16 @@ async function exercise(name, round) {
             },
             { x, y, steps },
           ),
-        ({ label }) => {
+        ({ label, canvas }) => {
           const v = window.bench.engine().viewport
+          if (canvas) {
+            const c = document.querySelector('canvas')
+            const glued =
+              !!c &&
+              c.width > 0 &&
+              c.style.transform === `translate(${v.scrollLeft}px, ${v.scrollTop}px)`
+            return label === 'horizontal' ? v.scrollLeft > 0 && glued : v.scrollTop > 0 && glued
+          }
           const origin = document.querySelector('[data-cell="0,0"]')
           return label === 'horizontal'
             ? v.scrollLeft > 0 &&
@@ -469,12 +502,60 @@ async function exercise(name, round) {
           const v = window.bench.engine().viewport
           v.scrollTo(v.scrollWidth, v.scrollHeight)
         }),
-      ({ count, n }) =>
-        !!document.querySelector('[data-cell="' + (count - 1) + ',' + (n - 1) + '"]'),
+      ({ count, n, canvas }) => {
+        if (!canvas)
+          return !!document.querySelector('[data-cell="' + (count - 1) + ',' + (n - 1) + '"]')
+        const v = window.bench.engine().viewport
+        const c = document.querySelector('canvas')
+        if (v.scrollTop <= 0) throw Error('scrollTop ' + v.scrollTop)
+        // The clamped stop sits a scrollbar-gutter short of the exact
+        // maximum — assert arrival, not the exact pixel.
+        if (Math.abs(v.scrollTop - (v.scrollHeight - v.clientHeight)) > 20)
+          throw Error('scrollTop ' + v.scrollTop + ' vs max ' + (v.scrollHeight - v.clientHeight))
+        if (Math.abs(v.scrollLeft - (v.scrollWidth - v.clientWidth)) > 20)
+          throw Error('scrollLeft ' + v.scrollLeft + ' vs max ' + (v.scrollWidth - v.clientWidth))
+        // Large pixel values serialize in exponent notation on readback —
+        // compare the numbers with a magnitude-scaled tolerance.
+        const t = (c && c.style.transform) || ''
+        const m = /translate\((-?[\d.e+-]+)px,\s*(-?[\d.e+-]+)px\)/.exec(t)
+        const tol = (x) => Math.max(1, Math.abs(x) * 1e-5)
+        if (
+          !m ||
+          Math.abs(+m[1] - v.scrollLeft) > tol(v.scrollLeft) ||
+          Math.abs(+m[2] - v.scrollTop) > tol(v.scrollTop)
+        )
+          throw Error(
+            'canvas transform ' + JSON.stringify(t) + ' vs viewport ' + v.scrollLeft + ', ' + v.scrollTop,
+          )
+        return true
+      },
     )
+    const boxOf = (r, c) =>
+      canvas
+        ? page.evaluate(
+            ([r, c]) => {
+              const header = document.querySelector('[data-col="' + c + '"]')
+              const viewport = document.querySelector('.overflow-auto[tabindex="-1"]')
+              if (!header || !viewport) return null
+              const hb = header.getBoundingClientRect()
+              const vb = viewport.getBoundingClientRect()
+              return {
+                x: hb.left,
+                y: vb.top + r * 28 - viewport.scrollTop,
+                width: hb.width,
+                height: 28,
+              }
+            },
+            [r, c],
+          )
+        : cell(r, c).boundingBox()
+    const clickCellAt = async (r, c) => {
+      const b = await boxOf(r, c)
+      await mouse.click(b.x + Math.min(20, b.width / 2), b.y + 14)
+    }
     await reset()
     await mouse.move(1, 1)
-    const box = await cell(1, 1).boundingBox()
+    const box = await boxOf(1, 1)
     await measure(
       'hover',
       async () => {
@@ -500,8 +581,13 @@ async function exercise(name, round) {
       await measure(
         'click',
         async () => {
-          await click(1, 1)
-          await click(2, 1)
+          if (canvas) {
+            await clickCellAt(1, 1)
+            await clickCellAt(2, 1)
+          } else {
+            await click(1, 1)
+            await click(2, 1)
+          }
         },
         () => {
           const grid = window.bench.engine()
@@ -525,7 +611,8 @@ async function exercise(name, round) {
           window.bench.engine().viewport.scrollTop > 0,
       )
       await reset()
-      await click(1, 1)
+      if (canvas) await clickCellAt(1, 1)
+      else await click(1, 1)
       await measure(
         'edit',
         async () => {
@@ -540,7 +627,12 @@ async function exercise(name, round) {
       await measure(
         'cancel',
         async () => {
-          await cell(3, 1).dblclick()
+          if (canvas) {
+            const b = await boxOf(3, 1)
+            await mouse.dblclick(b.x + Math.min(20, b.width / 2), b.y + 14)
+          } else {
+            await cell(3, 1).dblclick()
+          }
           await page.keyboard.type('abort')
           await key('Escape')
         },
@@ -954,8 +1046,15 @@ try {
       throw Error('Vue hooks not active')
     report(run)
   } else {
-    for (const name of names) {
-      await page.evaluate(prepare, { name, size: sets[name] })
+    // The quick run's A/B: text datasets twice, DOM body then canvas.
+    const datasets = quick
+      ? names.flatMap((name) => [
+          [name, sets[name]],
+          [name + '-canvas', sets[name], 'canvas'],
+        ])
+      : names.map((name) => [name, sets[name]])
+    for (const [name, size, region] of datasets) {
+      await page.evaluate(prepare, { name, size, region })
       await page.evaluate(async (steps) => {
         window.benchSteps = steps
         window.bench.mount()
@@ -965,10 +1064,10 @@ try {
       for (let round = 1; round <= rounds; round++) {
         console.log(name, round)
         await page.evaluate(() => window.bench.dispose())
-        await page.evaluate(prepare, { name, size: sets[name] })
+        await page.evaluate(prepare, { name, size, region })
         await exercise(name, round)
       }
-      if (name !== names.at(-1)) {
+      if (name !== datasets.at(-1)[0]) {
         await page.reload()
         await page.waitForFunction(() => !!window.fixture)
       }
