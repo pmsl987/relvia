@@ -85,19 +85,6 @@ func (s *Store) SaveConnection(ctx context.Context, config domain.ConnConfig) er
 	return nil
 }
 
-// DeleteConnection removes a connection by ID.
-func (s *Store) DeleteConnection(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM connections WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete connection: %w", err)
-	}
-	if deleted, _ := result.RowsAffected(); deleted == 0 {
-		return domain.NewError(domain.ErrCodeConnNotFound, map[string]interface{}{"id": id}, "")
-	}
-	return nil
-}
-
 // DeleteConnectionCascade removes a connection together with its dependent
 // rows (relations, ER layouts) in one transaction — a partial failure
 // leaves everything intact instead of orphaning dependents.

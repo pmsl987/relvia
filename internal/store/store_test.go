@@ -60,13 +60,13 @@ func TestConnectionCRUD(t *testing.T) {
 		t.Fatalf("upsert duplicated rows: %d", len(list))
 	}
 
-	if err := store.DeleteConnection(ctx, config.ID); err != nil {
+	if err := store.DeleteConnectionCascade(ctx, config.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := store.GetConnection(ctx, config.ID); !isNotFound(t, err) {
 		t.Fatalf("expected conn.not_found, got %v", err)
 	}
-	if err := store.DeleteConnection(ctx, config.ID); !isNotFound(t, err) {
+	if err := store.DeleteConnectionCascade(ctx, config.ID); !isNotFound(t, err) {
 		t.Fatalf("delete missing should report conn.not_found, got %v", err)
 	}
 

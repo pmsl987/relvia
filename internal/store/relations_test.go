@@ -39,8 +39,11 @@ func TestRelationCRUD(t *testing.T) {
 	if err := store.DeleteRelation(ctx, relation.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
-	if _, err := store.GetRelation(ctx, relation.ID); !isRelationNotFound(t, err) {
-		t.Fatalf("expected relation.not_found, got %v", err)
+	// The deleted relation leaves the production read path — the one
+	// relation-by-id read the store ever exposed was the test-only
+	// getter this assertion replaced.
+	if list, err := store.ListRelations(ctx); err != nil || len(list) != 0 {
+		t.Fatalf("deleted relation must leave the list: %v, %+v", err, list)
 	}
 }
 
@@ -90,10 +93,4 @@ func TestDeleteConnectionCascade(t *testing.T) {
 	if _, err := store.GetConnection(ctx, "conn-x"); !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnNotFound {
 		t.Fatalf("conn-x not deleted: %v", err)
 	}
-}
-
-func isRelationNotFound(t *testing.T, err error) bool {
-	t.Helper()
-	var coded *domain.Error
-	return errors.As(err, &coded) && coded.Code == domain.ErrCodeRelationNotFound
 }

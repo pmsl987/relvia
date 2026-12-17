@@ -33,18 +33,6 @@ func (s *Store) ListRelations(ctx context.Context) ([]domain.Relation, error) {
 	return relations, rows.Err()
 }
 
-// GetRelation returns one relation by ID.
-func (s *Store) GetRelation(ctx context.Context, id string) (domain.Relation, error) {
-	row := s.db.QueryRowContext(ctx,
-		`SELECT `+relationColumns+` FROM relations WHERE id = ?`, id)
-	relation, err := scanRelation(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Relation{}, domain.NewError(domain.ErrCodeRelationNotFound,
-			map[string]any{"id": id}, "")
-	}
-	return relation, err
-}
-
 // SaveRelation inserts or updates a relation (upsert by ID).
 func (s *Store) SaveRelation(ctx context.Context, relation domain.Relation) error {
 	now := time.Now().UTC().Format(time.RFC3339)
