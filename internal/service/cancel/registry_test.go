@@ -137,12 +137,13 @@ func TestCallRefusesAnIdAlreadyInFlight(t *testing.T) {
 
 	registry.Cancel("q-1")
 	close(release)
-	if err := <-done; err == nil {
+	firstErr := <-done
+	if firstErr == nil {
 		t.Fatal("the first call must have been cancellable")
 	}
 	var first *domain.Error
-	if !errors.As(err, &first) || first.Code != domain.ErrCodeQueryCancelled {
-		t.Fatalf("the surviving call must stay on the wire contract, got %v", err)
+	if !errors.As(firstErr, &first) || first.Code != domain.ErrCodeQueryCancelled {
+		t.Fatalf("the surviving call must stay on the wire contract, got %v", firstErr)
 	}
 }
 
