@@ -32,6 +32,13 @@ describe('visibleColumnRange', () => {
     expect(visibleColumnRange(offsets, 10_000, 300, 2)).toEqual({ start: 4, end: 6 })
   })
 
+  it('assigns a point on a shared edge to the next column and excludes the trailing edge', () => {
+    const columnAt = (x: number) => visibleColumnRange(offsets, x, 0, 0).start
+    expect(columnAt(399.5)).toBe(2)
+    expect(columnAt(400)).toBe(3)
+    expect(columnAt(700)).toBe(offsets.length - 1)
+  })
+
   it('returns an empty window for no columns', () => {
     expect(visibleColumnRange([0], 0, 300, 2)).toEqual({ start: 0, end: 0 })
   })

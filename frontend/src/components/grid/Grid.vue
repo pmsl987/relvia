@@ -70,6 +70,7 @@ import {
   orderedDisplayColumns,
   ROW_HEIGHT,
   scrolledColumnRange,
+  visibleColumnRange,
 } from './columnSizing'
 import { parseTransformY, slotInView, slideFromOffset } from './rowMotion'
 import { overlayPosition } from './overlayAnchor'
@@ -429,36 +430,44 @@ function stageEditValue(row: number, column: number, text: string, readOnly: boo
   if (input.value !== marked) input.value = marked
   input.readOnly = readOnly
 }
-/** Scroll a cell into view; scrollIntoView knows nothing of the
- *  sticky pane — a cell it parks at the viewport's left edge sits
- *  hidden behind the pane. Shift the view until the cell clears it
- *  (frozen cells are pinned — their rect already sits past the pane). */
+// The bottom pixel belongs to the row divider and cannot receive cell events.
+const CELL_HEIGHT = ROW_HEIGHT - 1
+
+/** Use live scroll offsets. The virtual column window only updates when a column enters or leaves. */
 function scrollCellIntoView(row: number, column: number): void {
   const container = viewport.value
-  const cell = container?.querySelector(`[data-cell="${row},${column}"]`)
-  if (!cell || !container) return
-  cell.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  const slot = slotOfData.value.get(column)
+  if (!container || slot === undefined || row < 0 || row >= props.rows.length) return
+  const top = row * ROW_HEIGHT
+  const bottom = top + CELL_HEIGHT
+  if (top < container.scrollTop) container.scrollTop = top
+  else if (bottom > container.scrollTop + container.clientHeight) {
+    container.scrollTop = bottom - container.clientHeight
+  }
+  const target = columnScrollTarget(container, slot)
+  if (target !== container.scrollLeft) container.scrollLeft = target
+}
+
+function columnScrollTarget(container: HTMLElement, slot: number): number {
+  const { scrollLeft, clientWidth } = container
   const inset = paneWidth.value
-  if (inset > 0) {
-    const rel = cell.getBoundingClientRect().left - container.getBoundingClientRect().left
-    if (rel < inset) container.scrollLeft -= inset - rel
+  if (slot < pinnedCount.value || inset >= clientWidth) return scrollLeft
+  const left = offsets.value[slot]
+  const right = offsets.value[slot + 1]
+  if (left < scrollLeft + inset) return left - inset
+  if (right > scrollLeft + clientWidth) {
+    // An oversized column can only expose one edge. Keep its start clear of the frozen pane.
+    return Math.min(left - inset, right - clientWidth)
   }
+  return scrollLeft
 }
-/** The first rendered, non-deleted row of a column — rendered cells
- *  carry identity keys, so the query reads the virtualizer's own
- *  window without reaching into it. */
+
 function topRenderedRow(column: number): number | null {
-  const nodes = viewport.value?.querySelectorAll(`[data-cell$=",${column}"]`)
-  if (!nodes?.length) return null
-  let top: number | null = null
-  for (const node of nodes) {
-    const key = (node as HTMLElement).dataset.cell ?? ''
-    const row = Number(key.slice(0, key.indexOf(',')))
-    if (Number.isNaN(row) || props.deletedRows?.has(row)) continue
-    if (top === null || row < top) top = row
-  }
-  return top
+  if (!viewport.value || !gridCells.value.some(view => view.index === column)) return null
+  const rows = virtualizer.value.getVirtualItems()
+  return rows.find(row => !props.deletedRows?.has(row.index))?.index ?? null
 }
+
 function focusViewport(): void {
   viewport.value?.focus({ preventScroll: true })
 }
@@ -474,22 +483,28 @@ function scrollBy(dx: number, dy: number): void {
   container.scrollLeft += dx
   container.scrollTop += dy
 }
-/** The cell under a client point, clamped into the scrollport minus
- *  its bars — a fling past the edge reads as its edge row (a drag may
- *  leave the viewport). */
+/** During drag selection, a pointer outside the scrollport continues selecting at its edge. */
 function hitTest(x: number, y: number): { row: number; column: number } | null {
   const container = viewport.value
-  if (!container) return null
+  if (!container || !container.clientWidth || !container.clientHeight) return null
   const rect = container.getBoundingClientRect()
-  const hBar = container.offsetHeight - container.clientHeight
-  const vBar = container.offsetWidth - container.clientWidth
-  const cx = Math.min(Math.max(x, rect.left), rect.right - vBar - 1)
-  const cy = Math.min(Math.max(y, rect.top), rect.bottom - hBar - 1)
-  const element = document.elementFromPoint(cx, cy)
-  const cell = (element as HTMLElement | null)?.closest('[data-cell]')
-  if (!cell) return null
-  const [row, column] = (cell.getAttribute('data-cell') ?? '').split(',').map(Number)
-  return Number.isInteger(row) && Number.isInteger(column) ? { row, column } : null
+  const dx = Math.min(Math.max(x - rect.left, 0), container.clientWidth - 1)
+  const dy = Math.min(Math.max(y - rect.top, 0), container.clientHeight - 1)
+  return cellAt(container, dx, dy)
+}
+
+/** Resolve a point relative to the scrollport. Only drag selection clamps outside points. */
+function cellAt(container: HTMLElement, dx: number, dy: number) {
+  if (dx < 0 || dy < 0 || dx >= container.clientWidth || dy >= container.clientHeight) return null
+  const contentY = dy + container.scrollTop
+  const row = Math.floor(contentY / ROW_HEIGHT)
+  if (row >= props.rows.length || contentY % ROW_HEIGHT >= CELL_HEIGHT) return null
+
+  const contentX = dx < paneWidth.value ? dx : dx + container.scrollLeft
+  // A zero-width window starts at the column containing the point.
+  const slot = visibleColumnRange(offsets.value, contentX, 0, 0).start
+  const view = shownColumns.value[slot]
+  return view ? { row, column: view.index } : null
 }
 
 /**
@@ -848,17 +863,17 @@ const chipText = computed(() => {
   return resolution.normalized !== editDraft.value ? resolution.normalized : null
 })
 
-/** The query channel's cell geometry: the current client rect of the
- *  cell at (row, raw index), null when the row is not rendered
- *  (virtualization) or the session has moved on. */
-function cellRect(
-  row: number,
-  column: number,
-): { left: number; top: number; right: number; bottom: number } | null {
-  const el = viewport.value?.querySelector(`[data-cell="${row},${column}"]`)
-  if (!(el instanceof HTMLElement)) return null
-  const rect = el.getBoundingClientRect()
-  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+/** Return the full anchor box, including any portion clipped by the scrollport or frozen pane. */
+function cellRect(row: number, column: number) {
+  const container = viewport.value
+  const view = gridCells.value.find(view => view.index === column)
+  if (!container || !view) return null
+  const rows = virtualizer.value.getVirtualItems()
+  if (!rows.length || row < rows[0].index || row > rows[rows.length - 1].index) return null
+  const rect = container.getBoundingClientRect()
+  const left = rect.left + view.left - (view.pinned ? 0 : container.scrollLeft)
+  const top = rect.top + row * ROW_HEIGHT - container.scrollTop
+  return { left, top, right: left + view.width, bottom: top + CELL_HEIGHT }
 }
 
 /** Hidden until placed: the overlay renders unpositioned but sized
@@ -1548,13 +1563,7 @@ function revealColumn(name: string): void {
     flashColumn(name)
     return
   }
-  const left = offsets.value[slot]
-  const right = left + columnWidths.value[slot]
-  let target = element.scrollLeft
-  // The left stop clears the pane, not the viewport edge — stopping
-  // flush against it would park the column under the pane.
-  if (left < element.scrollLeft + paneWidth.value) target = Math.max(0, left - paneWidth.value)
-  else if (right > element.scrollLeft + element.clientWidth) target = right - element.clientWidth
+  const target = columnScrollTarget(element, slot)
   // The flash starts when the travel ends — starting it with the
   // follow would leave it half over before the eye arrives.
   if (target !== element.scrollLeft) animateScroll(element, target, () => flashColumn(name))
