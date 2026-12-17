@@ -425,11 +425,7 @@ func resolveKeysetKey(ctx context.Context, db *sql.DB, spec domain.QuerySpec) ([
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY ordinal_position`, spec.Schema, spec.Table)
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return nil, false, err // see the query funnel: cancellation stays itself
-		}
-		return nil, false, domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+		return nil, false, conn.classifyQueryError(err)
 	}
 	defer rows.Close()
 	type columnMeta struct{ nullable, key string }
@@ -446,11 +442,7 @@ func resolveKeysetKey(ctx context.Context, db *sql.DB, spec domain.QuerySpec) ([
 		}
 	}
 	if err := rows.Err(); err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return nil, false, err // see the query funnel: cancellation stays itself
-		}
-		return nil, false, domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+		return nil, false, conn.classifyQueryError(err)
 	}
 	if len(primaryKey) == 0 {
 		return nil, true, nil
@@ -516,12 +508,7 @@ func exportKeyset(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 		pageLease = lease
 		rows, err := lease.Conn().QueryContext(ctx, query, args...)
 		if err != nil {
-			err = mapKilled(err)
-			if errors.Is(err, context.Canceled) {
-				return 0, err // see the query funnel: cancellation stays itself
-			}
-			return 0, domain.NewError(domain.ErrCodeDriverQuery,
-				nil, err.Error())
+			return 0, conn.classifyQueryError(err)
 		}
 
 		if !began {
@@ -614,12 +601,7 @@ func exportStream(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domai
 	defer lease.close()
 	rows, err := lease.Conn().QueryContext(ctx, query, args...)
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return 0, err // see the query funnel: cancellation stays itself
-		}
-		return 0, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		return 0, conn.classifyQueryError(err)
 	}
 	defer rows.Close()
 

@@ -26,6 +26,19 @@ func (conn *Conn) wrapQueryError(err error) error {
 		nil, err.Error())
 }
 
+// classifyQueryError normalizes a failed watched statement: a killed
+// statement reads as its context outcome, and cancellation escapes as
+// the context error itself — the query service maps it to
+// query.cancelled. Everything surviving classifies through
+// wrapQueryError.
+func (conn *Conn) classifyQueryError(err error) error {
+	err = mapKilled(err)
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return conn.wrapQueryError(err)
+}
+
 // catalogExecutor is the query surface shared by *sql.DB and *sql.Conn,
 // so one catalog read serves both the pinned structure connection and
 // the pool the info panel reads through.
@@ -45,11 +58,7 @@ func (conn *Conn) showCreateTable(ctx context.Context, exec catalogExecutor, sch
 	rows, err := exec.QueryContext(ctx,
 		"SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return "", err
-		}
-		return "", conn.wrapQueryError(err)
+		return "", conn.classifyQueryError(err)
 	}
 	defer rows.Close()
 	if !rows.Next() {

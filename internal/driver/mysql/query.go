@@ -3,7 +3,6 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -106,14 +105,9 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return nil
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			// Cancellation escapes the coding funnels as the context
-			// error itself; the query service maps it to query.cancelled.
-			return domain.Result{}, err
-		}
-		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		// Cancellation escapes the coding funnels as the context
+		// error itself; the query service maps it to query.cancelled.
+		return domain.Result{}, conn.classifyQueryError(err)
 	}
 	if spec.IncludeTotal {
 		total, err := conn.countRows(ctx, spec, where, args)
@@ -245,12 +239,7 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 		return leased.QueryRowContext(ctx, query, args...).Scan(&total)
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return 0, err // see the query funnel: cancellation stays itself
-		}
-		return 0, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		return 0, conn.classifyQueryError(err) // cancellation stays itself
 	}
 	return total, nil
 }
@@ -369,12 +358,7 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 		return nil
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return domain.Result{}, err // see the query funnel: cancellation stays itself
-		}
-		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		return domain.Result{}, conn.classifyQueryError(err) // cancellation stays itself
 	}
 	return result, nil
 }
