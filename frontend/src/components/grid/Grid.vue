@@ -75,6 +75,7 @@ import {
 import { parseTransformY, slotInView, slideFromOffset } from './rowMotion'
 import { overlayPosition } from './overlayAnchor'
 import DateCellOverlay from './interaction/DateCellOverlay.vue'
+import GridCanvas from './GridCanvas.vue'
 const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
@@ -160,11 +161,16 @@ const props = withDefaults(defineProps<{
    *  its flips. */
   headerTypes?: boolean
   headerComments?: boolean
+  /** The body's renderer: the DOM row v-for (default) or the canvas
+   *  bitmap. `canvas` is the phase-4 experimental region — text
+   *  columns only until the icon/checkbox overlays land. */
+  dataRegion?: 'dom' | 'canvas'
 }>(), {
   cornerMenu: true,
   rowNumbers: undefined,
   headerTypes: undefined,
   headerComments: undefined,
+  dataRegion: 'dom',
 })
 
 const emit = defineEmits<{
@@ -969,6 +975,15 @@ const virtualizer = useVirtualizer(
     overscan: 8,
   })),
 )
+
+/** The row window, hoisted once — the gutter and the body iterate the
+ *  same list (the canvas region consumes it as its paint window). */
+const virtualRows = computed(() => virtualizer.value?.getVirtualItems() ?? [])
+
+/** The canvas body replaces the DOM row v-for; every other layer (the
+ *  editor overlay, the selection boxes, the event routing) is
+ *  region-blind and stays as-is. */
+const canvasBody = computed(() => props.dataRegion === 'canvas')
 
 /** Force one virtualizer re-sync (fresh mount, KeepAlive re-attach)
  *  through the adapter's own options-change entry point. Upstream
@@ -2415,7 +2430,7 @@ defineExpose({
           :style="{ height: virtualizer.getTotalSize() + 'px' }"
         >
           <template
-            v-for="virtualRow in virtualizer.getVirtualItems()"
+            v-for="virtualRow in virtualRows"
             :key="virtualRow.index"
           >
             <!-- the drag-handle gutter: the host's row-move verb starts
@@ -2508,13 +2523,29 @@ defineExpose({
         v-else
         :style="{ height: virtualizer.getTotalSize() + (bottomPad ?? 0) + 'px', width: contentWidth + 'px', position: 'relative' }"
       >
+        <!-- The canvas bitmap is the content's first child: the overlay
+             layers below it (selection boxes, the editor) paint above
+             it by DOM order. -->
+        <GridCanvas
+          v-if="canvasBody"
+          :viewport="viewport"
+          :rows="rows"
+          :grid-cells="gridCells"
+          :virtual-rows="virtualRows"
+          :focused-cell="focusedCell"
+          :decorations="bodyDecorations"
+          :preview-text="previewText"
+          :changed-cells="changedCells"
+          :deleted-rows="deletedRows"
+        />
+        <template v-if="!canvasBody">
         <!-- Rows position by `top`, not transform: a transformed row is
              a stacking context, and the frozen cells' z-index (the pane
              sits above scrolled content) would stay trapped inside it.
              The row is flex so the pinned cells (sticky = in-flow) lay
              out left-to-right at their column offsets. -->
         <div
-          v-for="virtualRow in virtualizer.getVirtualItems()"
+          v-for="virtualRow in virtualRows"
           :key="virtualRow.index"
           :data-index="virtualRow.index"
           class="absolute left-0 top-0 flex w-full border-b border-(--grid-line) font-mono text-data"
@@ -2657,6 +2688,7 @@ defineExpose({
             </template>
           </div>
         </div>
+        </template>
         <!-- Keep the first press and release on the original cell until the drag ends.
              Later presses inside the input use the browser's native text selection. -->
         <div
