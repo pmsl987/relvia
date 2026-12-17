@@ -64,34 +64,19 @@ type QuerySpec struct {
 }
 
 // UnmarshalJSON decodes the filter through its kind discriminator; the
-// interface field itself has no default decoding.
+// interface field itself has no default decoding. The alias carries the
+// fields and tags but not this method (no recursion), and the raw
+// shadow field keeps the interface field out of the default decode.
 func (spec *QuerySpec) UnmarshalJSON(data []byte) error {
+	type alias QuerySpec
 	var wire struct {
-		ConnID       string          `json:"conn_id"`
-		Schema       string          `json:"schema"`
-		Table        string          `json:"table"`
-		Columns      []string        `json:"columns"`
-		Where        string          `json:"where"`
-		Filter       json.RawMessage `json:"filter"`
-		Order        []OrderTerm     `json:"order"`
-		Cursor       *Cursor         `json:"cursor"`
-		Page         Page            `json:"page"`
-		QueryID      string          `json:"query_id"`
-		IncludeTotal bool            `json:"include_total"`
+		alias
+		Filter json.RawMessage `json:"filter"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	spec.ConnID = wire.ConnID
-	spec.Schema = wire.Schema
-	spec.Table = wire.Table
-	spec.Columns = wire.Columns
-	spec.Where = wire.Where
-	spec.Order = wire.Order
-	spec.Cursor = wire.Cursor
-	spec.Page = wire.Page
-	spec.QueryID = wire.QueryID
-	spec.IncludeTotal = wire.IncludeTotal
+	*spec = QuerySpec(wire.alias)
 	if len(wire.Filter) > 0 && string(wire.Filter) != "null" {
 		node, err := ParseFilterNode(wire.Filter)
 		if err != nil {

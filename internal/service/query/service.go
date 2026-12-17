@@ -229,6 +229,17 @@ func (service *Service) applyOnce(ctx context.Context, request ApplyChangesReque
 	return result, err
 }
 
+// exportTail is ExportRequest's own field set, apart from the embedded
+// QuerySpec whose UnmarshalJSON would otherwise consume the whole
+// document. A named tail gives every new request field one home: it
+// joins the decode by being declared, with no mirror list to forget.
+type exportTail struct {
+	Format   string               `json:"format"`
+	Path     string               `json:"path"`
+	Filename string               `json:"filename,omitempty"`
+	Options  domain.ExportOptions `json:"options"`
+}
+
 // ExportRequest is the wire form of one file export: the query spec
 // (the tab's filter and order) plus the target format, path, and
 // encoding options. The path comes from the client's save dialog; the
@@ -237,31 +248,20 @@ func (service *Service) applyOnce(ctx context.Context, request ApplyChangesReque
 // token, with Filename naming the attachment.
 type ExportRequest struct {
 	domain.QuerySpec
-	Format   string               `json:"format"`
-	Path     string               `json:"path"`
-	Filename string               `json:"filename,omitempty"`
-	Options  domain.ExportOptions `json:"options,omitempty"`
+	exportTail
 }
 
-// UnmarshalJSON overrides the embedded QuerySpec's decoder, which
-// would otherwise consume the request itself and drop Format/Path.
+// UnmarshalJSON decodes the embedded spec first, then the request's
+// own tail; QuerySpec's decoder must not see the tail.
 func (request *ExportRequest) UnmarshalJSON(data []byte) error {
 	if err := request.QuerySpec.UnmarshalJSON(data); err != nil {
 		return err
 	}
-	var tail struct {
-		Format   string               `json:"format"`
-		Path     string               `json:"path"`
-		Filename string               `json:"filename,omitempty"`
-		Options  domain.ExportOptions `json:"options"`
-	}
+	var tail exportTail
 	if err := json.Unmarshal(data, &tail); err != nil {
 		return err
 	}
-	request.Format = tail.Format
-	request.Path = tail.Path
-	request.Filename = tail.Filename
-	request.Options = tail.Options
+	request.exportTail = tail
 	return nil
 }
 
