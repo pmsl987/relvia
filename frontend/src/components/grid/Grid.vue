@@ -2602,6 +2602,7 @@ defineExpose({
           :virtual-rows="virtualRows"
           :content-width="contentWidth"
           :focused-cell="focusedCell"
+          :editing="editing"
           :decorations="bodyDecorations"
           :preview-text="previewText"
           :fill-draft="editDraft"

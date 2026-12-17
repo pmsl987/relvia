@@ -8,8 +8,11 @@
  * the bitmap rides the scroll offsets and repaints per frame.
  *
  * Paint inputs must be traceable: every state that alters the picture
- * flows through `paintInputs` (one computed, one watch) or the live
- * scroll/resize listeners — a missed input means a stale bitmap.
+ * flows through the paint watches below — the structural list, the
+ * session-gated data pair, the fill-preview witness — or the live
+ * scroll/resize listeners; a missed input means a stale bitmap. The
+ * session gates exist because a plain edit's own staged flips paint
+ * nothing: its text lives on the DOM editor above the bitmap.
  * Theme, dark-mode, UI-scale and font flips land on the
  * documentElement's class/style, watched by a MutationObserver that
  * invalidates the resolved-color caches and schedules a redraw.
@@ -47,6 +50,26 @@ interface RowItem {
   start: number
 }
 
+/** One column's resolved paint facts for a frame: the geometry (the
+ *  ghost-floated x, the pane-clipped visible span) plus the facts the
+ *  text pipeline used to pay per cell — the editor kind, the
+ *  alignment heuristic, the identity marks, the font strings. */
+interface ColumnPlan {
+  view: GridView
+  x: number
+  left: number
+  vw: number
+  /** The visible span is trimmed on the left (pane edge or viewport
+   *  left) — the only text that can spill without an explicit clip. */
+  needsClip: boolean
+  checkbox: boolean
+  magnitude: boolean
+  pk: boolean
+  fk: boolean
+  fontPlain: string
+  fontItalic: string
+}
+
 const props = defineProps<{
   /** The scroll element — the bitmap glues to its live offsets and
    *  repaints on its scroll events. */
@@ -62,6 +85,10 @@ const props = defineProps<{
    *  its last column). */
   contentWidth: number
   focusedCell: { row: number; column: number } | null
+  /** Whether an edit session is open. Its own staged flips paint
+   *  nothing (the session gates in the paint watches below); the flag
+   *  is those gates' witness. */
+  editing: boolean
   /** The machine's row tones and column marks — the same projection
    *  the DOM body reads. Its identity changes whenever a paint input
    *  (hover, focus, selection, the ghost column's name) moves. */
@@ -71,11 +98,14 @@ const props = defineProps<{
   previewText: (row: number, index: number, value: unknown) => unknown
   /** The edit draft's current text — a paint-input witness only: the
    *  fill preview resolves through `previewText`, which reads the
-   *  draft, so its per-keystroke changes must schedule a repaint. */
+   *  draft. Its keystrokes schedule a repaint only while the last
+   *  painted frame showed a pending cell (the watch below). */
   fillDraft: string
   /** Column-kind probes the canvas shares with the DOM body: either
-   *  kind skips the bitmap's text (the overlay layer paints them). */
-  isCheckboxCell: (row: number, column: number) => boolean
+   *  kind skips the bitmap's text (the overlay layer paints them).
+   *  The checkbox kind is the contract's column-level probe (row
+   *  null); the icon presence follows the value and stays per-cell. */
+  isCheckboxCell: (row: number | null, column: number) => boolean
   isIconCell: (row: number, column: number) => boolean
   /** The selection box's ownership per zone: while a box element paints
    *  a contiguous range, its cells skip the per-cell tint — the same
@@ -110,6 +140,7 @@ let dprMedia: MediaQueryList | null = null
 const onThemeFlip = (): void => {
   mixCache.clear()
   fitCache.clear()
+  widthCache.clear()
   paletteCache = null
   themeEpoch.value++
   schedule()
@@ -202,6 +233,7 @@ function palette(): Palette {
   const fontStyle = getComputedStyle(probe.querySelector<HTMLElement>('[data-pal="font"]')!)
   mixCache.clear()
   fitCache.clear()
+  widthCache.clear()
   // Text tokens live on `color`, the line tokens on their border side;
   // everything else is a background.
   const read = (
@@ -283,24 +315,46 @@ function frozenBg(
 
 // --- paint inputs -------------------------------------------------------
 
-/** Every state that alters the picture, one reference-compared list.
- *  A new paint input joins here or the bitmap goes stale — the same
+/** The structural paint inputs: any flip redraws. Data and draft
+ *  inputs split out below — their flips can be invisible mid-session.
+ *  A new input joins here or the bitmap goes stale — the same
  *  contract the DOM body's own reactivity follows. */
 const paintInputs = computed(() => [
-  props.rows,
   props.gridCells,
   props.virtualRows,
   props.focusedCell,
   props.decorations,
-  props.changedCells,
   props.ghost,
-  props.fillDraft,
   props.contentWidth,
   settings.nullStyle,
   settings.rowStripe,
   themeEpoch.value,
 ])
 watch(paintInputs, schedule)
+
+/** Whether the last painted frame showed any fill-pending cell — the
+ *  picture's own witness, not the session's (pending cells offscreen
+ *  paint nothing). Assigned at the end of the shadow-stack layer,
+ *  which walks every visible cell. */
+let paintedPending = false
+
+/** Staged-data flips during a plain single-cell edit paint nothing:
+ *  the staged cell is the focused one, whose glyphs the DOM editor
+ *  paints and whose changed tint hides beneath the editor's opaque
+ *  background. The commit's flip lands after `editing` has cleared,
+ *  so it repaints; a host replacing data mid-session bumps dataEpoch,
+ *  which aborts the session before its rows arrive. */
+watch([() => props.rows, () => props.changedCells], () => {
+  if (props.editing && !paintedPending) return
+  schedule()
+})
+
+/** The fill preview's text moves per keystroke, and only a frame with
+ *  pending cells shows it: a fill session publishes nothing per
+ *  keystroke, so this witness is the one signal its typing needs. */
+watch(() => props.fillDraft, () => {
+  if (paintedPending) schedule()
+})
 
 // --- draw ---------------------------------------------------------------
 
@@ -317,19 +371,43 @@ function schedule(): void {
 const CELL_PADDING = 8
 const ELLIPSIS = '…'
 
+/** Measured widths per (font variant, text): every visible cell paid
+ *  a measureText per frame just to learn its text fits. The variant
+ *  prefix keeps italic and bold widths apart; the cache clears with
+ *  the palette, whose font is part of what it measures. */
+const widthCache = new Map<string, number>()
+
+function textWidth(ctx: CanvasRenderingContext2D, variant: string, text: string): number {
+  const key = variant + '\u0000' + text
+  let width = widthCache.get(key)
+  if (width === undefined) {
+    width = ctx.measureText(text).width
+    if (widthCache.size > 4000) widthCache.clear()
+    widthCache.set(key, width)
+  }
+  return width
+}
+
 /** The DOM truncate contract: cut to fit and close with an ellipsis.
- *  Overflow re-measures per candidate length — cached per (text,
- *  width) until the next palette rebuild changes the font. */
+ *  Overflow re-measures per candidate length — the widths come from
+ *  the cache above, and the fitted result caches per (variant, text,
+ *  width) until the next palette rebuild changes the font. The
+ *  caller has set ctx.font to the variant's own. */
 const fitCache = new Map<string, string>()
 
-function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
-  if (ctx.measureText(text).width <= maxWidth) return text
-  const key = text + '\u0000' + maxWidth
+function fitText(
+  ctx: CanvasRenderingContext2D,
+  variant: string,
+  text: string,
+  maxWidth: number,
+): string {
+  if (textWidth(ctx, variant, text) <= maxWidth) return text
+  const key = variant + '\u0000' + text + '\u0000' + maxWidth
   const cached = fitCache.get(key)
   if (cached) return cached
+  const suffix = textWidth(ctx, variant, ELLIPSIS)
   let keep = text.length
-  const suffix = ctx.measureText(ELLIPSIS).width
-  while (keep > 0 && ctx.measureText(text.slice(0, keep)).width + suffix > maxWidth) keep--
+  while (keep > 0 && textWidth(ctx, variant, text.slice(0, keep)) + suffix > maxWidth) keep--
   const fitted = text.slice(0, keep) + ELLIPSIS
   if (fitCache.size > 2000) fitCache.clear()
   fitCache.set(key, fitted)
@@ -435,22 +513,36 @@ function draw(): void {
   for (const view of props.gridCells) {
     if (view.pinned) paneRight = Math.max(paneRight, view.left + view.width)
   }
-  // The ghost column floats at its grab base plus the live drag offset
-  // (content coordinates, both zones — the DOM template's own rule).
-  const viewX = (view: GridView): number => {
-    if (props.ghost && view.column.name === props.ghost.name)
-      return props.ghost.left - (view.pinned ? 0 : scrollLeft)
-    return view.pinned ? view.left : view.left - scrollLeft
-  }
-  /** A cell's visible span in bitmap coordinates: scrolled cells clip
-   *  against the pane's edge instead of vanishing under it — a column
-   *  straddling the edge still paints its exposed sliver. */
-  const visibleSpan = (view: GridView): { left: number; width: number } => {
-    const x = viewX(view)
-    if (view.pinned) return { left: x, width: view.width }
-    const left = Math.max(x, paneRight)
-    return { left, width: x + view.width - left }
-  }
+  // One column's resolved paint facts, built once per frame: the
+  // geometry (ghost-floated x, pane-clipped visible span) and the
+  // column-level facts the text pipeline paid per cell — the editor
+  // kind (the contract's column-level probe), the alignment
+  // heuristic, the identity marks, the font strings.
+  const plans: ColumnPlan[] = props.gridCells.map((view) => {
+    const x =
+      props.ghost && view.column.name === props.ghost.name
+        ? props.ghost.left - (view.pinned ? 0 : scrollLeft)
+        : view.pinned
+          ? view.left
+          : view.left - scrollLeft
+    const left = view.pinned ? x : Math.max(x, paneRight)
+    const marks = props.decorations.columnMarks(view.index)
+    const pk = marks.includes('primary-key')
+    const size = `${pal.fontSize}px ${pal.font}`
+    return {
+      view,
+      x,
+      left,
+      vw: view.pinned ? view.width : x + view.width - left,
+      needsClip: !view.pinned && left > x,
+      checkbox: props.isCheckboxCell(null, view.index),
+      magnitude: isMagnitudeType(view.column.type),
+      pk,
+      fk: marks.includes('foreign-key'),
+      fontPlain: pk ? `600 ${size}` : size,
+      fontItalic: pk ? `italic 600 ${size}` : `italic ${size}`,
+    }
+  })
 
   // Layer 1 — backdrop and row bands: the tone, else the zebra stripe.
   // The border sits inside the row box, so the band is one pixel short.
@@ -484,15 +576,14 @@ function draw(): void {
   // portions are covered by the pane's opaque backgrounds below.
   if (props.changedCells) {
     ctx.fillStyle = pal.changed
-    for (const view of props.gridCells) {
-      if (view.pinned) continue // frozen cells tint via their own recipe
-      const { left, width: vw } = visibleSpan(view)
-      if (vw <= 0 || left >= width) continue
+    for (const plan of plans) {
+      if (plan.view.pinned) continue // frozen cells tint via their own recipe
+      if (plan.vw <= 0 || plan.left >= width) continue
       for (const row of props.virtualRows) {
         const y = row.start - scrollTop
         if (y + ROW_HEIGHT <= 0 || y >= height) continue
-        if (props.changedCells.get(row.index)?.has(view.index)) {
-          ctx.fillRect(left, y, vw, ROW_HEIGHT - 1)
+        if (props.changedCells.get(row.index)?.has(plan.view.index)) {
+          ctx.fillRect(plan.left, y, plan.vw, ROW_HEIGHT - 1)
         }
       }
     }
@@ -501,10 +592,9 @@ function draw(): void {
   // Layer 3 — the pane's opaque frozen backgrounds, checkbox and icon
   // cells included (they skip only the text): everything the pane
   // covers must not leak the scrolled content sliding beneath.
-  for (const view of props.gridCells) {
-    if (!view.pinned) continue
-    const x = viewX(view)
-    if (x + view.width <= 0 || x >= width) continue
+  for (const plan of plans) {
+    if (!plan.view.pinned) continue
+    if (plan.x + plan.view.width <= 0 || plan.x >= width) continue
     for (const row of props.virtualRows) {
       const y = row.start - scrollTop
       if (y + ROW_HEIGHT <= 0 || y >= height) continue
@@ -515,10 +605,10 @@ function draw(): void {
         pal,
         tone,
         zebra,
-        props.decorations.isMarked(index, view.index, 'fill-pending'),
-        props.changedCells?.get(index)?.has(view.index) ?? false,
+        props.decorations.isMarked(index, plan.view.index, 'fill-pending'),
+        props.changedCells?.get(index)?.has(plan.view.index) ?? false,
       )
-      ctx.fillRect(x, y, view.width, ROW_HEIGHT - 1)
+      ctx.fillRect(plan.x, y, plan.view.width, ROW_HEIGHT - 1)
     }
   }
 
@@ -526,36 +616,38 @@ function draw(): void {
   // above the backgrounds the way the DOM stacks box-shadow over the
   // cell's own: per-cell selection tint where no box element owns the
   // range, the fill draft's tint, the ghost column's tint.
-  const painted = (view: GridView): boolean =>
-    view.pinned ? !props.boxPaintsPane : !props.boxPaintsScrolled
+  const painted = (plan: ColumnPlan): boolean =>
+    plan.view.pinned ? !props.boxPaintsPane : !props.boxPaintsScrolled
   const marked = (r: number, c: number): boolean => props.decorations.isMarked(r, c, 'selected')
-  for (const view of props.gridCells) {
-    const { left, width: vw } = visibleSpan(view)
-    if (vw <= 0 || left >= width) continue
-    const x = viewX(view)
+  let pendingSeen = false
+  for (const plan of plans) {
+    if (plan.vw <= 0 || plan.left >= width) continue
     for (const row of props.virtualRows) {
       const y = row.start - scrollTop
       if (y + ROW_HEIGHT <= 0 || y >= height) continue
-      if (painted(view) && marked(row.index, view.index)) {
+      if (painted(plan) && marked(row.index, plan.view.index)) {
         ctx.fillStyle = pal.selectionTint
-        ctx.fillRect(left, y, vw, ROW_HEIGHT - 1)
+        ctx.fillRect(plan.left, y, plan.vw, ROW_HEIGHT - 1)
         ctx.fillStyle = pal.boundary
-        if (!marked(row.index - 1, view.index)) ctx.fillRect(left, y, vw, 1)
-        if (!marked(row.index + 1, view.index)) ctx.fillRect(left, y + ROW_HEIGHT - 2, vw, 1)
-        if (!marked(row.index, view.index - 1)) ctx.fillRect(x, y, 1, ROW_HEIGHT - 1)
-        if (!marked(row.index, view.index + 1))
-          ctx.fillRect(x + view.width - 1, y, 1, ROW_HEIGHT - 1)
+        if (!marked(row.index - 1, plan.view.index)) ctx.fillRect(plan.left, y, plan.vw, 1)
+        if (!marked(row.index + 1, plan.view.index))
+          ctx.fillRect(plan.left, y + ROW_HEIGHT - 2, plan.vw, 1)
+        if (!marked(row.index, plan.view.index - 1)) ctx.fillRect(plan.x, y, 1, ROW_HEIGHT - 1)
+        if (!marked(row.index, plan.view.index + 1))
+          ctx.fillRect(plan.x + plan.view.width - 1, y, 1, ROW_HEIGHT - 1)
       }
-      if (props.decorations.isMarked(row.index, view.index, 'fill-pending')) {
+      if (props.decorations.isMarked(row.index, plan.view.index, 'fill-pending')) {
+        pendingSeen = true
         ctx.fillStyle = pal.pendingTint
-        ctx.fillRect(left, y, vw, ROW_HEIGHT - 1)
+        ctx.fillRect(plan.left, y, plan.vw, ROW_HEIGHT - 1)
       }
     }
-    if (props.ghost && view.column.name === props.ghost.name) {
+    if (props.ghost && plan.view.column.name === props.ghost.name) {
       ctx.fillStyle = pal.ghostTint
-      ctx.fillRect(left, 0, vw, height)
+      ctx.fillRect(plan.left, 0, plan.vw, height)
     }
   }
+  paintedPending = pendingSeen
 
   // Layer 5 — separators: every row's bottom line and every column's
   // left edge but the first (the pane's own internals included — the
@@ -567,29 +659,45 @@ function draw(): void {
     if (span > 0) ctx.fillRect(0, y + ROW_HEIGHT - 1, span, 1)
   }
   ctx.fillStyle = pal.columnLine
-  for (const view of props.gridCells) {
-    if (view.left === 0) continue
-    const x = viewX(view) + 0.5
-    if (x < paneRight && !view.pinned) continue
+  for (const plan of plans) {
+    if (plan.view.left === 0) continue
+    const x = plan.x + 0.5
+    if (x < paneRight && !plan.view.pinned) continue
     if (x < 0 || x >= width) continue
     ctx.fillRect(x, 0, 1, height)
   }
 
-  // Layer 6 — text. The focused cell's glyphs belong to the DOM editor
-  // overlay; checkbox and icon cells ride the DOM overlay layer too —
-  // the bitmap skips them all the way the DOM cell does. Scrolled
-  // cells clip against the pane and paint their exposed sliver.
-  for (const row of props.virtualRows) {
-    const y = row.start - scrollTop
-    if (y + ROW_HEIGHT <= 0 || y >= height) continue
-    const index = row.index
-    for (const view of props.gridCells) {
-      const cell = props.focusedCell
-      if (cell && cell.row === index && cell.column === view.index) continue
-      if (props.isCheckboxCell(index, view.index) || props.isIconCell(index, view.index)) continue
-      const { left, width: vw } = visibleSpan(view)
-      if (vw <= 0 || left >= width) continue
-
+  // Layer 6 — text, one column at a time: the column-kind probes, the
+  // identity marks, the fonts and the alignment resolve once per
+  // column, and the straddling column's clip covers its rows in one
+  // save/restore. The focused cell's glyphs belong to the DOM editor
+  // overlay; checkbox columns ride the DOM overlay layer whole; icon
+  // cells stay a per-cell probe (their presence follows the value).
+  for (const plan of plans) {
+    if (plan.checkbox || plan.vw <= 0 || plan.left >= width) continue
+    const view = plan.view
+    const focusRow =
+      props.focusedCell?.column === view.index ? (props.focusedCell?.row ?? -1) : -1
+    ctx.textAlign = plan.magnitude ? 'right' : 'left'
+    // Anchor at the cell's full x — the pane clip trims the under-pane
+    // glyphs exactly as the DOM's sticky pane covers them.
+    const textX = plan.magnitude ? plan.x + view.width - CELL_PADDING : plan.x + CELL_PADDING
+    // The font is assigned only on change: a column's cells usually
+    // share one variant, so the per-cell assignment collapses to a
+    // couple per column. Scoped to the column — the clip's restore
+    // reverts the canvas state this tracker mirrors.
+    let font = ''
+    if (plan.needsClip) {
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(plan.left, 0, plan.vw, height)
+      ctx.clip()
+    }
+    for (const row of props.virtualRows) {
+      const y = row.start - scrollTop
+      if (y + ROW_HEIGHT <= 0 || y >= height) continue
+      const index = row.index
+      if (index === focusRow || props.isIconCell(index, view.index)) continue
       const value = props.previewText(index, view.index, props.rows[index]?.[view.index] ?? null)
       const text = displayedText(
         index,
@@ -597,48 +705,40 @@ function draw(): void {
         props.decorations.isMarked(index, view.index, 'fill-pending'),
       )
       if (!text) continue
-
-      const marks = props.decorations.columnMarks(view.index)
       // The DOM's cellClasses rule: binary always reads muted italic;
       // an explicit NULL does only under the italic-gray style.
       const mutedItalic =
         isBinaryValue(value) || (isNull(value) && settings.nullStyle === 'italic-gray')
-      ctx.save()
-      ctx.beginPath()
-      ctx.rect(left, y, vw, ROW_HEIGHT - 1)
-      ctx.clip()
       ctx.fillStyle = mutedItalic
         ? pal.nullForeground
-        : marks.includes('foreign-key')
+        : plan.fk
           ? pal.fkForeground
           : pal.foreground
-      ctx.font = `${mutedItalic ? 'italic ' : ''}${marks.includes('primary-key') ? '600 ' : ''}${pal.fontSize}px ${pal.font}`
-      const right = isMagnitudeType(view.column.type)
-      ctx.textAlign = right ? 'right' : 'left'
-      // Anchor at the cell's full x — the pane clip trims the under-pane
-      // glyphs exactly as the DOM's sticky pane covers them.
-      const x = viewX(view)
-      const textX = right ? x + view.width - CELL_PADDING : x + CELL_PADDING
-      const textY = y + ROW_HEIGHT / 2
-      const shown = fitText(ctx, text, view.width - CELL_PADDING * 2)
-      ctx.fillText(shown, textX, textY)
-      if (marks.includes('foreign-key')) {
+      const want = mutedItalic ? plan.fontItalic : plan.fontPlain
+      if (want !== font) {
+        ctx.font = want
+        font = want
+      }
+      const variant = mutedItalic ? (plan.pk ? 'ib' : 'i') : plan.pk ? 'b' : ''
+      const shown = fitText(ctx, variant, text, view.width - CELL_PADDING * 2)
+      ctx.fillText(shown, textX, y + ROW_HEIGHT / 2)
+      if (plan.fk) {
         // The dashed underline sits on the text baseline, two pixels
         // below it (the DOM's underline-offset-2).
-        const labelWidth = ctx.measureText(shown).width
+        const labelWidth = textWidth(ctx, variant, shown)
         ctx.strokeStyle = pal.fkForeground
         ctx.lineWidth = 1
         ctx.setLineDash([2, 2])
         ctx.beginPath()
-        const from = right ? textX - labelWidth : textX
-        const underY = textY + pal.fontSize * 0.35 + 2
+        const from = plan.magnitude ? textX - labelWidth : textX
+        const underY = y + ROW_HEIGHT / 2 + pal.fontSize * 0.35 + 2
         ctx.moveTo(from + 0.5, underY)
         ctx.lineTo(from + labelWidth + 0.5, underY)
         ctx.stroke()
         ctx.setLineDash([])
       }
-      ctx.restore()
     }
+    if (plan.needsClip) ctx.restore()
   }
 
   // Layer 7 — the pane-edge shadow sits above the scrolled text (the
@@ -669,11 +769,8 @@ function draw(): void {
           ctx.fillRect(0, y, span, ROW_HEIGHT - 1)
       }
       if (flashColumn) {
-        const view = props.gridCells.find((v) => v.column.name === flashColumn)
-        if (view) {
-          const { left, width: vw } = visibleSpan(view)
-          if (vw > 0 && left < width) ctx.fillRect(left, 0, vw, height)
-        }
+        const plan = plans.find((p) => p.view.column.name === flashColumn)
+        if (plan && plan.vw > 0 && plan.left < width) ctx.fillRect(plan.left, 0, plan.vw, height)
       }
       ctx.globalAlpha = 1
     }
