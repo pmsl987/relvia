@@ -1378,6 +1378,7 @@ onMounted(async () => {
           :instance="dataGrid"
           :columns="result.columns"
           :rows="displayRows"
+          data-region="canvas"
           :cell-editor="dateCellEditor"
           :sort="sort"
           :hidden-columns="hiddenColumnsList"
