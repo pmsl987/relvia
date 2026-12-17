@@ -260,6 +260,7 @@ let pointerY = -1
  *  hover stripe on top reads as noise, and its re-renders would fight
  *  the interaction's — hover stands down until the button releases. */
 function onHoverMove(event: MouseEvent): void {
+  if (dragArmed.value && (event.buttons & 1)) onCellMouse(event)
   pointerY = event.clientY
   hoveredRow.value = event.buttons === 0 ? rowAtY(event.clientY) : -1
 }
@@ -326,27 +327,44 @@ function replaceDraft(text: string): void {
 function clearFocus(): void {
   handlers.clearFocus()
 }
-function pressCell(event: MouseEvent, row: number, column: number): void {
-  handlers.pressCell(event, row, column)
+// A drag can end with a click on the common ancestor of two different cells.
+// Remember the original address even after mouseup clears the selection gesture.
+let pressedCell: { row: number; column: number } | null = null
+
+function onCellMouse(event: MouseEvent): void {
+  const container = viewport.value
+  if (!container) return
+  const bounds = container.getBoundingClientRect()
+  const cell = cellAt(container, event.clientX - bounds.left, event.clientY - bounds.top)
+  if (event.type === 'mousedown') pressedCell = event.button === 0 ? cell : null
+  if (!cell) return
+  const { row, column } = cell
+  const sameCell = pressedCell?.row === row && pressedCell.column === column
+  switch (event.type) {
+    case 'mousedown':
+      handlers.pressCell(event, row, column)
+      break
+    case 'mousemove':
+      if (!sameCell || dragStarted.value) handlers.hoverCell(event, row, column)
+      break
+    case 'click':
+      pressedCell = null
+      if (sameCell) handlers.clickCell(event, row, column)
+      break
+    case 'contextmenu':
+      event.preventDefault()
+      event.stopPropagation()
+      handlers.contextMenuCell(
+        event,
+        props.columns[column].name,
+        column,
+        props.rows[row]?.[column] ?? null,
+        row,
+      )
+      break
+  }
 }
-function hoverCell(event: MouseEvent, row: number, column: number): void {
-  handlers.hoverCell(event, row, column)
-}
-function clickCell(event: MouseEvent, row: number, column: number): void {
-  handlers.clickCell(event, row, column)
-}
-function doubleClickCell(): void {
-  handlers.doubleClickCell()
-}
-function contextMenuCell(
-  event: MouseEvent,
-  column: string,
-  index: number,
-  value: unknown,
-  row: number,
-): void {
-  handlers.contextMenuCell(event, column, index, value, row)
-}
+
 function endDrag(event?: MouseEvent): void {
   handlers.endDrag(event)
 }
@@ -1018,6 +1036,7 @@ onDeactivated(() => {
 /** One release ends whichever drag runs — cell or gutter; only one can
  *  be armed at a time, both end on the document-level release. */
 const endDrags = () => {
+  if (dragStarted.value) pressedCell = null
   endDrag()
   endRowDrag()
 }
@@ -2470,7 +2489,10 @@ defineExpose({
         tabindex="-1"
         class="min-w-0 flex-1 overflow-auto select-text [scrollbar-gutter:stable] focus:outline-none"
         @scroll.passive="onScroll(); onHoverScroll()"
+        @mousedown="onCellMouse"
         @mousemove="onHoverMove"
+        @click="onCellMouse"
+        @contextmenu="onCellMouse"
         @mouseleave="hoveredRow = -1"
         @paste="emit('paste', $event)"
       >
@@ -2557,18 +2579,6 @@ defineExpose({
                   }
             "
             :data-cell="`${virtualRow.index},${view.index}`"
-            @mousedown="pressCell($event, virtualRow.index, view.index)"
-            @mouseover="hoverCell($event, virtualRow.index, view.index)"
-            @click="clickCell($event, virtualRow.index, view.index)"
-            @contextmenu.prevent.stop="
-              contextMenuCell(
-                $event,
-                view.column.name,
-                view.index,
-                rows[virtualRow.index]?.[view.index] ?? null,
-                virtualRow.index,
-              )
-            "
           >
             <!-- The row's inline line-height (= ROW_HEIGHT, px) is the
                  single source both text states inherit — one baseline
@@ -2670,12 +2680,6 @@ defineExpose({
               ...cellClasses(editorCell.index, editorCell.value),
             ]"
             :style="{ left: editorCell.left + 'px', width: editorCell.width + 'px' }"
-            @mousedown="pressCell($event, editorCell.row, editorCell.index)"
-            @mouseover="hoverCell($event, editorCell.row, editorCell.index)"
-            @click="clickCell($event, editorCell.row, editorCell.index)"
-            @contextmenu.prevent.stop="
-              contextMenuCell($event, editorCell.column.name, editorCell.index, editorCell.value ?? null, editorCell.row)
-            "
           >
             <input
               ref="editorInput"
@@ -2723,7 +2727,7 @@ defineExpose({
               @keydown="onEditKeydown"
               @mousedown="onEditMousedown"
               @blur="editBlur"
-              @dblclick="doubleClickCell"
+              @dblclick="handlers.doubleClickCell()"
               @compositionstart="compositionStart"
               @compositionend="compositionEnd"
             />

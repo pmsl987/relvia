@@ -792,16 +792,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     extendSelection({ row, column }, true)
   }
 
-  /** The cell under the standing pointer, clamped into the viewport's
-   *  content box — a pointer driven past the grid's edge selects along
-   *  the edge (Excel reads outside-the-grid as its edge), so the
-   *  scroll and the selection never part company. The clamp aims a
-   *  scrollbar-width inside the edge: hit-testing the scrollbar strip
-   *  hits the container (or nothing), never a cell. Hit-tested,
-   *  not computed: the scrolled geometry (sticky pane, per-column
-   *  widths) is the layout engine's truth. */
-  /** Document-level pointer tracking while the drag runs (see
-   *  dragPointer above for why not cell hovers). */
+  // Continue tracking outside the viewport so edge scrolling follows the pointer.
   function trackDragPointer(event: MouseEvent): void {
     dragPointer.x = event.clientX
     dragPointer.y = event.clientY
