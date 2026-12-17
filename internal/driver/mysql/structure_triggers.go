@@ -269,7 +269,12 @@ func (conn *Conn) triggerChanges(
 		if err != nil {
 			return triggerPlan{}, err
 		}
-		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseSchemaNameCollisions(owners, draft, current, claimed,
+			func(row domain.StructureTrigger) (string, string) {
+				return strings.TrimSpace(row.Name), row.Origin
+			},
+			func(definition triggerDefinition) string { return definition.Name },
+			domain.StructureReasonTriggerNameExists, "trigger"); err != nil {
 			return triggerPlan{}, err
 		}
 	}
@@ -393,44 +398,6 @@ func orderTriggerCreates(
 		}
 	}
 	return statements
-}
-
-// refuseTriggerNameCollisions refuses a new (or renamed) name that
-// collides with a trigger the run does not release. A name this run
-// frees is available again — the whole-grid drop (an unclaimed current
-// trigger) or a rename's origin drop precedes the create in statement
-// order, and a same-name pair is legal. A name a surviving trigger
-// holds refuses: the server's own duplicate-name error would land at
-// apply.
-func refuseTriggerNameCollisions(
-	owners map[string]string,
-	draft []domain.StructureTrigger,
-	current []triggerDefinition,
-	claimed map[string]bool,
-) error {
-	released := make(map[string]bool, len(current))
-	for _, trigger := range current {
-		if !claimed[trigger.Name] {
-			released[trigger.Name] = true
-		}
-	}
-	for _, row := range draft {
-		if row.Origin != "" && strings.TrimSpace(row.Name) != row.Origin {
-			released[row.Origin] = true
-		}
-	}
-	for _, row := range draft {
-		name := strings.TrimSpace(row.Name)
-		if row.Origin != "" && name == row.Origin {
-			continue
-		}
-		if owner, ok := owners[name]; ok && !released[name] {
-			return planConflict(domain.StructureReasonTriggerNameExists,
-				"the trigger name "+name+" is already used by "+owner,
-				map[string]any{"name": name, "table": owner})
-		}
-	}
-	return nil
 }
 
 // triggerCreateClause renders the CREATE TRIGGER statement: schema-

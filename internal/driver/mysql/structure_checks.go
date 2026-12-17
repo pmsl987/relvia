@@ -278,49 +278,16 @@ func (conn *Conn) checkChanges(
 		if err != nil {
 			return checkPlan{}, err
 		}
-		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseSchemaNameCollisions(owners, draft, current, claimed,
+			func(row domain.StructureCheck) (string, string) {
+				return strings.TrimSpace(row.Name), row.Origin
+			},
+			func(check domain.CheckMeta) string { return check.Name },
+			domain.StructureReasonCheckNameExists, "check"); err != nil {
 			return checkPlan{}, err
 		}
 	}
 	return plan, nil
-}
-
-// refuseCheckNameCollisions refuses a new (or renamed) name that
-// collides with a check constraint the run does not release. A name
-// this run frees is available again — the whole-grid drop (an
-// unclaimed current constraint) or a rename's origin drop precedes the
-// add in the clause order, and a same-name pair is legal for checks
-// (unlike foreign keys' 1826). A name a surviving constraint holds
-// refuses: the server's own duplicate-name error would land at apply.
-func refuseCheckNameCollisions(
-	owners map[string]string,
-	draft []domain.StructureCheck,
-	current []domain.CheckMeta,
-	claimed map[string]bool,
-) error {
-	released := make(map[string]bool, len(current))
-	for _, check := range current {
-		if !claimed[check.Name] {
-			released[check.Name] = true
-		}
-	}
-	for _, row := range draft {
-		if row.Origin != "" && strings.TrimSpace(row.Name) != row.Origin {
-			released[row.Origin] = true
-		}
-	}
-	for _, row := range draft {
-		name := strings.TrimSpace(row.Name)
-		if row.Origin != "" && name == row.Origin {
-			continue
-		}
-		if owner, ok := owners[name]; ok && !released[name] {
-			return planConflict(domain.StructureReasonCheckNameExists,
-				"the check name "+name+" is already used by "+owner,
-				map[string]any{"name": name, "table": owner})
-		}
-	}
-	return nil
 }
 
 // sameEnforced compares a staged enforced flag against the current one

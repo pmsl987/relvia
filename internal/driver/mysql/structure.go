@@ -302,6 +302,50 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 	return domain.NewError(domain.ErrCodeStructurePlanFailed, params, detail)
 }
 
+// refuseSchemaNameCollisions refuses a new (or renamed) constraint name
+// that collides with a same-kind constraint the run does not release. A
+// name this run frees is available again — the whole-grid drop (an
+// unclaimed current constraint) or a rename's origin drop precedes the
+// add in statement order, and a same-name pair is legal for checks and
+// triggers (unlike foreign keys' 1826). A name a surviving constraint
+// holds refuses: the server's own duplicate-name error would land at
+// apply. owners maps every same-kind name of the schema to its owning
+// table — the schema-scope uniqueness gate's catalog.
+func refuseSchemaNameCollisions[Draft, Current any](
+	owners map[string]string,
+	draft []Draft,
+	current []Current,
+	claimed map[string]bool,
+	originOf func(Draft) (name, origin string),
+	nameOf func(Current) string,
+	reasonCode, kindWord string,
+) error {
+	released := make(map[string]bool, len(current))
+	for _, constraint := range current {
+		if !claimed[nameOf(constraint)] {
+			released[nameOf(constraint)] = true
+		}
+	}
+	for _, row := range draft {
+		name, origin := originOf(row)
+		if origin != "" && name != origin {
+			released[origin] = true
+		}
+	}
+	for _, row := range draft {
+		name, origin := originOf(row)
+		if origin != "" && name == origin {
+			continue
+		}
+		if owner, ok := owners[name]; ok && !released[name] {
+			return planConflict(reasonCode,
+				"the "+kindWord+" name "+name+" is already used by "+owner,
+				map[string]any{"name": name, "table": owner})
+		}
+	}
+	return nil
+}
+
 // PlanStructureChange diffs the draft against the snapshot the client
 // loaded — the table state the user saw — and renders the ALTER
 // statements it would run. The plan is pure review: nothing executes

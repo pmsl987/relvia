@@ -363,6 +363,18 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 	})
 }
 
+// refuseTriggerNames runs the shared schema-scope gate on trigger rows
+// — the tests' spelling of the production call's accessors.
+func refuseTriggerNames(owners map[string]string, draft []domain.StructureTrigger,
+	current []triggerDefinition, claimed map[string]bool) error {
+	return refuseSchemaNameCollisions(owners, draft, current, claimed,
+		func(row domain.StructureTrigger) (string, string) {
+			return strings.TrimSpace(row.Name), row.Origin
+		},
+		func(definition triggerDefinition) string { return definition.Name },
+		domain.StructureReasonTriggerNameExists, "trigger")
+}
+
 // The name gate's release semantics: the pure function takes the
 // catalog's owner map verbatim, so the released-name cases need no
 // connection.
@@ -381,7 +393,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 		}
 		// Both current names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_trg_1": true, "orders_trg_2": true}
-		err := refuseTriggerNameCollisions(owners, draft, current, claimed)
+		err := refuseTriggerNames(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTriggerNameExists {
 			t.Fatalf("want trigger_name_exists, got %v", err)
 		}
@@ -392,7 +404,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_2", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true}
-		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseTriggerNames(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the released name must pass, got %v", err)
 		}
 	})
@@ -403,7 +415,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_2", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true, "orders_trg_2": true}
-		if err := refuseTriggerNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseTriggerNames(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the renamed-away origin must free its name, got %v", err)
 		}
 	})
@@ -417,7 +429,7 @@ func TestRefuseTriggerNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_trg_1", Timing: "BEFORE", Event: "INSERT", Body: "SET NEW.a = 1"},
 		}
 		claimed := map[string]bool{"orders_trg_1": true}
-		err := refuseTriggerNameCollisions(owners, draft, current, claimed)
+		err := refuseTriggerNames(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonTriggerNameExists {
 			t.Fatalf("want trigger_name_exists (duplicate in draft reaches the gate's owner map), got %v", err)
 		}

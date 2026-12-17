@@ -75,6 +75,18 @@ func TestCheckAddClauseSpellsTheEnforcedState(t *testing.T) {
 	}
 }
 
+// refuseCheckNames runs the shared schema-scope gate on check rows —
+// the tests' spelling of the production call's accessors.
+func refuseCheckNames(owners map[string]string, draft []domain.StructureCheck,
+	current []domain.CheckMeta, claimed map[string]bool) error {
+	return refuseSchemaNameCollisions(owners, draft, current, claimed,
+		func(row domain.StructureCheck) (string, string) {
+			return strings.TrimSpace(row.Name), row.Origin
+		},
+		func(check domain.CheckMeta) string { return check.Name },
+		domain.StructureReasonCheckNameExists, "check")
+}
+
 // The name gate's release semantics: the pure function takes the
 // catalog's owner map verbatim, so the released-name cases need no
 // connection.
@@ -91,7 +103,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
 		// Both current names claimed: nothing releases, the gate refuses.
 		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
-		err := refuseCheckNameCollisions(owners, draft, current, claimed)
+		err := refuseCheckNames(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
 			t.Fatalf("want check_name_exists, got %v", err)
 		}
@@ -102,7 +114,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 		// new constraint may re-take the name.
 		draft := []domain.StructureCheck{{Origin: "", Name: "orders_chk_2", Expression: "a > 0"}}
 		claimed := map[string]bool{"orders_chk_1": true}
-		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseCheckNames(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the released name must pass, got %v", err)
 		}
 	})
@@ -113,7 +125,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_chk_2", Expression: "a > 0"},
 		}
 		claimed := map[string]bool{"orders_chk_1": true, "orders_chk_2": true}
-		if err := refuseCheckNameCollisions(owners, draft, current, claimed); err != nil {
+		if err := refuseCheckNames(owners, draft, current, claimed); err != nil {
 			t.Fatalf("the renamed-away origin must free its name, got %v", err)
 		}
 	})
@@ -127,7 +139,7 @@ func TestRefuseCheckNameCollisions(t *testing.T) {
 			{Origin: "", Name: "orders_chk_1", Expression: "b > 0"},
 		}
 		claimed := map[string]bool{"orders_chk_1": true}
-		err := refuseCheckNameCollisions(owners, draft, current, claimed)
+		err := refuseCheckNames(owners, draft, current, claimed)
 		if err == nil || reasonCodeOf(t, err) != domain.StructureReasonCheckNameExists {
 			t.Fatalf("want check_name_exists (duplicate in draft reaches the gate's owner map), got %v", err)
 		}
