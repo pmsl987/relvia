@@ -172,7 +172,7 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 // A deadline is the server's own cancellation — it follows the same
 // coded contract, not the internal fallback.
 func TestDeadlineExceededSurfacesCancelled(t *testing.T) {
-	err := cancellationError(context.DeadlineExceeded)
+	err := cancel.CancellationError(context.DeadlineExceeded)
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
 		t.Fatalf("deadline exceeded must surface query.cancelled, got %v", err)

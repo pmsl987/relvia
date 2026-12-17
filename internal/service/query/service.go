@@ -5,7 +5,6 @@ package query
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"time"
 
@@ -99,37 +98,18 @@ type SqlRequest struct {
 }
 
 // cancellable runs fn under a cancellable context when a query_id is
-// supplied, registering it for query.cancel. Read channels (leaseable)
-// also hold a lease: their query_id renews while the client stays
-// present, and the reaper cancels the query when renewals stop. The
-// failed call answers with the coded query.cancelled contract error
-// (spec-api §5), not an internal one.
+// supplied (the shared registry's Call), registering it for query.cancel.
+// Read channels (leaseable) also hold a lease: their query_id renews
+// while the client stays present, and the reaper cancels the query when
+// renewals stop. The lease drops when fn returns — inside the
+// registration, so a query_id conflict never drops another call's lease.
 func (service *Service) cancellable(ctx context.Context, queryID string, leaseable bool, fn func(ctx context.Context) error) error {
-	if queryID == "" {
-		return cancellationError(fn(ctx))
-	}
-	execCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if !service.cancels.Register(queryID, cancel) {
-		return domain.NewError(domain.ErrCodeQueryIdConflict, map[string]interface{}{"query_id": queryID},
-			"query_id already in flight: "+queryID)
-	}
-	defer service.cancels.Unregister(queryID)
-	if leaseable {
-		defer service.leases.drop(queryID)
-	}
-	return cancellationError(fn(execCtx))
-}
-
-// cancellationError maps an execution error onto the wire contract: a
-// cancelled or deadline-exceeded context becomes query.cancelled,
-// anything else (including a coded domain error) passes through
-// untouched.
-func cancellationError(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return domain.NewError(domain.ErrCodeQueryCancelled, nil, "")
-	}
-	return err
+	return service.cancels.Call(ctx, queryID, func(execCtx context.Context) error {
+		if leaseable && queryID != "" {
+			defer service.leases.drop(queryID)
+		}
+		return fn(execCtx)
+	})
 }
 
 // Exec runs one structured query. Cancellation: requests carrying a
@@ -202,7 +182,7 @@ func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRe
 				// again and this request executes.
 				continue
 			case <-ctx.Done():
-				return domain.ApplyResult{}, cancellationError(ctx.Err())
+				return domain.ApplyResult{}, cancel.CancellationError(ctx.Err())
 			}
 		}
 		done := make(chan struct{})
@@ -374,11 +354,7 @@ type RenewRequest struct {
 // a record, so a renewal racing a finished call never leaves an
 // orphaned entry behind.
 func (service *Service) Renew(ctx context.Context, request RenewRequest) (struct{}, error) {
-	inFlight := service.cancels.Active()
-	active := make(map[string]struct{}, len(inFlight))
-	for _, id := range inFlight {
-		active[id] = struct{}{}
-	}
+	active := service.cancels.ActiveSet()
 	tracked := make([]string, 0, len(request.QueryIDs))
 	for _, id := range request.QueryIDs {
 		if _, ok := active[id]; ok {
