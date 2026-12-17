@@ -114,10 +114,9 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 // currentSrids reads the SRID attributes of the table's spatial columns
 // from SHOW CREATE TABLE.
 func (conn *Conn) currentSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
-	row := pooled.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
-	var name, ddl string
-	if err := row.Scan(&name, &ddl); err != nil {
-		return nil, conn.wrapQueryError(err)
+	ddl, err := conn.showCreateTable(ctx, pooled, schema, table)
+	if err != nil {
+		return nil, err
 	}
 	srids := map[string]int{}
 	for _, line := range strings.Split(ddl, "\n") {

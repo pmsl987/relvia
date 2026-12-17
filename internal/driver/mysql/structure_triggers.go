@@ -14,6 +14,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -86,11 +87,11 @@ type claimedTrigger struct {
 	event  string
 }
 
-// triggerDefinitions reads the table's current triggers over the plan's
-// pooled connection, name order. A read failure fails the plan — an
-// empty set must never read as "no triggers" downstream.
-func (conn *Conn) triggerDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]triggerDefinition, error) {
-	rows, err := pooled.QueryContext(ctx, `
+// triggerDefinitions reads the table's current triggers, name order. A
+// read failure fails its caller whole — an empty set must never read
+// as "no triggers" downstream.
+func (conn *Conn) triggerDefinitions(ctx context.Context, exec catalogExecutor, schema, table string) ([]triggerDefinition, error) {
+	rows, err := exec.QueryContext(ctx, `
 		SELECT trigger_name, action_timing, event_manipulation, action_statement, action_order
 		FROM information_schema.triggers
 		WHERE trigger_schema = ? AND event_object_table = ?
@@ -105,11 +106,14 @@ func (conn *Conn) triggerDefinitions(ctx context.Context, pooled *sql.Conn, sche
 		var trigger triggerDefinition
 		if err := rows.Scan(&trigger.Name, &trigger.Timing, &trigger.Event,
 			&trigger.Body, &trigger.Order); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("mysql: scan trigger: %w", err)
 		}
 		triggers = append(triggers, trigger)
 	}
-	return triggers, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	return triggers, nil
 }
 
 // triggerChanges resolves the draft's trigger rows against the current

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -25,6 +24,59 @@ func (conn *Conn) wrapQueryError(err error) error {
 	}
 	return domain.NewError(domain.ErrCodeDriverQuery,
 		nil, err.Error())
+}
+
+// catalogExecutor is the query surface shared by *sql.DB and *sql.Conn,
+// so one catalog read serves both the pinned structure connection and
+// the pool the info panel reads through.
+type catalogExecutor interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// showCreateTable reads the table's CREATE statement verbatim — the one
+// spelling behind the export's DDL section, the index definition-order
+// scan, the SRID attributes, and the check enforcement. The result
+// row's second column is the statement (the first names the table;
+// MariaDB appends a third); reading it by position keeps one shape
+// across all of them. Cancellation stays itself (see the query
+// funnel); every other failure classifies through wrapQueryError.
+func (conn *Conn) showCreateTable(ctx context.Context, exec catalogExecutor, schema, table string) (string, error) {
+	rows, err := exec.QueryContext(ctx,
+		"SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
+	if err != nil {
+		err = mapKilled(err)
+		if errors.Is(err, context.Canceled) {
+			return "", err
+		}
+		return "", conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		err = rows.Err()
+		if err == nil {
+			err = domain.NewError(domain.ErrCodeDriverQuery,
+				map[string]any{"reason": "the table's CREATE statement did not come back"}, "")
+		}
+		return "", err
+	}
+	columns, err := rows.Columns()
+	if err != nil {
+		return "", conn.wrapQueryError(err)
+	}
+	scan := make([]sql.RawBytes, len(columns))
+	args := make([]any, len(columns))
+	for index := range scan {
+		args[index] = &scan[index]
+	}
+	if err := rows.Scan(args...); err != nil {
+		return "", conn.wrapQueryError(err)
+	}
+	if len(scan) < 2 || scan[1] == nil {
+		return "", domain.NewError(domain.ErrCodeDriverQuery,
+			map[string]any{"reason": "the CREATE statement column is missing"}, "")
+	}
+	return string(scan[1]), nil
 }
 
 // Schemas lists every schema on the server, system schemas included;
@@ -384,163 +436,43 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	if info.Kind == domain.TableKindTable {
 		// Definition order (SHOW CREATE's KEY clause order), not the
 		// alphabetical read order: adds and renames keep their position.
-		order, err := indexDefinitionOrder(ctx, conn.db, schema, table)
+		order, err := conn.indexDefinitionOrder(ctx, conn.db, schema, table)
 		if err != nil {
-			return domain.TableInfo{}, conn.wrapQueryError(err)
+			return domain.TableInfo{}, err
 		}
-		rank := func(name string) int {
-			if position, ok := order[name]; ok {
-				return position
-			}
-			return len(order)
-		}
-		sort.SliceStable(info.Indexes, func(i, j int) bool {
-			return rank(info.Indexes[i].Name) < rank(info.Indexes[j].Name)
-		})
+		sortByDefinitionOrder(info.Indexes,
+			func(meta domain.IndexMeta) string { return meta.Name }, order)
 	}
-	foreignKeys, err := conn.tableForeignKeyConstraints(ctx, schema, table)
+	foreignKeys, err := conn.foreignKeyDefinitions(ctx, conn.db, schema, table)
 	if err != nil {
 		return domain.TableInfo{}, err
 	}
 	info.ForeignKeys = foreignKeys
-	// Checks read their enforcement off SHOW CREATE TABLE, whose view
-	// shape differs (the four-column view definition) — base tables
-	// only; a view holds no constraints or triggers anyway.
+	// The enforcement flags ride the checks' own read (SHOW CREATE
+	// TABLE) — base tables only; a view holds no constraints or
+	// triggers anyway.
 	if info.Kind == domain.TableKindTable {
-		checks, err := conn.tableCheckConstraints(ctx, schema, table)
+		checks, err := conn.checkDefinitions(ctx, conn.db, schema, table)
 		if err != nil {
 			return domain.TableInfo{}, err
 		}
 		info.Checks = checks
-		triggers, err := conn.tableTriggers(ctx, schema, table)
+		definitions, err := conn.triggerDefinitions(ctx, conn.db, schema, table)
 		if err != nil {
 			return domain.TableInfo{}, err
+		}
+		// The wire's TriggerMeta carries no order — the slot stays the
+		// plan path's internal field.
+		triggers := make([]domain.TriggerMeta, 0, len(definitions))
+		for _, definition := range definitions {
+			triggers = append(triggers, domain.TriggerMeta{
+				Name: definition.Name, Timing: definition.Timing,
+				Event: definition.Event, Body: definition.Body,
+			})
 		}
 		info.Triggers = triggers
 	}
 	return info, nil
-}
-
-// tableForeignKeyConstraints reads the table's foreign keys as
-// constraint-level aggregates: one row per constraint, member columns
-// in key order, actions in the server's own words. A read failure
-// fails the whole TableInfo — an empty set must never read as "no
-// foreign keys" downstream.
-func (conn *Conn) tableForeignKeyConstraints(ctx context.Context, schema, table string) ([]domain.ForeignKeyMeta, error) {
-	rows, err := conn.db.QueryContext(ctx, `
-		SELECT kcu.constraint_name, kcu.column_name,
-		       rc.referenced_table_name, kcu.referenced_column_name,
-		       rc.update_rule, rc.delete_rule
-		FROM information_schema.key_column_usage kcu
-		JOIN information_schema.referential_constraints rc
-		  ON kcu.constraint_schema = rc.constraint_schema
-		 AND kcu.constraint_name = rc.constraint_name
-		WHERE kcu.table_schema = ? AND kcu.table_name = ?
-		  AND kcu.referenced_table_name IS NOT NULL
-		ORDER BY kcu.constraint_name, kcu.ordinal_position`, schema, table)
-	if err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	defer rows.Close()
-
-	constraints := make([]domain.ForeignKeyMeta, 0, 2)
-	for rows.Next() {
-		var name, refTable, refColumn, onUpdate, onDelete string
-		var column string
-		if err := rows.Scan(&name, &column, &refTable, &refColumn, &onUpdate, &onDelete); err != nil {
-			return nil, fmt.Errorf("mysql: scan foreign key constraint: %w", err)
-		}
-		if len(constraints) == 0 || constraints[len(constraints)-1].Name != name {
-			constraints = append(constraints, domain.ForeignKeyMeta{
-				Name:       name,
-				Columns:    []string{column},
-				RefTable:   refTable,
-				RefColumns: []string{refColumn},
-				OnUpdate:   onUpdate,
-				OnDelete:   onDelete,
-			})
-			continue
-		}
-		constraint := &constraints[len(constraints)-1]
-		constraint.Columns = append(constraint.Columns, column)
-		constraint.RefColumns = append(constraint.RefColumns, refColumn)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	return constraints, nil
-}
-
-// tableCheckConstraints reads the table's check constraints: the bare
-// condition (the catalog stores its own paren pair around it), and the
-// enforced flag off SHOW CREATE TABLE — the clause table does not
-// carry it. A read failure fails the whole TableInfo — an empty set
-// must never read as "no checks" downstream.
-func (conn *Conn) tableCheckConstraints(ctx context.Context, schema, table string) ([]domain.CheckMeta, error) {
-	rows, err := conn.db.QueryContext(ctx, `
-		SELECT tc.constraint_name, cc.check_clause
-		FROM information_schema.table_constraints tc
-		JOIN information_schema.check_constraints cc
-		  ON cc.constraint_schema = tc.constraint_schema
-		 AND cc.constraint_name = tc.constraint_name
-		WHERE tc.table_schema = ? AND tc.table_name = ?
-		  AND tc.constraint_type = 'CHECK'
-		ORDER BY tc.constraint_name`, schema, table)
-	if err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	defer rows.Close()
-
-	checks := make([]domain.CheckMeta, 0, 2)
-	for rows.Next() {
-		var name, clause string
-		if err := rows.Scan(&name, &clause); err != nil {
-			return nil, fmt.Errorf("mysql: scan check constraint: %w", err)
-		}
-		checks = append(checks, domain.CheckMeta{
-			Name:       name,
-			Expression: bareClause(clause),
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	var createName, ddl string
-	if err := conn.db.QueryRowContext(ctx,
-		"SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table)).Scan(&createName, &ddl); err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	enforcement := checkEnforcementFromDDL(ddl)
-	for index := range checks {
-		checks[index].Enforced = enforcement[checks[index].Name]
-	}
-	return checks, nil
-}
-
-// tableTriggers reads the table's triggers: the timing and event words
-// in the server's own spelling and the body verbatim. A read failure
-// fails the whole TableInfo — an empty set must never read as "no
-// triggers" downstream.
-func (conn *Conn) tableTriggers(ctx context.Context, schema, table string) ([]domain.TriggerMeta, error) {
-	rows, err := conn.db.QueryContext(ctx, `
-		SELECT trigger_name, action_timing, event_manipulation, action_statement
-		FROM information_schema.triggers
-		WHERE trigger_schema = ? AND event_object_table = ?
-		ORDER BY trigger_name`, schema, table)
-	if err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	defer rows.Close()
-
-	triggers := make([]domain.TriggerMeta, 0, 2)
-	for rows.Next() {
-		var trigger domain.TriggerMeta
-		if err := rows.Scan(&trigger.Name, &trigger.Timing, &trigger.Event, &trigger.Body); err != nil {
-			return nil, fmt.Errorf("mysql: scan trigger: %w", err)
-		}
-		triggers = append(triggers, trigger)
-	}
-	return triggers, rows.Err()
 }
 
 // AllForeignKeys lists every foreign key of the instance (user schemas

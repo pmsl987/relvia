@@ -4,12 +4,9 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
-
-	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The sql writer (spec-api §8 导出编码): a header comment naming the
@@ -146,54 +143,16 @@ func (sink *sqlSink) discard() {}
 // connection. The result rides to the sink as a callback so the sink
 // never touches the connection itself; the callback defers the error
 // — a DDL read failing fails the export at begin, before any row
-// lands.
+// lands. The statement terminator appends here: the shared read
+// returns the document verbatim.
 func (conn *Conn) ddlSource(ctx context.Context, schema, table string) func() (string, error) {
 	return func() (string, error) {
-		return showCreateTable(ctx, conn.db, schema, table)
-	}
-}
-
-// showCreateTable reads the table's CREATE statement verbatim. The
-// result row's second column is the statement (the first names the
-// table; MariaDB appends a third); reading it by position keeps one
-// spelling across all of them, and the statement ends with its own
-// terminator.
-func showCreateTable(ctx context.Context, db *sql.DB, schema, table string) (string, error) {
-	rows, err := db.QueryContext(ctx,
-		fmt.Sprintf("SHOW CREATE TABLE %s.%s", quoteIdent(schema), quoteIdent(table)))
-	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return "", err // see the query funnel: cancellation stays itself
+		ddl, err := conn.showCreateTable(ctx, conn.db, schema, table)
+		if err != nil {
+			return "", err
 		}
-		return "", domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
+		return ddl + ";\n", nil
 	}
-	defer rows.Close()
-	if !rows.Next() {
-		err = rows.Err()
-		if err == nil {
-			err = domain.NewError(domain.ErrCodeDriverQuery,
-				map[string]any{"reason": "the table's CREATE statement did not come back"}, "")
-		}
-		return "", err
-	}
-	columns, err := rows.Columns()
-	if err != nil {
-		return "", domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
-	}
-	scan := make([]sql.RawBytes, len(columns))
-	args := make([]any, len(columns))
-	for index := range scan {
-		args[index] = &scan[index]
-	}
-	if err := rows.Scan(args...); err != nil {
-		return "", domain.NewError(domain.ErrCodeDriverQuery, nil, err.Error())
-	}
-	if len(scan) < 2 || scan[1] == nil {
-		return "", domain.NewError(domain.ErrCodeDriverQuery,
-			map[string]any{"reason": "the CREATE statement column is missing"}, "")
-	}
-	return string(scan[1]) + ";\n", nil
 }
 
 // sqlCell renders one database cell as SQL literal text: NULL is the

@@ -13,6 +13,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -90,14 +91,14 @@ func bareClause(clause string) string {
 	return strings.TrimSpace(clause[1 : len(clause)-1])
 }
 
-// checkDefinitions reads the table's current check constraints over the
-// plan's pooled connection — table_constraints locates the table
-// (the clause table names none), the join carries the clause, and the
-// enforced flag comes off SHOW CREATE TABLE (the clause table does
-// not carry it). A read failure fails the plan — an empty set must
-// never read as "no checks" downstream.
-func (conn *Conn) checkDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]domain.CheckMeta, error) {
-	rows, err := pooled.QueryContext(ctx, `
+// checkDefinitions reads the table's current check constraints —
+// table_constraints locates the table (the clause table names none),
+// the join carries the clause, and the enforced flag comes off SHOW
+// CREATE TABLE (the clause table does not carry it). A read failure
+// fails its caller whole — an empty set must never read as "no checks"
+// downstream.
+func (conn *Conn) checkDefinitions(ctx context.Context, exec catalogExecutor, schema, table string) ([]domain.CheckMeta, error) {
+	rows, err := exec.QueryContext(ctx, `
 		SELECT tc.constraint_name, cc.check_clause
 		FROM information_schema.table_constraints tc
 		JOIN information_schema.check_constraints cc
@@ -115,7 +116,7 @@ func (conn *Conn) checkDefinitions(ctx context.Context, pooled *sql.Conn, schema
 	for rows.Next() {
 		var name, clause string
 		if err := rows.Scan(&name, &clause); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("mysql: scan check constraint: %w", err)
 		}
 		checks = append(checks, domain.CheckMeta{
 			Name:       name,
@@ -123,12 +124,11 @@ func (conn *Conn) checkDefinitions(ctx context.Context, pooled *sql.Conn, schema
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	row := pooled.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
-	var createName, ddl string
-	if err := row.Scan(&createName, &ddl); err != nil {
 		return nil, conn.wrapQueryError(err)
+	}
+	ddl, err := conn.showCreateTable(ctx, exec, schema, table)
+	if err != nil {
+		return nil, err
 	}
 	enforcement := checkEnforcementFromDDL(ddl)
 	for index := range checks {

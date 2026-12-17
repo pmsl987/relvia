@@ -11,6 +11,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -55,11 +56,11 @@ func sameAction(current, staged string) bool {
 // The database stays silent here, so the plan speaks.
 var foreignKeyEngines = map[string]bool{"INNODB": true, "NDB": true}
 
-// foreignKeyDefinitions reads the table's current foreign key aggregates
-// over the plan's pooled connection. A read failure fails the plan —
-// an empty set must never read as "no foreign keys" downstream.
-func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]domain.ForeignKeyMeta, error) {
-	rows, err := pooled.QueryContext(ctx, `
+// foreignKeyDefinitions reads the table's current foreign key aggregates.
+// A read failure fails its caller whole — an empty set must never read
+// as "no foreign keys" downstream.
+func (conn *Conn) foreignKeyDefinitions(ctx context.Context, exec catalogExecutor, schema, table string) ([]domain.ForeignKeyMeta, error) {
+	rows, err := exec.QueryContext(ctx, `
 		SELECT kcu.constraint_name, kcu.column_name,
 		       rc.referenced_table_name, kcu.referenced_column_name,
 		       rc.update_rule, rc.delete_rule
@@ -80,7 +81,7 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 		var name, refTable, refColumn, onUpdate, onDelete string
 		var column string
 		if err := rows.Scan(&name, &column, &refTable, &refColumn, &onUpdate, &onDelete); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("mysql: scan foreign key constraint: %w", err)
 		}
 		if len(constraints) == 0 || constraints[len(constraints)-1].Name != name {
 			constraints = append(constraints, domain.ForeignKeyMeta{
@@ -97,7 +98,10 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 		constraint.Columns = append(constraint.Columns, column)
 		constraint.RefColumns = append(constraint.RefColumns, refColumn)
 	}
-	return constraints, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	return constraints, nil
 }
 
 // foreignKeyChanges resolves the draft's constraint rows against the

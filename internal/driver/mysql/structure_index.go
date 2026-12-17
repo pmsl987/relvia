@@ -45,24 +45,17 @@ type indexDefinition struct {
 	Comment   string
 }
 
-// definitionOrderExecutor is the query surface shared by *sql.DB and
-// *sql.Conn.
-type definitionOrderExecutor interface {
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 // indexDefinitionOrder reads the table's index names in definition
 // order from SHOW CREATE TABLE: information_schema.statistics carries
 // no creation-order column, and the alphabetical read order would
 // reshuffle the grid on every add and rename. Names missing from the
 // body (a concurrent DDL between the two reads) rank to the end.
-func indexDefinitionOrder(ctx context.Context, exec definitionOrderExecutor, schema, table string) (map[string]int, error) {
-	row := exec.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
-	var tableName, create string
-	if err := row.Scan(&tableName, &create); err != nil {
+func (conn *Conn) indexDefinitionOrder(ctx context.Context, exec catalogExecutor, schema, table string) (map[string]int, error) {
+	ddl, err := conn.showCreateTable(ctx, exec, schema, table)
+	if err != nil {
 		return nil, err
 	}
-	return indexDefinitionOrderOf(create), nil
+	return indexDefinitionOrderOf(ddl), nil
 }
 
 // indexDefinitionOrderOf extracts index names from a SHOW CREATE TABLE
@@ -99,11 +92,27 @@ func indexDefinitionOrderOf(create string) map[string]int {
 	return order
 }
 
+// sortByDefinitionOrder ranks items by SHOW CREATE's KEY clause order
+// (indexDefinitionOrder's map). Names missing from the body rank last,
+// so an index a concurrent DDL adds between the two reads lands at the
+// end instead of reshuffling the grid.
+func sortByDefinitionOrder[T any](items []T, nameOf func(T) string, order map[string]int) {
+	rank := func(name string) int {
+		if position, ok := order[name]; ok {
+			return position
+		}
+		return len(order)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return rank(nameOf(items[i])) < rank(nameOf(items[j]))
+	})
+}
+
 // indexDefinitions reads the table's current indexes with every definition
 // attribute, ordered by definition order then key position — one
 // statistics row per key part, grouped under the repeated index name.
 // Same pinned connection discipline as columnDefinitions.
-func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]indexDefinition, error) {
+func (conn *Conn) indexDefinitions(ctx context.Context, exec catalogExecutor, schema, table string) ([]indexDefinition, error) {
 	modern, err := conn.modernStatisticsColumns(ctx)
 	if err != nil {
 		return nil, err
@@ -123,7 +132,7 @@ func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY index_name, seq_in_index`
 	}
-	rows, err := pooled.QueryContext(ctx, statsQuery, schema, table)
+	rows, err := exec.QueryContext(ctx, statsQuery, schema, table)
 	if err != nil {
 		return nil, conn.wrapQueryError(err)
 	}
@@ -166,20 +175,16 @@ func (conn *Conn) indexDefinitions(ctx context.Context, pooled *sql.Conn, schema
 			Comment:   comment.String,
 		})
 	}
-	order, err := indexDefinitionOrder(ctx, pooled, schema, table)
+	order, err := conn.indexDefinitionOrder(ctx, exec, schema, table)
 	if err != nil {
+		return nil, err
+	}
+	sortByDefinitionOrder(definitions,
+		func(definition indexDefinition) string { return definition.Name }, order)
+	if err := rows.Err(); err != nil {
 		return nil, conn.wrapQueryError(err)
 	}
-	rank := func(name string) int {
-		if position, ok := order[name]; ok {
-			return position
-		}
-		return len(order)
-	}
-	sort.SliceStable(definitions, func(i, j int) bool {
-		return rank(definitions[i].Name) < rank(definitions[j].Name)
-	})
-	return definitions, rows.Err()
+	return definitions, nil
 }
 
 // prefixLength converts sub_part into a pointer: NULL and 0 both mean
