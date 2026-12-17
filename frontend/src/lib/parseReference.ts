@@ -7,6 +7,8 @@
  *  mirrors lib/parseIndexParts.
  */
 
+import { splitSqlTopLevel } from '@/lib/sqlText'
+
 export interface ReferenceInput {
   table: string
   columns: string[]
@@ -26,7 +28,7 @@ export function parseReferenceText(text: string): ReferenceInput | null {
   const columns: string[] = []
   // No empty-token filter before the judgment: `customers(,id)` and
   // `customers(id,,b)` fail soft like any other unparsable shape.
-  for (const token of splitTopLevel(inner)) {
+  for (const token of splitSqlTopLevel(inner)) {
     const column = token.trim()
     // A quoted identifier goes over the wire unquoted (the server
     // re-quotes); any other non-identifier shape is not a column
@@ -47,35 +49,4 @@ export function parseReferenceText(text: string): ReferenceInput | null {
  *  inverse (the popover composes through this on every edit). */
 export function composeReferenceText(reference: ReferenceInput): string {
   return `${reference.table}(${reference.columns.join(', ')})`
-}
-
-/** Split on commas outside parentheses and single-quoted strings. */
-function splitTopLevel(text: string): string[] {
-  const tokens: string[] = []
-  let current = ''
-  let depth = 0
-  let inQuote = false
-  for (let index = 0; index < text.length; index++) {
-    const ch = text[index]
-    if (inQuote) {
-      current += ch
-      if (ch === "'") inQuote = false
-      continue
-    }
-    if (ch === "'") {
-      inQuote = true
-      current += ch
-      continue
-    }
-    if (ch === '(') depth++
-    if (ch === ')') depth--
-    if (ch === ',' && depth === 0) {
-      tokens.push(current)
-      current = ''
-      continue
-    }
-    current += ch
-  }
-  tokens.push(current)
-  return tokens.map((token) => token.trim())
 }

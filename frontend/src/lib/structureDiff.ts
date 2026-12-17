@@ -11,6 +11,7 @@
  *  belongs to the plan channel, never here. */
 
 import type { ColumnMeta } from '@/api/metadata'
+import { foldSqlText } from '@/lib/sqlText'
 
 /** One draft row. `id` is the draft's own stable row identity (rows
  *  are addressed by it, not by name — names are editable); `origin`
@@ -65,40 +66,6 @@ export type StructureChange =
   | { kind: 'drop'; origin: string }
   | { kind: 'modify'; origin: string; column: StructureDraftColumn; fields: StructureField[] }
 
-/** Normalize a type's spelling for comparison: lowercase with
- *  whitespace dropped outside quoted values ('VARCHAR ( 20 )' equals
- *  'varchar(20)'; enum('a b') and enum('ab') stay different — dropping
- *  an inner space would silently discard the edit) — the same normalization the
- *  server's plan applies. */
-function foldType(text: string): string {
-  const lowered = text.toLowerCase()
-  let folded = ''
-  let inQuote = false
-  for (let index = 0; index < lowered.length; index++) {
-    const ch = lowered[index]
-    if (inQuote) {
-      folded += ch
-      if (ch === "'") {
-        if (lowered[index + 1] === "'") {
-          folded += "'"
-          index++
-        } else {
-          inQuote = false
-        }
-      }
-      continue
-    }
-    if (ch === "'") {
-      inQuote = true
-      folded += ch
-      continue
-    }
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue
-    folded += ch
-  }
-  return folded
-}
-
 /** Normalize a default under the nullable rule: on a nullable column
  *  an explicit 'NULL' is the same clause as none (both server
  *  spellings, one clause). */
@@ -139,7 +106,7 @@ export function changedFields(
   if (draft.name.trim() !== current.name) fields.push('name')
   // An empty type on a claimed row carries the current type (the plan's
   // own render rule) — not an edit.
-  if (draft.type.trim() !== '' && foldType(draft.type) !== foldType(current.type)) {
+  if (draft.type.trim() !== '' && foldSqlText(draft.type) !== foldSqlText(current.type)) {
     fields.push('type')
   }
   if (renderedNullable(draft) !== current.nullable) fields.push('nullable')

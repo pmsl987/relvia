@@ -24,6 +24,16 @@ describe('parseIndexParts', () => {
     ])
   })
 
+  it('keeps a doubled quote inside a quoted span — the shared splitter sentinel', () => {
+    // The '' pair is an escaped quote inside the span; a splitter that
+    // closes and reopens mid-value swallows the following comma and
+    // the second token, and this text stops parsing.
+    expect(parseIndexParts("(LEFT('a''b)', 2)), c")).toEqual([
+      { expression: "LEFT('a''b)', 2)", desc: false },
+      { column: 'c', prefix: undefined, desc: false },
+    ])
+  })
+
   it('strips backquotes from a quoted identifier', () => {
     expect(parseIndexParts('`order`')).toEqual([{ column: 'order', prefix: undefined, desc: false }])
   })

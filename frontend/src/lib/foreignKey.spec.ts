@@ -44,11 +44,23 @@ describe('parseReferenceText', () => {
     })
   })
 
+  it('reads a quoted table name with a comma-bearing column list', () => {
+    // A backquoted table may carry spaces, and the splitter must keep
+    // the shared scanner's quote-and-depth rules (the '' pair inside a
+    // quoted span stays a span — the shared sqlText splitter's
+    // sentinel).
+    expect(parseReferenceText('`order items`(id, tenant_id)')).toEqual({
+      table: 'order items',
+      columns: ['id', 'tenant_id'],
+    })
+  })
+
   it('fails soft on shapes it cannot route', () => {
     expect(parseReferenceText('customers')).toBeNull() // no columns
     expect(parseReferenceText('customers()')).toBeNull() // empty list
     expect(parseReferenceText('other_db.customers(id)')).toBeNull() // cross-schema spelling
     expect(parseReferenceText('customers(id + 1)')).toBeNull() // not a column reference
+    expect(parseReferenceText('customers(,id)')).toBeNull() // a blank column slot
     expect(parseReferenceText('')).toBeNull()
   })
 

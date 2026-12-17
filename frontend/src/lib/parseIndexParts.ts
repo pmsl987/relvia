@@ -7,13 +7,15 @@
  */
 
 import type { StructureIndexPartInput } from '@/api/structure'
+import { splitSqlTopLevel } from '@/lib/sqlText'
 
 /** Parse one parts text. Returns null when a token is not a part —
  *  the caller keeps the raw text and the server's plan reports the
  *  problem (the plan channel is the only judge). */
 export function parseIndexParts(text: string): StructureIndexPartInput[] | null {
   const parts: StructureIndexPartInput[] = []
-  for (const token of splitTopLevel(text)) {
+  for (const token of splitSqlTopLevel(text)) {
+    if (token === '') continue // a blank between commas is no part
     const part = parsePartToken(token)
     if (part === null) return null
     parts.push(part)
@@ -36,44 +38,6 @@ export function composeIndexPartsText(parts: readonly StructureIndexPartInput[])
       return `${part.column ?? ''}${prefix}${desc}`
     })
     .join(', ')
-}
-
-/** Split on commas outside parentheses and single-quoted strings. */
-function splitTopLevel(text: string): string[] {
-  const tokens: string[] = []
-  let current = ''
-  let depth = 0
-  let inQuote = false
-  for (let index = 0; index < text.length; index++) {
-    const ch = text[index]
-    if (inQuote) {
-      current += ch
-      if (ch === "'") {
-        if (text[index + 1] === "'") {
-          current += "'"
-          index++
-        } else {
-          inQuote = false
-        }
-      }
-      continue
-    }
-    if (ch === "'") {
-      inQuote = true
-      current += ch
-      continue
-    }
-    if (ch === '(') depth++
-    if (ch === ')') depth--
-    if (ch === ',' && depth === 0) {
-      tokens.push(current)
-      current = ''
-      continue
-    }
-    current += ch
-  }
-  if (current.trim() !== '') tokens.push(current)
-  return tokens.map((token) => token.trim()).filter((token) => token !== '')
 }
 
 /** Parse one token: `(expr)` wraps the inside verbatim (DESC may be

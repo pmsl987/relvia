@@ -13,6 +13,7 @@
 
 import type { IndexMeta, IndexPartMeta } from '@/api/metadata'
 import { parseIndexParts } from '@/lib/parseIndexParts'
+import { foldSqlText } from '@/lib/sqlText'
 
 /** One draft row. Same identity mind as the column draft: `id` is the
  *  stable row identity, `origin` names the current index (null = new). */
@@ -79,44 +80,11 @@ function sameParts(current: readonly IndexPartMeta[], draft: readonly IndexPartM
     const other = draft[index]
     if ((part.desc ?? false) !== (other.desc ?? false)) return false
     if ((part.expression ?? '') !== '' || (other.expression ?? '') !== '') {
-      return foldText(part.expression ?? '') === foldText(other.expression ?? '')
+      return foldSqlText(part.expression ?? '') === foldSqlText(other.expression ?? '')
     }
     if ((part.column ?? '') !== (other.column ?? '')) return false
     return (part.prefix ?? 0) === (other.prefix ?? 0)
   })
-}
-
-/** The quote-aware lowercase normalization — structureDiff's foldType
- *  reused (the server normalizes expression text with its type
- *  normalizer; the mirrors must not drift apart, so they share one
- *  implementation). */
-function foldText(text: string): string {
-  const lowered = text.toLowerCase()
-  let folded = ''
-  let inQuote = false
-  for (let index = 0; index < lowered.length; index++) {
-    const ch = lowered[index]
-    if (inQuote) {
-      folded += ch
-      if (ch === "'") {
-        if (lowered[index + 1] === "'") {
-          folded += "'"
-          index++
-        } else {
-          inQuote = false
-        }
-      }
-      continue
-    }
-    if (ch === "'") {
-      inQuote = true
-      folded += ch
-      continue
-    }
-    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue
-    folded += ch
-  }
-  return folded
 }
 
 /** Fields of one draft row that differ from its current index. The
