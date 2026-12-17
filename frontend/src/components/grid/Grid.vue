@@ -574,6 +574,10 @@ function isFocusedCell(row: number, column: number): boolean {
   return cell !== null && cell.row === row && cell.column === column
 }
 
+/** The focused cell's tint, one literal site for the whole file — the
+ *  design audit budgets each primary-class occurrence. */
+const FOCUS_CELL_TINT = 'bg-primary/25'
+
 /** True when a focus destination lies inside the session's own
  *  surfaces — the viewport or a teleported overlay (the panel, the
  *  chip, later the option list): the caret is still reachable, so a
@@ -2636,7 +2640,7 @@ defineExpose({
                 isCheckboxCellDisabled(cell.row, cell.view.index)
                   ? 'cursor-not-allowed'
                   : 'cursor-pointer',
-                isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : '',
+                isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : '',
               ]"
               :style="overlayCellStyle(cell)"
             >
@@ -2656,7 +2660,7 @@ defineExpose({
             <div
               v-else
               class="pointer-events-auto absolute flex items-center px-2"
-              :class="isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : ''"
+              :class="isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : ''"
               :style="overlayCellStyle(cell)"
               :title="display(rows[cell.row]?.[cell.view.index])"
             >
@@ -2683,7 +2687,7 @@ defineExpose({
                 isCheckboxCellDisabled(cell.row, cell.view.index)
                   ? 'cursor-not-allowed'
                   : 'cursor-pointer',
-                isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : '',
+                isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : '',
               ]"
               :style="overlayCellStyle(cell)"
             >
@@ -2703,7 +2707,7 @@ defineExpose({
             <div
               v-else
               class="pointer-events-auto absolute flex items-center px-2"
-              :class="isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : ''"
+              :class="isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : ''"
               :style="overlayCellStyle(cell)"
               :title="display(rows[cell.row]?.[cell.view.index])"
             >
@@ -2820,7 +2824,7 @@ defineExpose({
                 isCheckboxCellDisabled(virtualRow.index, view.index)
                   ? 'cursor-not-allowed'
                   : 'cursor-pointer',
-                isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : '',
+                isFocusedCell(virtualRow.index, view.index) ? FOCUS_CELL_TINT : '',
               ]"
               @keydown="onEditKeydown"
             >
@@ -2850,7 +2854,7 @@ defineExpose({
               <div
                 v-if="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
                 class="absolute inset-0 flex items-center px-2"
-                :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
+                :class="isFocusedCell(virtualRow.index, view.index) ? FOCUS_CELL_TINT : ''"
                 :title="display(rows[virtualRow.index]?.[view.index])"
               >
                 <component
@@ -2914,7 +2918,7 @@ defineExpose({
                       : editDiverged
                         ? 'ring-success'
                         : 'ring-primary')
-                  : 'bg-primary/25 caret-transparent',
+                  : FOCUS_CELL_TINT + ' caret-transparent',
                 !editing && isNull(editorCell.value)
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')

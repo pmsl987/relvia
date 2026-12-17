@@ -169,20 +169,30 @@ interface Palette {
 
 let paletteCache: Palette | null = null
 
-/** Recipe strings resolve to rgb() once each. The cache clears with
- *  the palette: the same recipe resolves differently under another
- *  theme, so a stale entry would outlive the flip. */
+/** Recipe strings resolve to their computed value once each. The
+ *  cache clears with the palette: the same recipe resolves
+ *  differently under another theme, so a stale entry would outlive
+ *  the flip. */
 const mixCache = new Map<string, string>()
 
 function resolveColor(recipe: string): string {
   const cached = mixCache.get(recipe)
   if (cached) return cached
   const probe = probeEl.value
-  if (!probe) return '#000'
+  if (!probe) throw Error('palette probe missing')
   probe.style.backgroundColor = recipe
   const resolved = getComputedStyle(probe).backgroundColor
   mixCache.set(recipe, resolved)
   return resolved
+}
+
+/** Foreground tokens resolve through the `color` property the same
+ *  way the background recipes go through backgroundColor. */
+function resolveForegroundColor(recipe: string): string {
+  const probe = probeEl.value
+  if (!probe) throw Error('palette probe missing')
+  probe.style.color = recipe
+  return getComputedStyle(probe).color
 }
 
 function palette(): Palette {
@@ -207,7 +217,7 @@ function palette(): Palette {
     backdrop: read('backdrop'),
     foreground: read('foreground', 'color'),
     nullForeground: read('nullForeground', 'color'),
-    fkForeground: read('fkForeground', 'color'),
+    fkForeground: resolveForegroundColor('var(--primary)'),
     rowLine: read('rowLine', 'borderBottomColor'),
     columnLine: read('columnLine', 'borderLeftColor'),
     font: fontStyle.fontFamily,
@@ -215,7 +225,7 @@ function palette(): Palette {
     tone: {
       deleted: read('deleted'),
       moved: read('moved'),
-      focused: read('focused'),
+      focused: resolveColor('color-mix(in oklab, var(--primary) 10%, transparent)'),
       hovered: read('hovered'),
     },
     zebra: read('zebra'),
@@ -241,7 +251,7 @@ function palette(): Palette {
 /** A frozen cell's opaque background — frozenCellBg's decision tree.
  *  The fill-pending and changed stacks compose over whichever base
  *  the tone picked, so those combinations resolve on demand; the
- *  browser accepts a resolved rgb() nested inside color-mix. */
+ *  browser accepts a computed value nested inside color-mix. */
 function frozenBg(
   pal: Palette,
   tone: string | null,
@@ -718,13 +728,11 @@ onBeforeUnmount(() => {
     <div class="bg-card" data-pal="backdrop"></div>
     <div class="text-foreground" data-pal="foreground"></div>
     <div class="text-muted-foreground/60 italic" data-pal="nullForeground"></div>
-    <div class="text-primary" data-pal="fkForeground"></div>
     <div class="border-b border-(--grid-line)" data-pal="rowLine"></div>
     <div class="border-l border-border/25" data-pal="columnLine"></div>
     <span class="font-mono text-data" data-pal="font">0</span>
     <div class="bg-error/12" data-pal="deleted"></div>
     <div class="bg-muted/50" data-pal="moved"></div>
-    <div class="bg-primary/10" data-pal="focused"></div>
     <div class="bg-muted/40" data-pal="hovered"></div>
     <div class="bg-muted/30" data-pal="zebra"></div>
     <div class="bg-success/12" data-pal="changed"></div>
