@@ -1172,6 +1172,62 @@ const gridCells = computed(() => {
   return cells
 })
 
+/** The canvas mode's component overlays: the visible checkbox and icon
+ *  cells stay DOM above the bitmap — the control and the glyph are
+ *  components the bitmap cannot draw. An icon beats a checkbox (the
+ *  DOM cell renders the checkbox wrapper with the icon glyph inside),
+ *  and a ghost-dragged column offsets its overlays by the same grab
+ *  base + live dx the bitmap floats. Pinned cells live in their own
+ *  layer: the wrapper counter-translates horizontally in onScroll, so
+ *  the cells keep content coordinates while staying viewport-stable. */
+interface OverlayCell {
+  kind: 'checkbox' | 'icon'
+  row: number
+  top: number
+  left: number
+  view: (typeof gridCells.value)[number]
+}
+
+function overlayCellList(pinned: boolean): OverlayCell[] {
+  if (!canvasBody.value) return []
+  const cells: OverlayCell[] = []
+  for (const row of virtualRows.value) {
+    for (const view of gridCells.value) {
+      if (view.pinned !== pinned) continue
+      const icon = cellIconEntry(view.column, props.rows[row.index]?.[view.index] ?? null)
+      if (!isCheckboxCell(row.index, view.index) && !icon) continue
+      cells.push({
+        kind: icon ? 'icon' : 'checkbox',
+        row: row.index,
+        top: row.start,
+        left:
+          headerDragged.value === view.column.name
+            ? headerGrabLeft.value + headerGhostDx.value
+            : view.left,
+        view,
+      })
+    }
+  }
+  return cells
+}
+
+const pinnedOverlayCells = computed(() => overlayCellList(true))
+const scrolledOverlayCells = computed(() => overlayCellList(false))
+const overlayPinnedEl = ref<HTMLElement | null>(null)
+
+watch(overlayPinnedEl, (el) => {
+  if (el) el.style.transform = `translateX(${viewport.value?.scrollLeft ?? 0}px)`
+})
+
+function overlayCellStyle(cell: OverlayCell): Record<string, string> {
+  return {
+    left: cell.left + 'px',
+    top: cell.top + 'px',
+    width: cell.view.width + 'px',
+    height: ROW_HEIGHT + 'px',
+  }
+}
+
 let widthObserver: ResizeObserver | undefined
 
 onBeforeUnmount(() => {
@@ -1238,7 +1294,11 @@ function textWidth(text: string, font: string): number {
  *  a blank font simply skips the body half of the measurement. */
 function cellFont(): string {
   const probe = viewport.value?.querySelector<HTMLElement>('[data-cell]')
-  return probe ? getComputedStyle(probe).font : ''
+  if (probe) return getComputedStyle(probe).font
+  // Canvas mode renders no data-cell elements — the paint probe
+  // carries the same font-mono text-data stack for the measurement.
+  const paintProbe = viewport.value?.querySelector<HTMLElement>('[data-pal="font"]')
+  return paintProbe ? getComputedStyle(paintProbe).font : ''
 }
 
 function autofitColumn(column: GridColumn): void {
@@ -1543,6 +1603,10 @@ function onScroll(): void {
   // the box's own stick (see stickPaneBox); the scrollLeft ref updates
   // in column-window grains, the box tracks every pixel.
   stickPaneBox()
+  // The canvas mode's pinned overlay layer counter-translates the same
+  // way — the overlay cannot inherit the DOM body's sticky.
+  if (overlayPinnedEl.value)
+    overlayPinnedEl.value.style.transform = `translateX(${element.scrollLeft}px)`
   // A teleported overlay must follow its cell across scrolls.
   scheduleOverlay()
 }
@@ -2524,20 +2588,133 @@ defineExpose({
         :style="{ height: virtualizer.getTotalSize() + (bottomPad ?? 0) + 'px', width: contentWidth + 'px', position: 'relative' }"
       >
         <!-- The canvas bitmap is the content's first child: the overlay
-             layers below it (selection boxes, the editor) paint above
-             it by DOM order. -->
+             layers below it (controls, selection boxes, the editor)
+             paint above it by DOM order. -->
         <GridCanvas
           v-if="canvasBody"
           :viewport="viewport"
           :rows="rows"
           :grid-cells="gridCells"
           :virtual-rows="virtualRows"
+          :content-width="contentWidth"
           :focused-cell="focusedCell"
           :decorations="bodyDecorations"
           :preview-text="previewText"
+          :fill-draft="editDraft"
+          :is-checkbox-cell="isCheckboxCell"
+          :is-icon-cell="isIconCell"
+          :box-paints-pane="boxPaintsPane"
+          :box-paints-scrolled="boxPaintsScrolled"
+          :pane-scrolls="paneScrolls"
+          :ghost="
+            headerDragged !== null
+              ? { name: headerDragged, left: headerGrabLeft + headerGhostDx }
+              : null
+          "
+          :flashed-row="flashedRow"
+          :flashed-column="revealedColumn"
           :changed-cells="changedCells"
-          :deleted-rows="deletedRows"
         />
+        <!-- Icon and checkbox cells ride the DOM above the bitmap: the
+             control and the glyph stay components, the bitmap paints
+             nothing under them. The pinned layer counter-translates
+             horizontally in onScroll — sticky positioning is a DOM
+             body affordance the overlay cannot inherit. -->
+        <div
+          v-if="canvasBody && pinnedOverlayCells.length"
+          ref="overlayPinnedEl"
+          class="pointer-events-none absolute inset-0"
+        >
+          <template
+            v-for="cell in pinnedOverlayCells"
+            :key="'p' + cell.kind + ',' + cell.row + ',' + cell.view.index"
+          >
+            <div
+              v-if="cell.kind === 'checkbox'"
+              class="pointer-events-auto absolute flex items-center justify-center"
+              :class="[
+                isCheckboxCellDisabled(cell.row, cell.view.index)
+                  ? 'cursor-not-allowed'
+                  : 'cursor-pointer',
+                isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : '',
+              ]"
+              :style="overlayCellStyle(cell)"
+            >
+              <component
+                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
+                v-if="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)"
+                class="pointer-events-none size-2.5"
+                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
+              />
+              <UiCheckbox
+                v-else
+                class="pointer-events-none"
+                :model-value="(rows[cell.row]?.[cell.view.index] ?? null) === true"
+                :disabled="isCheckboxCellDisabled(cell.row, cell.view.index)"
+              />
+            </div>
+            <div
+              v-else
+              class="pointer-events-auto absolute flex items-center px-2"
+              :class="isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : ''"
+              :style="overlayCellStyle(cell)"
+              :title="display(rows[cell.row]?.[cell.view.index])"
+            >
+              <component
+                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
+                class="size-2.5"
+                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
+              />
+            </div>
+          </template>
+        </div>
+        <div
+          v-if="canvasBody && scrolledOverlayCells.length"
+          class="pointer-events-none absolute inset-0"
+        >
+          <template
+            v-for="cell in scrolledOverlayCells"
+            :key="cell.kind + ',' + cell.row + ',' + cell.view.index"
+          >
+            <div
+              v-if="cell.kind === 'checkbox'"
+              class="pointer-events-auto absolute flex items-center justify-center"
+              :class="[
+                isCheckboxCellDisabled(cell.row, cell.view.index)
+                  ? 'cursor-not-allowed'
+                  : 'cursor-pointer',
+                isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : '',
+              ]"
+              :style="overlayCellStyle(cell)"
+            >
+              <component
+                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
+                v-if="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)"
+                class="pointer-events-none size-2.5"
+                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
+              />
+              <UiCheckbox
+                v-else
+                class="pointer-events-none"
+                :model-value="(rows[cell.row]?.[cell.view.index] ?? null) === true"
+                :disabled="isCheckboxCellDisabled(cell.row, cell.view.index)"
+              />
+            </div>
+            <div
+              v-else
+              class="pointer-events-auto absolute flex items-center px-2"
+              :class="isFocusedCell(cell.row, cell.view.index) ? 'bg-primary/25' : ''"
+              :style="overlayCellStyle(cell)"
+              :title="display(rows[cell.row]?.[cell.view.index])"
+            >
+              <component
+                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
+                class="size-2.5"
+                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
+              />
+            </div>
+          </template>
+        </div>
         <template v-if="!canvasBody">
         <!-- Rows position by `top`, not transform: a transformed row is
              a stacking context, and the frozen cells' z-index (the pane

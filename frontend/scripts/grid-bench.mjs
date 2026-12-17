@@ -180,7 +180,8 @@ async function bundleGrid(debug) {
 }
 let bundle = await bundleGrid(false)
 // Runs inside Edge. Generate only accessed rows for large virtual datasets.
-function prepare({ name, size, width, pins }) {
+// region selects the body renderer ('dom' | 'canvas') — the phase-4 A/B.
+function prepare({ name, size, width, pins, region }) {
   const { createApp, h, ref, shallowRef, createPinia, Star, Grid, useGridInstance, i18n } =
     window.fixture
   const [count, n] = size
@@ -267,6 +268,7 @@ function prepare({ name, size, width, pins }) {
               instance,
               columns,
               rows: rows.value,
+              ...(region === 'canvas' ? { dataRegion: 'canvas' } : {}),
               pinnedColumns: pins ? columns.slice(0, pins).map((c) => c.name) : ['c0', 'c1'],
               columnOrder: order.value,
               widthOverrides: widths.value,
@@ -722,6 +724,10 @@ async function diagnose(debug, targets, map, entry) {
     await send('Profiler.enable')
     await send('Profiler.setSamplingInterval', { interval: 500 })
   }
+  // Every text dataset runs twice — DOM body, then canvas — the phase-4
+  // A/B. mixed stays DOM-only: the canvas region does not paint icon
+  // and checkbox columns yet.
+  const datasets = []
   for (const [name, size, width, pins] of [
     ['wide', [1000, 300], 200, 2],
     ['dense', [1000, 300], 72, 2],
@@ -732,17 +738,47 @@ async function diagnose(debug, targets, map, entry) {
     ['frozen', [1000, 300], 72, 8],
     ['small', [100, 300], 200, 2],
   ]) {
+    datasets.push([name, size, width, pins, 'dom'])
+    if (name !== 'mixed') datasets.push([name + '-canvas', size, width, pins, 'canvas'])
+  }
+  for (const [name, size, width, pins, region] of datasets) {
+    const base = name.replace(/-canvas$/, '')
     console.log(debug ? 'Counters' : 'CPU', name)
     await page.goto('http://localhost/' + '?set=' + name)
     await page.waitForFunction(() => !!window.fixture)
-    await page.evaluate(prepare, { name, size, width, pins })
+    await page.evaluate(prepare, { name, size, width, pins, region })
     await page.evaluate(async () => {
       window.bench.mount()
       await document.fonts.ready
       await window.bench.settle()
     })
     await mouse.move(2, 2)
-    const box = await cell(1, 1).boundingBox()
+    // The canvas body has no data-cell elements — the cell box comes
+    // from the header (still DOM) for x and the row geometry for y.
+    const cellBox = async (r, c) =>
+      region === 'canvas'
+        ? page.evaluate(
+            ([r, c]) => {
+              const header = document.querySelector('[data-col="' + c + '"]')
+              const viewport = document.querySelector('.overflow-auto[tabindex="-1"]')
+              if (!header || !viewport) return null
+              const hb = header.getBoundingClientRect()
+              const vb = viewport.getBoundingClientRect()
+              return {
+                x: hb.left,
+                y: vb.top + r * 28 - viewport.scrollTop,
+                width: hb.width,
+                height: 28,
+              }
+            },
+            [r, c],
+          )
+        : await cell(r, c).boundingBox()
+    const clickCell = async (r, c) => {
+      const b = await cellBox(r, c)
+      await mouse.click(b.x + Math.min(20, b.width / 2), b.y + 14)
+    }
+    const box = await cellBox(1, 1)
     const origin = { x: box.x + 12, y: box.y + 10 }
     const hover = async (steps) => {
       for (let i = 0; i < steps; i++) await mouse.move(origin.x, origin.y + 28 * (i % 10))
@@ -831,7 +867,7 @@ async function diagnose(debug, targets, map, entry) {
       )
     }
     await reset()
-    if (name === 'dense' || name === 'wide') {
+    if (base === 'dense' || base === 'wide') {
       await mouse.move(origin.x, origin.y)
       await inspect(
         'wheel',
@@ -844,14 +880,15 @@ async function diagnose(debug, targets, map, entry) {
       await reset()
     }
     if (size[0] <= 1000) {
-      await click(1, 1)
+      if (region === 'canvas') await clickCell(1, 1)
+      else await click(1, 1)
       await inspect(
         'edit',
         () => page.keyboard.type('relvia'),
         () => window.bench.engine().debugState.editDraft.endsWith('relvia'),
       )
       await key('Escape')
-      if (name === 'wide') {
+      if (base === 'wide') {
         await key('Escape')
         for (const rows of [2, 8, 16]) {
           await inspect(
@@ -863,7 +900,8 @@ async function diagnose(debug, targets, map, entry) {
           await key('Escape')
           await key('Escape')
         }
-        await click(5, 1)
+        if (region === 'canvas') await clickCell(5, 1)
+        else await click(5, 1)
         await key('Escape')
       }
       await inspect(

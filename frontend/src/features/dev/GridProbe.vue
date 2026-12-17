@@ -9,6 +9,7 @@
  * wrote" before anything else.
  */
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { Star } from 'lucide-vue-next'
 import Grid from '@/components/grid/Grid.vue'
 import { useGridInstance } from '@/components/grid/controller'
 import { cellSet, cellSetAdd, cellSetClone, type CellSet } from '@/components/grid/cellSelection'
@@ -118,8 +119,27 @@ const narrowWidths = computed(() =>
 )
 
 // The phase-4 A/B: the canvas data region over the same data and the
-// same interaction machine. Text columns only until the overlays land.
+// same interaction machine.
 const canvasBody = ref(false)
+
+// Mixed column kinds: checkbox on every 10th column from index 2, a
+// date and a combobox beside it, an icon column — the bench mixed
+// set's shape, so the canvas overlays face real component kinds.
+const mixedColumns = ref(false)
+const cellEditor = (column: { name: string }) => {
+  if (!mixedColumns.value) return null
+  const i = columns.value.indexOf(column as ResultColumn) % 10
+  if (i === 2) return { kind: 'checkbox' } as const
+  if (i === 3) return 'date' as const
+  if (i === 4) return { kind: 'combobox', options: ['alpha', 'beta'] } as const
+  return null
+}
+const cellIcon = (column: { name: string }) => {
+  if (!mixedColumns.value) return null
+  return columns.value.indexOf(column as ResultColumn) % 10 === 5
+    ? { icon: Star, class: 'size-3' }
+    : null
+}
 
 // Exercises the header's second line (type · comment) like a metadata grid.
 const columnComments: Record<string, string> = {
@@ -227,6 +247,10 @@ const state = computed(() => [
           72px columns
         </label>
         <label class="flex items-center gap-1.5">
+          <input v-model="mixedColumns" type="checkbox" class="accent-[var(--primary)]" />
+          mixed columns
+        </label>
+        <label class="flex items-center gap-1.5">
           canvas body
           <input v-model="canvasBody" type="checkbox" class="accent-[var(--primary)]" />
         </label>
@@ -252,6 +276,8 @@ const state = computed(() => [
         :column-comments="columnComments"
         :pinned-columns="pinned"
         :width-overrides="denseColumns ? narrowWidths : undefined"
+        :cell-editor="mixedColumns ? cellEditor : undefined"
+        :cell-icon="mixedColumns ? cellIcon : undefined"
         :data-region="canvasBody ? 'canvas' : 'dom'"
       />
     </div>
