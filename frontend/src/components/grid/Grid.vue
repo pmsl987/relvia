@@ -400,23 +400,20 @@ function columnKeydown(event: KeyboardEvent): void {
 }
 
 // --- the machine's command channel: every DOM touch lives here ---
-/** The editor input hosted by the cell at the address. */
+const editorEl = ref<HTMLElement | null>(null)
+const editorInput = ref<HTMLInputElement | null>(null)
+
 function editInputAt(row: number, column: number): HTMLInputElement | null {
-  return (
-    viewport.value?.querySelector<HTMLInputElement>(`[data-cell="${row},${column}"] input`) ?? null
-  )
+  return isFocusedCell(row, column) ? editorInput.value : null
 }
+
 function focusEditInput(row: number, column: number): void {
   const input = editInputAt(row, column)
   if (!input) return
-  input.focus()
-  // A checkbox cell hosts the keyboard for its column — it has no
-  // text selection (setSelectionRange throws on it).
-  if (input.type === 'text') {
-    const end = input.value.length
-    input.setSelectionRange(end, end)
-  }
+  input.focus({ preventScroll: true })
+  input.setSelectionRange(input.value.length, input.value.length)
 }
+
 function selectEditValue(row: number, column: number): void {
   editInputAt(row, column)?.select()
 }
@@ -583,11 +580,7 @@ function onOutsidePress(event: PointerEvent): void {
   if (!editing.value) return
   const target = event.target as Element | null
   if (!target || onOverlaySurface(target)) return
-  const cell = focusedCell.value
-  const editingCell = cell
-    ? viewport.value?.querySelector(`[data-cell="${cell.row},${cell.column}"]`)
-    : null
-  if (editingCell?.contains(target)) return
+  if (editorEl.value?.contains(target)) return
   const viewportEl = viewport.value
   if (
     target === viewportEl &&
@@ -705,15 +698,7 @@ function onComboPick(option: string): void {
   // already — a keyboard pick — and focus() on the focused element
   // is a no-op that still lets the selection take effect).
   const cell = focusedCell.value
-  const input = cell
-    ? (viewport.value?.querySelector(
-        `[data-cell="${cell.row},${cell.column}"] input`,
-      ) as HTMLInputElement | null)
-    : null
-  if (input) {
-    input.focus()
-    input.setSelectionRange(input.value.length, input.value.length)
-  }
+  if (cell) focusEditInput(cell.row, cell.column)
 }
 
 /** The edit input's own press closes the open option list (the
@@ -799,13 +784,7 @@ function onPanelTimeInput(timeText: string): void {
  *  (the session continues, the panel stays open). */
 function onPanelTimeDone(): void {
   const cell = focusedCell.value
-  const input = cell
-    ? (viewport.value?.querySelector(
-        `[data-cell="${cell.row},${cell.column}"] input`,
-      ) as HTMLInputElement | null)
-    : null
-  input?.focus()
-  input?.setSelectionRange(input.value.length, input.value.length)
+  if (cell) focusEditInput(cell.row, cell.column)
 }
 
 /** Focus left the panel (the time row) — the same settle-or-keep
@@ -827,17 +806,8 @@ const panelAnchor = computed(() => {
   return { year: Number(year), month: Number(month), selected: dateText, today: dateYmd(now), time }
 })
 
-// The chip and the panel teleport to <body>: the grid cell is an
-// overflow-hidden clipper (truncate) AND the containing block
-// (sticky/absolute), so anything anchored below its row-height box
-// paints zero pixels — invisible in every environment, state or no
-// state. Coordinates come from the focused cell's current rect: below by
-// default, flipped above near the window's bottom edge, clamped to
-// the window on the left (overlayPosition, pure math).
+// The viewport clips the editor. Teleport its popups so they can extend beyond the grid.
 const overlayAnchor = ref<{ left: number; top: number } | null>(null)
-// Template refs inside the row v-for arrive as ARRAYS (one slot per
-// row) — the overlays render for the focused cell only, so function
-// refs hand the single instance straight over.
 let panelEl: ComponentPublicInstance | null = null
 let chipEl: HTMLElement | null = null
 let comboListEl: HTMLElement | null = null
@@ -890,7 +860,22 @@ async function placeOverlay(): Promise<void> {
       : chipEl
   if (!cell || !el) return
   const rect = cellRect(cell.row, cell.column)
-  if (!rect) return
+  const container = viewport.value
+  if (!rect || !container) {
+    overlayAnchor.value = null
+    return
+  }
+  const bounds = container.getBoundingClientRect()
+  const inset = editorCell.value?.pinned ? 0 : paneWidth.value
+  if (
+    rect.bottom <= bounds.top ||
+    rect.top >= bounds.top + container.clientHeight ||
+    rect.right <= bounds.left + inset ||
+    rect.left >= bounds.left + container.clientWidth
+  ) {
+    overlayAnchor.value = null
+    return
+  }
   overlayAnchor.value = overlayPosition(
     rect,
     { left: 8, top: 8, right: window.innerWidth - 8, bottom: window.innerHeight - 8 },
@@ -986,6 +971,7 @@ onMounted(() => {
   viewportWidth.value = viewport.value?.clientWidth ?? 0
   widthObserver = new ResizeObserver(() => {
     viewportWidth.value = viewport.value?.clientWidth ?? 0
+    if (overlayOpen.value) scheduleOverlay()
   })
   if (viewport.value) widthObserver.observe(viewport.value)
   requestAnimationFrame(() => forceVirtualizerSync())
@@ -1150,15 +1136,6 @@ const gridCells = computed(() => {
     })
   }
   return cells
-})
-
-/** The option list is as wide as its cell (the editor-width dropdown):
- *  the focused column's layout width, bound before placement measures
- *  the box. */
-const comboListWidth = computed(() => {
-  const cell = focusedCell.value
-  const view = cell ? gridCells.value.find((entry) => entry.index === cell.column) : undefined
-  return view ? `${view.width}px` : undefined
 })
 
 let widthObserver: ResizeObserver | undefined
@@ -1418,6 +1395,7 @@ function releaseHeaderDrag(): void {
     settleKey != null
       ? [
           header.value?.querySelector<HTMLElement>(`[data-col="${settleKey}"]`),
+          editorCell.value?.index === draggedIndex ? editorEl.value : null,
           ...(viewport.value?.querySelectorAll<HTMLElement>(`[data-cell$=",${settleKey}"]`) ?? []),
         ].filter((el): el is HTMLElement => !!el)
       : []
@@ -1482,6 +1460,11 @@ watch(
       if (el.dataset.col === draggedKey) continue // the ghost follows its own transform
       const dx = el.dataset.col != null ? dxByIndex.get(el.dataset.col) : undefined
       if (dx !== undefined) flipElement(el, dx)
+    }
+    const editor = editorCell.value
+    if (editor && editorEl.value && String(editor.index) !== draggedKey) {
+      const dx = dxByIndex.get(String(editor.index))
+      if (dx !== undefined) flipElement(editorEl.value, dx)
     }
     const cells = viewport.value?.querySelectorAll<HTMLElement>('[data-cell]') ?? []
     for (const el of cells) {
@@ -1714,6 +1697,9 @@ function slideRows(moves: Map<number, number>): void {
       const from = slideFromOffset(oldIndex, newIndex, residual.get(oldIndex) ?? 0, ROW_HEIGHT)
       slideElement(bodyRowEl(newIndex), from)
       slideElement(gutterRowEl(newIndex), from)
+      if (editorCell.value?.row === newIndex) {
+        slideElement(editorEl.value?.parentElement ?? null, from)
+      }
     }
   })
 }
@@ -1879,6 +1865,34 @@ function slotVisible(slot: number): boolean {
 
 /** The data index of each shown column's slot. */
 const slotOfData = computed(() => new Map(shownColumns.value.map(({ index }, slot) => [index, slot])))
+
+// The editor survives virtual row and column eviction. Its position is relative to the
+// scroll content so native scrolling moves it without a Vue update on every pixel.
+const editorCell = computed(() => {
+  const cell = focusedCell.value
+  if (!cell || !props.rows[cell.row]) return null
+  const { row, column: index } = cell
+  const slot = slotOfData.value.get(index)
+  if (slot === undefined || isCheckboxCell(row, index)) return null
+  const column = props.columns[index]
+  const value = props.rows[row][index]
+  if (cellIconEntry(column, value ?? null)) return null
+  return {
+    row,
+    index,
+    column,
+    value,
+    pinned: slot < pinnedCount.value,
+    left: column.name === headerDragged.value
+      ? headerGrabLeft.value + headerGhostDx.value
+      : offsets.value[slot],
+    width: columnWidths.value[slot],
+  }
+})
+
+watch(editorCell, () => {
+  if (overlayOpen.value) scheduleOverlay()
+})
 
 /** The selection's bounding row/slot range within a slot range — the
  *  one derivation all three box projections speak. `slotIn` picks the
@@ -2611,35 +2625,65 @@ defineExpose({
                 :title="display(rows[virtualRow.index]?.[view.index] ?? null)"
               />
             </div>
-            <!-- The focused cell's whole edit overlay — input plus its
-                 editor decorations (calendar entry, chip, panel) —
-                 hangs under ONE v-if: the decorations follow the focused
-                 cell only (a shared global condition would paint them
-                 into every rendered cell), and the text branch below
-                 stays the v-if's direct sibling (a decoration wedged
-                 between them would claim the v-else and flip every
-                 cell's text when it toggles). -->
-            <template
-              v-else-if="
-                focusedCell &&
-                focusedCell.row === virtualRow.index &&
-                focusedCell.column === view.index &&
-                !cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)
-              "
-            >
-            <!-- Known defect, parked: on the selected state (the readonly
-                 state below) glyphs paint ~1px shorter than a plain cell
-                 at every zoom step but 100%. Box heights are identical;
-                 three CSS compensations (pt-px, a leading lock, an
-                 em-proportional nudge) all failed verification — the
-                 offset source is not a single quantity. Do not retry
-                 blind CSS derivation. -->
+            <template v-else>
+              <!-- an icon column's mark: the glyph in the value's
+                   stead, the text under the title (the value stays
+                   the copy payload) -->
+              <div
+                v-if="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
+                class="absolute inset-0 flex items-center px-2"
+                :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
+                :title="display(rows[virtualRow.index]?.[view.index])"
+              >
+                <component
+                  :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
+                  class="size-2.5"
+                  :class="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.class ?? ''"
+                />
+              </div>
+              <template v-else-if="!isFocusedCell(virtualRow.index, view.index)">
+                {{ cellMarks(display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index]))) }}
+              </template>
+            </template>
+          </div>
+        </div>
+        <!-- Keep the first press and release on the original cell until the drag ends.
+             Later presses inside the input use the browser's native text selection. -->
+        <div
+          v-if="editorCell"
+          class="pointer-events-none absolute left-0 flex w-full font-mono text-data"
+          :style="{
+            top: editorCell.row * ROW_HEIGHT + 'px',
+            height: CELL_HEIGHT + 'px',
+            lineHeight: ROW_HEIGHT + 'px',
+          }"
+        >
+          <div
+            ref="editorEl"
+            data-grid-editor
+            class="h-full shrink-0 truncate"
+            :class="[
+              editorCell.pinned ? 'sticky z-10' : 'absolute top-0',
+              headerDragged === editorCell.column.name ? 'z-10' : '',
+              editorCell.left > 0 ? 'border-l border-transparent' : '',
+              !dragArmed ? 'pointer-events-auto' : '',
+              ...cellClasses(editorCell.index, editorCell.value),
+            ]"
+            :style="{ left: editorCell.left + 'px', width: editorCell.width + 'px' }"
+            @mousedown="pressCell($event, editorCell.row, editorCell.index)"
+            @mouseover="hoverCell($event, editorCell.row, editorCell.index)"
+            @click="clickCell($event, editorCell.row, editorCell.index)"
+            @contextmenu.prevent.stop="
+              contextMenuCell($event, editorCell.column.name, editorCell.index, editorCell.value ?? null, editorCell.row)
+            "
+          >
             <input
-              :value="editing ? cellMarks(editDraft) : cellMarks(focusDisplay(rows[virtualRow.index]?.[view.index]))"
+              ref="editorInput"
+              :value="editing ? cellMarks(editDraft) : cellMarks(focusDisplay(editorCell.value))"
               :placeholder="
                 editing
                   ? ''
-                  : (cellHint?.(view.column) ?? display(rows[virtualRow.index]?.[view.index]))
+                  : (cellHint?.(editorCell.column) ?? display(editorCell.value))
               "
               :readonly="!editing"
               class="absolute inset-0 h-full w-full cursor-text px-2 font-mono text-data text-foreground not-italic outline-none"
@@ -2658,14 +2702,14 @@ defineExpose({
                         ? 'ring-success'
                         : 'ring-primary')
                   : 'bg-primary/25 caret-transparent',
-                !editing && isNull(rows[virtualRow.index]?.[view.index])
+                !editing && isNull(editorCell.value)
                   ? 'placeholder:text-muted-foreground/60' +
                     (settings.nullStyle === 'italic-gray' ? ' placeholder:italic' : '')
                   : '',
                 // the focused cell must not shift the glyphs: numeric
                 // columns keep the plain cell's right alignment; the
                 // calendar and chevron entries reserve the right edge
-                isMagnitudeType(view.column.type) ? 'text-right' : '',
+                isMagnitudeType(editorCell.column.type) ? 'text-right' : '',
                 editing &&
                   ((dateKind && dateKind !== 'time') || comboOptions !== null || textAction)
                   ? 'pr-6'
@@ -2693,8 +2737,8 @@ defineExpose({
               tabindex="-1"
               class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               :class="editorPanelOpen ? 'bg-foreground/5 text-foreground' : ''"
-              @mousedown.prevent
-              @click="editorPanelOpen = !editorPanelOpen"
+              @mousedown.stop.prevent
+              @click.stop="editorPanelOpen = !editorPanelOpen"
               @dblclick.stop.prevent
             >
               <Calendar class="size-2.5" />
@@ -2710,8 +2754,8 @@ defineExpose({
               tabindex="-1"
               class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               :class="comboOpen ? 'bg-foreground/5 text-foreground' : ''"
-              @mousedown.prevent
-              @click="comboOpen ? closeCombo() : openCombo()"
+              @mousedown.stop.prevent
+              @click.stop="comboOpen ? closeCombo() : openCombo()"
               @dblclick.stop.prevent
             >
               <ChevronDown class="size-2.5" />
@@ -2727,8 +2771,8 @@ defineExpose({
               tabindex="-1"
               class="absolute inset-y-0 right-0 flex w-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
               :title="textAction.title"
-              @mousedown.prevent
-              @click="onActionClick"
+              @mousedown.stop.prevent
+              @click.stop="onActionClick"
               @dblclick.stop.prevent
             >
               <component :is="textAction.icon" class="size-2.5" />
@@ -2768,33 +2812,12 @@ defineExpose({
               <ComboCellOverlay
                 v-if="comboOpen && comboItems.length > 0"
                 :ref="setComboListEl"
-                :style="[overlayStyle, { width: comboListWidth }]"
+                :style="[overlayStyle, { width: editorCell.width + 'px' }]"
                 :options="comboItems"
                 :highlighted="comboHighlighted"
                 @pick="onComboPick"
               />
             </Teleport>
-            </template>
-            <template v-else>
-              <!-- an icon column's mark: the glyph in the value's
-                   stead, the text under the title (the value stays
-                   the copy payload) -->
-              <div
-                v-if="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)"
-                class="absolute inset-0 flex items-center px-2"
-                :class="isFocusedCell(virtualRow.index, view.index) ? 'bg-primary/25' : ''"
-                :title="display(rows[virtualRow.index]?.[view.index])"
-              >
-                <component
-                  :is="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.icon"
-                  class="size-2.5"
-                  :class="cellIconEntry(view.column, rows[virtualRow.index]?.[view.index] ?? null)?.class ?? ''"
-                />
-              </div>
-              <template v-else>
-                {{ cellMarks(display(previewText(virtualRow.index, view.index, rows[virtualRow.index]?.[view.index]))) }}
-              </template>
-            </template>
           </div>
         </div>
         <!-- The scrolled range's selection: ONE box object (fill and

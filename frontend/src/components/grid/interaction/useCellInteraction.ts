@@ -698,10 +698,8 @@ export function useCellInteraction(host: CellInteractionHost) {
     // before the edit settle: pressing the cell being edited keeps
     // the session.
     if (current && current.row === row && current.column === column) return
-    // Leaving an edit by pointer: commit before the focus moves. The
-    // blur path cannot cover this — the input is removed from the DOM
-    // on the focus change, and a removed element never fires blur.
-    // Mid-IME the draft holds pinyin, so the move aborts instead.
+    // Moving the shared input to another cell need not trigger blur. Settle the
+    // previous edit first and discard any unfinished IME composition.
     if (editing.value) {
       if (composing.value || !commitEdit()) abandonEdit()
     }
@@ -1617,8 +1615,7 @@ export function useCellInteraction(host: CellInteractionHost) {
     host.events.cellFocus(projection)
   })
 
-  // On every focus change: swap in the input with the caret at the
-  // end (the engine owns the input element).
+  // Wait for the editor to display the new cell before placing the caret.
   watch(focusedCell, (cell) => {
     if (!cell) return
     void nextTick(() => host.focusEditInput(cell.row, cell.column))

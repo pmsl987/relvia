@@ -380,7 +380,15 @@ async function exercise(name, round) {
           await click(1, 1)
           await click(2, 1)
         },
-        () => window.bench.engine().focusedCell?.row === 2,
+        () => {
+          const grid = window.bench.engine()
+          window.bench.input = document.activeElement
+          return (
+            grid.focusedCell?.row === 2 &&
+            grid.debugState.editing &&
+            window.bench.input instanceof HTMLInputElement
+          )
+        },
       )
       await measure(
         'keyboard',
@@ -389,6 +397,7 @@ async function exercise(name, round) {
           await key('PageDown')
         },
         () =>
+          document.activeElement === window.bench.input &&
           window.bench.engine().focusedCell?.row > 10 &&
           window.bench.engine().viewport.scrollTop > 0,
       )
@@ -497,7 +506,7 @@ async function exercise(name, round) {
                 if (!(await page.evaluate(() => window.bench.engine().debugState.editing)))
                   await key('F2')
                 if (!(await page.locator('body > .z-40 button').count()))
-                  await cell(1, c).locator('button').click()
+                  await page.locator('[data-grid-editor] button').click()
               },
               () => !!document.querySelector('body > .z-40 button'),
             )
