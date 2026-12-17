@@ -446,9 +446,8 @@ func TestExportTempMode(t *testing.T) {
 	defer exportprogress.Delete("exp1")
 
 	result, err := service.Export(context.Background(), ExportRequest{
-		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "exp1"},
-		Format:    "csv",
-		Filename:  "users.csv",
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "exp1"},
+		exportTail: exportTail{Format: "csv", Filename: "users.csv"},
 	})
 	if err != nil {
 		t.Fatalf("temp export: %v", err)
@@ -508,9 +507,8 @@ func TestExportConcurrencyGate(t *testing.T) {
 		done := make(chan error, 1)
 		go func() {
 			_, err := service.Export(context.Background(), ExportRequest{
-				QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: queryID},
-				Format:    "csv",
-				Path:      filepath.Join(t.TempDir(), queryID+".csv"),
+				QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: queryID},
+				exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), queryID+".csv")},
 			})
 			done <- err
 		}()
@@ -530,9 +528,8 @@ func TestExportConcurrencyGate(t *testing.T) {
 	}
 
 	_, err := service.Export(context.Background(), ExportRequest{
-		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-full"},
-		Format:    "csv",
-		Path:      filepath.Join(t.TempDir(), "full.csv"),
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-full"},
+		exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), "full.csv")},
 	})
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeExportBusy {
@@ -548,9 +545,8 @@ func TestExportConcurrencyGate(t *testing.T) {
 
 	// A released slot accepts a new run — the gate must not leak.
 	if _, err := service.Export(context.Background(), ExportRequest{
-		QuerySpec: domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-next"},
-		Format:    "csv",
-		Path:      filepath.Join(t.TempDir(), "next.csv"),
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-next"},
+		exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), "next.csv")},
 	}); err != nil {
 		t.Fatalf("a released slot must accept a new run: %v", err)
 	}
