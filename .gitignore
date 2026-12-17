@@ -5,6 +5,7 @@
 # frontend
 node_modules/
 frontend/dist/
+frontend/.grid-bench/
 
 # Embedded frontend build output (only the placeholder is tracked;
 # run the frontend build before compiling after a fresh clone)

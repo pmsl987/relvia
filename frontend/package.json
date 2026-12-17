@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "bench:grid": "node scripts/grid-bench.mjs",
+    "bench:grid:quick": "node scripts/grid-bench.mjs --quick",
+    "bench:grid:compare": "node scripts/grid-report.mjs",
     "build": "vue-tsc -b && vite build && node -e \"require('node:fs').writeFileSync('../internal/transport/http/dist/.gitkeep', '')\"",
     "preview": "vite preview",
     "test": "vitest run",
