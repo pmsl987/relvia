@@ -75,16 +75,22 @@ func TestCheckAddClauseSpellsTheEnforcedState(t *testing.T) {
 	}
 }
 
-// refuseCheckNames runs the shared schema-scope gate on check rows —
-// the tests' spelling of the production call's accessors.
+// refuseCheckNames runs the shared collision probe on check rows and
+// codes the refusal the way the production call site does — the tests'
+// spelling of the production call's accessors.
 func refuseCheckNames(owners map[string]string, draft []domain.StructureCheck,
 	current []domain.CheckMeta, claimed map[string]bool) error {
-	return refuseSchemaNameCollisions(owners, draft, current, claimed,
+	name, owner, taken := schemaNameCollision(owners, draft, current, claimed,
 		func(row domain.StructureCheck) (string, string) {
 			return strings.TrimSpace(row.Name), row.Origin
 		},
-		func(check domain.CheckMeta) string { return check.Name },
-		domain.StructureReasonCheckNameExists, "check")
+		func(check domain.CheckMeta) string { return check.Name })
+	if !taken {
+		return nil
+	}
+	return planConflict(domain.StructureReasonCheckNameExists,
+		"the check name "+name+" is already used by "+owner,
+		map[string]any{"name": name, "table": owner})
 }
 
 // The name gate's release semantics: the pure function takes the

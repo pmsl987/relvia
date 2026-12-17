@@ -269,13 +269,14 @@ func (conn *Conn) triggerChanges(
 		if err != nil {
 			return triggerPlan{}, err
 		}
-		if err := refuseSchemaNameCollisions(owners, draft, current, claimed,
+		if name, owner, taken := schemaNameCollision(owners, draft, current, claimed,
 			func(row domain.StructureTrigger) (string, string) {
 				return strings.TrimSpace(row.Name), row.Origin
 			},
-			func(definition triggerDefinition) string { return definition.Name },
-			domain.StructureReasonTriggerNameExists, "trigger"); err != nil {
-			return triggerPlan{}, err
+			func(definition triggerDefinition) string { return definition.Name }); taken {
+			return triggerPlan{}, planConflict(domain.StructureReasonTriggerNameExists,
+				"the trigger name "+name+" is already used by "+owner,
+				map[string]any{"name": name, "table": owner})
 		}
 	}
 

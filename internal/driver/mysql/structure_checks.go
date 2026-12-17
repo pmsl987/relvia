@@ -278,13 +278,14 @@ func (conn *Conn) checkChanges(
 		if err != nil {
 			return checkPlan{}, err
 		}
-		if err := refuseSchemaNameCollisions(owners, draft, current, claimed,
+		if name, owner, taken := schemaNameCollision(owners, draft, current, claimed,
 			func(row domain.StructureCheck) (string, string) {
 				return strings.TrimSpace(row.Name), row.Origin
 			},
-			func(check domain.CheckMeta) string { return check.Name },
-			domain.StructureReasonCheckNameExists, "check"); err != nil {
-			return checkPlan{}, err
+			func(check domain.CheckMeta) string { return check.Name }); taken {
+			return checkPlan{}, planConflict(domain.StructureReasonCheckNameExists,
+				"the check name "+name+" is already used by "+owner,
+				map[string]any{"name": name, "table": owner})
 		}
 	}
 	return plan, nil

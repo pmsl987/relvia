@@ -302,24 +302,25 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 	return domain.NewError(domain.ErrCodeStructurePlanFailed, params, detail)
 }
 
-// refuseSchemaNameCollisions refuses a new (or renamed) constraint name
-// that collides with a same-kind constraint the run does not release. A
+// schemaNameCollision reports a new (or renamed) constraint name that
+// collides with a same-kind constraint the run does not release. A
 // name this run frees is available again — the whole-grid drop (an
 // unclaimed current constraint) or a rename's origin drop precedes the
 // add in statement order, and a same-name pair is legal for checks and
 // triggers (unlike foreign keys' 1826). A name a surviving constraint
-// holds refuses: the server's own duplicate-name error would land at
+// holds collides: the server's own duplicate-name error would land at
 // apply. owners maps every same-kind name of the schema to its owning
-// table — the schema-scope uniqueness gate's catalog.
-func refuseSchemaNameCollisions[Draft, Current any](
+// table — the schema-scope uniqueness gate's catalog. The collision
+// returns the held name and its owner; the caller codes the refusal
+// (its reason_code stays a literal domain constant at the call site).
+func schemaNameCollision[Draft, Current any](
 	owners map[string]string,
 	draft []Draft,
 	current []Current,
 	claimed map[string]bool,
 	originOf func(Draft) (name, origin string),
 	nameOf func(Current) string,
-	reasonCode, kindWord string,
-) error {
+) (name, owner string, taken bool) {
 	released := make(map[string]bool, len(current))
 	for _, constraint := range current {
 		if !claimed[nameOf(constraint)] {
@@ -337,13 +338,11 @@ func refuseSchemaNameCollisions[Draft, Current any](
 		if origin != "" && name == origin {
 			continue
 		}
-		if owner, ok := owners[name]; ok && !released[name] {
-			return planConflict(reasonCode,
-				"the "+kindWord+" name "+name+" is already used by "+owner,
-				map[string]any{"name": name, "table": owner})
+		if owner, held := owners[name]; held && !released[name] {
+			return name, owner, true
 		}
 	}
-	return nil
+	return "", "", false
 }
 
 // PlanStructureChange diffs the draft against the snapshot the client

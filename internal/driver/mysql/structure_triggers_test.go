@@ -363,16 +363,22 @@ func TestTriggerSlotRestoreOrder(t *testing.T) {
 	})
 }
 
-// refuseTriggerNames runs the shared schema-scope gate on trigger rows
-// — the tests' spelling of the production call's accessors.
+// refuseTriggerNames runs the shared collision probe on trigger rows
+// and codes the refusal the way the production call site does — the
+// tests' spelling of the production call's accessors.
 func refuseTriggerNames(owners map[string]string, draft []domain.StructureTrigger,
 	current []triggerDefinition, claimed map[string]bool) error {
-	return refuseSchemaNameCollisions(owners, draft, current, claimed,
+	name, owner, taken := schemaNameCollision(owners, draft, current, claimed,
 		func(row domain.StructureTrigger) (string, string) {
 			return strings.TrimSpace(row.Name), row.Origin
 		},
-		func(definition triggerDefinition) string { return definition.Name },
-		domain.StructureReasonTriggerNameExists, "trigger")
+		func(definition triggerDefinition) string { return definition.Name })
+	if !taken {
+		return nil
+	}
+	return planConflict(domain.StructureReasonTriggerNameExists,
+		"the trigger name "+name+" is already used by "+owner,
+		map[string]any{"name": name, "table": owner})
 }
 
 // The name gate's release semantics: the pure function takes the
