@@ -1,11 +1,13 @@
+import { SourceMap } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { cpus, platform, release, totalmem } from 'node:os'
 import { gzipSync } from 'node:zlib'
 import { build } from 'vite'
 import { launchProbe } from './probe-lib.mjs'
-import { report } from './grid-report.mjs'
+import { FRAME_BUDGET_MS, continuous, quantile, report } from './grid-report.mjs'
 
+const profiling = process.argv.includes('--profile')
 const quick = process.argv.includes('--quick')
 const rounds = quick ? 2 : 3
 const steps = quick ? 12 : 30
@@ -29,7 +31,9 @@ const run = {
   revision: git('rev-parse', 'HEAD'),
   dirty: !!git('status', '--porcelain'),
   config: {
-    version: 1,
+    // 2: scroll scenarios pace at a real fling (~10 rows / ~2 columns per
+    //    frame) — 1.x coasted between window swaps and never saw their cost.
+    version: 2,
     mode: quick ? 'quick' : 'full',
     rounds,
     steps,
@@ -46,16 +50,94 @@ const run = {
 }
 
 // Only this in-memory build replaces the entry point. No desktop assets or RPC server are needed.
-const bundle = await build({
-  logLevel: 'error',
-  publicDir: false,
-  plugins: [
-    {
-      name: 'grid-bench',
-      enforce: 'pre',
-      load(file) {
-        if (file.replaceAll('\\', '/').endsWith('/src/main.ts'))
-          return `
+// Inject counters only in the diagnostic build. Parse function bodies so overloads,
+// multiline signatures and object return types do not alter the insertion points.
+async function instrumentation() {
+  const { default: ts } = await import('typescript')
+  const targets = {
+    'Grid.vue': [
+      'cellClasses',
+      'cellIconEntry',
+      'previewText',
+      'cellShadow',
+      'rowTint',
+      'cellAt',
+      'displayOrder',
+      'onScroll',
+    ],
+    'cellSelection.ts': ['cellSetAdd', 'cellSetHas', 'cellSetSize'],
+    'interaction/useCellInteraction.ts': ['rectangleCells', 'expandSelection', 'commitEdit'],
+  }
+  return {
+    name: 'grid-instrumentation',
+    enforce: 'pre',
+    transform(source, id) {
+      const path = id.split('/src/components/grid/')[1]
+      const wanted = targets[path]
+      if (!wanted) return
+      const vue = path === 'Grid.vue'
+      const start = vue ? source.indexOf('>', source.indexOf('<script setup')) + 1 : 0
+      const end = vue ? source.indexOf('</script>', start) : source.length
+      let code = source.slice(start, end)
+      const file = ts.createSourceFile('grid.ts', code, ts.ScriptTarget.Latest)
+      const edits = []
+      const found = new Set()
+      function visit(node) {
+        if (ts.isFunctionDeclaration(node) && node.body && wanted.includes(node.name?.text)) {
+          const name = node.name.text
+          found.add(name)
+          edits.push(
+            [
+              node.body.getStart(file) + 1,
+              `const metric=window.bench?.capture?.calls.${name};if(metric)metric.count++;const started=metric?performance.now():0;try{`,
+            ],
+            [node.body.end - 1, '}finally{if(metric)metric.ms+=performance.now()-started}'],
+          )
+        }
+        ts.forEachChild(node, visit)
+      }
+      visit(file)
+      for (const k of wanted) if (!found.has(k)) throw Error('Missing profile target ' + k)
+      for (const [index, insert] of edits.sort((a, b) => b[0] - a[0]))
+        code = code.slice(0, index) + insert + code.slice(index)
+      const track = (keys) =>
+        `for(const [name,source] of Object.entries({${keys}}))watch(source,()=>{const c=window.bench?.capture;if(c)c.changes[name]=(c.changes[name]??0)+1},{flush:'sync'})`
+      if (path.endsWith('useCellInteraction.ts')) {
+        const where = code.lastIndexOf('  return {')
+        if (where < 0) throw Error('Missing interaction setup')
+        code =
+          code.slice(0, where) +
+          track('focusedCell,editing,editDraft,selectionExtent,selectedCells') +
+          '\n' +
+          code.slice(where)
+      }
+      if (vue)
+        code +=
+          '\n' +
+          track('hoveredRow,scrollLeft') +
+          `
+ window.bench.watched=new Map(Object.entries({hoveredRow,focusedCell,editing,editDraft,selectedCells,scrollLeft,gridCells,shownColumns,selectionBox,virtualizer,editorCell}).map(([key,val])=>[val,key]))
+ `
+      return source.slice(0, start) + code + source.slice(end)
+    },
+    targets: Object.values(targets).flat(),
+  }
+}
+
+async function bundleGrid(debug) {
+  const plugin = debug ? await instrumentation() : null
+  const bundle = await build({
+    define: debug ? { 'process.env.NODE_ENV': JSON.stringify('development') } : undefined,
+    logLevel: 'error',
+    publicDir: false,
+    plugins: [
+      plugin,
+      {
+        name: 'grid-bench',
+        enforce: 'pre',
+        load(file) {
+          if (file.replaceAll('\\', '/').endsWith('/src/main.ts'))
+            return `
  import { createApp, h, ref, shallowRef } from 'vue'
  import { createPinia } from 'pinia'
  import { Star } from 'lucide-vue-next'
@@ -63,31 +145,42 @@ const bundle = await build({
  import { useGridInstance } from '@/components/grid/controller'
  import { i18n } from '@/lib/i18n'
  import '@/style.css'
- window.fixture={createApp,h,ref,shallowRef,createPinia,Star,Grid,useGridInstance,i18n}`
+ window.fixture={debug:${debug},createApp,h,ref,shallowRef,createPinia,Star,Grid,useGridInstance,i18n}`
+        },
       },
+    ],
+    build: {
+      sourcemap: profiling && !debug ? 'hidden' : false,
+      write: false,
+      rollupOptions: { input: 'src/main.ts', output: { inlineDynamicImports: true } },
     },
-  ],
-  build: {
-    write: false,
-    rollupOptions: { input: 'src/main.ts', output: { inlineDynamicImports: true } },
-  },
-})
-const assets = new Map(bundle.output.map((a) => ['/' + a.fileName, a]))
-const html =
-  '<!doctype html><meta charset="utf-8">' +
-  bundle.output
-    .map((a) =>
-      a.isEntry
-        ? '<script type="module" src="/' + a.fileName + '"></script>'
-        : a.fileName.endsWith('.css')
-          ? '<link rel="stylesheet" href="/' + a.fileName + '">'
-          : '',
-    )
-    .join('') +
-  '<div id="app"></div>'
+  })
+  const assets = new Map(bundle.output.map((a) => ['/' + a.fileName, a]))
+  const html =
+    '<!doctype html><meta charset="utf-8">' +
+    bundle.output
+      .map((a) =>
+        a.isEntry
+          ? '<script type="module" src="/' + a.fileName + '"></script>'
+          : a.fileName.endsWith('.css')
+            ? '<link rel="stylesheet" href="/' + a.fileName + '">'
+            : '',
+      )
+      .join('') +
+    '<div id="app"></div>'
 
+  const entry = bundle.output.find((a) => a.isEntry)
+  return {
+    assets,
+    html,
+    entry: entry.fileName,
+    map: entry.map ? new SourceMap(entry.map) : null,
+    targets: plugin?.targets ?? [],
+  }
+}
+let bundle = await bundleGrid(false)
 // Runs inside Edge. Generate only accessed rows for large virtual datasets.
-function prepare({ name, size }) {
+function prepare({ name, size, width, pins }) {
   const { createApp, h, ref, shallowRef, createPinia, Star, Grid, useGridInstance, i18n } =
     window.fixture
   const [count, n] = size
@@ -128,7 +221,9 @@ function prepare({ name, size }) {
         })
   const rows = shallowRef(data)
   const order = ref(columns.map((c) => c.name))
-  const widths = ref(name === 'dense' ? Object.fromEntries(columns.map((c) => [c.name, 72])) : {})
+  const widths = ref(
+    width === 72 || name === 'dense' ? Object.fromEntries(columns.map((c) => [c.name, 72])) : {},
+  )
   const edits = []
   let app
   const listeners = new AbortController()
@@ -172,7 +267,7 @@ function prepare({ name, size }) {
               instance,
               columns,
               rows: rows.value,
-              pinnedColumns: ['c0', 'c1'],
+              pinnedColumns: pins ? columns.slice(0, pins).map((c) => c.name) : ['c0', 'c1'],
               columnOrder: order.value,
               widthOverrides: widths.value,
               onUpdateWidthOverrides: (w) => (widths.value = w),
@@ -198,6 +293,23 @@ function prepare({ name, size }) {
       })
         .use(createPinia())
         .use(i18n)
+      if (window.fixture.debug)
+        app.mixin({
+          beforeUpdate() {
+            const c = state.capture
+            if (!c) return
+            c.updates++
+            const component = this.$.type
+            const name = component.name ?? component.__name ?? 'anonymous'
+            c.components[name] = (c.components[name] ?? 0) + 1
+          },
+          renderTriggered(e) {
+            const c = state.capture
+            if (!c) return
+            const key = state.watched?.get(e.target) ?? String(e.key ?? e.type ?? '间接通知')
+            c.triggers[key] = (c.triggers[key] ?? 0) + 1
+          },
+        })
       app.mount('#app')
     },
     refresh() {
@@ -238,6 +350,10 @@ function prepare({ name, size }) {
   state.stop = async (label) => {
     await state.settle()
     const capture = state.capture
+    if (capture.calls) {
+      const { calls, updates, components, changes, triggers, mutations } = capture
+      state.counts = { calls, updates, components, changes, triggers, mutations }
+    }
     state.capture = null
     performance.mark(label + '-end')
     return {
@@ -299,6 +415,8 @@ async function exercise(name, round) {
     if (!valid || errors.length || !data.frames.length)
       throw Error(name + '/' + label + ' verification failed ' + errors.join('; '))
     const sample = { name, round, label, file, ...data, heap: after.JSHeapUsedSize / 1048576 }
+    sample.p95 = quantile(data.frames, 0.95)
+    if (continuous.has(label) && sample.p95 > FRAME_BUDGET_MS) sample.overBudget = true
     for (const k of ['ScriptDuration', 'LayoutDuration', 'RecalcStyleDuration'])
       sample[k] = (after[k] - before[k]) * 1000
     samples.push(sample)
@@ -309,9 +427,12 @@ async function exercise(name, round) {
       () => page.evaluate(() => window.bench.mount()),
       () => !!document.querySelector('[data-cell="0,0"]'),
     )
+    // Window-swap pacing: a real fling moves ~10 rows or ~2 columns per
+    // frame, so every frame re-renders the virtual window. One-row steps
+    // coast between window swaps and never see that cost.
     for (const [label, x, y] of [
-      ['vertical', 0, 28],
-      ['horizontal', 196, 0],
+      ['vertical', 0, 280],
+      ['horizontal', 350, 0],
       ...(quick ? [] : [['fast', 0, 420]]),
     ]) {
       await reset()
@@ -366,11 +487,11 @@ async function exercise(name, round) {
           page.evaluate(async () => {
             const v = window.bench.engine().viewport
             for (let i = 0; i < 180; i++) {
-              v.scrollBy(28, 56)
+              v.scrollBy(280, 560)
               await new Promise((r) => requestAnimationFrame(r))
             }
           }),
-        () => window.bench.engine().viewport.scrollTop === 10080,
+        () => window.bench.engine().viewport.scrollTop === 100800,
       )
     }
     if (count <= 1000) {
@@ -550,14 +671,219 @@ async function exercise(name, round) {
   }
 }
 
+// Weight each leaf sample by its elapsed interval. Charge each ancestor only once
+// per sample, including recursive Vue patch calls.
+function summarizeCPU(profile, map, entry) {
+  const nodes = new Map(profile.nodes.map((n) => [n.id, n]))
+  const parent = new Map(),
+    stats = new Map()
+  for (const node of profile.nodes) {
+    for (const child of node.children ?? []) parent.set(child, node.id)
+    const f = node.callFrame
+    const loc =
+      f.url.endsWith('/' + entry) && f.lineNumber >= 0
+        ? map.findEntry(f.lineNumber, f.columnNumber)
+        : null
+    const source = loc?.originalSource?.replace(/^.*?\/(src|node_modules)\//, '$1/')
+    const name = loc?.name || f.functionName || '(anonymous)'
+    const key = source ? name + ' · ' + source + ':' + (loc.originalLine + 1) : name
+    node.key = key
+    if (!stats.has(key)) stats.set(key, { key, self: 0, total: 0, hits: 0 })
+  }
+  const stacks = new Map()
+  let active = 0
+  for (let i = 0; i < profile.samples.length; i++) {
+    let id = profile.samples[i]
+    const dt = profile.timeDeltas[i] / 1000
+    const leaf = stats.get(nodes.get(id).key)
+    if (['(idle)', '(program)', '(root)'].includes(leaf.key)) continue
+    active += dt
+    leaf.self += dt
+    leaf.hits++
+    const stack = []
+    while (id) {
+      const node = nodes.get(id)
+      stack.push(node.key)
+      id = parent.get(id)
+    }
+    for (const key of new Set(stack)) stats.get(key).total += dt
+    const path = stack.reverse().join(' → ')
+    stacks.set(path, (stacks.get(path) ?? 0) + dt)
+  }
+  return {
+    active,
+    hot: [...stats.values()].filter((s) => s.total).sort((a, b) => b.self - a.self),
+    paths: [...stacks].sort((a, b) => b[1] - a[1]),
+  }
+}
+
+async function diagnose(debug, targets, map, entry) {
+  if (!debug) {
+    await send('Profiler.enable')
+    await send('Profiler.setSamplingInterval', { interval: 500 })
+  }
+  for (const [name, size, width, pins] of [
+    ['wide', [1000, 300], 200, 2],
+    ['dense', [1000, 300], 72, 2],
+    ['mixed', [1000, 300], 200, 2],
+    ['normal', [1000, 50], 200, 2],
+    ['wider', [1000, 500], 200, 2],
+    ['million', [1000000, 300], 200, 2],
+    ['frozen', [1000, 300], 72, 8],
+    ['small', [100, 300], 200, 2],
+  ]) {
+    console.log(debug ? 'Counters' : 'CPU', name)
+    await page.goto('http://localhost/' + '?set=' + name)
+    await page.waitForFunction(() => !!window.fixture)
+    await page.evaluate(prepare, { name, size, width, pins })
+    await page.evaluate(async () => {
+      window.bench.mount()
+      await document.fonts.ready
+      await window.bench.settle()
+    })
+    await mouse.move(2, 2)
+    const box = await cell(1, 1).boundingBox()
+    const origin = { x: box.x + 12, y: box.y + 10 }
+    const hover = async (steps) => {
+      for (let i = 0; i < steps; i++) await mouse.move(origin.x, origin.y + 28 * (i % 10))
+    }
+    await hover(4)
+    await mouse.move(2, 2)
+    await settle()
+    async function inspect(label, action, verify) {
+      if (!debug) await send('Profiler.start')
+      await page.evaluate(
+        async ({ label, targets }) => {
+          const b = window.bench
+          await b.start(label)
+          Object.assign(b.capture, {
+            calls: Object.fromEntries(targets.map((t) => [t, { count: 0, ms: 0 }])),
+            updates: 0,
+            components: {},
+            changes: {},
+            triggers: {},
+            mutations: 0,
+          })
+          if (targets.length) {
+            const capture = b.capture
+            b.observer = new MutationObserver((records) => (capture.mutations += records.length))
+            b.observer.observe(b.engine().viewport, {
+              subtree: true,
+              childList: true,
+              attributes: true,
+              characterData: true,
+            })
+          }
+        },
+        { label, targets },
+      )
+      await action()
+      const data = await page.evaluate(async (label) => {
+        const b = window.bench
+        const { frames, cells, duration } = await b.stop(label)
+        b.observer?.disconnect()
+        return { frames, cells, duration, ...b.counts }
+      }, label)
+      const key = name + '-' + label
+      if (!debug) {
+        const { profile } = await send('Profiler.stop')
+        const file = key + '.cpuprofile'
+        writeFileSync(dir + '/' + file, JSON.stringify(profile))
+        run.profiles[key] = {
+          name,
+          size,
+          width,
+          pins,
+          label,
+          file,
+          ...data,
+          ...summarizeCPU(profile, map, entry),
+        }
+      } else run.profiles[key].diagnostics = data
+      if (errors.length || !(await page.evaluate(verify, { size, width, pins, label })))
+        throw Error(key + ' failed ' + errors.join('; '))
+    }
+    await inspect(
+      'hover',
+      () => hover(20),
+      () => window.bench.engine().hoveredRow() === 10,
+    )
+    await mouse.move(2, 2)
+    for (const axis of ['vertical', 'horizontal']) {
+      await reset()
+      await inspect(
+        axis,
+        () =>
+          page.evaluate(async (axis) => {
+            const v = window.bench.engine().viewport
+            for (let i = 0; i < 20; i++) {
+              v.scrollBy(axis === 'horizontal' ? 350 : 0, axis === 'vertical' ? 280 : 0)
+              await new Promise((r) => requestAnimationFrame(r))
+            }
+          }, axis),
+        ({ label }) => {
+          const v = window.bench.engine().viewport
+          // The small set clamps both axes — the stop is content-bounded.
+          return label === 'vertical'
+            ? v.scrollTop === Math.min(5600, v.scrollHeight - v.clientHeight)
+            : v.scrollLeft === Math.min(7000, v.scrollWidth - v.clientWidth)
+        },
+      )
+    }
+    await reset()
+    if (name === 'dense' || name === 'wide') {
+      await mouse.move(origin.x, origin.y)
+      await inspect(
+        'wheel',
+        async () => {
+          for (let i = 0; i < 100; i++) await mouse.wheel(0, i < 50 ? 112 : -84)
+          await page.waitForFunction(() => window.bench.engine().viewport.scrollTop === 1400)
+        },
+        () => window.bench.engine().viewport.scrollTop === 1400,
+      )
+      await reset()
+    }
+    if (size[0] <= 1000) {
+      await click(1, 1)
+      await inspect(
+        'edit',
+        () => page.keyboard.type('relvia'),
+        () => window.bench.engine().debugState.editDraft.endsWith('relvia'),
+      )
+      await key('Escape')
+      if (name === 'wide') {
+        await key('Escape')
+        for (const rows of [2, 8, 16]) {
+          await inspect(
+            'select' + rows,
+            () => drag(origin, { x: origin.x + 400, y: origin.y + (rows - 1) * 28 }),
+            ({ label }) =>
+              window.bench.engine().debugState.selectedCellsSize === Number(label.slice(6)) * 3,
+          )
+          await key('Escape')
+          await key('Escape')
+        }
+        await click(5, 1)
+        await key('Escape')
+      }
+      await inspect(
+        'all',
+        () => key('Control+a'),
+        ({ size }) => window.bench.engine().debugState.selectedCellsSize === size[0] * size[1],
+      )
+    }
+  }
+  if (!debug) await send('Profiler.disable')
+}
+
 try {
   mkdirSync(dir, { recursive: true })
   console.log(dir)
   await send('Performance.enable')
   await page.route('**/*', (route) => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/') return route.fulfill({ contentType: 'text/html', body: html })
-    const asset = assets.get(path)
+    if (path === '/') return route.fulfill({ contentType: 'text/html', body: bundle.html })
+    const asset = bundle.assets.get(path)
     if (!asset) return route.abort()
     return route.fulfill({
       contentType: asset.isEntry
@@ -572,27 +898,56 @@ try {
   await page.waitForFunction(() => !!window.fixture)
   run.config.browser = browser.version()
   run.config.dpr = await page.evaluate(() => devicePixelRatio)
-  for (const name of names) {
-    await page.evaluate(prepare, { name, size: sets[name] })
-    await page.evaluate(async (steps) => {
-      window.benchSteps = steps
-      window.bench.mount()
-      await document.fonts.ready
-      await window.bench.settle()
-    }, steps)
-    for (let round = 1; round <= rounds; round++) {
-      console.log(name, round)
-      await page.evaluate(() => window.bench.dispose())
+  if (profiling) {
+    run.profiles = {}
+    run.config.mode = 'profile'
+    mkdirSync(dir + '/assets', { recursive: true })
+    writeFileSync(dir + '/' + bundle.entry, bundle.assets.get('/' + bundle.entry).code)
+    writeFileSync(dir + '/' + bundle.entry + '.map', JSON.stringify(bundle.map.payload))
+    await diagnose(false, [], bundle.map, bundle.entry)
+    writeFileSync(dir + '/cpu.json', JSON.stringify(run))
+    bundle = await bundleGrid(true)
+    await diagnose(true, bundle.targets)
+    writeFileSync(dir + '/profile.json', JSON.stringify(run))
+    if (
+      !run.profiles['wide-hover'].diagnostics.updates ||
+      !Object.keys(run.profiles['wide-hover'].diagnostics.triggers).length
+    )
+      throw Error('Vue hooks not active')
+    report(run)
+  } else {
+    for (const name of names) {
       await page.evaluate(prepare, { name, size: sets[name] })
-      await exercise(name, round)
+      await page.evaluate(async (steps) => {
+        window.benchSteps = steps
+        window.bench.mount()
+        await document.fonts.ready
+        await window.bench.settle()
+      }, steps)
+      for (let round = 1; round <= rounds; round++) {
+        console.log(name, round)
+        await page.evaluate(() => window.bench.dispose())
+        await page.evaluate(prepare, { name, size: sets[name] })
+        await exercise(name, round)
+      }
+      if (name !== names.at(-1)) {
+        await page.reload()
+        await page.waitForFunction(() => !!window.fixture)
+      }
     }
-    if (name !== names.at(-1)) {
-      await page.reload()
-      await page.waitForFunction(() => !!window.fixture)
+    writeFileSync(dir + '/results.json', JSON.stringify(run))
+    report(run)
+    const over = run.samples.filter((s) => s.overBudget)
+    if (over.length) {
+      console.error(
+        'Over the ' +
+          FRAME_BUDGET_MS +
+          ' ms frame budget (p95): ' +
+          over.map((s) => s.name + '/' + s.label + ' ' + s.p95.toFixed(1)).join(', '),
+      )
+      process.exitCode = 1
     }
   }
-  writeFileSync(dir + '/results.json', JSON.stringify(run))
-  report(run)
 } finally {
   await browser.close()
 }
