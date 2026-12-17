@@ -9,7 +9,7 @@
  * native. Read-only by contract — controls never live here.
  */
 import { computed } from 'vue'
-import type { ReadoutEntry } from './readoutBar'
+import type { ReadoutEntry } from '@/lib/readout'
 
 const props = defineProps<{
   entries: ReadoutEntry[]

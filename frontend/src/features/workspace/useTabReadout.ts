@@ -1,6 +1,6 @@
 import { onScopeDispose, watch } from 'vue'
 import type { ComputedRef } from 'vue'
-import type { ReadoutEntry } from '@/components/ui/readoutBar'
+import type { ReadoutEntry } from '@/lib/readout'
 import { useWorkspaceStore } from '@/stores/workspace'
 
 /**

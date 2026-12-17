@@ -6,7 +6,7 @@
 import { defineStore } from 'pinia'
 import { uuid } from '@/lib/id'
 import { listConnections } from '@/api/connection'
-import type { ReadoutEntry } from '@/components/ui/readoutBar'
+import type { ReadoutEntry } from '@/lib/readout'
 
 export interface TableTab {
   kind: 'table'
