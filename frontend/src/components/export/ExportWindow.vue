@@ -28,7 +28,7 @@ import UiWindow from '@/components/ui/UiWindow.vue'
 import { RpcError, isDesktop } from '@/api/rpc'
 import { cancelQuery, exportProgress } from '@/api/query'
 import { documentsDir } from '@/api/system'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
 import { useRiskGuard } from '@/lib/riskGuard'
@@ -388,7 +388,7 @@ async function run(): Promise<void> {
       phase.value = 'idle'
       return
     }
-    failure.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    failure.value = errorMessage(error)
     phase.value = 'idle'
   } finally {
     stopPolling()

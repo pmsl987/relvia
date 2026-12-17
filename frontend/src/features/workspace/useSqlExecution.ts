@@ -6,8 +6,7 @@
  * table tab's query_id contract.
  */
 import { ref, shallowRef } from 'vue'
-import { RpcError } from '@/api/rpc'
-import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
+import { errorMessage, isQueryCancelled } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
 import { cancelQuery, execSql, type QueryResult } from '@/api/query'
@@ -86,7 +85,7 @@ export function useSqlExecution(context: () => { connectionId: string; schema: s
       } else {
         commitEntry(entryId, {
           state: 'failed',
-          error: e instanceof RpcError ? rpcErrorMessage(e) : String(e),
+          error: errorMessage(e),
         })
       }
     } finally {

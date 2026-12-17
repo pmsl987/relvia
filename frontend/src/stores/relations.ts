@@ -14,8 +14,7 @@ import { defineStore } from 'pinia'
 import { listConnections, type ConnConfig } from '@/api/connection'
 import { fetchColumns } from '@/api/metadata'
 import { listRelations, lookupEdges, type LookupEdge, type Relation } from '@/api/relation'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import {
   lookupEndpointRefs,
   relationEndpoints,
@@ -238,7 +237,7 @@ export const useRelationsStore = defineStore('relations', {
       } catch (error) {
         console.error('[relation] load failed:', error)
         this.loadError =
-          error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+          errorMessage(error)
       } finally {
         this.loading = false
       }
@@ -286,7 +285,7 @@ export const useRelationsStore = defineStore('relations', {
               if (!this.failedKeys.includes(key)) this.failedKeys.push(key)
               if (!this.failedMessage) {
                 this.failedMessage =
-                  error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+                  errorMessage(error)
               }
             } finally {
               delete this.pendingTables[key]

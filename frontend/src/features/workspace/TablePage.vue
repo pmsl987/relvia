@@ -54,8 +54,7 @@ import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
 import type { MenuScope } from '@/components/grid/draft/menu'
 import { dataCellMenu } from './dataCellMenu'
 import { findGridMatches } from '@/lib/gridFind'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { useRiskGuard } from '@/lib/riskGuard'
 import { mysqlDateKind } from '@/lib/dateInput'
 import { isStringType } from '@/lib/mysqlTypes'
@@ -1254,7 +1253,7 @@ onMounted(async () => {
     // carries the authoritative column list; the footer names the loss.
     metadataReadonly.value = true
     metadataError.value =
-      error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      errorMessage(error)
   }
   await load()
 })

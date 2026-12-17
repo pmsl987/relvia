@@ -17,6 +17,17 @@ export function rpcErrorMessage(error: RpcError): string {
   return error.detail || error.code
 }
 
+/** The one display text for any caught error: a coded RPC error reads
+ *  through the locale map, a native Error keeps its own message,
+ *  anything else renders its string form. The catch sites' shared
+ *  front door — the inline chains spelled two ways and had already
+ *  drifted. */
+export function errorMessage(error: unknown): string {
+  if (error instanceof RpcError) return rpcErrorMessage(error)
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
 /** A cancellation the server confirmed carries its own code — true
  *  even when the local cancel flag missed it (an external cancel). */
 export function isQueryCancelled(error: unknown): boolean {

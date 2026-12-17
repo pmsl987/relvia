@@ -8,8 +8,7 @@
  * without wiring.
  */
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
-import { RpcError } from '@/api/rpc'
-import { isQueryCancelled, rpcErrorMessage } from '@/lib/errors'
+import { errorMessage, isQueryCancelled } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { useQueryLease } from '@/lib/queryLease'
 import { useSettingsStore } from '@/stores/settings'
@@ -148,7 +147,7 @@ export function useTableQuery(params: () => TableQueryParams) {
       if (cancelRequested.value || isQueryCancelled(e)) {
         cancelled.value = true
       } else {
-        error.value = e instanceof RpcError ? rpcErrorMessage(e) : String(e)
+        error.value = errorMessage(e)
       }
       // A failed load clears the stale page: keeping old rows/stats
       // while the query failed reads as "current data". The rows the

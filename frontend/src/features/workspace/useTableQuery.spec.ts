@@ -13,6 +13,7 @@ vi.mock('@/api/query', () => ({
 // Keeps the browser-only i18n module out of the node test environment.
 vi.mock('@/lib/errors', () => ({
   rpcErrorMessage: (error: unknown): string => String(error),
+  errorMessage: (error: unknown): string => String(error),
   isQueryCancelled: (error: unknown): boolean =>
     (error as { code?: string })?.code === 'query.cancelled',
 }))

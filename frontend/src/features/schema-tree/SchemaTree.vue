@@ -13,7 +13,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
-import { RpcError, isDesktop } from '@/api/rpc'
+import { isDesktop } from '@/api/rpc'
 import {
   ChevronRight,
   Copy,
@@ -48,7 +48,7 @@ import {
   testConnection,
   type ConnConfig,
 } from '@/api/connection'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { copyText } from '@/lib/clipboard'
 import { highlightRegExp, nameParts, patternRegExp } from '@/lib/searchCore'
 import ExportWindow from '@/components/export/ExportWindow.vue'
@@ -1350,7 +1350,7 @@ async function loadConnections(): Promise<void> {
   try {
     connections.value = await listConnections()
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadError.value = errorMessage(error)
   } finally {
     loadingConnections.value = false
   }
@@ -1466,14 +1466,14 @@ async function openConnection(connection: ConnConfig): Promise<void> {
     const error = result.schemasError
     connectionStates.value[id] = {
       status: 'error',
-      message: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      message: errorMessage(error),
     }
     return
   }
   connectionStates.value[id] = { status: 'online' }
   if (result.names === 'failed') {
     const error = result.namesError
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
   }
 }
 
@@ -1507,7 +1507,7 @@ async function ensureTables(connectionId: string, schemaName: string): Promise<b
     return true
   } catch (error) {
     if (currentConnectionEpoch(connectionId) !== epoch) return false
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
     return false
   } finally {
     loadingNodes.value.delete(key)
@@ -1534,7 +1534,7 @@ async function ensureColumns(
     return true
   } catch (error) {
     if (currentConnectionEpoch(connectionId) !== epoch) return false
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
     return false
   } finally {
     loadingNodes.value.delete(key)
@@ -1838,7 +1838,7 @@ async function executeCloseConnection(connection: ConnConfig): Promise<void> {
   try {
     await closeConnection(connection.id)
   } catch (error) {
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
   }
 }
 
@@ -1878,7 +1878,7 @@ async function testConnectionFromMenu(): Promise<void> {
   } catch (error) {
     connectionTests.value[connection.id] = {
       ok: false,
-      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      text: errorMessage(error),
     }
   }
 }
@@ -1929,7 +1929,7 @@ async function refreshSchemaFromMenu(): Promise<void> {
     if (tables.length === 0) expandedSchemas.value.delete(key)
   } catch (error) {
     if (currentConnectionEpoch(menu.connectionId) !== epoch) return
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
   } finally {
     loadingNodes.value.delete(key)
   }
@@ -2000,7 +2000,7 @@ async function confirmDeleteConnection(): Promise<void> {
     dropConnectionState(target.id)
     await loadConnections()
   } catch (error) {
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
   }
 }
 
@@ -2074,7 +2074,7 @@ async function refreshTableFromMenu(): Promise<void> {
     if (columns.length === 0) expandedTables.value.delete(key)
   } catch (error) {
     if (currentConnectionEpoch(menu.connectionId) !== epoch) return
-    loadToast.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadToast.value = errorMessage(error)
   } finally {
     loadingNodes.value.delete(key)
   }

@@ -13,8 +13,7 @@
  * covers updates, deletes, and inserts alike.
  */
 import { computed, ref } from 'vue'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import type { DraftAction, DraftOp } from '@/components/grid/draft/ledger'
 import type { CoordinateRowRef, IdentityRowRef } from '@/components/grid/draft/refs'
@@ -478,7 +477,7 @@ export function useTableEdit(context: () => {
         applyCancelled.value = true
       } else {
         applyError.value =
-          error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+          errorMessage(error)
       }
       return null
     } finally {

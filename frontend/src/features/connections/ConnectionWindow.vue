@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RpcError } from '@/api/rpc'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import {
   saveConnection,
@@ -82,7 +81,7 @@ async function runTest(): Promise<void> {
   } catch (error) {
     testResult.value = {
       ok: false,
-      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      text: errorMessage(error),
     }
   } finally {
     testing.value = false
@@ -96,7 +95,7 @@ async function submit(): Promise<void> {
     await saveConnection(form.value)
     emit('saved')
   } catch (error) {
-    saveError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    saveError.value = errorMessage(error)
   } finally {
     saving.value = false
   }

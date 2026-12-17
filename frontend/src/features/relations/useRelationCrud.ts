@@ -7,22 +7,12 @@
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRelationsStore } from '@/stores/relations'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
 import { onErConnect, onErUpdate, type AuthoringTarget } from './erAuthoring'
 import { saveRelation, deleteRelation } from '@/api/relation'
 import { deriveType, relationEndpoints } from '@/lib/relationModel'
 import type { Relation } from '@/api/relation'
-
-/** Localize a coded RPC error, fall back to the raw message. */
-function rpcFailureMessage(error: unknown): string {
-  return error instanceof RpcError
-    ? rpcErrorMessage(error)
-    : error instanceof Error
-      ? error.message
-      : String(error)
-}
 
 function endpointPairOf(a: AuthoringTarget, b: AuthoringTarget): [string, string] {
   const pair = [
@@ -88,7 +78,7 @@ export function useRelationCrud() {
       await relationsStore.ensureTables([from, to])
     } catch (error) {
       console.error('[relation] save failed:', error)
-      saveError.value = rpcFailureMessage(error)
+      saveError.value = errorMessage(error)
     }
   }
 
@@ -111,7 +101,7 @@ export function useRelationCrud() {
       if (side === 'from') existing.from_card = previousCard
       else existing.to_card = previousCard
       existing.type = previousType
-      saveError.value = rpcFailureMessage(error)
+      saveError.value = errorMessage(error)
       console.error('[relation] cardinality update failed:', error)
     }
   })
@@ -149,7 +139,7 @@ export function useRelationCrud() {
       } catch (error) {
         Object.assign(existing, previous)
         console.error('[relation] update failed:', error)
-        saveError.value = rpcFailureMessage(error)
+        saveError.value = errorMessage(error)
       }
     }
     draft.value = null
@@ -160,7 +150,7 @@ export function useRelationCrud() {
       await deleteRelation(id)
     } catch (error) {
       console.error('[relation] delete failed:', error)
-      saveError.value = rpcFailureMessage(error)
+      saveError.value = errorMessage(error)
       await relationsStore.loadRelations()
       return
     }

@@ -2,11 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
-import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
 
 const emit = defineEmits<{ create: []; edit: [config: ConnConfig] }>()
@@ -40,7 +39,7 @@ async function load(): Promise<void> {
   try {
     connections.value = await listConnections()
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadError.value = errorMessage(error)
   } finally {
     loading.value = false
   }
@@ -65,7 +64,7 @@ async function runTest(config: ConnConfig): Promise<void> {
   } catch (error) {
     testResult.value[config.id] = {
       ok: false,
-      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
+      text: errorMessage(error),
     }
   }
 }
@@ -83,7 +82,7 @@ async function remove(config: ConnConfig): Promise<void> {
     await deleteConnection(config.id)
     await load()
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadError.value = errorMessage(error)
   }
 }
 

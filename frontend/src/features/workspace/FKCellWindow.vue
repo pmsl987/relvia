@@ -12,8 +12,7 @@ import UiWindow from '@/components/ui/UiWindow.vue'
 import Grid from '@/components/grid/Grid.vue'
 import { useGridInstance } from '@/components/grid/controller'
 import { columnWidth, ROW_HEIGHT } from '@/components/grid/columnSizing'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import { toSqlLiteral } from './whereParser'
 import { executeQuery, type QueryResult } from '@/api/query'
 
@@ -63,7 +62,7 @@ async function load(): Promise<void> {
     })
     dataEpoch.value++
   } catch (e) {
-    error.value = e instanceof RpcError ? rpcErrorMessage(e) : String(e)
+    error.value = errorMessage(e)
     result.value = null
   } finally {
     loading.value = false

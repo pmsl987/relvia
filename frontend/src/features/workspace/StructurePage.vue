@@ -49,7 +49,7 @@ import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
 import type { ReadoutEntry } from '@/lib/readout'
 import type { EditSessionContract } from '@/components/ui/verbBar'
-import { rpcErrorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
+import { errorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
 import { useRiskGuard } from '@/lib/riskGuard'
 import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
@@ -703,7 +703,7 @@ async function applyDraft(): Promise<void> {
   } catch (cause) {
     // Drift, cancellation, transport — the run never reported.
     cancelled = cause instanceof RpcError && cause.code === 'query.cancelled'
-    reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
+    reason = errorMessage(cause)
   }
   if (result === null && reason === '') {
     // The refusal replanned; the fresh plan answers for itself — no
