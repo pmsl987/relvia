@@ -8,9 +8,9 @@ package relation
 import (
 	"context"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // canvasLayoutKey addresses the single global ER canvas layout row.
@@ -36,7 +36,7 @@ func (service *Service) List(ctx context.Context, request domain.RelationListReq
 //  1. Every endpoint field is present, cards are "1" or "N"
 //  2. At most one relation per (unordered) endpoint pair — updates keep
 //     their own row
-//  3. Both endpoints exist in their own connection's live metadata
+//  3. Both endpoints exist in their own connection's current metadata
 //
 // Type is derived from the cards and never taken from the client.
 func (service *Service) Save(ctx context.Context, relation domain.Relation) (domain.Relation, error) {
@@ -245,7 +245,7 @@ func (service *Service) validate(relation domain.Relation) error {
 	return nil
 }
 
-// validateEndpoints checks that both endpoints exist in the live
+// validateEndpoints checks that both endpoints exist in the current
 // metadata of their own connection. Connections must be reachable.
 func (service *Service) validateEndpoints(ctx context.Context, relation domain.Relation) error {
 	endpoints := []struct {

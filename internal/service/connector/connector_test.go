@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // stubSecrets is an in-memory secret store whose Get can be scripted to
@@ -42,7 +42,7 @@ func (secrets *stubSecrets) Delete(key string) error {
 
 // captureConn exists only so captureDriver can satisfy the Conn side of
 // the interface; the assertions read the captured config.
-type captureConn struct{ kingfisherdriver.Conn }
+type captureConn struct{ relviadriver.Conn }
 
 func (captureConn) Ping(ctx context.Context) error { return nil }
 func (captureConn) Close() error                   { return nil }
@@ -66,7 +66,7 @@ func (captureConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Res
 type captureDriver struct{ config *domain.ConnConfig }
 
 func (driver *captureDriver) Name() string { return "fake-capture" }
-func (driver *captureDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver *captureDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	*driver.config = config
 	return captureConn{}, nil
 }
@@ -75,7 +75,7 @@ func newResolver(t *testing.T, secrets secret.Store) (*Resolver, *captureDriver)
 	t.Helper()
 	dataDir := t.TempDir()
 
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -83,7 +83,7 @@ func newResolver(t *testing.T, secrets secret.Store) (*Resolver, *captureDriver)
 
 	captured := &domain.ConnConfig{}
 	driver := &captureDriver{config: captured}
-	kingfisherdriver.Register(driver)
+	relviadriver.Register(driver)
 	config := domain.ConnConfig{
 		ID: "conn-r", Name: "Resolver test", Driver: "fake-capture",
 		Host: "h", Port: 1, User: "u", Database: "d",
@@ -92,7 +92,7 @@ func newResolver(t *testing.T, secrets secret.Store) (*Resolver, *captureDriver)
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	return New(manager, storeInstance, secrets), driver
 }
@@ -134,10 +134,14 @@ func TestConnectSurfacesSecretStoreFailure(t *testing.T) {
 	}
 }
 
-func (conn captureConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn captureConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn captureConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn captureConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn captureConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

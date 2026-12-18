@@ -87,7 +87,7 @@ function currentStatement(): string | null {
 
 /** Named editor commands for the context menu. CodeMirror ships no
  *  clipboard commands, so cut/copy/paste go through the async
- *  clipboard API against the live selection. */
+ *  clipboard API against the current selection. */
 const namedCommands: Record<string, Command> = {
   selectAll,
   find: openSearchPanel,

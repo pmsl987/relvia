@@ -7,7 +7,7 @@ import './style.css'
 // Wails runtime bridge (desktop): served by the shell's asset server, it
 // defines window._wails before the app makes any rpc call. Browser/dev
 // mode resolves it to an empty stub (vite.config.ts alias) or 404s at
-// runtime — either way the catch swallows it and the bridge stays
+// runtime — either way the catch discards it and the bridge stays
 // undefined; build externalizes it in vite.config.ts.
 //
 // @ts-expect-error resolved by the desktop shell at runtime, not at build time.

@@ -13,7 +13,7 @@ import { useGridInstance } from '@/components/grid/controller'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { HistoryEntry } from './useSqlExecution'
+import type { HistoryEntry } from './useQueryExecution'
 
 const props = defineProps<{
   entries: HistoryEntry[]
@@ -125,7 +125,6 @@ function outcomeText(entry: HistoryEntry): string {
         :instance="gridInstance"
         :columns="selected.result.columns"
         :rows="selected.result.rows"
-        :data-epoch="dataEpoch"
       />
       <UiStateBlock
         v-else-if="selected.state === 'failed'"

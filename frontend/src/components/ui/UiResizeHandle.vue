@@ -1,15 +1,46 @@
 <script setup lang="ts">
 /**
- * Resize drag handle: a 4px border-colored bar, muted tint on hover.
- * The direction sets the axis and cursor; positioning and the drag
- * wiring stay with the caller.
+ * Resize drag handle: keeps a 4px hit zone painted in the adjacent
+ * surface color (`card` inside content panes, `background` beside outer
+ * shell panels). A 1px seam line sits flush at the content edge (`end`
+ * = right edge vertical / top edge horizontal; `start` mirrors to the
+ * left edge for right-side docks). `seamInset` starts vertical seams
+ * below the 28px tab strip so the outer shell flows uninterrupted across
+ * top corners while hovering still highlights the full handle height.
  */
-defineProps<{ direction: 'col' | 'row' }>()
+withDefaults(
+  defineProps<{
+    direction: 'col' | 'row'
+    align?: 'start' | 'end'
+    surface?: 'card' | 'background'
+    seamInset?: boolean
+  }>(),
+  {
+    align: 'end',
+    surface: 'card',
+    seamInset: false,
+  },
+)
 </script>
 
 <template>
   <div
-    class="bg-border transition-colors hover:bg-muted-foreground/60"
-    :class="direction === 'col' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize'"
-  />
+    class="group relative"
+    :class="[
+      surface === 'background' ? 'bg-background' : 'bg-card',
+      direction === 'col' ? 'w-1 cursor-col-resize' : 'h-1 cursor-row-resize',
+    ]"
+  >
+    <div
+      class="absolute bg-seam transition-colors group-hover:bg-muted-foreground/60"
+      :class="
+        direction === 'col'
+          ? [
+              seamInset ? 'top-7 bottom-0 group-hover:top-0' : 'inset-y-0',
+              align === 'start' ? 'left-0 w-px group-hover:w-full' : 'right-0 w-px group-hover:w-full',
+            ]
+          : 'inset-x-0 top-0 h-px group-hover:h-full'
+      "
+    />
+  </div>
 </template>

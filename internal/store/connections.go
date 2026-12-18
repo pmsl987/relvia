@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // ownerLocal is the constant owner recorded on every row; it reserves
@@ -81,19 +81,6 @@ func (s *Store) SaveConnection(ctx context.Context, config domain.ConnConfig) er
 		config.User, config.Database, string(params), config.ReadOnly, now, now)
 	if err != nil {
 		return fmt.Errorf("store: save connection: %w", err)
-	}
-	return nil
-}
-
-// DeleteConnection removes a connection by ID.
-func (s *Store) DeleteConnection(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx,
-		`DELETE FROM connections WHERE id = ?`, id)
-	if err != nil {
-		return fmt.Errorf("store: delete connection: %w", err)
-	}
-	if deleted, _ := result.RowsAffected(); deleted == 0 {
-		return domain.NewError(domain.ErrCodeConnNotFound, map[string]interface{}{"id": id}, "")
 	}
 	return nil
 }

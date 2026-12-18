@@ -1,9 +1,9 @@
 <script setup lang="ts">
 /**
- * ER canvas form reference. Two styling regimes meet here and both are
+ * ER canvas form reference. Two styling modes meet here and both are
  * pinned: node cards are ordinary Vue/Tailwind (tokens inherit), while
  * edges are X6 SVG — colors live in style.css as er-edge-* classes, so
- * the sample SVG below uses the same classes the live graph does and
+ * the sample SVG below uses the same classes the real graph does and
  * stays in sync by construction.
  */
 import DocSection from '../DocSection.vue'
@@ -19,14 +19,14 @@ const notes = [
 </script>
 
 <template>
-  <DocShell name="ER canvas" purpose="Table cards and relation edges: the two styling regimes of the canvas, pinned as real DOM.">
+  <DocShell name="ER canvas" purpose="Table cards and relation edges: the two styling modes of the canvas, pinned as real DOM.">
     <DocSection title="Node card">
       <div class="flex max-w-2xl flex-wrap gap-4">
         <!-- card form, same classes as ErTableNode -->
         <div class="w-48 overflow-hidden rounded border border-border bg-card text-2xs shadow-1">
           <div class="flex h-7 items-center gap-1 border-b border-border bg-muted/60 px-2 font-mono font-medium">
             <span class="truncate">orders</span>
-            <span class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info-text">dev</span>
+            <span class="shrink-0 rounded bg-info/12 px-1 text-4xs font-semibold text-info-text">dev</span>
             <span class="ml-auto shrink-0 text-4xs text-muted-foreground">7</span>
           </div>
           <div class="divide-y divide-muted-foreground/15">
@@ -46,7 +46,7 @@ const notes = [
         </div>
       </div>
       <template #notes>
-        w-48 card, h-7 header (muted band, connection badge, column
+        w-48 card, h-7 header (muted bar, connection badge, column
         count), 19px mono rows. Connected columns tint primary/15 with a
         dot; PKs carry the key glyph in warning tone; folded columns
         collapse into a "+N more" row that also anchors their edges.
@@ -54,7 +54,7 @@ const notes = [
     </DocSection>
 
     <DocSection title="Edges">
-      <!-- real classes from style.css: the sample and the live graph
+      <!-- real classes from style.css: the sample and the real graph
            share one color source -->
       <svg viewBox="0 0 560 130" class="w-full max-w-2xl">
         <!-- fk edge: muted, dashed, source dot + target arrowhead -->
@@ -82,7 +82,7 @@ const notes = [
         fk edges read as metadata (muted, dashed, arrowhead at the parent
         side); manual relations claim primary. Cardinality labels ride
         the edge in 9px mono. Switch the theme — these sample edges
-        re-resolve exactly like the live canvas, one CSS source.
+        re-resolve exactly like the real canvas, one CSS source.
       </template>
     </DocSection>
 

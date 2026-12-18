@@ -13,7 +13,12 @@ import { X } from 'lucide-vue-next'
 
 defineOptions({ inheritAttrs: false })
 
-defineProps<{ title: string }>()
+// closable=false blocks the shell's own close paths (the corner X and
+// Escape) while the window's work is in progress — the busy guard of
+// the export window and any other window that owns a run.
+const props = withDefaults(defineProps<{ title: string; closable?: boolean }>(), {
+  closable: true,
+})
 const emit = defineEmits<{ close: [] }>()
 
 const layer = ref<HTMLElement | null>(null)
@@ -61,11 +66,11 @@ function onPointerUp(): void {
   drag.value = null
 }
 
-const FOCUSABLE = 'button, input, select, [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
-    emit('close')
+    if (props.closable) emit('close')
     return
   }
   if (event.key !== 'Tab') return
@@ -114,8 +119,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </slot>
             <button
               type="button"
-              class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent"
               :aria-label="title"
+              :disabled="!closable"
               @click="emit('close')"
             >
               <X class="size-3" />

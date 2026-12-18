@@ -1,12 +1,120 @@
 package mysql
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"net"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
+
+// failingExecutor is a catalogExecutor whose every query fails with the
+// injected error — the shared read paths' classification contract needs
+// no server to lock.
+type failingExecutor struct {
+	err error
+}
+
+func (f failingExecutor) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	return nil, f.err
+}
+
+func (f failingExecutor) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	return nil
+}
+
+func TestCatalogReadPathsClassifyQueryFailures(t *testing.T) {
+	conn := &Conn{host: "db.local", port: 3306}
+	exec := failingExecutor{err: errors.New("Error 1146: gone mid-read")}
+
+	cases := []struct {
+		name string
+		read func() error
+	}{
+		{"foreign key definitions", func() error {
+			_, err := conn.foreignKeyDefinitions(context.Background(), exec, "app", "users")
+			return err
+		}},
+		{"check definitions", func() error {
+			_, err := conn.checkDefinitions(context.Background(), exec, "app", "users")
+			return err
+		}},
+		{"trigger definitions", func() error {
+			_, err := conn.triggerDefinitions(context.Background(), exec, "app", "users")
+			return err
+		}},
+		{"index definition order", func() error {
+			_, err := conn.indexDefinitionOrder(context.Background(), exec, "app", "users")
+			return err
+		}},
+		{"show create table", func() error {
+			_, err := conn.showCreateTable(context.Background(), exec, "app", "users")
+			return err
+		}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			coded, ok := testCase.read().(*domain.Error)
+			if !ok {
+				t.Fatalf("want domain.Error, got %T", testCase.read())
+			}
+			if coded.Code != domain.ErrCodeDriverQuery {
+				t.Fatalf("code: want %s, got %s", domain.ErrCodeDriverQuery, coded.Code)
+			}
+		})
+	}
+}
+
+func TestShowCreateTableKeepsCancellation(t *testing.T) {
+	conn := &Conn{host: "db.local", port: 3306}
+	exec := failingExecutor{err: context.Canceled}
+
+	_, err := conn.showCreateTable(context.Background(), exec, "app", "users")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("want the bare context.Canceled, got %v", err)
+	}
+	var coded *domain.Error
+	if errors.As(err, &coded) {
+		t.Fatalf("cancellation must not classify: %s", coded.Code)
+	}
+}
+
+func TestShowCreateTableClassifiesDialFailures(t *testing.T) {
+	conn := &Conn{host: "10.255.255.1", port: 3306}
+	exec := failingExecutor{err: &net.OpError{Op: "dial", Net: "tcp",
+		Err: errors.New("connectex: timed out")}}
+
+	_, err := conn.showCreateTable(context.Background(), exec, "app", "users")
+	coded, ok := err.(*domain.Error)
+	if !ok {
+		t.Fatalf("want domain.Error, got %T", err)
+	}
+	if coded.Code != domain.ErrCodeDriverDial {
+		t.Fatalf("code: want %s, got %s", domain.ErrCodeDriverDial, coded.Code)
+	}
+}
+
+func TestTableKindOf(t *testing.T) {
+	cases := []struct {
+		name      string
+		tableType string
+		want      domain.TableKind
+	}{
+		{"the base-table word is a table", "BASE TABLE", domain.TableKindTable},
+		{"the view word is a view", "VIEW", domain.TableKindView},
+		{"any other word reads as a view", "SYSTEM VIEW", domain.TableKindView},
+		{"an empty word reads as a view", "", domain.TableKindView},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := tableKindOf(testCase.tableType); got != testCase.want {
+				t.Fatalf("want %s, got %s", testCase.want, got)
+			}
+		})
+	}
+}
 
 func TestColumnInsertRequired(t *testing.T) {
 	ptr := func(value string) *string { return &value }

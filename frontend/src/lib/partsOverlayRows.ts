@@ -1,5 +1,5 @@
 /** The parts popover's shared row geometry: the row height and the
- *  live-reorder pointer handler that both overlays lay their rows out
+ *  drag-reorder pointer handler that both overlays lay their rows out
  *  with.
  *  The rows are a flat ref array of anything with an `id`; the handler
  *  mutates order in place and the host's FLIP playback (glide) runs
@@ -51,8 +51,8 @@ export function captureRowTops<T extends { id: number }>(rows: T[], rowEls: Map<
   }
 }
 
-/** The grip's drop index: the pointer's travel in row steps from the
- *  grab index, clamped to the live range. */
+/** The handle's drop index: the pointer's travel in row steps from the
+ *  grab index, clamped to the current range. */
 export function reorderTargetSlot(
   startY: number,
   currentY: number,
@@ -62,9 +62,9 @@ export function reorderTargetSlot(
   return Math.max(0, Math.min(rowCount - 1, Math.round((currentY - startY) / PART_ROW_HEIGHT) + startIndex))
 }
 
-/** The grip's pointer handler: the drop index follows the pointer's
+/** The handle's pointer handler: the drop index follows the pointer's
  *  travel from the grab position — re-reading the row's current index
- *  would chase its own swaps. The `rows` param is the live array. */
+ *  would follow its own swaps. The `rows` param is the array itself. */
 export function rowReorderPointerDown(
   event: PointerEvent,
   id: number,

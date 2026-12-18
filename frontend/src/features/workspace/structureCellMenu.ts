@@ -1,11 +1,11 @@
 /**
  * The structure grids' cell-menu factory: the shared menu actions
  * (clipboard copy and paste, the staged-cell reverts, the row verbs)
- * built once per tab against the tab's own words and verbs. The
- * mechanism (the scope snapshot and the dispatch) stays with
- * useDraftMenu; this owns the entries. Two list shapes: the fields
- * grid merges its remove verb over the spanning selection, the
- * indexes and foreign keys grids carry the batch entries separately.
+ * built once per tab against the tab's own words and verbs, in the
+ * slot order the entry grammar fixes (menu.ts). The mechanism (the
+ * scope snapshot and the dispatch) stays with useDraftMenu; the
+ * remove and restore slots merge their single and batch forms over
+ * the spanning selection.
  */
 
 import type { Ref } from 'vue'
@@ -17,7 +17,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-vue-next'
-import { useDraftMenu, type MenuItem, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
+import { countedLabel, useDraftMenu, type MenuEntry, type MenuItem, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
 import type { CellMenuPayload } from '@/components/grid/contract'
 import { copyText } from '@/lib/clipboard'
 
@@ -29,6 +29,9 @@ export interface StructureCellMenuIO {
    *  (the complement of the lock: a locked surface or a running apply
    *  leaves only the ungated copy). */
   stageable: () => boolean
+  /** The open-time invalidation signal — the ledger's epoch; a reload
+   *  or a reshape between open and pick voids the snapshot. */
+  stamp: () => unknown
   rowAt: (rowIndex: number) => { id: number; deleted: boolean; isNew: boolean } | null
   /** The column's draft field (the revert targets; the text verbs'
    *  whitelist reads the same map). */
@@ -44,8 +47,6 @@ export interface StructureCellMenuIO {
   unstageCells: (cells: Array<{ rowId: number; field: string }>) => void
   /** The clipboard stage (the assembly's one copy). */
   pasteIntoCell: (scope: MenuScope) => void | Promise<void>
-  /** The remove verb's list shape ('merged' — the fields grid). */
-  removeEntry: 'merged' | 'split'
   /** The tab's i18n words for the row verbs. */
   words: {
     add: string
@@ -64,17 +65,22 @@ export interface StructureCellMenuIO {
 export function structureCellMenu(io: StructureCellMenuIO): {
   scope: Ref<MenuScope<number> | null>
   open: (payload: CellMenuPayload) => void
-  items: MenuItem[]
+  items: MenuEntry<number>[]
+  /** The pick-time staleness test: the snapshot's open-time stamp
+   *  against the ledger's current epoch. */
+  stale: (scope: MenuScope<number>) => boolean
 } {
   const menuIO: MenuIO<number> = {
     locked: io.locked,
     rowAt: io.rowAt,
+    stamp: io.stamp,
     revert: {
       fieldOf: io.fieldOf,
       stagedFieldsOf: io.stagedFieldsOf,
     },
   }
   const { scope, open } = useDraftMenu<number>(menuIO)
+  const stale = (picked: MenuScope<number>): boolean => picked.stamp !== io.stamp()
 
   const copy: MenuItem = {
     verb: 'cellMenu.copy',
@@ -128,7 +134,11 @@ export function structureCellMenu(io: StructureCellMenuIO): {
   const removeMerged: MenuItem = {
     verb: io.words.remove,
     icon: Trash2,
-    visible: (target) => io.stageable() && !target.rowDeleted,
+    // One remove slot: the batch removes its bucket, a lone click
+    // removes the row — and the slot stays when the selection spans a
+    // bucket while the clicked row itself sits deleted (the bucket is
+    // the verb's target, not the clicked row).
+    visible: (target) => io.stageable() && (!target.rowDeleted || target.removeBatchIds !== null),
     label: (target) =>
       target.removeBatchIds
         ? io.t(io.words.removeMany, { count: target.removeBatchIds.length })
@@ -138,68 +148,37 @@ export function structureCellMenu(io: StructureCellMenuIO): {
       else io.removeOne(target.rowId)
     },
   }
-  const remove: MenuItem = {
-    verb: io.words.remove,
-    icon: Trash2,
-    visible: (target) => io.stageable() && !target.rowDeleted,
-    label: () => io.t(io.words.remove),
-    run: (target) => io.removeOne(target.rowId),
-  }
-  const removeMany: MenuItem = {
-    verb: io.words.removeMany,
-    icon: Trash2,
-    visible: (target) => io.stageable() && target.removeBatchIds !== null,
-    label: (target) => io.t(io.words.removeMany, { count: target.removeBatchIds?.length ?? 0 }),
-    run: (target) => {
-      io.removeMany(target.removeBatchIds ?? [])
-    },
-  }
-  const restoreMany: MenuItem = {
-    verb: io.words.restoreMany,
-    icon: Undo2,
-    visible: (target) => io.stageable() && target.restoreBatchIds !== null,
-    label: (target) => io.t(io.words.restoreMany, { count: target.restoreBatchIds?.length ?? 0 }),
-    run: (target) => {
-      io.restoreMany(target.restoreBatchIds ?? [])
-    },
-  }
-  const undelete: MenuItem = {
+  const restore: MenuItem = {
     verb: io.words.undelete,
     icon: Undo2,
-    visible: (target) => io.stageable() && target.rowDeleted,
-    label: () => io.t(io.words.undelete),
-    run: (target) => io.restoreOne(target.rowId),
+    // The remove slot's pair: the batch restores its bucket, a lone
+    // deleted row restores itself.
+    visible: (target) => io.stageable() && (target.rowDeleted || target.restoreBatchIds !== null),
+    label: (target) =>
+      countedLabel(io.t, io.words.undelete, io.words.restoreMany, target.restoreBatchIds?.length ?? 0),
+    run: (target) => {
+      if (target.restoreBatchIds) io.restoreMany(target.restoreBatchIds)
+      else io.restoreOne(target.rowId)
+    },
   }
 
-  const items: MenuItem[] =
-    io.removeEntry === 'merged'
-      ? [
-          copy,
-          paste,
-          ...(io.prepend ?? []),
-          revertCell,
-          revertCells,
-          add,
-          insert,
-          removeMerged,
-          undelete,
-          restoreMany,
-          ...(io.append ?? []),
-        ]
-      : [
-          copy,
-          paste,
-          ...(io.prepend ?? []),
-          revertCell,
-          revertCells,
-          removeMany,
-          restoreMany,
-          add,
-          insert,
-          remove,
-          undelete,
-          ...(io.append ?? []),
-        ]
+  const items: MenuEntry<number>[] = [
+    // --- clipboard ---
+    copy,
+    paste,
+    { verb: 'structure.menu.divider1', divider: true },
+    // --- cell edits ---
+    ...(io.prepend ?? []),
+    revertCell,
+    revertCells,
+    { verb: 'structure.menu.divider2', divider: true },
+    // --- row verbs ---
+    add,
+    insert,
+    removeMerged,
+    restore,
+    ...(io.append ?? []),
+  ]
 
-  return { scope, open, items }
+  return { scope, open, items, stale }
 }

@@ -1,7 +1,7 @@
 package mysql
 
 // The foreign keys section's plan: the draft's constraint rows resolve
-// against the live aggregates, and MySQL's missing ALTER FOREIGN KEY
+// against the current aggregates, and MySQL's missing ALTER FOREIGN KEY
 // means every change renders a DROP+ADD pair. Clause order follows
 // semantics: the DROP FOREIGN KEY clauses run before column and index
 // drops, the ADD FOREIGN KEY clauses last — an added constraint may
@@ -11,10 +11,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // foreignKeyPlan carries the section's clauses in the mandated order:
@@ -30,7 +32,7 @@ func (plan foreignKeyPlan) empty() bool {
 
 // actionValues are the staged referential actions the wire accepts,
 // mapped to the DDL words. SET DEFAULT is absent: InnoDB and MariaDB
-// refuse it, so the value can never appear on a live table.
+// refuse it, so the value can never appear on a current table.
 var actionValues = map[string]string{
 	"restrict":  "RESTRICT",
 	"cascade":   "CASCADE",
@@ -41,12 +43,12 @@ var actionValues = map[string]string{
 // sameAction treats the server's synonym pair as one: NO ACTION and
 // RESTRICT are one InnoDB behavior spelled two ways. Comparison only
 // — the rendered clause and the display keep the server's own word.
-func sameAction(live, staged string) bool {
-	if live == staged {
+func sameAction(current, staged string) bool {
+	if current == staged {
 		return true
 	}
-	return (live == "NO ACTION" && staged == "RESTRICT") ||
-		(live == "RESTRICT" && staged == "NO ACTION")
+	return (current == "NO ACTION" && staged == "RESTRICT") ||
+		(current == "RESTRICT" && staged == "NO ACTION")
 }
 
 // foreignKeyEngines are the engines that actually store foreign keys;
@@ -55,11 +57,11 @@ func sameAction(live, staged string) bool {
 // The database stays silent here, so the plan speaks.
 var foreignKeyEngines = map[string]bool{"INNODB": true, "NDB": true}
 
-// foreignKeyDefinitions reads the table's live foreign key aggregates
-// over the plan's pooled connection. A read failure fails the plan —
-// an empty set must never read as "no foreign keys" downstream.
-func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, schema, table string) ([]domain.ForeignKeyMeta, error) {
-	rows, err := pooled.QueryContext(ctx, `
+// foreignKeyDefinitions reads the table's current foreign key aggregates.
+// A read failure fails its caller whole — an empty set must never read
+// as "no foreign keys" downstream.
+func (conn *Conn) foreignKeyDefinitions(ctx context.Context, exec catalogExecutor, schema, table string) ([]domain.ForeignKeyMeta, error) {
+	rows, err := exec.QueryContext(ctx, `
 		SELECT kcu.constraint_name, kcu.column_name,
 		       rc.referenced_table_name, kcu.referenced_column_name,
 		       rc.update_rule, rc.delete_rule
@@ -80,7 +82,7 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 		var name, refTable, refColumn, onUpdate, onDelete string
 		var column string
 		if err := rows.Scan(&name, &column, &refTable, &refColumn, &onUpdate, &onDelete); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("mysql: scan foreign key constraint: %w", err)
 		}
 		if len(constraints) == 0 || constraints[len(constraints)-1].Name != name {
 			constraints = append(constraints, domain.ForeignKeyMeta{
@@ -97,11 +99,14 @@ func (conn *Conn) foreignKeyDefinitions(ctx context.Context, pooled *sql.Conn, s
 		constraint.Columns = append(constraint.Columns, column)
 		constraint.RefColumns = append(constraint.RefColumns, refColumn)
 	}
-	return constraints, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	return constraints, nil
 }
 
 // foreignKeyChanges resolves the draft's constraint rows against the
-// live aggregates. Whole-grid semantics: a live constraint no draft
+// current aggregates. Whole-grid semantics: a current constraint no draft
 // row claims is dropped; a claimed row whose effective definition
 // changed renders a DROP+ADD pair (MySQL has no ALTER FOREIGN KEY).
 // Column renames project through both column lists of a
@@ -112,22 +117,22 @@ func (conn *Conn) foreignKeyChanges(
 	ctx context.Context,
 	pooled *sql.Conn,
 	schema, table, engine string,
-	live []domain.ForeignKeyMeta,
-	liveColumns []columnDefinition,
+	current []domain.ForeignKeyMeta,
+	currentColumns []columnDefinition,
 	draft []domain.StructureForeignKey,
 	steps []structureStep,
 ) (foreignKeyPlan, error) {
 	// A nil draft carries no foreign key edits at all (the field's
 	// absent form); a non-nil slice is the target set, empty included.
 	// The nil path also skips the local gates on purpose: a draft that
-	// edits no constraints cannot collide, and a dropped column a live
+	// edits no constraints cannot collide, and a dropped column a current
 	// constraint still holds is the database's own error to raise
 	// (error 1826, verbatim) — the plan does not speak for a grid the
 	// user never touched.
 	if draft == nil {
 		return foreignKeyPlan{}, nil
 	}
-	if len(draft) == 0 && len(live) == 0 {
+	if len(draft) == 0 && len(current) == 0 {
 		return foreignKeyPlan{}, nil
 	}
 
@@ -143,21 +148,21 @@ func (conn *Conn) foreignKeyChanges(
 			dropped[step.column] = true
 		}
 	}
-	liveColumnNames := make(map[string]bool, len(liveColumns))
-	for _, column := range liveColumns {
-		liveColumnNames[column.Name] = true
+	currentColumnNames := make(map[string]bool, len(currentColumns))
+	for _, column := range currentColumns {
+		currentColumnNames[column.Name] = true
 	}
 	for _, final := range renameMap {
-		liveColumnNames[final] = true
+		currentColumnNames[final] = true
 	}
 	for _, step := range steps {
 		if step.kind == domain.StructureKindDrop {
-			delete(liveColumnNames, step.column)
+			delete(currentColumnNames, step.column)
 		}
 	}
 
 	// The engine gate (only ADDs can reach here — the storing engines
-	// hold every live constraint).
+	// hold every current constraint).
 	if !foreignKeyEngines[strings.ToUpper(engine)] {
 		for _, row := range draft {
 			return foreignKeyPlan{}, planConflict(domain.StructureReasonEngineUnsupported,
@@ -166,9 +171,9 @@ func (conn *Conn) foreignKeyChanges(
 		}
 	}
 
-	liveByName := make(map[string]*domain.ForeignKeyMeta, len(live))
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	currentByName := make(map[string]*domain.ForeignKeyMeta, len(current))
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 	claimed := make(map[string]bool, len(draft))
 	for _, row := range draft {
@@ -178,11 +183,11 @@ func (conn *Conn) foreignKeyChanges(
 	}
 
 	plan := foreignKeyPlan{}
-	// Whole-grid drops: a live constraint no draft row claims. A
+	// Whole-grid drops: a current constraint no draft row claims. A
 	// claimed-and-changed constraint drops further down, with its
 	// redefinition — MySQL has no ALTER FOREIGN KEY, so every change
 	// is a DROP+ADD pair.
-	for _, constraint := range live {
+	for _, constraint := range current {
 		if !claimed[constraint.Name] {
 			plan.drop = append(plan.drop, "DROP FOREIGN KEY "+quoteIdent(constraint.Name))
 		}
@@ -206,29 +211,29 @@ func (conn *Conn) foreignKeyChanges(
 		}
 		seen[name] = true
 
-		// A stale origin — the live constraint the row claims to edit
+		// A stale origin — the current constraint the row claims to edit
 		// is gone (dropped by another session since the load) — refuses
 		// instead of silently rebuilding it as a new constraint.
-		if row.Origin != "" && liveByName[row.Origin] == nil {
+		if row.Origin != "" && currentByName[row.Origin] == nil {
 			return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintOriginMissing,
 				"the constraint "+row.Origin+" no longer exists: the table may have been altered by another session; refresh and retry",
 				map[string]any{"name": row.Origin})
 		}
-		liveRow := liveByName[row.Origin]
+		currentRow := currentByName[row.Origin]
 
 		// The unchanged check runs first, on the raw spellings
 		// projected (the server matches pre-rename names and rewrites):
 		// a row the server rewrites for free renders no clauses — and
-		// no validation either, the live constraint is its own proof.
+		// no validation either, the current constraint is its own proof.
 		// A column a surviving unchanged constraint holds, dropped by
 		// the columns grid in this same run, reports through the
 		// claimed-column gate below.
-		if liveRow != nil && name == row.Origin &&
-			sameStrings(effectiveColumns(row.Columns, renameMap), effectiveColumns(liveRow.Columns, renameMap)) &&
-			strings.TrimSpace(row.RefTable) == liveRow.RefTable &&
-			sameStrings(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(liveRow.RefColumns, renameMap)) &&
-			sameActionStrings(row.OnUpdate, liveRow.OnUpdate) &&
-			sameActionStrings(row.OnDelete, liveRow.OnDelete) {
+		if currentRow != nil && name == row.Origin &&
+			slices.Equal(effectiveColumns(row.Columns, renameMap), effectiveColumns(currentRow.Columns, renameMap)) &&
+			strings.TrimSpace(row.RefTable) == currentRow.RefTable &&
+			slices.Equal(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(currentRow.RefColumns, renameMap)) &&
+			sameActionStrings(row.OnUpdate, currentRow.OnUpdate) &&
+			sameActionStrings(row.OnDelete, currentRow.OnDelete) {
 			continue
 		}
 
@@ -248,7 +253,7 @@ func (conn *Conn) foreignKeyChanges(
 			}
 			if renamed, ok := renameMap[column]; ok {
 				column = renamed
-			} else if !liveColumnNames[column] {
+			} else if !currentColumnNames[column] {
 				return foreignKeyPlan{}, planConflict(domain.StructureReasonConstraintColumnMissing,
 					"the constraint "+name+" names column "+column+", which does not exist",
 					map[string]any{"name": name, "column": column})
@@ -300,19 +305,19 @@ func (conn *Conn) foreignKeyChanges(
 				map[string]any{"name": name})
 		}
 
-		// The actions: "" carries the live word (a new constraint
+		// The actions: "" carries the current word (a new constraint
 		// spells NO ACTION — the catalog's word for an undeclared
 		// action, the same word the grid shows), a staged word maps to
 		// its DDL form; anything else refuses.
-		liveUpdate, liveDelete := "NO ACTION", "NO ACTION"
-		if liveRow != nil {
-			liveUpdate, liveDelete = liveRow.OnUpdate, liveRow.OnDelete
+		currentUpdate, currentDelete := "NO ACTION", "NO ACTION"
+		if currentRow != nil {
+			currentUpdate, currentDelete = currentRow.OnUpdate, currentRow.OnDelete
 		}
-		onUpdate, err := stagedAction(row.OnUpdate, liveUpdate, name)
+		onUpdate, err := stagedAction(row.OnUpdate, currentUpdate, name)
 		if err != nil {
 			return foreignKeyPlan{}, err
 		}
-		onDelete, err := stagedAction(row.OnDelete, liveDelete, name)
+		onDelete, err := stagedAction(row.OnDelete, currentDelete, name)
 		if err != nil {
 			return foreignKeyPlan{}, err
 		}
@@ -322,7 +327,7 @@ func (conn *Conn) foreignKeyChanges(
 		// self-reference reads this table's own final names.
 		refColumnNames := make(map[string]bool)
 		if refTable == table {
-			for columnName := range liveColumnNames {
+			for columnName := range currentColumnNames {
 				refColumnNames[columnName] = true
 			}
 		} else {
@@ -354,7 +359,7 @@ func (conn *Conn) foreignKeyChanges(
 		// A redefinition drops the constraint it edits — the same name
 		// (the drop clause precedes the add) or the rename's origin
 		// name.
-		if liveRow != nil {
+		if currentRow != nil {
 			changedOrigins[row.Origin] = true
 			plan.drop = append(plan.drop, "DROP FOREIGN KEY "+quoteIdent(row.Origin))
 		}
@@ -366,7 +371,7 @@ func (conn *Conn) foreignKeyChanges(
 	// the clause order drops foreign keys first, so a constraint the
 	// run also drops (a whole-grid drop or a redefinition pair)
 	// releases its columns — only the run's survivors gate.
-	for _, constraint := range live {
+	for _, constraint := range current {
 		if !claimed[constraint.Name] || changedOrigins[constraint.Name] {
 			continue
 		}
@@ -379,7 +384,7 @@ func (conn *Conn) foreignKeyChanges(
 		}
 	}
 
-	// The adds emit in name order (the drop clauses read the live
+	// The adds emit in name order (the drop clauses read the current
 	// catalog's own name order): a row reorder does not move the
 	// statements, so the confirm hash stays stable.
 	sort.Strings(plan.add)
@@ -415,10 +420,10 @@ func (conn *Conn) foreignKeyChanges(
 	return plan, nil
 }
 
-// sameActionStrings compares a staged action word against the live
+// sameActionStrings compares a staged action word against the current
 // one through the synonym equivalence (an empty stage carries the
-// live value). The unchanged pre-check's raw-spelling comparison.
-func sameActionStrings(staged, live string) bool {
+// current value). The unchanged pre-check's raw-spelling comparison.
+func sameActionStrings(staged, current string) bool {
 	if staged == "" {
 		return true
 	}
@@ -426,14 +431,14 @@ func sameActionStrings(staged, live string) bool {
 	if !ok {
 		return false
 	}
-	return sameAction(live, word)
+	return sameAction(current, word)
 }
 
-// stagedAction resolves one action side: "" carries the live value, a
+// stagedAction resolves one action side: "" carries the current value, a
 // staged word maps through actionValues, anything else refuses.
-func stagedAction(staged, live, name string) (string, error) {
+func stagedAction(staged, current, name string) (string, error) {
 	if staged == "" {
-		return live, nil
+		return current, nil
 	}
 	word, ok := actionValues[strings.ToLower(strings.TrimSpace(staged))]
 	if !ok {

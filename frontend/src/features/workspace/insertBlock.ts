@@ -1,8 +1,8 @@
 /** The insert block's display-row addressing. The block sits after
- *  the live page rows; its rows resolve by insert id, never by page
+ *  the current page rows; its rows resolve by insert id, never by page
  *  coordinate. These are the seam's only rules — every display-row
  *  consumer routes through them, no second comparison against the
- *  live row count. */
+ *  current row count. */
 
 import { identityRowAt, type CoordinateRowRef, type IdentityRowRef } from '@/components/grid/draft/refs'
 
@@ -13,11 +13,11 @@ export interface InsertBlockRow {
 /** The insert row rendering at a display index, if one does. */
 export function insertBlockRowAt(
   inserts: readonly InsertBlockRow[],
-  liveRowCount: number,
+  currentRowCount: number,
   displayIndex: number,
 ): IdentityRowRef<string> | null {
-  if (displayIndex < liveRowCount) return null
-  return identityRowAt(inserts, displayIndex - liveRowCount)
+  if (displayIndex < currentRowCount) return null
+  return identityRowAt(inserts, displayIndex - currentRowCount)
 }
 
 /** The paste's row resolver over the block: a display index past the
@@ -25,27 +25,27 @@ export function insertBlockRowAt(
  *  returns the fresh id, or '' while an apply owns the buffer). */
 export function insertBlockPasteRow(
   inserts: readonly InsertBlockRow[],
-  liveRowCount: number,
+  currentRowCount: number,
   displayIndex: number,
   grow: () => string,
 ): IdentityRowRef<string> | null {
-  if (displayIndex < liveRowCount) return null
-  const existing = inserts[displayIndex - liveRowCount]
+  if (displayIndex < currentRowCount) return null
+  const existing = inserts[displayIndex - currentRowCount]
   if (existing) return { kind: 'identity', rowId: existing.id }
   const grown = grow()
   return grown === '' ? null : { kind: 'identity', rowId: grown }
 }
 
-/** A row batch split by kind: live rows keep their page coordinates,
+/** A row batch split by kind: current rows keep their page coordinates,
  *  insert rows their ids. */
 export function partitionRowRefs(
   refs: readonly (CoordinateRowRef | IdentityRowRef<string>)[],
-): { liveRows: number[]; insertIds: string[] } {
-  const liveRows: number[] = []
+): { currentRows: number[]; insertIds: string[] } {
+  const currentRows: number[] = []
   const insertIds: string[] = []
   for (const ref of refs) {
-    if (ref.kind === 'coordinate') liveRows.push(ref.index)
+    if (ref.kind === 'coordinate') currentRows.push(ref.index)
     else insertIds.push(ref.rowId)
   }
-  return { liveRows, insertIds }
+  return { currentRows, insertIds }
 }

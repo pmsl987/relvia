@@ -11,7 +11,7 @@ import path from 'node:path'
 import puppeteer from 'puppeteer-core'
 
 const PORT = process.argv[2] ?? '9222'
-const OUT_DIR = path.join(tmpdir(), 'kf-trace')
+const OUT_DIR = path.join(tmpdir(), 'rv-trace')
 const LOG = path.join(OUT_DIR, 'trace.jsonl')
 
 // Injected into the page: a curated event tap. data-* attributes

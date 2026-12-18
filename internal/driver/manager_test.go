@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // countingDriver records dials and closes for pool assertions.
@@ -47,12 +47,15 @@ func (conn *countingConn) TableInfo(ctx context.Context, schema, table string) (
 func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
+func (conn *countingConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
 
 func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain.FK, error) {
 	return nil, nil
 }
 
-func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 
@@ -65,7 +68,7 @@ func testConfig() domain.ConnConfig {
 func TestManagerReusesPool(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -85,7 +88,7 @@ func TestManagerReusesPool(t *testing.T) {
 func TestManagerInvalidatesOnConfigChange(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -105,7 +108,7 @@ func TestManagerInvalidatesOnConfigChange(t *testing.T) {
 func TestManagerCloseClosesPools(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	ctx := context.Background()
 
 	if _, err := manager.Get(ctx, testConfig()); err != nil {
@@ -141,7 +144,7 @@ func (driver *signalDriver) Connect(ctx context.Context, config domain.ConnConfi
 func TestManagerRemoveClosesPool(t *testing.T) {
 	conn := &closeSignalConn{closed: make(chan struct{})}
 	Register(&signalDriver{conn: conn})
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -252,13 +255,16 @@ func (conn *blockingCloseConn) ForeignKeys(ctx context.Context, schema, table st
 func (conn *blockingCloseConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
+func (conn *blockingCloseConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
 func (conn *blockingCloseConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	return domain.Result{}, nil
 }
 func (conn *blockingCloseConn) ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error) {
 	return domain.ApplyResult{}, nil
 }
-func (conn *blockingCloseConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *blockingCloseConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 
@@ -275,7 +281,7 @@ func (driver *blockingDriver) Connect(ctx context.Context, config domain.ConnCon
 func TestReapClosesOutsideLock(t *testing.T) {
 	conn := &blockingCloseConn{entered: make(chan struct{}), release: make(chan struct{})}
 	Register(&blockingDriver{conn: conn})
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -319,18 +325,26 @@ func (conn *countingConn) ApplyChanges(ctx context.Context, changes domain.Chang
 	return domain.ApplyResult{}, nil
 }
 
-func (conn *countingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *countingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *countingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *countingConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *countingConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
 
-func (conn *blockingCloseConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *blockingCloseConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *blockingCloseConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *blockingCloseConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *blockingCloseConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

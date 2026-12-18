@@ -3,7 +3,8 @@
  * text into the column's canonical serialization, or reject it. The
  * grid hosts decide WHICH columns get the editor — mysqlDateKind is
  * the MySQL table of that mapping; other dialects add their own table
- * and the parser stays dialect-free.
+ * and the parser stays dialect-free. The panel's time-row merge also
+ * lives here (mergePanelTime) — it merges by the same rules.
  *
  * Leniency rules: `-`, `/` and `.` are interchangeable date separators
  * (one kind per input); a two-part date is month-day in the current
@@ -14,6 +15,8 @@
  * leap years, mixed separators — rejects.
  */
 
+import { CalendarDate, Time } from '@internationalized/date'
+
 export type DateInputKind = 'date' | 'datetime' | 'time'
 
 export interface DateInputResult {
@@ -22,15 +25,21 @@ export interface DateInputResult {
 }
 
 const DATE_SEPARATORS = ['-', '/', '.']
-const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
 
-function isLeapYear(year: number): boolean {
-  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+/** True when the clock triple sits in 0-23 / 0-59 / 0-59. The
+ *  library's Time constructor clamps out-of-range fields instead of
+ *  throwing, so the round-trip through its fields is the check. */
+function isRealTime(hours: number, minutes: number, seconds: number): boolean {
+  const time = new Time(hours, minutes, seconds)
+  return time.hour === hours && time.minute === minutes && time.second === seconds
 }
 
-function daysInMonth(year: number, month: number): number {
-  if (month === 2 && isLeapYear(year)) return 29
-  return DAYS_IN_MONTH[month - 1]
+/** Day count of a 1-12 `month` (the leap-year table lives in the
+ *  library; the parser rejects month 0 before a day ceiling is
+ *  ever asked for). */
+function daysInMonthOf(year: number, month: number): number {
+  const date = new CalendarDate(year, month, 1)
+  return date.calendar.getDaysInMonth(date)
 }
 
 function pad(value: number, width = 2): string {
@@ -52,7 +61,9 @@ function hms(date: Date): string {
 
 /** `2026-11-22`, `11/22`, `2026.11.2` → `YYYY-MM-DD`, or null. A
  *  two-part input is month-day in `now`'s year; the year must be four
- *  digits (two-digit years are ambiguity we refuse). */
+ *  digits (two-digit years are ambiguity we refuse) and never 0 —
+ *  MySQL strict mode takes no such date, and the calendar library has
+ *  no year 0 to render one with. */
 function parseDatePart(text: string, now: Date): string | null {
   const separator = DATE_SEPARATORS.find((candidate) => text.includes(candidate))
   if (separator === undefined) return null
@@ -69,8 +80,8 @@ function parseDatePart(text: string, now: Date): string | null {
     year = now.getFullYear()
     ;[month, day] = parts.map(Number) as [number, number]
   }
-  if (month < 1 || month > 12) return null
-  if (day < 1 || day > daysInMonth(year, month)) return null
+  if (year < 1 || month < 1 || month > 12) return null
+  if (day < 1 || day > daysInMonthOf(year, month)) return null
   return `${pad(year, 4)}-${pad(month)}-${pad(day)}`
 }
 
@@ -82,7 +93,7 @@ function parseTimePart(text: string): string | null {
   const minutes = Number(match[2])
   const seconds = match[3] !== undefined ? Number(match[3]) : 0
   const fraction = match[4] ?? ''
-  if (hours > 23 || minutes > 59 || seconds > 59) return null
+  if (!isRealTime(hours, minutes, seconds)) return null
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}${fraction}`
 }
 
@@ -227,7 +238,7 @@ function dateHalfTolerable(
     let ceiling: number
     if (yearFirst && i === 0) ceiling = 9999
     else if (i === monthAt) ceiling = 12
-    else ceiling = daysInMonth(year, Number(segments[monthAt]))
+    else ceiling = daysInMonthOf(year, Number(segments[monthAt]))
     if (value > ceiling || (complete && value < 1)) return false
   }
   return true
@@ -242,4 +253,39 @@ export function mysqlDateKind(type: string): DateInputKind | null {
   if (base === 'datetime' || base === 'timestamp') return 'datetime'
   if (base === 'time') return 'time'
   return null
+}
+
+/** Merge the date panel's time row into a datetime draft: the row's
+ *  text parses by the shared lenient time rules (the keywords
+ *  included); the date part comes from the draft (today when the
+ *  draft does not parse). A row without fractional seconds keeps the
+ *  draft's own — the same never-narrow rule the main input honors.
+ *  Null rejects: the draft keeps its time and the row rings; an empty
+ *  `timeText` (the panel's revert) rejects the same way, leaving the
+ *  last valid time in place. */
+export function mergePanelTime(draft: string, timeText: string, now: Date): string | null {
+  const time = parseDateInput(timeText, 'time', now)
+  if (time === null) return null
+  const draftParsed = parseDateInput(draft, 'datetime', now)
+  const date = draftParsed === null ? dateYmd(now) : draftParsed.normalized.slice(0, 10)
+  const fraction =
+    time.normalized.includes('.') || draftParsed === null
+      ? ''
+      : draftParsed.normalized.slice(19)
+  return `${date} ${time.normalized}${fraction}`
+}
+
+/** Merge a picked calendar date into the draft: a datetime draft
+ *  keeps its own valid time part (the calendar changed the date, not
+ *  the clock); a draft without one starts at midnight. */
+export function applyPanelDatePick(
+  draft: string,
+  kind: 'date' | 'datetime',
+  dateText: string,
+  now: Date,
+): string {
+  if (kind === 'date') return dateText
+  const parsed = parseDateInput(draft, 'datetime', now)
+  const time = parsed === null ? '00:00:00' : parsed.normalized.slice(11)
+  return `${dateText} ${time}`
 }

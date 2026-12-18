@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
  * A table's structure tab: the column-level structure editor's host.
- * The fields tab is the working grid (the draft staged from the live
+ * The fields tab is the working grid (the draft staged from the current
  * columns — edits go into the buffer, the changed cells carry the
  * unsaved mark), the right panel stages the selected row's rare
- * attributes (same buffer), and the preview band renders the server's
+ * attributes (same buffer), and the preview bar renders the server's
  * plan for the draft. Commit applies the reviewed statements; while it
  * runs the apply verb holds its loading state beside the stop verb — a
  * stop leaves what executed in effect.
@@ -13,10 +13,10 @@
  * per tab over the edit session's ledger instances) and their cell
  * menus through structureCellMenu; the tabs keep their own
  * projections and hooks (the fields tab's type compose and key marks,
- * the overlays' summons).
+ * the overlays' opening).
  */
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import type { Component } from 'vue'
+import type { Component, ComputedRef, Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -28,7 +28,9 @@ import {
   ListTree,
   Plus,
   Quote,
+  SquarePen,
   Trash2,
+  TriangleAlert,
 } from 'lucide-vue-next'
 import Grid from '@/components/grid/Grid.vue'
 import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
@@ -36,22 +38,24 @@ import type { MenuItem, MenuScope } from '@/components/grid/draft/menu'
 import type { CellEditorFn } from '@/components/grid/interaction/cellEditor'
 import type { GridColumn } from '@/components/grid/contract'
 import { cellSet, cellSetAdd, type CellSet } from '@/components/grid/cellSelection'
-import { seatMoves, seatTargetAt } from '@/components/grid/rowMotion'
+import { slotMoves, targetSlotAt } from '@/components/grid/rowMotion'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiButton from '@/components/ui/UiButton.vue'
+import UiDialog from '@/components/ui/UiDialog.vue'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
+import { TabsList, TabsRoot, TabsTrigger } from 'reka-ui'
 import StructurePlanPanel from './StructurePlanPanel.vue'
-import { structurePlanPanelOpen } from './structurePlanPanel'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
-import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
-import type { ReadoutEntry } from '@/components/ui/readoutBar'
-import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
-import { rpcErrorMessage, structurePlanErrorMessage } from '@/lib/errors'
+import type { ReadoutEntry } from '@/lib/readout'
+import type { EditSessionContract } from '@/components/ui/verbBar'
+import { errorMessage, structurePlanErrorMessage, structurePlanErrorTab } from '@/lib/errors'
+import { useRiskGuard } from '@/lib/riskGuard'
 import { delayedTrue } from '@/lib/delayedTrue'
 import IndexPartsOverlay from './IndexPartsOverlay.vue'
 import ForeignKeyPartsOverlay from './ForeignKeyPartsOverlay.vue'
 import StructureAttributeForm from './StructureAttributeForm.vue'
+import StructureOptionsForm, { type TableOptionStageField } from './StructureOptionsForm.vue'
 import { ROW_HEIGHT } from '@/components/grid/columnSizing'
 import {
   INDEX_COLUMN_SPEC,
@@ -67,6 +71,20 @@ import {
   FOREIGN_KEY_TEXT_COLUMNS,
   foreignKeyRowValues,
 } from '@/lib/foreignKeyGridColumns'
+import {
+  CHECK_COLUMN_SPEC,
+  CHECK_FIELD_COLUMNS,
+  CHECK_SELECTION_CLEAR_TEXT,
+  CHECK_TEXT_COLUMNS,
+  checkRowValues,
+} from '@/lib/checkGridColumns'
+import {
+  TRIGGER_COLUMN_SPEC,
+  TRIGGER_FIELD_COLUMNS,
+  TRIGGER_SELECTION_CLEAR_TEXT,
+  TRIGGER_TEXT_COLUMNS,
+  triggerRowValues,
+} from '@/lib/triggerGridColumns'
 import { FK_ACTION_DDL_WORDS } from '@/lib/foreignKeyActions'
 import { MYSQL_TYPE_OPTIONS, joinTypeText, splitTypeText, typeValueText } from '@/lib/mysqlTypes'
 import { defaultCellText, defaultFromCellText } from '@/lib/mysqlDefaults'
@@ -78,7 +96,8 @@ import type { StructureField } from '@/lib/structureDiff'
 import type { StructureTab } from '@/stores/workspace'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useStructureEdit } from './useStructureEdit'
-import { useStructureGrid, usePartsSummon } from './useStructureGrid'
+import { useTabReadout } from './useTabReadout'
+import { useStructureGrid, usePartsOpen } from './useStructureGrid'
 import { structureCellMenu } from './structureCellMenu'
 
 const props = defineProps<{ tab: StructureTab }>()
@@ -99,23 +118,16 @@ onMounted(() => {
 
 // Tab-strip mirror: the staged count feeds the close confirm, the
 // apply flag is carried on the busy marker — the data tab's contract.
-watch(
-  [() => edit.applying.value, () => edit.dirtyCount.value],
-  () => {
-    workspace.setTabStatus(props.tab.id, {
-      busy: edit.applying.value,
-      pending: edit.dirtyCount.value,
-    })
-  },
-  { immediate: true },
+useRiskGuard(
+  props.tab.id,
+  () => edit.applying.value,
+  () => edit.dirtyCount.value,
 )
 // Closing the tab stops its in-flight apply query; statements already
 // executed stay executed (DDL commits implicitly). A drag cannot
 // survive a KeepAlive switch either (the hidden strip measures zero).
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   clearMirror()
-  structurePlanPanelOpen.value = false
   if (edit.applying.value) void edit.cancelApply()
   endGripDrag?.()
 })
@@ -130,7 +142,7 @@ const activeTab = ref<TabKey>('fields')
 
 // --- the locks: loading and error hold the editing verbs (after a
 // failed load the draft is empty, and an add staged against it would
-// plan dropping every live column); a running apply gates the rest --
+// plan dropping every current column); a running apply gates the rest --
 
 /** Loading and error states hold the editing verbs. */
 const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== '')
@@ -141,6 +153,96 @@ const surfaceLocked = computed(() => edit.loading.value || edit.error.value !== 
  *  same two locks (editable minus busy), so the menus and the verbs
  *  share this one gate. */
 const editLocked = computed(() => surfaceLocked.value || edit.applying.value)
+
+// --- the loop grids' shared derivations -------------------------------
+// The four loop grids (indexes / foreign keys / checks / triggers)
+// keep their own words and special cells; the marks and the staging
+// below read their diff and their spec tables — written once here.
+
+/** The cell menu's row snapshot: the draft row at the grid index,
+ *  one shape over the five drafts. */
+function menuRowAt<R extends { id: number; deleted?: boolean; origin: string | null }>(
+  draft: Ref<R[]>,
+): (rowIndex: number) => { id: number; deleted: boolean; isNew: boolean } | null {
+  return (rowIndex) => {
+    const row = draft.value[rowIndex]
+    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
+  }
+}
+
+/** The cell menu's batch revert: the cells restage as one gesture. */
+function menuUnstageCells(
+  log: Parameters<typeof edit.runGesture>[0],
+  unstageField: (rowId: number, field: string) => void,
+): (cells: Array<{ rowId: number; field: string }>) => void {
+  return (cells) => {
+    edit.runGesture(log, () => {
+      for (const cell of cells) unstageField(cell.rowId, cell.field)
+    })
+  }
+}
+
+/** The row's staged-away fields from the section's diff — a rename
+ *  stages the name cell alone, a redefine its changed fields. */
+function stagedFieldsFrom<C extends { kind: string }>(
+  changes: ComputedRef<C[]>,
+  rowIdOf: (change: C) => number | undefined,
+  fieldsOf: (change: C) => readonly string[] | null,
+): (rowId: number) => Set<string> {
+  return (rowId) => {
+    for (const change of changes.value) {
+      if (rowIdOf(change) !== rowId) continue
+      const fields = fieldsOf(change)
+      if (fields !== null) return new Set(fields)
+    }
+    return new Set()
+  }
+}
+
+/** The changed slots from the section's diff: a brand-new row marks
+ *  everything, a rename its own cell, a redefine its changed fields'
+ *  columns. */
+function changedSlotsFrom<C extends { kind: string }>(
+  changes: ComputedRef<C[]>,
+  rowIdOf: (change: C) => number | undefined,
+  fieldsOf: (change: C) => readonly string[] | null,
+  fieldColumns: Record<string, number | undefined>,
+  renameColumn?: number,
+): (row: { id: number }) => number[] | 'all' {
+  return (row) => {
+    const change = changes.value.find((candidate) => rowIdOf(candidate) === row.id)
+    if (!change) return []
+    if (change.kind === 'add') return 'all'
+    if (change.kind === 'rename') {
+      const column = renameColumn ?? fieldColumns.name
+      return column === undefined ? [] : [column]
+    }
+    if (change.kind === 'redefine') {
+      return (fieldsOf(change) ?? [])
+        .map((field) => fieldColumns[field])
+        .filter((column): column is number => column !== undefined)
+    }
+    return []
+  }
+}
+
+/** The spanning-selection's text verb for one grid: the column's
+ *  field word stages by row id — a paste that grew the draft stages
+ *  the row it grew, not the walked index. The value type follows the
+ *  tab's own staging verb (the fk's columns list stages an array). */
+function textCellStager<R extends { id: number; deleted?: boolean }, V>(
+  draft: Ref<R[]>,
+  textColumns: Partial<Record<string, string>>,
+  stageField: (rowId: number, field: string, value: V) => void,
+  valueOf: (field: string, text: string) => V = (_field, text) => text as V,
+) {
+  return (rowId: number, column: string, text: string): void => {
+    const field = textColumns[column]
+    const row = draft.value.find((candidate) => candidate.id === rowId)
+    if (!field || !row || row.deleted) return
+    stageField(rowId, field, valueOf(field, text))
+  }
+}
 
 // --- the fields tab: the draft as an editable grid ------------------
 
@@ -164,7 +266,7 @@ const structureColumns: GridColumn[] = [
 /** The columns each editable field paints — the type field owns two
  *  (the Key column paints the primary field's toggle; the Indexes
  *  column paints the UNI/MUL marks read-only). Position has no cell —
- *  its moved mark lives on the drag grip, the verb's own home. */
+ *  its moved mark lives on the drag handle, the verb's own home. */
 const fieldColumns: Partial<Record<StructureField, readonly number[]>> = {
   name: [0],
   type: [1, 2],
@@ -218,7 +320,7 @@ const structureCellEditor: CellEditorFn = (column, row) => {
 }
 
 /** The key marks' icons: the Key column's toggle paint (checked/ghost)
- *  and the Indexes column's live projections (UNI/MUL), one glyph
+ *  and the Indexes column's current projections (UNI/MUL), one glyph
  *  each — primary in the PK warning color — the word under the title. */
 const KEY_MARK_ICONS: Record<string, { icon: Component; class: string }> = {
   PRI: { icon: Key, class: 'text-warning-text' },
@@ -247,8 +349,8 @@ function structureCellIcon(column: GridColumn, value: unknown) {
 
 function rowOf(row: typeof edit.draft.value[number]): unknown[] {
   const type = splitTypeText(row.type)
-  // The Indexes column paints the live mark minus the PRI word (the
-  // key column owns it) — a live-row projection, new rows read empty.
+  // The Indexes column paints the current mark minus the PRI word (the
+  // key column owns it) — a current-row projection, new rows read empty.
   const mark = row.origin ? (edit.keyMarkByRow.value.get(row.id) ?? '') : ''
   return [
     row.name,
@@ -275,21 +377,21 @@ function rowOf(row: typeof edit.draft.value[number]): unknown[] {
 function addTypeMarks(changed: CellSet, row: number, row2: typeof edit.draft.value[number]): void {
   const live = edit.original.value.find((column) => column.name === row2.origin)
   if (!live) return
-  const liveParts = splitTypeText(live.type)
+  const currentParts = splitTypeText(live.type)
   const rowParts = splitTypeText(row2.type)
-  if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(liveParts.head, false)) {
+  if (withUnsignedInHead(rowParts.head, false) !== withUnsignedInHead(currentParts.head, false)) {
     cellSetAdd(changed, row, 1)
   }
   if (typeValueText(row2.type) !== typeValueText(live.type)) {
     cellSetAdd(changed, row, 2)
   }
-  if (unsignedInHead(rowParts.head) !== unsignedInHead(liveParts.head)) {
+  if (unsignedInHead(rowParts.head) !== unsignedInHead(currentParts.head)) {
     cellSetAdd(changed, row, 1)
   }
 }
 
 /** The fields grid's unsaved mark (the type marks included); a new
- *  row marks all five fields. Mid-drag the set is empty: the live
+ *  row marks all five fields. Mid-drag the set is empty: the active
  *  reordering's intermediate states are not intent, marks appear
  *  where the row settles. */
 function fieldsChangedCellsOf(): CellSet {
@@ -421,8 +523,8 @@ watch(
   },
 )
 
-// --- the fields grid's row drag: the grid's trailing grip column
-// reports the press; the draft is the live preview — the grid reflows
+// --- the fields grid's row drag: the grid's trailing handle column
+// reports the press; the draft is the running preview — the grid reflows
 // on every move, so the row itself is the drag ghost. A press without
 // travel only selects the row. ---
 
@@ -435,17 +537,17 @@ let endGripDrag: (() => void) | null = null
 
 /** Run one order-changing verb with the settle slide: the pre-move ids
  *  are captured, the verb mutates, and the grid slides every displaced
- *  row from the position it just left (rowMotion.seatMoves handed to
+ *  row from the position it just left (rowMotion.slotMoves handed to
  *  the grid in the same tick as the mutation — that tick is where the
  *  mid-flight residuals are sampled). */
-function withSeatSlide(verb: () => void): void {
+function withSlotSlide(verb: () => void): void {
   const before = edit.draft.value.map((row) => row.id)
   verb()
-  fieldsGridEl.value?.slideRows(seatMoves(before, edit.draft.value.map((row) => row.id)))
+  fieldsGridEl.value?.slideRows(slotMoves(before, edit.draft.value.map((row) => row.id)))
 }
 
 /** Rows whose position moved from the server's ordinal, by grid
- *  index — the grip verb's standing mark on the row tint. */
+ *  index — the handle verb's standing mark on the row tint. */
 const movedRows = computed(() => {
   const moved = new Set<number>()
   edit.draft.value.forEach((row, index) => {
@@ -473,15 +575,15 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     const viewport = fieldsGridEl.value?.viewport
     if (!viewport) return
     // the viewport's top is row zero's unscrolled top; the scroll
-    // offset carries the band math back onto the content
-    const target = seatTargetAt(
+    // offset carries the slot math back onto the content
+    const target = targetSlotAt(
       e.clientY,
       viewport.getBoundingClientRect().top,
       viewport.scrollTop,
       edit.draft.value.length,
       ROW_HEIGHT,
     )
-    withSeatSlide(() => edit.moveRowTo(rowId, target))
+    withSlotSlide(() => edit.moveRowTo(rowId, target))
   }
   const up = (): void => {
     window.removeEventListener('pointermove', move)
@@ -494,7 +596,7 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
     // The settle cue on top of the slide: the row in its new position
     // breathes once (the reveal language, viewport untouched) while
     // its siblings finished their position-swap glide via
-    // withSeatSlide above.
+    // withSlotSlide above.
     if (travelled) {
       const index = edit.draft.value.findIndex((row) => row.id === rowId)
       if (index >= 0) fieldsGridEl.value?.breatheRow(index)
@@ -509,8 +611,8 @@ function onGripPointerDown(event: PointerEvent, rowId: number): void {
   window.addEventListener('pointercancel', up)
 }
 
-/** The trailing grip column's press, grid-row addressed → draft row. */
-function onGripPress(row: number, event: PointerEvent): void {
+/** The trailing handle column's press, grid-row addressed → draft row. */
+function onHandlePress(row: number, event: PointerEvent): void {
   const rowId = edit.draft.value[row]?.id
   if (rowId !== undefined) onGripPointerDown(event, rowId)
 }
@@ -535,7 +637,7 @@ function menuStageDefault(rowIndex: number, value: string | null): void {
 
 const fieldsMenuPrepend: MenuItem[] = [
   {
-    verb: 'cellMenu.setNull',
+    verb: 'structure.menu.setDefaultNull',
     icon: CircleOff,
     visible: (scope) =>
       !editLocked.value && scope.column === 'Default' && defaultCellWritable(scope) && !scope.rowDeleted,
@@ -543,7 +645,7 @@ const fieldsMenuPrepend: MenuItem[] = [
     run: (scope) => menuStageDefault(scope.rowIndex, null),
   },
   {
-    verb: 'cellMenu.setEmptyString',
+    verb: 'structure.menu.setDefaultEmpty',
     icon: Quote,
     visible: (scope) => !editLocked.value && scope.column === 'Default' && !scope.rowDeleted,
     label: () => t('cellMenu.setEmptyString'),
@@ -558,7 +660,7 @@ const fieldsMenuAppend: MenuItem[] = [
     visible: () => !editLocked.value,
     label: () => t('structure.menu.moveUp'),
     disabled: (scope) => !(scope.rowIndex > 0 && !scope.rowDeleted),
-    run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, -1)),
+    run: (scope) => withSlotSlide(() => edit.moveRow(scope.rowId, -1)),
   },
   {
     verb: 'structure.menu.moveDown',
@@ -566,7 +668,7 @@ const fieldsMenuAppend: MenuItem[] = [
     visible: () => !editLocked.value,
     label: () => t('structure.menu.moveDown'),
     disabled: (scope) => !(scope.rowIndex < edit.draft.value.length - 1 && !scope.rowDeleted),
-    run: (scope) => withSeatSlide(() => edit.moveRow(scope.rowId, 1)),
+    run: (scope) => withSlotSlide(() => edit.moveRow(scope.rowId, 1)),
   },
 ]
 
@@ -576,10 +678,8 @@ const fieldsMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
-  rowAt: (rowIndex) => {
-    const row = edit.draft.value[rowIndex]
-    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
-  },
+  stamp: () => edit.fieldsLedger.epoch.value,
+  rowAt: menuRowAt(edit.draft),
   fieldOf: (column) => columnToField[column] ?? null,
   stagedFieldsOf: (rowId) => edit.changedFieldsByRow.value.get(rowId) ?? new Set(),
   add: () => {
@@ -591,13 +691,8 @@ const fieldsMenu = structureCellMenu({
   restoreOne: (rowId) => edit.unstageDelete(rowId),
   restoreMany: (ids) => edit.unstageDeletes(ids),
   unstageCell: (rowId, field) => edit.unstageField(rowId, field),
-  unstageCells: (cells) => {
-    edit.runGesture('draft', () => {
-      for (const cell of cells) edit.unstageField(cell.rowId, cell.field)
-    })
-  },
+  unstageCells: menuUnstageCells('draft', edit.unstageField),
   pasteIntoCell: (scope) => fieldsPasteIntoCell(scope),
-  removeEntry: 'merged',
   words: {
     add: 'structure.menu.addField',
     insert: 'structure.menu.insertField',
@@ -609,11 +704,21 @@ const fieldsMenu = structureCellMenu({
   prepend: fieldsMenuPrepend,
   append: fieldsMenuAppend,
 })
-const { scope: fieldsMenuScope, open: openFieldsMenu, items: fieldsMenuItems } = fieldsMenu
+const { open: openFieldsMenu } = fieldsMenu
 
 // --- apply: the standing preview is the review; submit runs it -----
 
-/** The last apply run's outcome — the readout footer's resident line:
+/** A data-loss plan holds the apply behind one confirm — the dialog
+ *  stays up until answered (a stray backdrop press must not dismiss
+ *  it). The confirm names the plan it answered: a draft that moved
+ *  while the dialog stood (the dialog locks the pointer, not the
+ *  keyboard) is a new plan, so the proceed verb checks the hash and
+ *  refuses rather than running a plan the user never saw. */
+const confirmLoss = ref(false)
+/** The hash of the plan the dialog answered to. */
+const confirmLossHash = ref('')
+
+/** The last apply run's outcome — the window footer's standing line:
  *  a clean run reads the applied count, failure and stop read their
  *  own words; before the first run the line reads the not-yet word. */
 const applyOutcome = ref<{ text: string; failed: boolean }>({ text: '', failed: false })
@@ -621,15 +726,17 @@ const applyOutcome = ref<{ text: string; failed: boolean }>({ text: '', failed: 
 // footer line keeps the outcome until the next attempt replaces it.
 const applyToast = ref(false)
 
-// Readout footer: one resident line, the last run's outcome — empty
-// until the first run (the plan band above reviews ahead, this line
-// keeps the run's result).
+// Readout: one standing line in the window footer, the last run's
+// outcome — empty until the first run (the plan bar above reviews
+// ahead, this line keeps the run's result).
 const readoutEntries = computed<ReadoutEntry[]>(() => [
   {
     text: applyOutcome.value.text,
     tone: applyOutcome.value.failed ? 'error' : undefined,
   },
 ])
+
+useTabReadout(props.tab.id, readoutEntries)
 
 /** The inspector panels on this table are stale the moment a run
  *  changed anything — signal them alongside the editor's own refetch. */
@@ -641,13 +748,34 @@ function bumpApplied(): void {
   })
 }
 
-/** Submit: apply the live plan (the server reconciles its hash). A
- *  clean run reloads silently (the footer keeps the applied count); a
- *  failed or stopped one announces through the toast — the reload
- *  then shows what actually took effect. */
+/** Submit: apply the current plan (the server reconciles its hash). A
+ *  data-loss plan stops here once behind the confirm dialog; the
+ *  confirm re-enters as the run itself. A clean run reloads silently
+ *  (the footer keeps the applied count); a failed or stopped one
+ *  announces through the toast — the reload then shows what actually
+ *  took effect. A refused submit (the draft moved after the plan) is
+ *  not a failure: it replans and announces through a neutral toast. */
 async function applyDraft(): Promise<void> {
   const plan = edit.plan.value
   if (!plan || edit.planning.value || edit.applying.value) return
+  if (edit.planHasDrop.value && !confirmLoss.value) {
+    confirmLossHash.value = plan.confirm_hash
+    confirmLoss.value = true
+    return
+  }
+  if (confirmLoss.value && plan.confirm_hash !== confirmLossHash.value) {
+    // The draft moved while the dialog stood (the dialog locks the
+    // pointer, not the keyboard — an undo shortcut still works), so
+    // the plan under the confirm is a new one. The user's answer
+    // names the old plan, so the run never happens; the draft's own
+    // watch already replanned, the notice says the same as any
+    // refused submit.
+    confirmLoss.value = false
+    applyOutcome.value = { text: t('structure.planStale'), failed: false }
+    applyToast.value = true
+    return
+  }
+  confirmLoss.value = false
   applyOutcome.value = { text: '', failed: false } // a stale outcome never outlives the retry
   applyToast.value = false
   let result: StructureApplyResult | null = null
@@ -658,9 +786,16 @@ async function applyDraft(): Promise<void> {
   } catch (cause) {
     // Drift, cancellation, transport — the run never reported.
     cancelled = cause instanceof RpcError && cause.code === 'query.cancelled'
-    reason = cause instanceof RpcError ? rpcErrorMessage(cause) : String(cause)
+    reason = errorMessage(cause)
   }
-  // Reload only when the live shape moved: an applied step changed it,
+  if (result === null && reason === '') {
+    // The refusal replanned; the fresh plan answers for itself — no
+    // error readout, only the notice.
+    applyOutcome.value = { text: t('structure.planStale'), failed: false }
+    applyToast.value = true
+    return
+  }
+  // Reload only when the current shape moved: an applied step changed it,
   // and a stopped run's steps may have taken effect despite the kill.
   // A failed run with nothing applied left the table as it was — the
   // draft survives for the fix-and-retry.
@@ -690,9 +825,9 @@ async function applyDraft(): Promise<void> {
   applyToast.value = true
 }
 
-// --- the edit verb bar's contract: the tab-routed undo stack; the
-//     page's locks merge into the gates ---
-const fieldsContract: EditSessionContract = {
+// --- the edit verb bar's contract: one contract serves every tab;
+//     the page's locks merge into the gates ---
+const editContract: EditSessionContract = {
   pending: edit.dirtyCount,
   applying: edit.applying,
   canApply: computed(
@@ -704,67 +839,25 @@ const fieldsContract: EditSessionContract = {
       !edit.applying.value,
   ),
   canDiscard: computed(() => !surfaceLocked.value && edit.dirtyCount.value > 0),
-  canUndo: computed(() => !editLocked.value && edit.canUndoFields.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoFields.value),
   apply: applyDraft,
   discard: () => edit.resetAll(),
   stop: () => {
     void edit.cancelApply()
   },
-  undo: () => edit.undoFields(),
-  redo: () => edit.redoFields(),
 }
 
-const indexesContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoIndexes.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoIndexes.value),
-  undo: () => edit.undoIndexes(),
-  redo: () => edit.redoIndexes(),
-}
-
-const foreignKeysContract: EditSessionContract = {
-  ...fieldsContract,
-  canUndo: computed(() => !editLocked.value && edit.canUndoForeignKeys.value),
-  canRedo: computed(() => !editLocked.value && edit.canRedoForeignKeys.value),
-  undo: () => edit.undoForeignKeys(),
-  redo: () => edit.redoForeignKeys(),
-}
-
-const editContract = computed(() =>
-  activeTab.value === 'fields'
-    ? fieldsContract
-    : activeTab.value === 'indexes'
-      ? indexesContract
-      : foreignKeysContract,
-)
 const onGridTab = computed(
   () =>
     activeTab.value === 'fields' ||
     activeTab.value === 'indexes' ||
-    activeTab.value === 'foreignKeys',
-)
-
-useUndoKeys(
-  () => (onGridTab.value ? editContract.value : null),
-  () => props.tab.id === workspace.activeTabId,
+    activeTab.value === 'foreignKeys' ||
+    activeTab.value === 'checks' ||
+    activeTab.value === 'triggers',
 )
 
 /** The fields grid's assembly: the machine instance, the marks, the
  *  walks, and the row verbs over the fields ledger. */
-const {
-  gridEl: fieldsGridEl,
-  grid: fieldsGrid,
-  rows: fieldsRows,
-  deletedRows: fieldsDeletedRows,
-  changedCells: fieldsChangedCells,
-  widthOverrides: fieldsWidthOverrides,
-  addWithReveal: addFieldWithReveal,
-  hasSelectedRows: hasSelectedFieldRows,
-  deleteSelected: deleteSelectedFieldRows,
-  pasteIntoCell: fieldsPasteIntoCell,
-  onPaste: onFieldsGridPaste,
-} = useStructureGrid({
+const fieldsSession = useStructureGrid({
   ledger: edit.fieldsLedger,
   columns: structureColumns,
   rowsOf: rowOf,
@@ -793,18 +886,20 @@ const {
   },
   stageCell: stageFieldCell,
 })
+const {
+  gridEl: fieldsGridEl,
+  grid: fieldsGrid,
+  rows: fieldsRows,
+  deletedRows: fieldsDeletedRows,
+  changedCells: fieldsChangedCells,
+  widthOverrides: fieldsWidthOverrides,
+  pasteIntoCell: fieldsPasteIntoCell,
+  onPaste: onFieldsGridPaste,
+} = fieldsSession
 
-/** The verb bar's row add — the same gate as every staging entry; the
- *  new tail row reveals into view (the data tab's add verb's same
- *  reveal — the bar sits fixed, the row may sit outside the visible
- *  viewport). */
-function onAddColumn(): void {
-  addFieldWithReveal(() => edit.addColumn())
-}
-
-/** The selected row's live column — the attribute form's untouched
+/** The selected row's current column — the attribute form's untouched
  *  baseline (fallback values and staged marks read it). */
-function liveColumnOf(row: { origin: string | null }): {
+function currentColumnOf(row: { origin: string | null }): {
   type?: string
   charset?: string
   collation?: string
@@ -833,6 +928,31 @@ function onAttributeStage(
     return
   }
   edit.stageField(row.id, field, value)
+}
+
+// --- the options form: table-level attributes through the same buffer
+// the grids stage into (the comment's ledger path included) ---
+
+const optionValues = computed(() => ({
+  engine: edit.tableEngine.value,
+  charset: edit.tableCharset.value,
+  collation: edit.tableCollation.value,
+  rowFormat: edit.tableRowFormat.value,
+  autoIncrement: edit.tableAutoIncrement.value,
+  comment: edit.tableComment.value,
+}))
+const optionOriginals = computed(() => ({
+  ...edit.originalTableOptions.value,
+  comment: edit.originalTableComment.value,
+}))
+
+function onOptionStage(field: TableOptionStageField, value: string): void {
+  if (editLocked.value) return
+  if (field === 'tableComment') {
+    edit.tableComment.value = value
+    return
+  }
+  edit.stageTableOption(field, value)
 }
 
 // --- the indexes tab: the secondary indexes as an editable grid -----
@@ -882,34 +1002,35 @@ function onIndexToggle(payload: { row: number; column: string }): void {
   }
 }
 
-/** The spanning-selection's text verbs stage by row id — a paste that
- *  grew the draft stages the row it grew, not the walked index. */
-function stageIndexCell(rowId: number, column: string, text: string): void {
-  const field = INDEX_TEXT_COLUMNS[column]
-  const row = edit.indexDraft.value.find((candidate) => candidate.id === rowId)
-  if (!field || !row || row.deleted) return
-  edit.stageIndexField(row.id, field, text)
-}
+/** The spanning-selection's text verb — the generic stager over the
+ *  index spec's text columns. */
+const stageIndexCell = textCellStager(edit.indexDraft, INDEX_TEXT_COLUMNS, edit.stageIndexField)
 
 /** The row's staged-away index fields, from the index diff (a rename
  *  stages the name cell alone). */
-function stagedIndexFields(rowId: number): Set<string> {
-  for (const change of edit.indexChanges.value) {
-    if ((change.kind === 'redefine' || change.kind === 'rename') && change.index.id === rowId) {
-      return new Set(change.kind === 'rename' ? ['name'] : change.fields)
-    }
-  }
-  return new Set()
-}
+const stagedIndexFields = stagedFieldsFrom(
+  edit.indexChanges,
+  (change) => (change.kind === 'redefine' || change.kind === 'rename' ? change.index.id : undefined),
+  (change) => (change.kind === 'rename' ? ['name'] : change.kind === 'redefine' ? change.fields : null),
+)
+
+const indexChangedSlots = changedSlotsFrom(
+  edit.indexChanges,
+  (change) =>
+    change.kind === 'add' || change.kind === 'redefine' || change.kind === 'rename'
+      ? change.index.id
+      : undefined,
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+  INDEX_FIELD_COLUMNS,
+  INDEX_FIELD_COLUMNS.name,
+)
 
 const indexMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
-  rowAt: (rowIndex) => {
-    const row = edit.indexDraft.value[rowIndex]
-    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
-  },
+  stamp: () => edit.indexLedger.epoch.value,
+  rowAt: menuRowAt(edit.indexDraft),
   fieldOf: (column) => INDEX_TEXT_COLUMNS[column] ?? null,
   stagedFieldsOf: stagedIndexFields,
   add: () => {
@@ -921,13 +1042,8 @@ const indexMenu = structureCellMenu({
   restoreOne: (rowId) => edit.unstageIndexDelete(rowId),
   restoreMany: (ids) => edit.unstageIndexDeletes(ids),
   unstageCell: (rowId, field) => edit.unstageIndexField(rowId, field),
-  unstageCells: (cells) => {
-    edit.runGesture('index', () => {
-      for (const cell of cells) edit.unstageIndexField(cell.rowId, cell.field)
-    })
-  },
-  pasteIntoCell: (scope) => indexPasteIntoCell(scope),
-  removeEntry: 'split',
+  unstageCells: menuUnstageCells('index', edit.unstageIndexField),
+  pasteIntoCell: (scope) => indexSession.pasteIntoCell(scope),
   words: {
     add: 'structure.menu.addIndex',
     insert: 'structure.menu.insertIndex',
@@ -937,11 +1053,11 @@ const indexMenu = structureCellMenu({
     undelete: 'structure.undeleteIndex',
   },
 })
-const { scope: indexMenuScope, open: openIndexMenu, items: indexMenuItems } = indexMenu
+const { open: openIndexMenu } = indexMenu
 
-/** The key-parts popover's summon state machine (the columns cell's
+/** The key-parts popover's opening state machine (the columns cell's
  *  action entry); every compose stages into the draft. */
-const partsSummon = usePartsSummon({
+const partsOpen = usePartsOpen({
   column: 'Columns',
   rowAt: (rowIndex) => edit.indexDraft.value[rowIndex],
   textOf: (rowId) => edit.indexDraft.value.find((row) => row.id === rowId)?.partsText ?? '',
@@ -949,44 +1065,18 @@ const partsSummon = usePartsSummon({
 })
 const {
   open: partsPopover,
-  summon: onIndexAction,
+  toggle: onIndexAction,
   compose: onPartsCompose,
   close: onPartsClose,
-} = partsSummon
+} = partsOpen
 
-/** The indexes grid's assembly (the engine ref comes from the tab's
- *  template binding). */
-const indexGridEl = ref<InstanceType<typeof Grid> | null>(null)
-const {
-  grid: indexGrid,
-  rows: indexRows,
-  deletedRows: indexDeletedRows,
-  changedCells: indexChangedCells,
-  widthOverrides: indexWidthOverrides,
-  addWithReveal: addIndexWithReveal,
-  hasSelectedRows: hasSelectedIndexRows,
-  deleteSelected: deleteSelectedIndexRows,
-  pasteIntoCell: indexPasteIntoCell,
-  onPaste: onIndexGridPaste,
-} = useStructureGrid({
+/** The indexes grid's assembly — the engine ref mounts through the
+ *  section descriptor's :ref writer. */
+const indexSession = useStructureGrid({
   ledger: edit.indexLedger,
-  gridEl: indexGridEl,
   columns: indexColumns,
   rowsOf: indexRowOf,
-  changedSlotsOf: (row) => {
-    const change = edit.indexChanges.value.find(
-      (candidate) =>
-        (candidate.kind === 'add' && candidate.index.id === row.id) ||
-        ((candidate.kind === 'redefine' || candidate.kind === 'rename') &&
-          candidate.index.id === row.id),
-    )
-    if (!change || change.kind === 'drop') return []
-    if (change.kind === 'add') return 'all'
-    if (change.kind === 'rename') return [INDEX_FIELD_COLUMNS.name] // the rename's own cell
-    return change.fields
-      .map((field) => INDEX_FIELD_COLUMNS[field])
-      .filter((column): column is number => column !== undefined)
-  },
+  changedSlotsOf: indexChangedSlots,
   editor: indexCellEditor,
   headerLabels: indexHeaderLabels,
   widthOverrides: { Kind: 90, Unique: 70, Columns: 220 },
@@ -1005,12 +1095,7 @@ const {
   },
   stageCell: stageIndexCell,
 })
-
-/** The verb bar's row add — the same gate as every staging entry; the
- *  new tail row reveals into view. */
-function onAddIndex(): void {
-  addIndexWithReveal(() => edit.addIndex())
-}
+const indexGrid = indexSession.grid
 
 // --- the foreign keys tab: the constraint aggregates as an
 // editable grid — the index grid's verbs with foreign key words ---
@@ -1039,7 +1124,7 @@ function foreignKeyLiveOf(row: { origin: string | null }): ForeignKeyMeta | unde
 
 /** The draft row's cell values via the column spec's single
  *  projection — the staged actions render in their DDL spellings, the
- *  untouched ones carry the live values. */
+ *  untouched ones carry the current values. */
 function fkRowOf(row: typeof edit.fkDraft.value[number]): unknown[] {
   return foreignKeyRowValues(
     {
@@ -1084,36 +1169,35 @@ function splitColumnList(text: string): string[] {
     .filter((column) => column !== '')
 }
 
-/** The spanning-selection's text verbs stage by row id. */
-function stageFkCell(rowId: number, column: string, text: string): void {
-  const field = FOREIGN_KEY_TEXT_COLUMNS[column]
-  const row = edit.fkDraft.value.find((candidate) => candidate.id === rowId)
-  if (!field || !row || row.deleted) return
-  if (field === 'columns') {
-    edit.stageForeignKeyField(rowId, 'columns', splitColumnList(text))
-    return
-  }
-  edit.stageForeignKeyField(rowId, field, text)
-}
+/** The spanning-selection's text verb — the generic stager, the
+ *  columns cell's text splitting into the list first. */
+const stageFkCell = textCellStager(
+  edit.fkDraft,
+  FOREIGN_KEY_TEXT_COLUMNS,
+  edit.stageForeignKeyField,
+  (field, text) => (field === 'columns' ? splitColumnList(text) : text),
+)
 
 /** The staged-away fk fields, from the fk diff. */
-function stagedFkFields(rowId: number): Set<string> {
-  for (const change of edit.fkChanges.value) {
-    if (change.kind === 'redefine' && change.fk.id === rowId) {
-      return new Set(change.fields)
-    }
-  }
-  return new Set()
-}
+const stagedFkFields = stagedFieldsFrom(
+  edit.fkChanges,
+  (change) => (change.kind === 'redefine' ? change.fk.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+)
+
+const fkChangedSlots = changedSlotsFrom(
+  edit.fkChanges,
+  (change) => (change.kind === 'add' || change.kind === 'redefine' ? change.fk.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+  FOREIGN_KEY_FIELD_COLUMNS,
+)
 
 const fkMenu = structureCellMenu({
   t,
   locked: () => surfaceLocked.value,
   stageable: () => !editLocked.value,
-  rowAt: (rowIndex) => {
-    const row = edit.fkDraft.value[rowIndex]
-    return row ? { id: row.id, deleted: row.deleted === true, isNew: row.origin === null } : null
-  },
+  stamp: () => edit.fkLedger.epoch.value,
+  rowAt: menuRowAt(edit.fkDraft),
   fieldOf: (column) => FOREIGN_KEY_TEXT_COLUMNS[column] ?? null,
   stagedFieldsOf: stagedFkFields,
   add: () => {
@@ -1125,13 +1209,8 @@ const fkMenu = structureCellMenu({
   restoreOne: (rowId) => edit.unstageForeignKeyDelete(rowId),
   restoreMany: (ids) => edit.unstageForeignKeyDeletes(ids),
   unstageCell: (rowId, field) => edit.unstageForeignKeyField(rowId, field),
-  unstageCells: (cells) => {
-    edit.runGesture('fk', () => {
-      for (const cell of cells) edit.unstageForeignKeyField(cell.rowId, cell.field)
-    })
-  },
-  pasteIntoCell: (scope) => fkPasteIntoCell(scope),
-  removeEntry: 'split',
+  unstageCells: menuUnstageCells('fk', edit.unstageForeignKeyField),
+  pasteIntoCell: (scope) => fkSession.pasteIntoCell(scope),
   words: {
     add: 'structure.menu.addForeignKey',
     insert: 'structure.menu.insertForeignKey',
@@ -1141,11 +1220,11 @@ const fkMenu = structureCellMenu({
     undelete: 'structure.undeleteForeignKey',
   },
 })
-const { scope: fkMenuScope, open: openFkMenu, items: fkMenuItems } = fkMenu
+const { open: openFkMenu } = fkMenu
 
-/** The reference popover's summon state machine (the reference cell's
+/** The reference popover's opening state machine (the reference cell's
  *  action entry); every compose stages into the draft. */
-const fkSummon = usePartsSummon({
+const fkOpen = usePartsOpen({
   column: 'Reference',
   rowAt: (rowIndex) => edit.fkDraft.value[rowIndex],
   textOf: (rowId) => edit.fkDraft.value.find((row) => row.id === rowId)?.referenceText ?? '',
@@ -1153,42 +1232,18 @@ const fkSummon = usePartsSummon({
 })
 const {
   open: fkPopover,
-  summon: onFkAction,
+  toggle: onFkAction,
   compose: onFkCompose,
   close: onFkPopoverClose,
-} = fkSummon
+} = fkOpen
 
-/** The foreign keys grid's assembly (the engine ref comes from the
- *  tab's template binding). */
-const fkGridEl = ref<InstanceType<typeof Grid> | null>(null)
-const {
-  grid: fkGrid,
-  rows: fkRows,
-  deletedRows: fkDeletedRows,
-  changedCells: fkChangedCells,
-  widthOverrides: fkWidthOverrides,
-  addWithReveal: addForeignKeyWithReveal,
-  hasSelectedRows: hasSelectedFkRows,
-  deleteSelected: deleteSelectedFkRows,
-  pasteIntoCell: fkPasteIntoCell,
-  onPaste: onFkGridPaste,
-} = useStructureGrid({
+/** The foreign keys grid's assembly — the engine ref mounts through
+ *  the section descriptor's :ref writer. */
+const fkSession = useStructureGrid({
   ledger: edit.fkLedger,
-  gridEl: fkGridEl,
   columns: fkColumns,
   rowsOf: fkRowOf,
-  changedSlotsOf: (row) => {
-    const change = edit.fkChanges.value.find(
-      (candidate) =>
-        (candidate.kind === 'add' && candidate.fk.id === row.id) ||
-        (candidate.kind === 'redefine' && candidate.fk.id === row.id),
-    )
-    if (!change || change.kind === 'drop') return []
-    if (change.kind === 'add') return 'all'
-    return change.fields
-      .map((field) => FOREIGN_KEY_FIELD_COLUMNS[field])
-      .filter((column): column is number => column !== undefined)
-  },
+  changedSlotsOf: fkChangedSlots,
   editor: fkCellEditor,
   headerLabels: fkHeaderLabels,
   pasteAdd: () => edit.addForeignKey(),
@@ -1202,12 +1257,424 @@ const {
   },
   stageCell: stageFkCell,
 })
+const fkGrid = fkSession.grid
 
-/** The verb bar's row add — the same gate as every staging entry; the
- *  new tail row reveals into view. */
-function onAddForeignKey(): void {
-  addForeignKeyWithReveal(() => edit.addForeignKey())
+// --- the checks tab: the check constraints as an editable grid -------
+// The foreign keys grid's verbs with check words — MySQL renders any
+// definition change as a drop+add pair (the narrow ALTER CHECK runs
+// for the isolated enforcement flip, the plan bar's business). The
+// grid's columns and mappings derive from the spec in
+// lib/checkGridColumns — one entry per column.
+
+const checkColumns: GridColumn[] = CHECK_COLUMN_SPEC.map(
+  ({ name }): GridColumn => ({ name, type: 'text' }),
+)
+
+/** Header labels — the checks grid's own terms. */
+const checkHeaderLabels = computed<Record<string, string>>(() => ({
+  Name: t('structure.checks.name'),
+  Expression: t('structure.checks.expression'),
+  Enforced: t('structure.checks.enforced'),
+}))
+
+/** The draft row's cell values via the column spec's single
+ *  projection — the untouched enforced carries the current flag, a
+ *  brand-new row reads the server default (enforced). */
+function checkRowOf(row: typeof edit.checkDraft.value[number]): unknown[] {
+  const live = edit.originalChecks.value.find((check) => check.name === row.origin)
+  return checkRowValues(row, live)
 }
+
+const checkCellEditor: CellEditorFn = (column) => {
+  if (column.name === 'Enforced') return { kind: 'checkbox' }
+  // Name and Expression edit as plain text — the condition is opaque,
+  // no popover (the plan and the database judge it).
+  return null
+}
+
+/** A direct toggle from the checkbox column — Enforced flips the
+ *  flag (the only column that emits this; the editor mapping says
+ *  so). The cell's value reads the draft's stage over the current value; a
+ *  brand-new row reads the server default. */
+function onCheckToggle(payload: { row: number; column: string }): void {
+  if (editLocked.value) return
+  const row = edit.checkDraft.value[payload.row]
+  if (!row) return
+  if (payload.column === 'Enforced') {
+    const live = edit.originalChecks.value.find((check) => check.name === row.origin)
+    const current = row.enforced ?? live?.enforced ?? true
+    edit.stageCheckField(row.id, 'enforced', !current)
+  }
+}
+
+/** The spanning-selection's text verb — the generic stager over the
+ *  check spec's text columns. */
+const stageCheckCell = textCellStager(edit.checkDraft, CHECK_TEXT_COLUMNS, edit.stageCheckField)
+
+/** The staged-away check fields, from the check diff. */
+const stagedCheckFields = stagedFieldsFrom(
+  edit.checkChanges,
+  (change) => (change.kind === 'redefine' ? change.check.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+)
+
+const checkChangedSlots = changedSlotsFrom(
+  edit.checkChanges,
+  (change) => (change.kind === 'add' || change.kind === 'redefine' ? change.check.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+  CHECK_FIELD_COLUMNS,
+)
+
+const checkMenu = structureCellMenu({
+  t,
+  locked: () => surfaceLocked.value,
+  stageable: () => !editLocked.value,
+  stamp: () => edit.checksLedger.epoch.value,
+  rowAt: menuRowAt(edit.checkDraft),
+  fieldOf: (column) => CHECK_TEXT_COLUMNS[column] ?? null,
+  stagedFieldsOf: stagedCheckFields,
+  add: () => {
+    edit.addCheck()
+  },
+  insertBefore: (rowId) => edit.insertCheckBefore(rowId),
+  removeOne: (rowId) => edit.stageCheckDelete(rowId),
+  removeMany: (ids) => edit.stageCheckDeletes(ids),
+  restoreOne: (rowId) => edit.unstageCheckDelete(rowId),
+  restoreMany: (ids) => edit.unstageCheckDeletes(ids),
+  unstageCell: (rowId, field) => edit.unstageCheckField(rowId, field),
+  unstageCells: menuUnstageCells('check', edit.unstageCheckField),
+  pasteIntoCell: (scope) => checkSession.pasteIntoCell(scope),
+  words: {
+    add: 'structure.menu.addCheck',
+    insert: 'structure.menu.insertCheck',
+    remove: 'structure.menu.removeCheck',
+    removeMany: 'structure.menu.removeChecks',
+    restoreMany: 'structure.menu.restoreChecks',
+    undelete: 'structure.undeleteCheck',
+  },
+})
+const { open: openCheckMenu } = checkMenu
+
+/** The checks grid's assembly — the engine ref mounts through the
+ *  section descriptor's :ref writer. */
+const checkSession = useStructureGrid({
+  ledger: edit.checksLedger,
+  columns: checkColumns,
+  rowsOf: checkRowOf,
+  changedSlotsOf: checkChangedSlots,
+  editor: checkCellEditor,
+  headerLabels: checkHeaderLabels,
+  widthOverrides: { Expression: 320, Enforced: 80 },
+  pasteAdd: () => edit.addCheck(),
+  textColumns: CHECK_TEXT_COLUMNS,
+  clearText: CHECK_SELECTION_CLEAR_TEXT,
+  editable: () => !surfaceLocked.value,
+  busy: () => edit.applying.value,
+  editLocked: () => editLocked.value,
+  events: {
+    cellActivate: ({ row, column }) => {
+      const col = checkColumns[column]
+      if (col) onCheckToggle({ row, column: col.name })
+    },
+    cellMenu: (payload) => openCheckMenu(payload),
+  },
+  stageCell: stageCheckCell,
+})
+const checkGrid = checkSession.grid
+
+// --- the triggers tab: the triggers as an editable grid ----------------
+// The checks grid's verbs with trigger words — MySQL renders any
+// change as a standalone DROP+CREATE pair of statements (the slot
+// restore pins the recreated trigger's execution order, the plan
+// bar's business). The grid's columns and mappings derive from the
+// spec in lib/triggerGridColumns — one entry per column.
+
+const triggerColumns: GridColumn[] = TRIGGER_COLUMN_SPEC.map(
+  ({ name }): GridColumn => ({ name, type: 'text' }),
+)
+
+/** Header labels — the triggers grid's own terms. */
+const triggerHeaderLabels = computed<Record<string, string>>(() => ({
+  Name: t('structure.triggers.name'),
+  Timing: t('structure.triggers.timing'),
+  Event: t('structure.triggers.event'),
+  Definition: t('structure.triggers.definition'),
+}))
+
+/** The draft row's cell values via the column spec's single
+ *  projection — every field stages what it shows (no untouched
+ *  stand-in, unlike the checks grid's enforced). */
+function triggerRowOf(row: typeof edit.triggerDraft.value[number]): unknown[] {
+  return triggerRowValues(row)
+}
+
+const triggerCellEditor: CellEditorFn = () => {
+  // All four columns edit as plain text — the body is opaque, no
+  // popover (the plan and the database judge it).
+  return null
+}
+
+/** The spanning-selection's text verb — the generic stager over the
+ *  trigger spec's text columns. */
+const stageTriggerCell = textCellStager(edit.triggerDraft, TRIGGER_TEXT_COLUMNS, edit.stageTriggerField)
+
+/** The staged-away trigger fields, from the trigger diff. */
+const stagedTriggerFields = stagedFieldsFrom(
+  edit.triggerChanges,
+  (change) => (change.kind === 'redefine' ? change.trigger.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+)
+
+const triggerChangedSlots = changedSlotsFrom(
+  edit.triggerChanges,
+  (change) => (change.kind === 'add' || change.kind === 'redefine' ? change.trigger.id : undefined),
+  (change) => (change.kind === 'redefine' ? change.fields : null),
+  TRIGGER_FIELD_COLUMNS,
+)
+
+const triggerMenu = structureCellMenu({
+  t,
+  locked: () => surfaceLocked.value,
+  stageable: () => !editLocked.value,
+  stamp: () => edit.triggersLedger.epoch.value,
+  rowAt: menuRowAt(edit.triggerDraft),
+  fieldOf: (column) => TRIGGER_TEXT_COLUMNS[column] ?? null,
+  stagedFieldsOf: stagedTriggerFields,
+  add: () => {
+    edit.addTrigger()
+  },
+  insertBefore: (rowId) => edit.insertTriggerBefore(rowId),
+  removeOne: (rowId) => edit.stageTriggerDelete(rowId),
+  removeMany: (ids) => edit.stageTriggerDeletes(ids),
+  restoreOne: (rowId) => edit.unstageTriggerDelete(rowId),
+  restoreMany: (ids) => edit.unstageTriggerDeletes(ids),
+  unstageCell: (rowId, field) => edit.unstageTriggerField(rowId, field),
+  unstageCells: menuUnstageCells('trigger', edit.unstageTriggerField),
+  pasteIntoCell: (scope) => triggerSession.pasteIntoCell(scope),
+  words: {
+    add: 'structure.menu.addTrigger',
+    insert: 'structure.menu.insertTrigger',
+    remove: 'structure.menu.removeTrigger',
+    removeMany: 'structure.menu.removeTriggers',
+    restoreMany: 'structure.menu.restoreTriggers',
+    undelete: 'structure.undeleteTrigger',
+  },
+})
+const { open: openTriggerMenu } = triggerMenu
+
+/** The triggers grid's assembly — the engine ref mounts through the
+ *  section descriptor's :ref writer. */
+const triggerSession = useStructureGrid({
+  ledger: edit.triggersLedger,
+  columns: triggerColumns,
+  rowsOf: triggerRowOf,
+  changedSlotsOf: triggerChangedSlots,
+  editor: triggerCellEditor,
+  headerLabels: triggerHeaderLabels,
+  widthOverrides: { Definition: 320 },
+  pasteAdd: () => edit.addTrigger(),
+  textColumns: TRIGGER_TEXT_COLUMNS,
+  clearText: TRIGGER_SELECTION_CLEAR_TEXT,
+  editable: () => !surfaceLocked.value,
+  busy: () => edit.applying.value,
+  editLocked: () => editLocked.value,
+  events: {
+    cellMenu: (payload) => openTriggerMenu(payload),
+  },
+  stageCell: stageTriggerCell,
+})
+const triggerGrid = triggerSession.grid
+
+// --- the loop template's views: one descriptor per grid tab, three
+// projections over it — the generic grid block, the verb bar's row
+// verbs, and the cell menus. The fields grid keeps its dedicated
+// block (its attribute panel and drag handle share nothing here);
+// the projections hand the template plain values, so the menu
+// entries and their icons stay plain objects. ---
+
+type StructureAssembly = ReturnType<typeof useStructureGrid>
+
+/** The session surface the loop views read — the five sessions'
+ *  row types differ, the views read only the row-agnostic side. */
+type SectionAssembly = Pick<
+  StructureAssembly,
+  | 'grid'
+  | 'rows'
+  | 'deletedRows'
+  | 'changedCells'
+  | 'widthOverrides'
+  | 'hasSelectedRows'
+  | 'deleteSelected'
+  | 'onPaste'
+  | 'gridEl'
+>
+
+/** One grid tab's assembled surface. */
+interface GridSection {
+  key: TabKey
+  columns: GridColumn[]
+  /** The grid instance (the machine the block binds). */
+  instance: StructureAssembly['grid']
+  /** The session the views read their marks and verbs from. */
+  assembly: SectionAssembly
+  editor: CellEditorFn
+  headerLabels: ComputedRef<Record<string, string>>
+  menu: ReturnType<typeof structureCellMenu>
+  /** The verb bar's add button word. */
+  addLabel: string
+  /** The gated add — the new tail row reveals into view (the bar
+   *  sits fixed, the row may sit outside the visible viewport). */
+  addRow: () => void
+  /** The verb bar's remove button word. */
+  removeLabel: string
+  /** The cell-action opener (the parts popovers); absent where no
+   *  cell carries an action entry. */
+  onCellAction?: (payload: {
+    cell: { left: number; top: number; right: number; bottom: number }
+    row: number
+    column: string
+  }) => void
+  /** The template's :ref writer — the assembly's engine ref; the
+   *  fields grid's block binds its ref by name instead. */
+  mountGrid?: (el: unknown) => void
+}
+
+/** The loop grid's :ref writer over one assembly's engine ref. */
+function gridElWriter(target: Ref<InstanceType<typeof Grid> | null>): (el: unknown) => void {
+  return (el) => {
+    target.value = (el as InstanceType<typeof Grid> | null) ?? null
+  }
+}
+
+/** The grid tabs' descriptors, in the strip's order. */
+const gridSections: GridSection[] = [
+  {
+    key: 'fields',
+    columns: structureColumns,
+    instance: fieldsGrid,
+    assembly: fieldsSession,
+    editor: structureCellEditor,
+    headerLabels: structureHeaderLabels,
+    menu: fieldsMenu,
+    addLabel: 'structure.addColumn',
+    addRow: () => fieldsSession.addWithReveal(() => edit.addColumn()),
+    removeLabel: 'structure.menu.removeField',
+  },
+  {
+    key: 'indexes',
+    columns: indexColumns,
+    instance: indexGrid,
+    assembly: indexSession,
+    editor: indexCellEditor,
+    headerLabels: indexHeaderLabels,
+    menu: indexMenu,
+    addLabel: 'structure.addIndex',
+    addRow: () => indexSession.addWithReveal(() => edit.addIndex()),
+    removeLabel: 'structure.menu.removeIndex',
+    onCellAction: onIndexAction,
+    mountGrid: gridElWriter(indexSession.gridEl),
+  },
+  {
+    key: 'foreignKeys',
+    columns: fkColumns,
+    instance: fkGrid,
+    assembly: fkSession,
+    editor: fkCellEditor,
+    headerLabels: fkHeaderLabels,
+    menu: fkMenu,
+    addLabel: 'structure.addForeignKey',
+    addRow: () => fkSession.addWithReveal(() => edit.addForeignKey()),
+    removeLabel: 'structure.menu.removeForeignKey',
+    onCellAction: onFkAction,
+    mountGrid: gridElWriter(fkSession.gridEl),
+  },
+  {
+    key: 'checks',
+    columns: checkColumns,
+    instance: checkGrid,
+    assembly: checkSession,
+    editor: checkCellEditor,
+    headerLabels: checkHeaderLabels,
+    menu: checkMenu,
+    addLabel: 'structure.addCheck',
+    addRow: () => checkSession.addWithReveal(() => edit.addCheck()),
+    removeLabel: 'structure.menu.removeCheck',
+    mountGrid: gridElWriter(checkSession.gridEl),
+  },
+  {
+    key: 'triggers',
+    columns: triggerColumns,
+    instance: triggerGrid,
+    assembly: triggerSession,
+    editor: triggerCellEditor,
+    headerLabels: triggerHeaderLabels,
+    menu: triggerMenu,
+    addLabel: 'structure.addTrigger',
+    addRow: () => triggerSession.addWithReveal(() => edit.addTrigger()),
+    removeLabel: 'structure.menu.removeTrigger',
+    mountGrid: gridElWriter(triggerSession.gridEl),
+  },
+]
+
+/** The active loop tab's generic grid block — plain values, no
+ *  reactive proxy over the descriptors. */
+const activeLoopGrid = computed(() => {
+  if (activeTab.value === 'fields' || activeTab.value === 'options') return null
+  const section = gridSections.find((candidate) => candidate.key === activeTab.value)
+  if (!section) return null
+  return {
+    // The key remounts the Grid per tab: the component captures its
+    // instance's machine once at setup, so a patched-over instance
+    // would keep the first tab's machine captive.
+    key: section.key,
+    instance: section.instance,
+    columns: section.columns,
+    editor: section.editor,
+    headerLabels: section.headerLabels.value,
+    rows: section.assembly.rows.value,
+    deletedRows: section.assembly.deletedRows.value,
+    changedCells: section.assembly.changedCells.value,
+    widthOverrides: section.assembly.widthOverrides.value,
+    onCellAction: section.onCellAction,
+    onPaste: section.assembly.onPaste,
+    mountGrid: section.mountGrid,
+  }
+})
+
+/** The loop grid's width-override write-back — the active section's
+ *  ref. */
+function onLoopGridWidths(widths: Record<string, number>): void {
+  const section = gridSections.find((candidate) => candidate.key === activeTab.value)
+  if (section) section.assembly.widthOverrides.value = widths
+}
+
+/** The verb bar's row verbs for the active grid tab (the add and
+ *  remove buttons; the options tab has none). */
+const activeRowVerbs = computed(() => {
+  const section = gridSections.find((candidate) => candidate.key === activeTab.value)
+  if (!section) return null
+  return {
+    addLabel: section.addLabel,
+    addRow: section.addRow,
+    removeLabel: section.removeLabel,
+    hasSelectedRows: section.assembly.hasSelectedRows.value,
+    deleteSelected: section.assembly.deleteSelected,
+  }
+})
+
+/** The five grids' cell menus — the loop renders one DraftCellMenu
+ *  per section. */
+const sectionMenus = computed(() =>
+  gridSections.map((section) => ({
+    key: section.key,
+    entries: section.menu.items,
+    scope: section.menu.scope.value,
+    stale: section.menu.stale,
+    close: () => {
+      section.menu.scope.value = null
+    },
+  })),
+)
 
 // --- the staged plan and its dock mirror -----------------------------
 
@@ -1219,6 +1686,11 @@ const previewSql = computed(() =>
 
 const planErrorMessage = computed(() =>
   edit.planError.value ? structurePlanErrorMessage(edit.planError.value) : '',
+)
+// The refused draft's home tab: the tab strip dots it, so a refusal
+// staged on a tab the reader has since left still names its owner.
+const planErrorTab = computed(() =>
+  edit.planError.value ? structurePlanErrorTab(edit.planError.value) : null,
 )
 </script>
 
@@ -1233,31 +1705,43 @@ const planErrorMessage = computed(() =>
            panel below inert (pointer-events off, the cursor carries
            the progress word). The row verbs and the commit verbs share
            the verb bar at the grid's foot (the data tab's), the row
-           drag grip lives in the grid's gutter -->
-      <div
-        class="flex h-7 shrink-0 items-center gap-1 border-b border-border px-2"
-        :class="edit.applying.value ? 'pointer-events-none' : ''"
-      >
-        <button
-          v-for="tab in tabs"
-          :key="tab"
-          class="flex h-5 cursor-pointer items-center rounded px-2 text-2xs"
-          :class="
-            activeTab === tab
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-          "
-          @click="activeTab = tab"
+           drag handle lives in the grid's gutter. The strip is built
+           on the reka Tabs primitives (roving focus, arrows with
+           loop, Home/End, tablist aria; manual activation — Enter
+           switches, arrows only move the cursor); the content switch
+           stays the activeTab v-if chain below, the one panel whose
+           contents swap -->
+      <TabsRoot v-model="activeTab" activation-mode="manual">
+        <TabsList
+          class="flex h-7 shrink-0 items-center gap-1 border-b border-border bg-muted px-2"
+          :class="edit.applying.value ? 'pointer-events-none' : ''"
         >
-          {{ t(`structure.tabs.${tab}`) }}
-        </button>
-      </div>
+          <TabsTrigger
+            v-for="tab in tabs"
+            :key="tab"
+            :value="tab"
+            class="relative flex h-5 cursor-pointer items-center rounded px-2 text-2xs text-muted-foreground outline-none hover:bg-foreground/5 hover:text-foreground data-[state=active]:bg-accent data-[state=active]:text-foreground"
+          >
+            <span
+              v-if="planErrorTab === tab"
+              class="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-error"
+            />
+            {{ t(`structure.tabs.${tab}`) }}
+          </TabsTrigger>
+        </TabsList>
+      </TabsRoot>
 
-      <!-- upper band: the grid's main content (the working list) — the
-           body of the tab, always open -->
+      <!-- upper region: the grid's main content (the working list) — the
+           body of the tab, always open; grid tabs reserve the value
+           editor's strip so the grid's scrollbar rides the panel's top
+           edge (non-grid tabs have no mirror cell and keep their height).
+           One tabpanel whose contents swap, named by the active tab -->
       <div
+        role="tabpanel"
+        :aria-label="t(`structure.tabs.${activeTab}`)"
         class="flex min-h-0 flex-1 flex-col"
         :class="edit.applying.value ? 'pointer-events-none' : ''"
+        :style="onGridTab && workspace.valueEditorOpen ? { marginBottom: workspace.valueEditorHeight + 'px' } : undefined"
       >
         <UiStateBlock
           v-if="activeTab === 'fields' && edit.error.value"
@@ -1272,8 +1756,8 @@ const planErrorMessage = computed(() =>
              slow load paints over it, the fast one swaps data in
              place. The selected field's rare attributes live in the
              right panel, the grid's own header line continued (same
-             muted band, the selected field's name in its place); the
-             row verbs live in the verb bar below, the row drag grip
+             muted bar, the selected field's name in its place); the
+             row verbs live in the verb bar below, the row drag handle
              in the grid's gutter. -->
         <div v-else-if="activeTab === 'fields'" class="flex min-h-0 flex-1">
           <div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1291,11 +1775,10 @@ const planErrorMessage = computed(() =>
               :header-comments="false"
               :changed-cells="fieldsChangedCells"
               :deleted-rows="fieldsDeletedRows"
-              :data-epoch="edit.fieldsEpoch.value"
               :width-overrides="fieldsWidthOverrides"
-              :row-grip="t('structure.dragRow')"
+              :row-handle="t('structure.dragRow')"
               @update-width-overrides="fieldsWidthOverrides = $event"
-              @grip-press="onGripPress"
+              @handle-press="onHandlePress"
               @paste="onFieldsGridPaste"
             />
             <UiOverlay v-if="loadingPaint" class="text-xs text-muted-foreground">
@@ -1307,10 +1790,10 @@ const planErrorMessage = computed(() =>
                jumps on selection). The header line continues the grid
                header's own presentation: the height comes from the grid
                instance's exposed headerHeight (one source, no drift);
-               the muted band, the mono semibold label, and the bottom
+               the muted bar, the mono semibold label, and the bottom
                rule are the header row's presentation in Grid.vue's template —
                a change there is a change here. -->
-          <aside class="flex w-72 shrink-0 flex-col border-l border-border">
+          <aside class="flex w-72 shrink-0 flex-col border-l border-seam">
             <div
               class="flex shrink-0 items-center border-b border-border bg-muted/75 px-2"
               :style="{ height: fieldsGridEl?.headerHeight ?? '1.75rem' }"
@@ -1323,7 +1806,7 @@ const planErrorMessage = computed(() =>
               <StructureAttributeForm
                 v-if="edit.selectedRow.value"
                 :row="edit.selectedRow.value"
-                :live="liveColumnOf(edit.selectedRow.value)"
+                :live="currentColumnOf(edit.selectedRow.value)"
                 :disabled="editLocked"
                 @stage="onAttributeStage"
               />
@@ -1334,194 +1817,117 @@ const planErrorMessage = computed(() =>
           </aside>
         </div>
         <!-- the options form: table-level attributes as a vertical
-             form — the table comment's home (a low-frequency edit
-             that doesn't earn a permanent band); the remaining
-             attributes arrive with their batch -->
-        <div
-          v-else-if="activeTab === 'options'"
-          class="flex flex-1 flex-col gap-1.5 overflow-auto p-3"
-        >
-          <span class="text-2xs text-muted-foreground">
-            {{ t('structure.shared.tableComment') }}
-          </span>
-          <div class="flex max-w-lg items-center rounded border border-border bg-card px-2">
-            <input
-              v-model="edit.tableComment.value"
-              class="h-6 w-full bg-transparent font-mono text-data text-foreground outline-none"
-            />
-          </div>
-          <p class="mt-2 text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
+             form (the attribute panel's row grammar); every value
+             stages through the one buffer the plan channel reads -->
+        <div v-else-if="activeTab === 'options'" class="flex flex-1 flex-col overflow-auto">
+          <StructureOptionsForm
+            :values="optionValues"
+            :originals="optionOriginals"
+            :disabled="editLocked"
+            @stage="onOptionStage"
+          />
         </div>
-        <!-- the indexes tab: the secondary indexes as an editable
-             grid — the fields grid's verbs with index words (the
-             verb bar's add/remove, the cell menu); PRIMARY is not
-             a row here (the fields grid's key marks carry it) -->
-        <div v-else-if="activeTab === 'indexes'" class="relative flex min-h-0 flex-1 flex-col">
+        <!-- the four loop grids (indexes / foreign keys / checks /
+             triggers): one generic block over the active tab's
+             section descriptor — the grids' own verbs with each tab's
+             words (the verb bar's add/remove, the cell menu).
+             PRIMARY is not an index row here (the fields grid's key
+             marks carry it); the fk reference popover opens from the
+             reference cell's action entry; checks and triggers edit
+             as plain text (opaque to the page) -->
+        <div v-else-if="activeLoopGrid" class="relative flex min-h-0 flex-1 flex-col">
           <Grid
-            ref="indexGridEl"
-            :instance="indexGrid"
-            :columns="indexColumns"
-            :rows="indexRows"
-            :cell-editor="indexCellEditor"
-            :header-labels="indexHeaderLabels"
+            :key="activeLoopGrid.key"
+            :ref="activeLoopGrid.mountGrid"
+            :instance="activeLoopGrid.instance"
+            :columns="activeLoopGrid.columns"
+            :rows="activeLoopGrid.rows"
+            :cell-editor="activeLoopGrid.editor"
+            :header-labels="activeLoopGrid.headerLabels"
             :corner-menu="false"
             :row-numbers="false"
             :header-types="false"
             :header-comments="false"
-            :changed-cells="indexChangedCells"
-            :deleted-rows="indexDeletedRows"
-            :data-epoch="edit.indexEpoch.value"
-            :width-overrides="indexWidthOverrides"
-            @update-width-overrides="indexWidthOverrides = $event"
-            @cell-action="onIndexAction"
-            @paste="onIndexGridPaste"
+            :changed-cells="activeLoopGrid.changedCells"
+            :deleted-rows="activeLoopGrid.deletedRows"
+            :width-overrides="activeLoopGrid.widthOverrides"
+            @update-width-overrides="onLoopGridWidths"
+            @cell-action="activeLoopGrid.onCellAction?.($event)"
+            @paste="activeLoopGrid.onPaste"
           />
-        </div>
-        <!-- the foreign keys tab: the constraint aggregates as an
-             editable grid — the index grid's verbs with foreign key
-             words; the reference popover summons from the cell's
-             action entry -->
-        <div v-else-if="activeTab === 'foreignKeys'" class="relative flex min-h-0 flex-1 flex-col">
-          <Grid
-            ref="fkGridEl"
-            :instance="fkGrid"
-            :columns="fkColumns"
-            :rows="fkRows"
-            :cell-editor="fkCellEditor"
-            :header-labels="fkHeaderLabels"
-            :corner-menu="false"
-            :row-numbers="false"
-            :header-types="false"
-            :header-comments="false"
-            :changed-cells="fkChangedCells"
-            :deleted-rows="fkDeletedRows"
-            :data-epoch="edit.fkEpoch.value"
-            :width-overrides="fkWidthOverrides"
-            @update-width-overrides="fkWidthOverrides = $event"
-            @cell-action="onFkAction"
-            @paste="onFkGridPaste"
-          />
-        </div>
-        <!-- the other tabs are placeholders until their batches arrive -->
-        <div v-else class="flex flex-1 items-center justify-center">
-          <p class="text-3xs text-muted-foreground">{{ t('structure.comingSoon') }}</p>
         </div>
       </div>
 
-      <!-- the write verb bar: the row verbs and the commit group at
-           the grid's foot (the data tab's verb bar — one grammar); the
-           row verbs use the active grid's words, the undo
-           stack follows it, the staged count sits beside the commit
-           group. -->
-      <UiVerbBar :contract="editContract" :undoable="onGridTab">
-        <template v-if="onGridTab" #row-verbs>
-          <UiButton
-            v-if="activeTab === 'fields'"
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :disabled="editLocked"
-            @click="onAddColumn"
-          >
-            <Plus class="size-3" />
-            {{ t('structure.addColumn') }}
-          </UiButton>
-          <UiButton
-            v-else-if="activeTab === 'indexes'"
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :disabled="editLocked"
-            @click="onAddIndex"
-          >
-            <Plus class="size-3" />
-            {{ t('structure.addIndex') }}
-          </UiButton>
-          <UiButton
-            v-else
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :disabled="editLocked"
-            @click="onAddForeignKey"
-          >
-            <Plus class="size-3" />
-            {{ t('structure.addForeignKey') }}
-          </UiButton>
-          <UiButton
-            v-if="activeTab === 'fields'"
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :title="t('edit.deleteSelected')"
-            :disabled="editLocked || !hasSelectedFieldRows"
-            @click="deleteSelectedFieldRows"
-          >
-            <Trash2 class="size-3" />
-            {{ t('structure.menu.removeField') }}
-          </UiButton>
-          <UiButton
-            v-else-if="activeTab === 'indexes'"
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :title="t('edit.deleteSelected')"
-            :disabled="editLocked || !hasSelectedIndexRows"
-            @click="deleteSelectedIndexRows"
-          >
-            <Trash2 class="size-3" />
-            {{ t('structure.menu.removeIndex') }}
-          </UiButton>
-          <UiButton
-            v-else
-            variant="ghost"
-            size="sm"
-            class="h-6"
-            :title="t('edit.deleteSelected')"
-            :disabled="editLocked || !hasSelectedFkRows"
-            @click="deleteSelectedFkRows"
-          >
-            <Trash2 class="size-3" />
-            {{ t('structure.menu.removeForeignKey') }}
-          </UiButton>
-        </template>
-        <template #counts>
-          <span
-            v-if="edit.dirtyCount.value > 0"
-            class="ml-1.5 font-mono text-2xs font-medium text-foreground"
-          >
-            {{ t('structure.changes', { count: edit.dirtyCount.value }) }}
-          </span>
-        </template>
-      </UiVerbBar>
-
-      <!-- plan band: the staged DDL's review surface (commit region's
-           second piece), summoned by the rail's plan button — the read
-           footer below stays last -->
+      <!-- plan bar: the staged DDL's review surface, resident between
+           the grid and the verb bar — open whatever the draft holds
+           (an empty draft reads a blank card), a resize eats the
+           grid's space, never the buttons' -->
       <StructurePlanPanel
-        v-show="structurePlanPanelOpen"
         :sql="previewSql"
-        :planning="edit.planning.value"
         :error="planErrorMessage"
+        :drop-warn="edit.planHasDrop.value"
       />
 
-      <!-- readout footer: the last apply outcome, persistent until the
-           next attempt — the plan's review surface reads in the band,
-           the run's result reads here -->
-      <UiReadoutBar resident :entries="readoutEntries" />
+      <!-- the write verb bar: the row verbs and the commit group at
+           the grid's foot (the data tab's verb bar — one grammar); the
+           row verbs use the active grid's words, the staged count sits
+           beside the commit group -->
+      <UiVerbBar :contract="editContract">
+        <template v-if="onGridTab && activeRowVerbs" #row-verbs>
+          <UiButton
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :disabled="editLocked"
+            @click="activeRowVerbs.addRow"
+          >
+            <Plus class="size-3" />
+            {{ t(activeRowVerbs.addLabel) }}
+          </UiButton>
+          <UiButton
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :title="t('edit.deleteSelected')"
+            :disabled="editLocked || !activeRowVerbs.hasSelectedRows"
+            @click="activeRowVerbs.deleteSelected"
+          >
+            <Trash2 class="size-3" />
+            {{ t(activeRowVerbs.removeLabel) }}
+          </UiButton>
+        </template>
+        <template v-if="onGridTab" #append>
+          <!-- The value editor's persistent button: the data tab's
+               verb, the same spot past the commit group. The button
+               reads the panel's state (accent while open) and the
+               press toggles it. Grid tabs only — the form tab has no
+               focused cell to mirror. -->
+          <div class="h-4 w-px shrink-0 bg-border" />
+          <UiButton
+            variant="ghost"
+            size="sm"
+            class="h-6"
+            :pressed="workspace.valueEditorOpen"
+            :disabled="editLocked"
+            @click="workspace.pressValueEditor()"
+          >
+            <SquarePen class="size-3" />
+            {{ t('workspace.valueTab') }}
+          </UiButton>
+        </template>
+      </UiVerbBar>
     </div>
 
-    <!-- the editor's own cell verbs: clipboard, the row-level undo,
-         and the row's move verbs (add above, remove, move) -->
-    <DraftCellMenu :entries="fieldsMenuItems" :scope="fieldsMenuScope" @close="fieldsMenuScope = null" />
-
-    <!-- the index grid's cell verbs: the shared actions with index
-         words -->
-    <DraftCellMenu :entries="indexMenuItems" :scope="indexMenuScope" @close="indexMenuScope = null" />
-
-    <!-- the foreign keys grid's cell verbs: the shared actions with
-         foreign key words -->
-    <DraftCellMenu :entries="fkMenuItems" :scope="fkMenuScope" @close="fkMenuScope = null" />
+    <!-- the five grids' cell verbs: the shared actions with each
+         tab's own words -->
+    <DraftCellMenu
+      v-for="menu in sectionMenus"
+      :key="menu.key"
+      :entries="menu.entries"
+      :scope="menu.scope"
+      :stale="menu.stale"
+      @close="menu.close"
+    />
 
     <!-- the key-parts popover: composes straight into the draft (the
          plan follows); closed by an outside press or Escape -->
@@ -1548,6 +1954,31 @@ const planErrorMessage = computed(() =>
       @compose="onFkCompose"
       @close="onFkPopoverClose"
     />
+
+    <!-- the data-loss confirm: up until answered (a stray backdrop
+         press must not run DDL), Esc cancels; the plan bar above
+         already shows every statement's SQL. The proceed verb reads
+         as the ordinary apply it is — the danger lives in the body's
+         words, not in a red button -->
+    <UiDialog
+      v-if="confirmLoss"
+      :title="t('structure.dataLossTitle')"
+      :dismissable="false"
+      @close="confirmLoss = false"
+    >
+      <p class="flex items-start gap-2 text-sm text-muted-foreground">
+        <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning-text" />
+        {{ t('structure.dataLossBody') }}
+      </p>
+      <div class="mt-4 flex justify-end gap-2">
+        <UiButton variant="ghost" size="sm" @click="confirmLoss = false">
+          {{ t('structure.dataLossCancel') }}
+        </UiButton>
+        <UiButton variant="primary" size="sm" @click="void applyDraft()">
+          {{ t('structure.dataLossProceed') }}
+        </UiButton>
+      </div>
+    </UiDialog>
 
     <!-- apply failure: transient announcement; the reload keeps the
          grid on what actually took effect -->

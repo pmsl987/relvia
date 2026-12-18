@@ -1,5 +1,19 @@
 <script setup lang="ts">
+/**
+ * Checkbox: the painted check control. The semantics — role,
+ * checked state, keyboard toggle — come from Reka UI's Checkbox
+ * primitive (a button carrying aria-checked); the painted box
+ * replaces the UA chrome, which is theme-deaf and outside the token
+ * system. The label text rides inside the control, so clicking it
+ * toggles and the content names the control for screen readers.
+ */
 import { Check } from 'lucide-vue-next'
+import { CheckboxIndicator, CheckboxRoot } from 'reka-ui'
+import { useFormFieldLabel } from './formField'
+
+// Inside a labeled UiFormField row the control carries the row's id —
+// the label's `for` names it (the root is the labelable button).
+const field = useFormFieldLabel()
 
 withDefaults(
   defineProps<{
@@ -12,27 +26,22 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 </script>
 
 <template>
-  <label
-    class="flex items-center gap-1.5 text-xs text-foreground"
-    :class="disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'"
+  <CheckboxRoot
+    :id="field?.controlId"
+    :model-value="modelValue"
+    :disabled="disabled"
+    class="group flex cursor-pointer items-center gap-1.5 text-xs text-foreground outline-none disabled:cursor-not-allowed disabled:opacity-50"
+    @update:model-value="emit('update:modelValue', $event === true)"
   >
-    <!-- The native input stays (sr-only) for the semantics: label
-         toggling, keyboard, screen readers. The painted box replaces
-         the UA chrome — OS-drawn controls are theme-deaf and outside
-         the token system (the UiSelect precedent). -->
-    <input
-      type="checkbox"
-      class="peer sr-only"
-      :checked="modelValue"
-      :disabled="disabled"
-      @change="emit('update:modelValue', ($event.target as HTMLInputElement).checked)"
-    />
+    <!-- the painted box: UA chrome is theme-deaf and outside the
+         token system (the UiSelect precedent) -->
     <span
-      class="grid size-3 shrink-0 place-items-center rounded border peer-focus-visible:ring-1 peer-focus-visible:ring-ring"
-      :class="modelValue ? 'border-primary bg-primary' : 'border-border bg-card'"
+      class="grid size-3 shrink-0 place-items-center rounded border border-border bg-card group-focus-visible:ring-1 group-focus-visible:ring-ring group-data-[state=checked]:border-primary group-data-[state=checked]:bg-primary"
     >
-      <Check v-if="modelValue" class="size-2.5 text-primary-foreground" />
+      <CheckboxIndicator>
+        <Check class="size-2.5 text-primary-foreground" />
+      </CheckboxIndicator>
     </span>
     <slot />
-  </label>
+  </CheckboxRoot>
 </template>

@@ -15,6 +15,8 @@ withDefaults(
     size?: 'sm' | 'md'
     disabled?: boolean
     loading?: boolean
+    /** The latched state of a ghost toggle; other variants ignore it. */
+    pressed?: boolean
     type?: 'button' | 'submit'
   }>(),
   { variant: 'default', size: 'md', type: 'button' },
@@ -34,7 +36,12 @@ withDefaults(
       'border-border bg-card text-foreground hover:bg-foreground/5 active:bg-foreground/10':
         variant === 'default',
       'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground active:bg-foreground/10':
-        variant === 'ghost',
+        variant === 'ghost' && !pressed,
+      // The pressed tint is the same color the ghost hover paints, so
+      // a latched toggle reads steady through hover and the press
+      // (active keeps its darker step as the click feedback).
+      'border-transparent bg-foreground/5 text-foreground active:bg-foreground/10':
+        variant === 'ghost' && pressed,
       'border-transparent bg-error/85 text-error-foreground hover:bg-error active:brightness-90':
         variant === 'danger',
     }"

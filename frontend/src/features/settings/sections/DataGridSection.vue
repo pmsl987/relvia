@@ -10,7 +10,7 @@ import { useI18n } from 'vue-i18n'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiSelect from '@/components/ui/UiSelect.vue'
 import UiSlider from '@/components/ui/UiSlider.vue'
-import { useGridLine } from '@/lib/theme'
+import { useGridLine } from '@/lib/appearance'
 import { useSettingsStore, type NullStyle } from '@/stores/settings'
 
 const { t } = useI18n()

@@ -32,6 +32,13 @@ describe('visibleColumnRange', () => {
     expect(visibleColumnRange(offsets, 10_000, 300, 2)).toEqual({ start: 4, end: 6 })
   })
 
+  it('assigns a point on a shared edge to the next column and excludes the trailing edge', () => {
+    const columnAt = (x: number) => visibleColumnRange(offsets, x, 0, 0).start
+    expect(columnAt(399.5)).toBe(2)
+    expect(columnAt(400)).toBe(3)
+    expect(columnAt(700)).toBe(offsets.length - 1)
+  })
+
   it('returns an empty window for no columns', () => {
     expect(visibleColumnRange([0], 0, 300, 2)).toEqual({ start: 0, end: 0 })
   })
@@ -71,12 +78,12 @@ describe('scrolledColumnRange', () => {
   })
 
   it('skips the slots the pane occludes', () => {
-    // pane = 100; unscrolled the band is [100, 400) → columns 1,2
+    // pane = 100; unscrolled the range is [100, 400) → columns 1,2
     expect(scrolledColumnRange(offsets, 0, 300, 1, 0)).toEqual({ start: 1, end: 3 })
   })
 
   it('keeps a column straddling the pane edge — the pane clips it, the window must not drop it', () => {
-    // band [250, 450): column 2 (200–400) pokes past the pane edge at
+    // range [250, 450): column 2 (200–400) pokes past the pane edge at
     // 250; column 1 (100–200) is fully occluded and dropped
     expect(scrolledColumnRange(offsets, 150, 300, 1, 0)).toEqual({ start: 2, end: 4 })
   })
@@ -85,7 +92,7 @@ describe('scrolledColumnRange', () => {
     expect(scrolledColumnRange(offsets, 0, 300, 1, 3).start).toBe(1)
   })
 
-  it('returns an empty window when the pane swallows the viewport', () => {
+  it('returns an empty window when the pane contains the viewport', () => {
     expect(scrolledColumnRange(offsets, 0, 150, 2, 0)).toEqual({ start: 2, end: 2 })
   })
 })
@@ -121,7 +128,7 @@ describe('reconcileOrder', () => {
 })
 
 // A header drop's target slot: the first midpoint the pointer crossed
-// within the dragged column's own region (pane or scrolled band).
+// within the dragged column's own region (pane or scrolled range).
 describe('insertionSlot', () => {
   // widths 100/200/300 → edges 0, 100, 300, 600; midpoints 50, 200, 450
   const offsets = columnOffsets([100, 200, 300])

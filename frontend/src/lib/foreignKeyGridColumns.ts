@@ -7,6 +7,7 @@
  *  choice list; Columns and Reference clear to empty text). */
 
 import { ddlActionWord } from '@/lib/foreignKeyActions'
+import { gridColumnMaps } from './gridColumnMaps'
 
 export interface ForeignKeyGridColumnSpec {
   name: string
@@ -22,37 +23,25 @@ export const FOREIGN_KEY_COLUMN_SPEC: readonly ForeignKeyGridColumnSpec[] = [
   { name: 'On Delete', field: 'on_delete', clear: '' },
 ]
 
-/** field -> slot, for the changed-cell marks. */
-export const FOREIGN_KEY_FIELD_COLUMNS: Record<string, number> = Object.fromEntries(
-  FOREIGN_KEY_COLUMN_SPEC.map((column, index) => [column.field, index]),
-)
-
-/** header name -> field, for the text verbs (fill, paste). */
-export const FOREIGN_KEY_TEXT_COLUMNS: Partial<Record<string, string>> = Object.fromEntries(
-  FOREIGN_KEY_COLUMN_SPEC.map(({ name, field }) => [name, field]),
-)
-
-/** header name -> the Delete verb's staged value. */
-export const FOREIGN_KEY_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = Object.fromEntries(
-  FOREIGN_KEY_COLUMN_SPEC.filter((column) => column.clear !== undefined).map(({ name, clear }) => [
-    name,
-    clear as string,
-  ]),
-)
+export const {
+  fieldColumns: FOREIGN_KEY_FIELD_COLUMNS,
+  textColumns: FOREIGN_KEY_TEXT_COLUMNS,
+  clearText: FOREIGN_KEY_SELECTION_CLEAR_TEXT,
+} = gridColumnMaps(FOREIGN_KEY_COLUMN_SPEC)
 
 /** The draft row's cell values, slot-aligned to FOREIGN_KEY_COLUMN_SPEC's
  *  order; the staged actions render in their DDL spellings, the
- *  untouched ones carry the live values. */
+ *  untouched ones carry the current values. */
 export function foreignKeyRowValues(
   row: { name: string; columnsText: string; referenceText: string; onUpdate: string; onDelete: string },
-  live: { on_update?: string; on_delete?: string } | undefined,
+  current: { on_update?: string; on_delete?: string } | undefined,
 ): unknown[] {
   const valueOf: Record<ForeignKeyGridColumnSpec['field'], unknown> = {
     name: row.name,
     columns: row.columnsText,
     reference: row.referenceText,
-    on_update: row.onUpdate !== '' ? ddlActionWord(row.onUpdate) : live?.on_update ?? 'NO ACTION',
-    on_delete: row.onDelete !== '' ? ddlActionWord(row.onDelete) : live?.on_delete ?? 'NO ACTION',
+    on_update: row.onUpdate !== '' ? ddlActionWord(row.onUpdate) : current?.on_update ?? 'NO ACTION',
+    on_delete: row.onDelete !== '' ? ddlActionWord(row.onDelete) : current?.on_delete ?? 'NO ACTION',
   }
   return FOREIGN_KEY_COLUMN_SPEC.map((column) => valueOf[column.field])
 }

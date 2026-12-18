@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { RpcError } from '@/api/rpc'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
+import { probeForm } from '@/lib/probeConnection'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import {
   saveConnection,
-  testConnectionForm,
   type ConnConfig,
   type ConnectionForm,
 } from '@/api/connection'
@@ -77,13 +76,7 @@ async function runTest(): Promise<void> {
   testing.value = true
   testResult.value = null
   try {
-    const result = await testConnectionForm(form.value)
-    testResult.value = { ok: true, text: t('connections.testOk', { ms: result.latency_ms }) }
-  } catch (error) {
-    testResult.value = {
-      ok: false,
-      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-    }
+    testResult.value = await probeForm(form.value)
   } finally {
     testing.value = false
   }
@@ -96,7 +89,7 @@ async function submit(): Promise<void> {
     await saveConnection(form.value)
     emit('saved')
   } catch (error) {
-    saveError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    saveError.value = errorMessage(error)
   } finally {
     saving.value = false
   }

@@ -14,13 +14,12 @@ import { defineStore } from 'pinia'
 import { listConnections, type ConnConfig } from '@/api/connection'
 import { fetchColumns } from '@/api/metadata'
 import { listRelations, lookupEdges, type LookupEdge, type Relation } from '@/api/relation'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
 import {
   lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
-  type MetaTable,
+  type TableCard,
   type TableRef,
 } from '@/lib/relationModel'
 
@@ -32,7 +31,7 @@ export interface ColumnEndpoint {
   column: string
 }
 
-const SHOWN_KEY = 'kingfisher.relations.shown'
+const SHOWN_KEY = 'relvia.relations.shown'
 
 /** A pinned working-set entry: the card ref (so a reload can re-fetch
  *  metadata and deleted connections can be pruned) plus its columns. */
@@ -83,7 +82,7 @@ export const useRelationsStore = defineStore('relations', {
   state: () => ({
     connections: [] as ConnConfig[],
     /** Tables known to the canvas (relation endpoints + user additions). */
-    tables: [] as MetaTable[],
+    tables: [] as TableCard[],
     relations: [] as Relation[],
     /** Declared FK edges (manual duplicates suppressed backend-side). */
     fkEdges: [] as LookupEdge[],
@@ -105,7 +104,7 @@ export const useRelationsStore = defineStore('relations', {
   }),
 
   getters: {
-    tableByKey(state): Map<string, MetaTable> {
+    tableByKey(state): Map<string, TableCard> {
       return new Map(state.tables.map((table) => [tableRefKey(table), table]))
     },
 
@@ -163,11 +162,11 @@ export const useRelationsStore = defineStore('relations', {
       return pairs
     },
 
-    shownTables(): MetaTable[] {
+    shownTables(): TableCard[] {
       const byKey = this.tableByKey
       return this.shownRefs
         .map((ref) => byKey.get(tableRefKey(ref)))
-        .filter((table): table is MetaTable => table !== undefined)
+        .filter((table): table is TableCard => table !== undefined)
     },
 
     /** Composite node key → the column names that are relation endpoints
@@ -238,7 +237,7 @@ export const useRelationsStore = defineStore('relations', {
       } catch (error) {
         console.error('[relation] load failed:', error)
         this.loadError =
-          error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+          errorMessage(error)
       } finally {
         this.loading = false
       }
@@ -286,7 +285,7 @@ export const useRelationsStore = defineStore('relations', {
               if (!this.failedKeys.includes(key)) this.failedKeys.push(key)
               if (!this.failedMessage) {
                 this.failedMessage =
-                  error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+                  errorMessage(error)
               }
             } finally {
               delete this.pendingTables[key]

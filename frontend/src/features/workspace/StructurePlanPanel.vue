@@ -1,9 +1,12 @@
 <script setup lang="ts">
 /**
- * The structure page's plan band: the staged DDL as one selectable
- * document (horizontal, resizable from its top edge), the plan error
- * in the reader's place, copy-all on the title row. Content comes
- * from the props; the owning page feeds its session state.
+ * The structure page's plan bar: the staged DDL as one selectable
+ * document (horizontal, resized from its top edge — it sits
+ * between the grid and the verb bar, growth eats the grid above).
+ * Resident, never hidden: the reader's area is a flat card, an
+ * empty draft leaves it blank (no dedicated placeholder text), the
+ * plan error replaces the reader. Content comes from the props;
+ * the owning page feeds its session state.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -11,22 +14,36 @@ import { Copy } from 'lucide-vue-next'
 import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import SqlTextView from '@/components/sql/SqlTextView.vue'
+import { persistPlanHeight, usePlanHeight } from './structurePlanPanel'
 
-const props = defineProps<{ sql: string; planning: boolean; error: string }>()
+const props = defineProps<{
+  sql: string
+  error: string
+  /** The staged plan drops data — the header's warning, beside the
+   *  SQL it grades. */
+  dropWarn: boolean
+}>()
 
 const { t } = useI18n()
 
-const band = ref<HTMLElement | null>(null)
+const root = ref<HTMLElement | null>(null)
+const { planHeight } = usePlanHeight()
 const height = ref(96)
 let drag: { startY: number; startHeight: number } | null = null
 
-/** The opening height: a third of the card, clamped into the drag's
- *  own range — measured once at mount; a later window resize keeps
- *  the user's drag as the height's authority. */
+/** The opening height: the stored drag height if the user left one
+ *  (clamped to the current card — a stored height may outsize a
+ *  smaller window), else a third of the card. Measured once at
+ *  mount; a later window resize keeps the user's height as the
+ *  authority either way. */
 function initHeight(): void {
-  const card = band.value?.parentElement
+  const card = root.value?.parentElement
   if (!card) return
   const max = Math.max(96, card.clientHeight - 208)
+  if (planHeight.value >= 48) {
+    height.value = Math.min(planHeight.value, max)
+    return
+  }
   height.value = Math.max(48, Math.min(max, Math.floor(card.clientHeight / 3)))
 }
 
@@ -35,16 +52,21 @@ function onResizeStart(event: MouseEvent): void {
 }
 
 function onResizeMove(event: MouseEvent): void {
-  if (!drag || !band.value) return
-  // The ceiling is the card itself: leave the toolbar, the section
-  // strip, and a working minimum of the grid above; beyond that the
-  // band takes whatever the card has.
-  const card = band.value.parentElement
+  if (!drag || !root.value) return
+  // The handle sits on the panel's top edge; the panel's bottom is
+  // pinned against the verb bar, its top follows the grid's bottom.
+  // Dragging up grows the panel into the grid (the flex-1 column
+  // absorbs), dragging down shrinks it — the handle tracks the
+  // cursor either way, the buttons below never move. The ceiling is
+  // the card itself: leave the verb bar and a working minimum of the
+  // grid.
+  const card = root.value.parentElement
   const max = card ? Math.max(96, card.clientHeight - 208) : 320
   height.value = Math.max(48, Math.min(max, drag.startHeight + drag.startY - event.clientY))
 }
 
 function onResizeEnd(): void {
+  if (drag) persistPlanHeight(height.value) // the drag's height outlives the session
   drag = null
 }
 
@@ -64,7 +86,7 @@ function copyPreview(): void {
 </script>
 
 <template>
-  <div ref="band" class="flex shrink-0 flex-col bg-muted/40">
+  <div ref="root" class="flex shrink-0 flex-col bg-muted/40">
     <UiResizeHandle
       direction="row"
       class="shrink-0"
@@ -72,11 +94,17 @@ function copyPreview(): void {
     />
     <div class="flex min-h-0 flex-col overflow-hidden" :style="{ height: height + 'px' }">
       <div class="flex h-6 shrink-0 items-center gap-1 border-b border-border/60 px-2">
-        <span class="text-2xs font-medium text-muted-foreground">
+        <!-- the data-loss grade rides the title as a suffix inside the
+             truncating span, so a grade change rewords the title
+             instead of popping a new element into the row -->
+        <span class="min-w-0 truncate text-2xs font-medium text-muted-foreground">
           {{ t('structure.shared.sqlPreview') }}
-          <span v-if="planning"> · {{ t('structure.updating') }}</span>
+          <span v-if="props.dropWarn" class="text-warning-text">
+            · {{ t('structure.dataLossWarn') }}
+          </span>
         </span>
         <UiIconButton
+          class="ml-auto shrink-0"
           :icon="Copy"
           :title="t('cellMenu.copy')"
           :disabled="sql === ''"

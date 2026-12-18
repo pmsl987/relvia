@@ -7,15 +7,19 @@
  */
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { DropdownMenuItem } from 'reka-ui'
 import { Copy, Scissors, ClipboardPaste, TextSelect } from 'lucide-vue-next'
 import UiPopoverMenu from './UiPopoverMenu.vue'
 import UiPopoverItem from './UiPopoverItem.vue'
 
 const props = defineProps<{
-  input: HTMLInputElement | null
+  input: HTMLInputElement | HTMLTextAreaElement | null
   open: boolean
   x: number
   y: number
+  /** A readonly field: cut and paste stay dimmed — setRangeText would
+   *  mutate the display with no buffer behind it to stage into. */
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{ close: [] }>()
@@ -83,26 +87,34 @@ function selectAll(): void {
 
 <template>
   <UiPopoverMenu :open="open" :x="x" :y="y" @close="close">
-    <UiPopoverItem :class="hasSelection ? '' : 'pointer-events-none text-muted-foreground/60'" @click="cut">
-      <Scissors class="size-2.5 shrink-0" />
-      {{ t('editMenu.cut') }}
-      <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+X</span>
-    </UiPopoverItem>
-    <UiPopoverItem :class="hasSelection ? '' : 'pointer-events-none text-muted-foreground/60'" @click="copy">
-      <Copy class="size-2.5 shrink-0" />
-      {{ t('editMenu.copy') }}
-      <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+C</span>
-    </UiPopoverItem>
-    <UiPopoverItem @click="paste">
-      <ClipboardPaste class="size-2.5 shrink-0" />
-      {{ t('editMenu.paste') }}
-      <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+V</span>
-    </UiPopoverItem>
+    <DropdownMenuItem as-child :disabled="readOnly || !hasSelection" @select="cut">
+      <UiPopoverItem>
+        <Scissors class="size-2.5 shrink-0" />
+        {{ t('editMenu.cut') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+X</span>
+      </UiPopoverItem>
+    </DropdownMenuItem>
+    <DropdownMenuItem as-child :disabled="!hasSelection" @select="copy">
+      <UiPopoverItem>
+        <Copy class="size-2.5 shrink-0" />
+        {{ t('editMenu.copy') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+C</span>
+      </UiPopoverItem>
+    </DropdownMenuItem>
+    <DropdownMenuItem as-child :disabled="readOnly" @select="paste">
+      <UiPopoverItem>
+        <ClipboardPaste class="size-2.5 shrink-0" />
+        {{ t('editMenu.paste') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+V</span>
+      </UiPopoverItem>
+    </DropdownMenuItem>
     <div class="mx-1.5 my-0.5 border-t border-border" />
-    <UiPopoverItem :class="hasText ? '' : 'pointer-events-none text-muted-foreground/60'" @click="selectAll">
-      <TextSelect class="size-2.5 shrink-0" />
-      {{ t('editMenu.selectAll') }}
-      <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+A</span>
-    </UiPopoverItem>
+    <DropdownMenuItem as-child :disabled="!hasText" @select="selectAll">
+      <UiPopoverItem>
+        <TextSelect class="size-2.5 shrink-0" />
+        {{ t('editMenu.selectAll') }}
+        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">Ctrl+A</span>
+      </UiPopoverItem>
+    </DropdownMenuItem>
   </UiPopoverMenu>
 </template>

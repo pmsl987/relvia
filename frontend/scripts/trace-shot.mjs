@@ -1,5 +1,5 @@
 /**
- * Screenshot the kingfisher tab of a debug-attached Chromium on
+ * Screenshot the relvia tab of a debug-attached Chromium on
  * demand. Writes shot.png next to trace.jsonl and prints the path.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ import path from 'node:path'
 import puppeteer from 'puppeteer-core'
 
 const PORT = process.argv[2] ?? '9222'
-const OUT_DIR = path.join(tmpdir(), 'kf-trace')
+const OUT_DIR = path.join(tmpdir(), 'rv-trace')
 
 const browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${PORT}`, defaultViewport: null })
 const page = (await browser.pages()).find((candidate) => /localhost:5173|127\.0\.0\.1:5173/.test(candidate.url()))

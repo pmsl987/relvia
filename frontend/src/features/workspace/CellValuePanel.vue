@@ -1,27 +1,32 @@
 <script setup lang="ts">
 /**
- * Value view of the bottom dock: mirrors the focused cell's full
+ * Value view of the value editor: mirrors the focused cell's full
  * content — long TEXT/JSON values that truncate in the grid stay
  * readable here. Two-way with the grid per the edit spec: the
- * displayed value tracks the cell live (grid typing reaches this
+ * displayed value tracks the cell as it changes (grid typing reaches this
  * panel keystroke by keystroke), and for editable cells this textarea
- * stages into the same buffer live — one buffer, two editors, both
+ * stages into the same buffer immediately — one buffer, two editors, both
  * directions per keystroke. The dock owns height, dismissal, and
  * persistence; this is pure content.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import UiEditMenu from '@/components/ui/UiEditMenu.vue'
 
 const props = defineProps<{
   /** The focused cell's projection, or null when nothing is focused. */
   cell: { row: number; column: string; type: string; value: unknown; tabId?: string; editable?: boolean } | null
   /** The owning tab is mid-apply: the buffer is frozen, the dock mirrors
-   *  that instead of swallowing keystrokes. */
+   *  that instead of consuming keystrokes. */
   editLocked?: boolean
+  /** The open verb's focus request: a bump puts the caret in the
+   *  textarea — the verb's visible effect in every panel state. The
+   *  panel may itself be mounting; the focus waits a tick. */
+  focusRequest?: number
 }>()
 
 const emit = defineEmits<{
-  /** Live dock-side edit; empty text stages NULL, same rule as grid
+  /** Active dock-side edit; empty text stages NULL, same rule as grid
    *  edits. */
   edit: [text: string]
 }>()
@@ -68,7 +73,17 @@ watch(
   { immediate: true, deep: true },
 )
 
-// Live staging, symmetric with the grid→dock direction: every
+// The open verb's caret landing (see the focusRequest prop). The bump
+// can precede this component's mount — opening from closed mounts the
+// textarea in the same flush — so the watch answers immediately and
+// the focus waits a tick for the DOM. Browsing never bumps it: the
+// mirror alone never steals the caret.
+watch(() => props.focusRequest, async () => {
+  await nextTick()
+  textareaEl.value?.focus()
+}, { immediate: true })
+
+// Immediate staging, symmetric with the grid→dock direction: every
 // keystroke (outside IME composition) goes into the owning tab's
 // buffer, so the grid cell follows character by character. Staging
 // the current value is a no-op; typing back to the original unwinds
@@ -91,6 +106,27 @@ function onCompositionEnd(event: CompositionEvent): void {
   composing.value = false
   onTextareaInput(event)
 }
+
+// Tab inserts a real tab character — this surface is where tabs get
+// into values — instead of walking the focus chain. Shift+Tab keeps
+// the native walk (the way out of the field). Readonly or locked
+// fields keep the native behavior too; they have no buffer to stage
+// into.
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Tab' || event.shiftKey) return
+  const cell = props.cell
+  if (!cell?.editable || props.editLocked || composing.value) return
+  const el = textareaEl.value
+  if (!el) return
+  event.preventDefault()
+  el.setRangeText('\t', el.selectionStart ?? 0, el.selectionEnd ?? 0, 'end')
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+// The field's edit menu (cut/copy/paste/select all) replaces the
+// WebView default — the shell's global suppression exempts text
+// fields, so the surface opts in here like the filter bar does.
+const editMenu = ref<{ x: number; y: number } | null>(null)
 </script>
 
 <template>
@@ -112,11 +148,21 @@ function onCompositionEnd(event: CompositionEvent): void {
           cell.editable && !editLocked ? 'cursor-text' : '',
         ]"
         spellcheck="false"
+        @keydown="onKeydown"
         @input="onTextareaInput"
         @compositionstart="composing = true"
         @compositionend="onCompositionEnd"
+        @contextmenu.prevent.stop="editMenu = { x: $event.clientX, y: $event.clientY }"
       />
       <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.previewHint') }}</p>
     </div>
+    <UiEditMenu
+      :input="textareaEl"
+      :open="editMenu !== null"
+      :x="editMenu?.x ?? 0"
+      :y="editMenu?.y ?? 0"
+      :read-only="!cell?.editable || !!editLocked"
+      @close="editMenu = null"
+    />
   </div>
 </template>

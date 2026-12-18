@@ -6,7 +6,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // Driver connects to a database described by a ConnConfig.
@@ -15,7 +15,7 @@ type Driver interface {
 	Connect(ctx context.Context, config domain.ConnConfig) (Conn, error)
 }
 
-// Conn is a live connection to a database: liveness, metadata, and
+// Conn is an open connection to a database: liveness, metadata, and
 // bounded row queries. Implementations are safe for concurrent use
 // (the MySQL one wraps a database/sql pool). Cancellation contract: a
 // cancelled context must stop the running statement server-side, not
@@ -31,6 +31,9 @@ type Conn interface {
 	// AllForeignKeys lists the foreign keys of the whole instance (every
 	// user schema, one round trip) — the unified edge source.
 	AllForeignKeys(ctx context.Context) ([]domain.FK, error)
+	// TableNames lists every schema's tables and views in one round
+	// trip: name and kind only, no statistics (see domain.TableName).
+	TableNames(ctx context.Context) ([]domain.TableName, error)
 	Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error)
 	// ExecSql runs one free-form read-only statement; schema, when
 	// non-empty, is the statement's current database. Results stop at
@@ -42,19 +45,24 @@ type Conn interface {
 	// the whole set back.
 	ApplyChanges(ctx context.Context, changes domain.ChangeSet) (domain.ApplyResult, error)
 	// Export streams every row matching the spec into a local file as
-	// "csv" or "json" under the given encoding options; a failed run
-	// removes the partial file.
-	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error)
-	// PlanStructureChange diffs a structure draft against the table's
-	// live columns and renders the ALTER statements it would run, each
-	// with its consequence tier.
-	PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error)
-	// ApplyStructureChange replans the draft, verifies the caller's
-	// confirmation hash against the fresh plan, then executes the
-	// statements in order, stopping at the first failure and reporting
-	// every statement's outcome (DDL commits implicitly; there is no
-	// rollback to offer).
-	ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error)
+	// csv, json, xlsx or sql under the given encoding options; a
+	// failed run removes the partial file. Progress, when non-nil,
+	// gains one call per written row (the query service adapts its
+	// export-progress registry to it).
+	Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error)
+	// ReadStructureSnapshot reads the table's whole current state as the
+	// snapshot the client holds — the diff base of every later plan.
+	ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error)
+	// PlanStructureChange diffs a structure draft against the snapshot
+	// the client loaded and renders the ALTER statements it would run,
+	// each with its consequence tier.
+	PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error)
+	// ApplyStructureChange replans the draft against the same snapshot
+	// the reviewed plan came from, verifies the caller's confirmation
+	// hash, then executes the statements in order, stopping at the
+	// first failure and reporting every statement's outcome (DDL
+	// commits implicitly; there is no rollback to offer).
+	ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

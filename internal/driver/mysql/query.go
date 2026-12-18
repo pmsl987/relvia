@@ -3,21 +3,21 @@ package mysql
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // defaultPageLimit applies when the request leaves the limit unset.
 const defaultPageLimit = 100
 
 // Query executes one bounded, structured query. Cell encoding follows
-// spec-api §3: values that would lose precision in JavaScript (BIGINT,
-// DECIMAL) travel as strings; date-times keep database display format.
+// the wire's contract (domain/query.go): values that would lose
+// precision in JavaScript (BIGINT, DECIMAL) travel as strings;
+// date-times keep database display format.
 func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	if spec.Schema == "" || spec.Table == "" {
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -30,6 +30,12 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if spec.Cursor != nil && spec.IncludeTotal {
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
 			map[string]any{"reason": "cursor and include_total are mutually exclusive"}, "")
+	}
+	// Last page shares the same conflict surface: the mode derives the
+	// offset from COUNT itself, a cursor would fight the derived window.
+	if spec.Cursor != nil && spec.Page.Mode == domain.PageModeLast {
+		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
+			map[string]any{"reason": "cursor and page mode last are mutually exclusive"}, "")
 	}
 	var where string
 	var args []any
@@ -50,9 +56,29 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if limit > domain.MaxPageLimit {
 		limit = domain.MaxPageLimit
 	}
+	spec.Page.Limit = limit // echo the resolved window back
 	offset := spec.Page.Offset
 	if offset < 0 {
 		offset = 0
+	}
+
+	// Last page: COUNT resolves the window first, the fetch follows.
+	// Counting before seeking keeps the order monotone — a failed count
+	// short-circuits before any page work — and the count's cost is
+	// what the mode asked for; the seek itself stays a plain offset
+	// window at the derived position.
+	if spec.Page.Mode == domain.PageModeLast {
+		total, err := conn.countRows(ctx, spec, where, args)
+		if err != nil {
+			return domain.Result{}, err
+		}
+		if total == 0 {
+			offset = 0
+		} else {
+			offset = int(((total - 1) / int64(limit)) * int64(limit))
+		}
+		spec.Page.Offset = offset // echo the resolved window back
+		spec.IncludeTotal = false // total already paid for; no second COUNT
 	}
 
 	query, args, err := buildSelect(spec, where, args, limit, offset)
@@ -68,7 +94,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 			return err
 		}
 		defer rows.Close()
-		collected, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds())
+		collected, err := collectRows(rows, int64(limit), time.Since(started).Milliseconds(), spec.Page)
 		if err != nil {
 			return err
 		}
@@ -80,14 +106,9 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 		return nil
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			// Cancellation escapes the coding funnels as the context
-			// error itself; the query service maps it to query.cancelled.
-			return domain.Result{}, err
-		}
-		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		// Cancellation escapes the coding funnels as the context
+		// error itself; the query service maps it to query.cancelled.
+		return domain.Result{}, conn.classifyQueryError(err)
 	}
 	if spec.IncludeTotal {
 		total, err := conn.countRows(ctx, spec, where, args)
@@ -120,7 +141,7 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 					map[string]any{"reason": "cursor values must not be null"}, "")
 			}
 		}
-		// The keyset contract (spec-api §3): cursor columns are the
+		// The keyset contract: cursor columns are the
 		// order prefix. A row constructor carries one comparison for
 		// every column, so an order mixing directions over the cursor
 		// prefix has no correct single comparison — it must fail loudly
@@ -169,10 +190,15 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 	if orderBy := orderList(spec.Order); orderBy != "" {
 		query += " ORDER BY " + orderBy
 	}
-	if offset == 0 {
-		query += fmt.Sprintf(" LIMIT %d", limit)
-	} else {
-		query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+	// A limit of zero or less emits no LIMIT clause. Only the export's
+	// stream path passes it — the query channel clamps limit above
+	// zero before paging — and that statement must run unbounded.
+	if limit > 0 {
+		if offset == 0 {
+			query += fmt.Sprintf(" LIMIT %d", limit)
+		} else {
+			query += fmt.Sprintf(" LIMIT %d OFFSET %d", limit, offset)
+		}
 	}
 	return query, args, nil
 }
@@ -214,17 +240,12 @@ func (conn *Conn) countRows(ctx context.Context, spec domain.QuerySpec, where st
 		return leased.QueryRowContext(ctx, query, args...).Scan(&total)
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return 0, err // see the query funnel: cancellation stays itself
-		}
-		return 0, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		return 0, conn.classifyQueryError(err) // cancellation stays itself
 	}
 	return total, nil
 }
 
-func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error) {
+func collectRows(rows *sql.Rows, rowCap, elapsedMs int64, page domain.Page) (domain.Result, error) {
 	columnTypes, err := rows.ColumnTypes()
 	if err != nil {
 		return domain.Result{}, fmt.Errorf("mysql: column types: %w", err)
@@ -235,8 +256,6 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	}
 
 	columns := make([]domain.ResultColumn, len(columnNames))
-	scanArgs := make([]any, len(columnNames))
-	rawValues := make([]sql.RawBytes, len(columnNames))
 	for index := range columnNames {
 		nullable, _ := columnTypes[index].Nullable()
 		columns[index] = domain.ResultColumn{
@@ -244,8 +263,8 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 			Type:     columnTypes[index].DatabaseTypeName(),
 			Nullable: nullable,
 		}
-		scanArgs[index] = &rawValues[index]
 	}
+	scanArgs, rawValues := rawScanArgs(columnNames)
 
 	rowList := make([][]any, 0, rowCap)
 	truncated := false
@@ -272,7 +291,7 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64) (domain.Result, error)
 	return domain.Result{
 		Columns:   columns,
 		Rows:      rowList,
-		Page:      domain.Page{Limit: int(rowCap)},
+		Page:      page,
 		ElapsedMs: elapsedMs,
 		Truncated: truncated,
 	}, nil
@@ -338,18 +357,13 @@ func (conn *Conn) ExecSql(ctx context.Context, statement, schema string, rowCap 
 		return nil
 	})
 	if err != nil {
-		err = mapKilled(err)
-		if errors.Is(err, context.Canceled) {
-			return domain.Result{}, err // see the query funnel: cancellation stays itself
-		}
-		return domain.Result{}, domain.NewError(domain.ErrCodeDriverQuery,
-			nil, err.Error())
+		return domain.Result{}, conn.classifyQueryError(err) // cancellation stays itself
 	}
 	return result, nil
 }
 
 func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Time) (domain.Result, error) {
-	result, err := collectRows(rows, int64(rowCap), time.Since(started).Milliseconds())
+	result, err := collectRows(rows, int64(rowCap), time.Since(started).Milliseconds(), domain.Page{Limit: rowCap})
 	if err != nil {
 		return domain.Result{}, err
 	}
@@ -361,6 +375,13 @@ func collectResult(rows *sql.Rows, statement string, rowCap int, started time.Ti
 func encodeCell(raw sql.RawBytes, databaseType string) any {
 	if raw == nil {
 		return nil
+	}
+	// Binary payload preview: a length marker, never the
+	// bytes — keeps "has data" visibly apart from NULL without moving
+	// the payload across the wire. Export files write the shared length
+	// placeholder instead (exportCell).
+	if binaryKind(databaseType) {
+		return map[string]any{"binary": len(raw)}
 	}
 	switch databaseType {
 	// BIGINT may exceed JavaScript's safe integer range: keep as string.
@@ -386,11 +407,6 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	// Date/time arrives in MySQL display format via RawBytes; pass through.
 	case "DATE", "DATETIME", "TIMESTAMP", "TIME":
 		return string(raw)
-	// Binary payload preview (spec-api §3): a length marker, never the
-	// bytes — keeps "has data" visibly apart from NULL without moving
-	// the payload across the wire.
-	case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT":
-		return map[string]any{"binary": len(raw)}
 	default:
 		return string(raw)
 	}

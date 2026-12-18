@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePasteMatrix, planPaste, type PasteIO } from './paste'
+import { parsePasteMatrix, planPaste, spreadsheetField, type PasteIO } from './paste'
 import type { IdentityRowRef } from './refs'
 
 describe('parsePasteMatrix', () => {
@@ -11,6 +11,16 @@ describe('parsePasteMatrix', () => {
     expect(parsePasteMatrix('plain')).toBeNull()
   })
 
+  it('parses a quoted single field — the wrapper is syntax, not content', () => {
+    expect(parsePasteMatrix('"say ""hi"""')).toEqual([['say "hi"']])
+    expect(parsePasteMatrix('"a b"')).toEqual([['a b']])
+  })
+
+  it('an unterminated quoted text keeps the raw path', () => {
+    expect(parsePasteMatrix('"abc')).toBeNull()
+    expect(parsePasteMatrix('"')).toBeNull()
+  })
+
   it('unquotes a quoted cell carrying tabs and newlines, doubled quotes standing for one', () => {
     expect(parsePasteMatrix('"a\tb"\t"c\n"')).toEqual([['a\tb', 'c\n']])
     expect(parsePasteMatrix('"say ""hi"""\t2')).toEqual([['say "hi"', '2']])
@@ -18,6 +28,15 @@ describe('parsePasteMatrix', () => {
 
   it('keeps a mid-field quote literal and trims trailing empty lines', () => {
     expect(parsePasteMatrix('a"b\tc\r\n\r\n')).toEqual([['a"b', 'c']])
+  })
+})
+
+describe('spreadsheetField', () => {
+  it('quotes a field carrying a separator or a quote; the parser reads it back whole', () => {
+    for (const raw of ['a\tb', 'c\nd', 'e\rf', 'say "hi"']) {
+      expect(parsePasteMatrix(spreadsheetField(raw))).toEqual([[raw]])
+    }
+    expect(spreadsheetField('plain')).toBe('plain')
   })
 })
 

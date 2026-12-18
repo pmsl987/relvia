@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/cancel"
 )
 
 // TestLeaseExpiryJudgment pins the reaper's judgment: a renewed query

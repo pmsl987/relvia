@@ -5,13 +5,16 @@ package query
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connector"
+	"github.com/google/uuid"
+
+	"github.com/ykan821/relvia/internal/domain"
+	"github.com/ykan821/relvia/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/exportprogress"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connector"
 )
 
 // Service runs queries through pooled driver connections.
@@ -19,6 +22,11 @@ type Service struct {
 	resolver *connector.Resolver
 	cancels  *cancel.Registry
 	leases   *leases
+
+	// exportSlots is the export concurrency gate (R8): each running
+	// export holds one database connection and one file stream for the
+	// run's whole life, and the gate keeps that multiplication bounded.
+	exportSlots chan struct{}
 
 	// Committed apply batches by id (idempotency replay): bounded FIFO,
 	// one entry per committed batch. The replay window only needs to
@@ -37,6 +45,14 @@ type Service struct {
 // applyBatchLimit bounds the idempotency replay window.
 const applyBatchLimit = 128
 
+// The export resource gates: at most four runs at once,
+// each capped at thirty minutes — over either line the run aborts
+// through the same cancellation path a Stop takes.
+const (
+	exportConcurrencyLimit = 4
+	exportDurationLimit    = 30 * time.Minute
+)
+
 // New builds the query service over the shared cancel registry and
 // starts the lease reaper.
 func New(resolver *connector.Resolver, cancels *cancel.Registry) *Service {
@@ -44,6 +60,7 @@ func New(resolver *connector.Resolver, cancels *cancel.Registry) *Service {
 		resolver:      resolver,
 		cancels:       cancels,
 		leases:        newLeases(),
+		exportSlots:   make(chan struct{}, exportConcurrencyLimit),
 		applyBatches:  map[string]domain.ApplyResult{},
 		applyInFlight: map[string]chan struct{}{},
 	}
@@ -81,37 +98,18 @@ type SqlRequest struct {
 }
 
 // cancellable runs fn under a cancellable context when a query_id is
-// supplied, registering it for query.cancel. Read channels (leaseable)
-// also hold a lease: their query_id renews while the client stays
-// present, and the reaper cancels the query when renewals stop. The
-// failed call answers with the coded query.cancelled contract error
-// (spec-api §5), not an internal one.
+// supplied (the shared registry's Call), registering it for query.cancel.
+// Read channels (leaseable) also hold a lease: their query_id renews
+// while the client stays present, and the reaper cancels the query when
+// renewals stop. The lease drops when fn returns — inside the
+// registration, so a query_id conflict never drops another call's lease.
 func (service *Service) cancellable(ctx context.Context, queryID string, leaseable bool, fn func(ctx context.Context) error) error {
-	if queryID == "" {
-		return cancellationError(fn(ctx))
-	}
-	execCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if !service.cancels.Register(queryID, cancel) {
-		return domain.NewError(domain.ErrCodeQueryIdConflict, map[string]interface{}{"query_id": queryID},
-			"query_id already in flight: "+queryID)
-	}
-	defer service.cancels.Unregister(queryID)
-	if leaseable {
-		defer service.leases.drop(queryID)
-	}
-	return cancellationError(fn(execCtx))
-}
-
-// cancellationError maps an execution error onto the wire contract: a
-// cancelled or deadline-exceeded context becomes query.cancelled,
-// anything else (including a coded domain error) passes through
-// untouched.
-func cancellationError(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return domain.NewError(domain.ErrCodeQueryCancelled, nil, "")
-	}
-	return err
+	return service.cancels.Call(ctx, queryID, func(execCtx context.Context) error {
+		if leaseable && queryID != "" {
+			defer service.leases.drop(queryID)
+		}
+		return fn(execCtx)
+	})
 }
 
 // Exec runs one structured query. Cancellation: requests carrying a
@@ -184,7 +182,7 @@ func (service *Service) ApplyChanges(ctx context.Context, request ApplyChangesRe
 				// again and this request executes.
 				continue
 			case <-ctx.Done():
-				return domain.ApplyResult{}, cancellationError(ctx.Err())
+				return domain.ApplyResult{}, cancel.CancellationError(ctx.Err())
 			}
 		}
 		done := make(chan struct{})
@@ -231,34 +229,39 @@ func (service *Service) applyOnce(ctx context.Context, request ApplyChangesReque
 	return result, err
 }
 
+// exportTail is ExportRequest's own field set, apart from the embedded
+// QuerySpec whose UnmarshalJSON would otherwise consume the whole
+// document. A named tail gives every new request field one home: it
+// joins the decode by being declared, with no mirror list to forget.
+type exportTail struct {
+	Format   string               `json:"format"`
+	Path     string               `json:"path"`
+	Filename string               `json:"filename,omitempty"`
+	Options  domain.ExportOptions `json:"options"`
+}
+
 // ExportRequest is the wire form of one file export: the query spec
 // (the tab's filter and order) plus the target format, path, and
 // encoding options. The path comes from the client's save dialog; the
-// server does no UI.
+// server does no UI. An empty path is the browser channel: the server
+// writes its own temp file and the result carries a one-shot download
+// token, with Filename naming the attachment.
 type ExportRequest struct {
 	domain.QuerySpec
-	Format  string               `json:"format"`
-	Path    string               `json:"path"`
-	Options domain.ExportOptions `json:"options,omitempty"`
+	exportTail
 }
 
-// UnmarshalJSON overrides the embedded QuerySpec's decoder, which
-// would otherwise swallow the request itself and drop Format/Path.
+// UnmarshalJSON decodes the embedded spec first, then the request's
+// own tail; QuerySpec's decoder must not see the tail.
 func (request *ExportRequest) UnmarshalJSON(data []byte) error {
 	if err := request.QuerySpec.UnmarshalJSON(data); err != nil {
 		return err
 	}
-	var tail struct {
-		Format  string               `json:"format"`
-		Path    string               `json:"path"`
-		Options domain.ExportOptions `json:"options"`
-	}
+	var tail exportTail
 	if err := json.Unmarshal(data, &tail); err != nil {
 		return err
 	}
-	request.Format = tail.Format
-	request.Path = tail.Path
-	request.Options = tail.Options
+	request.exportTail = tail
 	return nil
 }
 
@@ -267,18 +270,66 @@ func (request *ExportRequest) UnmarshalJSON(data []byte) error {
 // aborted with query.cancel — the loop stops and the partial file is
 // removed.
 func (service *Service) Export(ctx context.Context, request ExportRequest) (domain.ExportResult, error) {
+	// The concurrency gate: a full gate rejects softly (the window's
+	// failed row can retry) instead of multiplying the resource load.
+	select {
+	case service.exportSlots <- struct{}{}:
+		defer func() { <-service.exportSlots }()
+	default:
+		return domain.ExportResult{}, domain.NewError(domain.ErrCodeExportBusy,
+			map[string]any{"limit": exportConcurrencyLimit}, "")
+	}
 	spec := request.QuerySpec
 	conn, err := service.resolver.Connect(ctx, spec.ConnID)
 	if err != nil {
 		return domain.ExportResult{}, err
 	}
+	// An empty path is the browser channel: the server picks its own
+	// temp file, and a successful run registers the one-shot download.
+	tempMode := request.Path == ""
+	if tempMode {
+		request.Path = exportdownloads.TempPath(request.Format)
+	}
+	// The duration gate rides the run context: past the line the
+	// deadline cancellation aborts the loop and deletes the partial
+	// file, exactly as a Stop does.
+	runCtx, cancelClock := context.WithTimeout(ctx, exportDurationLimit)
+	defer cancelClock()
 	var result domain.ExportResult
-	err = service.cancellable(ctx, spec.QueryID, true, func(execCtx context.Context) error {
+	if spec.QueryID != "" {
+		exportprogress.Create(spec.QueryID)
+		defer exportprogress.Delete(spec.QueryID)
+	}
+	err = service.cancellable(runCtx, spec.QueryID, true, func(execCtx context.Context) error {
 		var exportErr error
-		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options)
+		// The driver reports through the callback; the registry keeps
+		// the count readable across the wire (query.export_progress).
+		result, exportErr = conn.Export(execCtx, spec, request.Format, request.Path, request.Options,
+			func(delta int64) {
+				if counter := exportprogress.Counter(spec.QueryID); counter != nil {
+					counter.Add(delta)
+				}
+			})
 		return exportErr
 	})
+	if err == nil && tempMode {
+		token := uuid.NewString()
+		exportdownloads.Register(token, result.Path, request.Filename)
+		result.Download = "/export/download?token=" + token
+	}
 	return result, err
+}
+
+// ExportProgress reports how far the named export has written. Unknown
+// or finished ids answer with the zero progress and running=false.
+// Delete runs one defer turn after the registry exit, so a poll in
+// the closing window still reads the final count with running=false;
+// past the delete the no-op zero applies.
+func (service *Service) ExportProgress(ctx context.Context, request CancelRequest) (domain.ExportProgress, error) {
+	return domain.ExportProgress{
+		RowsWritten: exportprogress.Get(request.QueryID),
+		Running:     service.cancels.Has(request.QueryID),
+	}, nil
 }
 
 // CancelRequest names an in-flight query.
@@ -303,11 +354,7 @@ type RenewRequest struct {
 // a record, so a renewal racing a finished call never leaves an
 // orphaned entry behind.
 func (service *Service) Renew(ctx context.Context, request RenewRequest) (struct{}, error) {
-	inFlight := service.cancels.Active()
-	active := make(map[string]struct{}, len(inFlight))
-	for _, id := range inFlight {
-		active[id] = struct{}{}
-	}
+	active := service.cancels.ActiveSet()
 	tracked := make([]string, 0, len(request.QueryIDs))
 	for _, id := range request.QueryIDs {
 		if _, ok := active[id]; ok {

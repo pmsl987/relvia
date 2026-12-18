@@ -109,6 +109,50 @@ describe('closeTabs', () => {
   })
 })
 
+describe('closeConnectionWorkspace', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    memory.clear()
+  })
+
+  it('closes only that connection tabs, preserves canvas and other connections, and clears stale dock context', () => {
+    const workspace = useWorkspaceStore()
+    workspace.openTable('c1', 'shop', 'orders')
+    workspace.openQuery('c1', 'shop')
+    workspace.openStructure('c1', 'shop', 'orders')
+    workspace.openTable('c2', 'billing', 'invoices')
+    workspace.openCanvas()
+    workspace.openDock({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+    workspace.navigationStack = ['c1:shop.orders', 'c2:billing.invoices']
+    workspace.previewEdit = {
+      tabId: 'c1:shop.orders',
+      row: 0,
+      column: 'id',
+      text: '1',
+      seq: 1,
+    }
+    workspace.bumpStructureApplied({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+
+    expect(workspace.connectionTabIds('c1')).toHaveLength(3)
+    workspace.closeConnectionWorkspace('c1')
+
+    expect(workspace.connectionTabIds('c1')).toEqual([])
+    expect(workspace.tabs.map((tab) => tab.id)).toEqual(['c2:billing.invoices', 'canvas'])
+    expect(workspace.navigationStack).toEqual(['c2:billing.invoices'])
+    expect(workspace.previewEdit).toBeNull()
+    expect(workspace.structureApplied).toBeNull()
+    // Active tab was canvas (no table context), so stale c1 dock context clears to null.
+    expect(workspace.dockContext).toBeNull()
+  })
+
+  it('clears dock context even when no tabs of that connection were open', () => {
+    const workspace = useWorkspaceStore()
+    workspace.openDock({ connectionId: 'c1', schema: 'shop', table: 'orders' })
+    workspace.closeConnectionWorkspace('c1')
+    expect(workspace.dockContext).toBeNull()
+  })
+})
+
 // The right dock inspects one captured object. Contract: an explicit
 // context wins (tree inspection), else the active table or structure
 // tab; while open, the context follows table and structure tab switches
@@ -228,7 +272,7 @@ describe('dockView persistence', () => {
   })
 
   it('falls back to ddl for unknown values', () => {
-    memory.set('kingfisher.workspace', JSON.stringify({ dockView: 'bogus' }))
+    memory.set('relvia.workspace', JSON.stringify({ dockView: 'bogus' }))
     setActivePinia(createPinia())
     expect(useWorkspaceStore().dockView).toBe('ddl')
   })
@@ -261,7 +305,7 @@ describe('dock restore', () => {
 
   it('a junk context reopens contextless', () => {
     memory.set(
-      'kingfisher.workspace',
+      'relvia.workspace',
       JSON.stringify({ dockOpen: true, dockContext: { connectionId: 3 } }),
     )
     setActivePinia(createPinia())
@@ -344,7 +388,7 @@ describe('the reset notice (unreadable persisted state)', () => {
   })
 
   it('flags a corrupt workspace and clears the blob on acknowledge', () => {
-    memory.set('kingfisher.workspace', '{not json')
+    memory.set('relvia.workspace', '{not json')
     const workspace = useWorkspaceStore()
     expect(workspace.tabs).toHaveLength(0)
     expect(workspace.workspaceReset).toBe(true)
@@ -352,11 +396,56 @@ describe('the reset notice (unreadable persisted state)', () => {
     workspace.acknowledgeWorkspaceReset()
     expect(workspace.workspaceReset).toBe(false)
     // the unreadable blob is gone — the next reload starts quiet
-    expect(JSON.parse(memory.get('kingfisher.workspace') ?? '""')).toHaveProperty('tabs')
+    expect(JSON.parse(memory.get('relvia.workspace') ?? '""')).toHaveProperty('tabs')
   })
 
   it('a healthy workspace stays quiet', () => {
     const workspace = useWorkspaceStore()
     expect(workspace.workspaceReset).toBe(false)
+  })
+})
+
+describe('footer tabReadout and valueEditorInset', () => {
+  beforeEach(() => {
+    memory.clear()
+    setActivePinia(createPinia())
+  })
+
+  it('tracks active tab readout and drops entries when tabs close', () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push(
+      { kind: 'table', id: 'c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'table', id: 'c1:s.b', connectionId: 'c1', schema: 's', table: 'b' },
+      { kind: 'query', id: 'q1', sequence: 1, connectionId: 'c1', schema: 's' },
+    )
+    workspace.activateTab('c1:s.a')
+    workspace.setTabReadout('c1:s.a', { text: 'SELECT * FROM a' })
+    workspace.setTabReadout('c1:s.b', { text: 'apply failed', tone: 'error' })
+
+    expect(workspace.activeTabReadout).toEqual({ text: 'SELECT * FROM a' })
+    workspace.activateTab('c1:s.b')
+    expect(workspace.activeTabReadout).toEqual({ text: 'apply failed', tone: 'error' })
+    workspace.activateTab('q1')
+    expect(workspace.activeTabReadout).toBeNull()
+
+    workspace.closeTab('c1:s.a')
+    expect(workspace.tabReadout['c1:s.a']).toBeUndefined()
+    workspace.closeConnectionWorkspace('c1')
+    expect(workspace.tabReadout['c1:s.b']).toBeUndefined()
+  })
+
+  it('reserves only the verb bar height for table and structure tabs', () => {
+    const workspace = useWorkspaceStore()
+    workspace.tabs.push(
+      { kind: 'table', id: 'c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'structure', id: 'structure:c1:s.a', connectionId: 'c1', schema: 's', table: 'a' },
+      { kind: 'query', id: 'q1', sequence: 1, connectionId: 'c1', schema: 's' },
+    )
+    workspace.activateTab('c1:s.a')
+    expect(workspace.valueEditorInset).toBe('calc(1.75rem + 1px)')
+    workspace.activateTab('structure:c1:s.a')
+    expect(workspace.valueEditorInset).toBe('calc(1.75rem + 1px)')
+    workspace.activateTab('q1')
+    expect(workspace.valueEditorInset).toBe('0px')
   })
 })

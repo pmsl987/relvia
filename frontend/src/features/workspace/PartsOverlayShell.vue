@@ -61,7 +61,13 @@ onBeforeUnmount(() => {
 
 function onWindowPointerDown(event: PointerEvent): void {
   const target = event.target as Node
-  if (shellEl.value?.contains(target)) {
+  // An open select's dropdown is portal'd to body — outside shellEl
+  // by construction, but part of the shell's surface; the pick must
+  // land before any close.
+  const insidePopper =
+    target instanceof Element &&
+    target.closest('[data-reka-popper-content-wrapper]') !== null
+  if (shellEl.value?.contains(target) || insidePopper) {
     // inside the shell: a press off the open word list retires the
     // list; a press outside the shell retires the popover
     if (props.wordList && !props.wordList.holdsPress(target)) props.wordList.retire()

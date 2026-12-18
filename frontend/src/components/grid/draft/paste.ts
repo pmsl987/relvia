@@ -2,7 +2,9 @@
  *  hand them to the host's write calls. The host injects addressing,
  *  text columns, and value merging; row growth lives in resolveRow —
  *  it may return a fresh row's ref (the grid grows one row per
- *  overflow line) or null (the walk stops: the grid cannot grow). */
+ *  overflow line) or null (the walk stops: the grid cannot grow).
+ *  The frame grammar's write half lives here too: spreadsheetField
+ *  quotes a field by exactly the rule parsePasteMatrix reads. */
 
 import type { CellChange, RowRef } from './refs'
 
@@ -11,7 +13,18 @@ import type { CellChange, RowRef } from './refs'
  *  characters and a doubled quote stands for one. A quote opens a
  *  field only at its start — a mid-field quote is literal. */
 export function parsePasteMatrix(text: string): string[][] | null {
-  if (!text.includes('\n') && !text.includes('\t')) return null
+  // A separatorless single field stays raw (the input keeps its native
+  // paste) — except the spreadsheet clipboards' own quoting: a value
+  // carrying quotes travels as "say ""hi""" with no separators, and
+  // the wrapper is syntax, not content. Unterminated text keeps the
+  // raw path.
+  if (
+    !text.includes('\n') &&
+    !text.includes('\t') &&
+    !(text.length >= 2 && text.startsWith('"') && text.endsWith('"'))
+  ) {
+    return null
+  }
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''
@@ -54,6 +67,13 @@ export function parsePasteMatrix(text: string): string[][] | null {
     rows.pop()
   }
   return rows
+}
+
+/** The write half of the same rule: a field carrying a tab, a newline
+ *  or a double quote travels wrapped in quotes, its own quotes
+ *  doubled; anything else travels raw. */
+export function spreadsheetField(text: string): string {
+  return /[\t\r\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
 export interface PasteAnchor {
@@ -130,9 +150,18 @@ export function useDraftPaste<R extends RowRef>(
     const matrix = parsePasteMatrix(event.clipboardData?.getData('text') ?? '')
     if (!matrix) return { handled: false, staged: 0 }
     event.preventDefault()
-    const ioResolved = io()
-    const changes = planPaste(matrix, anchor(), ioResolved)
-    ioResolved.apply?.(changes)
-    return { handled: true, staged: changes.length }
+    return { handled: true, staged: pasteMatrix(matrix, anchor(), io()) }
   }
+}
+
+/** One matrix against one anchor — the paste walk the keyboard entry
+ *  and the cell menu's paste verb share. Returns the staged count. */
+export function pasteMatrix<R extends RowRef>(
+  matrix: string[][],
+  anchor: PasteAnchor,
+  io: PasteIO<R>,
+): number {
+  const changes = planPaste(matrix, anchor, io)
+  io.apply?.(changes)
+  return changes.length
 }

@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // fakeConn satisfies driver.Conn without touching the network.
-type fakeConn struct{ kingfisherdriver.Conn }
+type fakeConn struct{ relviadriver.Conn }
 
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }
@@ -43,12 +43,12 @@ type fakeDriver struct {
 	name             string
 	failDial         bool
 	requiredPassword string
-	conn             kingfisherdriver.Conn
+	conn             relviadriver.Conn
 }
 
 func (driver fakeDriver) Name() string { return driver.name }
 
-func (driver fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	if driver.failDial {
 		return nil, domain.NewError(domain.ErrCodeDriverDial, nil, "boom")
 	}
@@ -64,7 +64,7 @@ func (driver fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
 	dataDir := t.TempDir()
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -73,7 +73,7 @@ func newTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("open secrets: %v", err)
 	}
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	return New(storeInstance, secrets, manager)
 }
@@ -91,7 +91,7 @@ func validConfig() domain.ConnConfig {
 }
 
 func TestSaveListDeleteRoundtrip(t *testing.T) {
-	kingfisherdriver.Register(fakeDriver{name: "fake"})
+	relviadriver.Register(fakeDriver{name: "fake"})
 	service := newTestService(t)
 	ctx := context.Background()
 
@@ -160,7 +160,15 @@ func TestSaveValidation(t *testing.T) {
 type flakySecret struct {
 	secret.Store
 	failSet    bool
+	failGet    bool
 	failDelete bool
+}
+
+func (flaky *flakySecret) Get(key string) (string, error) {
+	if flaky.failGet {
+		return "", errors.New("keyring down")
+	}
+	return flaky.Store.Get(key)
 }
 
 func (flaky *flakySecret) Set(key, value string) error {
@@ -249,7 +257,7 @@ func (conn *closeRecordingConn) Close() error {
 // Deleting a connection closes its pooled connection along with the row.
 func TestDeleteClosesPooledConnection(t *testing.T) {
 	conn := &closeRecordingConn{closed: make(chan struct{})}
-	kingfisherdriver.Register(fakeDriver{name: "fake-pooled", conn: conn})
+	relviadriver.Register(fakeDriver{name: "fake-pooled", conn: conn})
 	service := newTestService(t)
 	ctx := context.Background()
 
@@ -278,6 +286,86 @@ func TestDeleteClosesPooledConnection(t *testing.T) {
 	}
 }
 
+// Closing a connection drops its pooled connection while keeping the
+// saved config intact; repeated closes are no-ops and empty IDs reject.
+func TestCloseDropsPooledConnectionAndIsIdempotent(t *testing.T) {
+	conn := &closeRecordingConn{closed: make(chan struct{})}
+	relviadriver.Register(fakeDriver{name: "fake-close", conn: conn})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	pooled := validConfig()
+	pooled.Driver = "fake-close"
+	saved, err := service.Save(ctx, pooled)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	config, err := LoadConfig(ctx, service.store, service.secrets, saved.ID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := service.manager.Get(ctx, config); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+
+	if _, err := service.Close(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("close must drop the pooled connection")
+	}
+	if list, _ := service.List(ctx); len(list) != 1 {
+		t.Fatal("close must keep the saved connection config")
+	}
+	// Closing again when no pool is live is a no-op.
+	if _, err := service.Close(ctx, domain.ConnectionRef{ID: saved.ID}); err != nil {
+		t.Fatalf("idempotent close: %v", err)
+	}
+
+	_, err = service.Close(ctx, domain.ConnectionRef{})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnInvalid || coded.Params["field"] != "id" {
+		t.Fatalf("expected conn.invalid{field:id}, got %v", err)
+	}
+}
+
+// Updating an existing connection evicts any active pool built from the
+// prior parameters immediately.
+func TestSaveUpdateDropsPooledConnection(t *testing.T) {
+	conn := &closeRecordingConn{closed: make(chan struct{})}
+	relviadriver.Register(fakeDriver{name: "fake-save-evict", conn: conn})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	pooled := validConfig()
+	pooled.Driver = "fake-save-evict"
+	saved, err := service.Save(ctx, pooled)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	config, err := LoadConfig(ctx, service.store, service.secrets, saved.ID)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if _, err := service.manager.Get(ctx, config); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+
+	edit := pooled
+	edit.ID = saved.ID
+	edit.Host = "127.0.0.2"
+	if _, err := service.Save(ctx, edit); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	select {
+	case <-conn.closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("save update must evict the prior pooled connection")
+	}
+}
+
 func validConfigWithID(id string) domain.ConnConfig {
 	config := validConfig()
 	config.ID = id
@@ -285,8 +373,8 @@ func validConfigWithID(id string) domain.ConnConfig {
 }
 
 func TestConnectivity(t *testing.T) {
-	kingfisherdriver.Register(fakeDriver{name: "fake"})
-	kingfisherdriver.Register(fakeDriver{name: "fake-fail", failDial: true})
+	relviadriver.Register(fakeDriver{name: "fake"})
+	relviadriver.Register(fakeDriver{name: "fake-fail", failDial: true})
 	service := newTestService(t)
 	ctx := context.Background()
 
@@ -328,7 +416,7 @@ func (fakeConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result
 // An unsaved config dials as given: the form's password reaches the
 // driver without any store roundtrip.
 func TestTestConfigDialsUnsavedConfig(t *testing.T) {
-	kingfisherdriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
+	relviadriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
 	service := newTestService(t)
 
 	config := validConfig()
@@ -347,10 +435,57 @@ func TestTestConfigDialsUnsavedConfig(t *testing.T) {
 	}
 }
 
+// An existing ID with no stored credential dials passwordless — the
+// not-found read is a tolerated shape, not an error.
+func TestTestConfigDialsPasswordlessWhenNoCredentialStored(t *testing.T) {
+	relviadriver.Register(fakeDriver{name: "fake-open"})
+	service := newTestService(t)
+	ctx := context.Background()
+
+	passwordless := validConfig()
+	passwordless.Password = ""
+	saved, err := service.Save(ctx, passwordless)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := service.secrets.Get(saved.ID); !errors.Is(err, secret.ErrNotFound) {
+		t.Fatalf("seed must store no credential: %v", err)
+	}
+
+	edit := validConfigWithID(saved.ID)
+	edit.Password = ""
+	if _, err := service.TestConfig(ctx, edit); err != nil {
+		t.Fatalf("a credential-less id must dial passwordless, got %v", err)
+	}
+}
+
+// A failing secret store aborts the dial with the coded conn.credential
+// error — an unavailable credential is not a passwordless dial.
+func TestTestConfigReportsCredentialStoreFailure(t *testing.T) {
+	relviadriver.Register(fakeDriver{name: "fake-open"})
+	base := newTestService(t)
+	flaky := &flakySecret{Store: base.secrets, failGet: true}
+	service := New(base.store, flaky, base.manager)
+	ctx := context.Background()
+
+	saved, err := base.Save(ctx, validConfig())
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	edit := validConfigWithID(saved.ID)
+	edit.Password = ""
+	_, err = service.TestConfig(ctx, edit)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeConnCredential {
+		t.Fatalf("expected conn.credential_unavailable, got %v", err)
+	}
+}
+
 // An empty password on an existing ID falls back to the stored
 // credential, mirroring the save contract.
 func TestTestConfigFallsBackToStoredCredential(t *testing.T) {
-	kingfisherdriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
+	relviadriver.Register(fakeDriver{name: "fake-password", requiredPassword: "s3cret"})
 	service := newTestService(t)
 	ctx := context.Background()
 
@@ -368,10 +503,14 @@ func TestTestConfigFallsBackToStoredCredential(t *testing.T) {
 	}
 }
 
-func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn fakeConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn fakeConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn fakeConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

@@ -2,11 +2,11 @@
  *  selection verbs (fill, clear) and the paste entry with the engine
  *  anchor and the post-paste edit abort. The verbs stay with the host
  *  (the io); the wiring shape is the controller's. The data grid's
- *  live/insert seam router stays with the host too, as do the menu and
+ *  current/insert seam router stays with the host too, as do the menu and
  *  the row delete (single-instance wirings, not per-region bundles). */
 import { computed, reactive } from 'vue'
 import { cellSetHas, cellSetRows } from './cellSelection'
-import { focusedAnchor, useDraftPaste, type PasteIO } from './draft/paste'
+import { focusedAnchor, pasteMatrix, useDraftPaste, type PasteAnchor, type PasteIO } from './draft/paste'
 import {
   useDraftClear,
   useDraftFill,
@@ -52,7 +52,7 @@ export interface GridEngineSurface {
   editBlocked: (column: number, row: number | null) => boolean
   /** The engine's own transients the decoration producers merge in:
    *  the reveal verb's arrival flash, the header drag's ghost column,
-   *  and the pointer's hover band. */
+   *  and the pointer's hover stripe. */
   revealedColumn: () => string | null
   ghostColumn: () => string | null
   hoveredRow: () => number | null
@@ -67,7 +67,7 @@ export interface GridInstanceProps {
   primaryKeys?: string[]
   /** The relation endpoints (the FK-style cells). */
   fkColumns?: string[]
-  /** Rows whose position moved from the source order (the grip verb's
+  /** Rows whose position moved from the source order (the handle verb's
    *  standing mark on the row tint). */
   movedRows?: Set<number>
   deletedRows?: Set<number>
@@ -175,7 +175,7 @@ export function useGridInstance(options: {
 
   /** Body marks: the cell selection, the picked columns, the captured
    *  fill, the drag's ghost column, and the column identity (primary
-   *  key, foreign key). The row band's ladder resolves at the single
+   *  key, foreign key). The row stripe's tone priority resolves at the single
    *  merge point: deleted > moved > focused > hovered. Pull per
    *  rendered cell. */
   const bodyDecorations = computed<BodyDecorations>(() => {
@@ -211,9 +211,9 @@ export function useGridInstance(options: {
   })
 
   /** The gutter's segment: the selection's touched rows, one box while
-   *  they run contiguous — the third projection of the one chase. A
+   *  they run contiguous — the third projection of the one follow. A
    *  split selection (Ctrl) falls to static per-run segments: the span
-   *  covers rows nobody picked. A picked column washes every row —
+   *  covers rows nobody picked. A picked column tints every row —
    *  the union is one full run, no per-row walk. */
   const gutterDecorations = computed<GutterRange[]>(() => {
     if (machine.selectedColumns.value.size > 0 && options.props().rows.length > 0) {
@@ -248,12 +248,10 @@ export function useGridInstance(options: {
     selectionAnchor: machine.selectionAnchor,
     selectionExtent: machine.selectionExtent,
     selectedCells: machine.selectedCells,
-    pureRectangle: machine.pureRectangle,
     isAllSelected: machine.isAllSelected,
     selectedColumn: machine.selectedColumn,
     selectedRows: machine.selectedRows,
     selectedColumns: machine.selectedColumns,
-    fillPendingKeys: machine.fillPendingKeys,
     dragArmed: machine.dragArmed,
     dragStarted: machine.dragStarted,
     pendingFillText: machine.pendingFillText,
@@ -286,6 +284,9 @@ export function useGridActions<R extends RowRef>(
   onSelectionFill: (payload: FillPayload) => void
   onSelectionClear: (payload: ClearPayload) => void
   onPaste: (event: ClipboardEvent) => { handled: boolean; staged: number }
+  /** The matrix-level paste (the cell menu's paste verb): the caller
+   *  reads the clipboard and addresses the anchor. */
+  onPasteMatrix: (matrix: string[][], anchor: PasteAnchor) => number
 } {
   const onSelectionFill = useDraftFill<R>(() => io().walk)
   const onSelectionClear = useDraftClear<R>(() => ({ ...io().walk, clearAt: io().clearAt }))
@@ -301,5 +302,10 @@ export function useGridActions<R extends RowRef>(
     if (result.staged > 0) engine()?.cancelEdit()
     return result
   }
-  return { onSelectionFill, onSelectionClear, onPaste }
+  function onPasteMatrix(matrix: string[][], anchor: PasteAnchor): number {
+    const staged = pasteMatrix(matrix, anchor, io().paste)
+    if (staged > 0) engine()?.cancelEdit()
+    return staged
+  }
+  return { onSelectionFill, onSelectionClear, onPaste, onPasteMatrix }
 }

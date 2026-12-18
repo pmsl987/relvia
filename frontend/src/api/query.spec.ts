@@ -54,7 +54,13 @@ describe('a timeout cancels the orphaned query', () => {
     await expect(execSql({ conn_id: 'c', sql: 'select 1', query_id: 'q9' })).rejects.toMatchObject(
       { code: 'rpc.timeout' },
     )
-    expect(mockedRpc).toHaveBeenLastCalledWith('query.cancel', { query_id: 'q9' })
+    // The cancel call rides its own short timeout (it must not sit in
+    // the default 30-second lane).
+    expect(mockedRpc).toHaveBeenLastCalledWith(
+      'query.cancel',
+      { query_id: 'q9' },
+      { timeoutMs: 5000 },
+    )
   })
 
   it('leaves other errors and id-less calls alone', async () => {
@@ -72,7 +78,7 @@ describe('a timeout cancels the orphaned query', () => {
   })
 })
 
-describe('binary cell marker (spec-api §3)', () => {
+describe('binary cell marker', () => {
   it('labels byte lengths in readable units', () => {
     expect(binaryLabel({ binary: 45 })).toBe('(binary 45 B)')
     expect(binaryLabel({ binary: 1500 })).toBe('(binary 1.5 KB)')

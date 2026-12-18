@@ -18,22 +18,22 @@ export interface TableRef {
 }
 
 /** Column metadata used by the authoring form and inference. */
-export interface MetaColumn {
+export interface CardColumn {
   name: string
   is_primary: boolean
 }
 
-export interface MetaTable {
+export interface TableCard {
   connectionId: string
   schema: string
   name: string
-  columns: MetaColumn[]
+  columns: CardColumn[]
 }
 
 /** Stable canvas card identity — composite, unambiguous across
- *  instances with same-named tables. Accepts a TableRef or a MetaTable
+ *  instances with same-named tables. Accepts a TableRef or a TableCard
  *  (whose table field is called `name`). */
-export function tableRefKey(ref: TableRef | MetaTable): string {
+export function tableRefKey(ref: TableRef | TableCard): string {
   const table = 'table' in ref ? ref.table : ref.name
   return `${ref.connectionId}:${ref.schema}.${table}`
 }

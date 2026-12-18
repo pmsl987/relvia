@@ -8,6 +8,7 @@ import { useI18n } from 'vue-i18n'
 import { LocateFixed, Network, PencilRuler, SquareCode, X } from 'lucide-vue-next'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import { copyText } from '@/lib/clipboard'
@@ -29,7 +30,7 @@ const emit = defineEmits<{
   'reveal-table': [payload: { connectionId: string; schema: string; table: string }]
   /** Shell-owned dialogs the empty panel reaches for. */
   'create-connection': []
-  'open-palette': []
+  'open-search': []
 }>()
 
 function tabTitle(tab: WorkspaceTab): string {
@@ -206,7 +207,7 @@ function copyTabName(): void {
     <div
       v-if="workspace.tabs.length > 0"
       ref="tabStrip"
-      class="scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-muted/40 px-1"
+      class="tab-strip scrollbar-none relative flex h-7 shrink-0 gap-0.5 overflow-x-auto bg-background px-1"
       @wheel="onTabStripWheel"
       @dblclick="onTabStripDblclick"
     >
@@ -224,7 +225,7 @@ function copyTabName(): void {
         ]"
         :style="
           draggingTabId && tab.id !== draggingTabId
-            ? { order: index >= insertBefore ? index + 1 : index }
+            ? { order: index >= (insertBefore ?? Infinity) ? index + 1 : index }
             : undefined
         "
         @pointerdown="onTabPress($event, tab)"
@@ -258,7 +259,7 @@ function copyTabName(): void {
       <div
         v-if="draggingTabId"
         class="shrink-0"
-        :style="{ order: insertBefore, width: placeholderWidth + 'px' }"
+        :style="{ order: insertBefore ?? workspace.tabs.length, width: placeholderWidth + 'px' }"
       />
     </div>
 
@@ -270,38 +271,42 @@ function copyTabName(): void {
       @close="tabMenu = null"
     >
       <template v-if="menuTab">
-        <UiPopoverItem @click="requestCloseTab(menuTab.id); tabMenu = null">
-          {{ t('workspace.close') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+        <DropdownMenuItem as-child @select="requestCloseTab(menuTab.id)">
+          <UiPopoverItem>{{ t('workspace.close') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="workspace.tabs.length > 1"
-          @click="closeOthers(menuTab.id); tabMenu = null"
+          as-child
+          @select="closeOthers(menuTab.id)"
         >
-          {{ t('workspace.tabMenu.closeOthers') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+          <UiPopoverItem>{{ t('workspace.tabMenu.closeOthers') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="workspace.tabs.indexOf(menuTab) < workspace.tabs.length - 1"
-          @click="closeRight(menuTab.id); tabMenu = null"
+          as-child
+          @select="closeRight(menuTab.id)"
         >
-          {{ t('workspace.tabMenu.closeRight') }}
-        </UiPopoverItem>
-        <UiPopoverItem
+          <UiPopoverItem>{{ t('workspace.tabMenu.closeRight') }}</UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem
           v-if="menuTab?.kind === 'table'"
-          @click="
+          as-child
+          @select="
             emit('reveal-table', {
               connectionId: menuTab.connectionId,
               schema: menuTab.schema,
               table: menuTab.table,
-            });
-            tabMenu = null
+            })
           "
         >
-          <LocateFixed class="size-2.5 shrink-0" />
-          {{ t('workspace.tabMenu.revealInTree') }}
-        </UiPopoverItem>
-        <UiPopoverItem @click="copyTabName(); tabMenu = null">
-          {{ t('workspace.tabMenu.copyName') }}
-        </UiPopoverItem>
+          <UiPopoverItem>
+            <LocateFixed class="size-2.5 shrink-0" />
+            {{ t('workspace.tabMenu.revealInTree') }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
+        <DropdownMenuItem as-child @select="copyTabName()">
+          <UiPopoverItem>{{ t('workspace.tabMenu.copyName') }}</UiPopoverItem>
+        </DropdownMenuItem>
       </template>
     </UiPopoverMenu>
 
@@ -347,6 +352,9 @@ function copyTabName(): void {
               : t('workspace.closeConfirmBodyBusy', quitStakes)
           }}
         </p>
+        <p v-if="workspace.overlayRisk > 0" class="text-xs">
+          {{ t('workspace.quitConfirmExporting') }}
+        </p>
         <div class="flex justify-end gap-2 pt-1">
           <UiButton variant="default" @click="answerQuit(false)">
             {{ t('workspace.closeConfirmCancel') }}
@@ -363,7 +371,10 @@ function copyTabName(): void {
          so survivors keep their state — rows, scroll, staged edits.
          Drag-reorder moves the keyed KeepAlive nodes along with the
          tabs; the cache set is bounded by the open tabs themselves. -->
-    <div class="flex min-h-0 min-w-0 flex-1">
+    <div
+      class="flex min-h-0 min-w-0 flex-1"
+      :class="workspace.tabs.length === 0 ? 'border-t border-seam' : ''"
+    >
       <KeepAlive v-for="tab in workspace.tabs" :key="tab.id">
         <TablePage
           v-if="tab.kind === 'table' && tab.id === workspace.activeTabId"
@@ -384,7 +395,7 @@ function copyTabName(): void {
       <WorkspaceEmptyPage
         v-if="!workspace.activeTab"
         @create-connection="emit('create-connection')"
-        @open-palette="emit('open-palette')"
+        @open-search="emit('open-search')"
       />
     </div>
   </div>

@@ -12,29 +12,26 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
-  CircleOff,
   CircleStop,
   Columns3,
   Copy,
   FileOutput,
-  FileSpreadsheet,
   EyeOff,
   Filter,
-  FilterX,
   Loader2,
   Pin,
   PinOff,
   Play,
   Plus,
-  Table2,
+  SquarePen,
   Trash2,
   TriangleAlert,
-  Undo2,
 } from 'lucide-vue-next'
 import UiOverlay from '@/components/ui/UiOverlay.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
 import UiToast from '@/components/ui/UiToast.vue'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import Grid from '@/components/grid/Grid.vue'
@@ -54,11 +51,11 @@ import {
   type SelectionIO,
 } from '@/components/grid/draft/verbs'
 import DraftCellMenu from '@/components/grid/draft/DraftCellMenu.vue'
-import { useDraftMenu, type MenuEntry, type MenuIO, type MenuScope } from '@/components/grid/draft/menu'
+import type { MenuScope } from '@/components/grid/draft/menu'
+import { dataCellMenu } from './dataCellMenu'
 import { findGridMatches } from '@/lib/gridFind'
-import { copyText } from '@/lib/clipboard'
-import { RpcError } from '@/api/rpc'
-import { rpcErrorMessage } from '@/lib/errors'
+import { errorMessage } from '@/lib/errors'
+import { useRiskGuard } from '@/lib/riskGuard'
 import { mysqlDateKind } from '@/lib/dateInput'
 import { isStringType } from '@/lib/mysqlTypes'
 import GridFindStrip from './GridFindStrip.vue'
@@ -67,22 +64,20 @@ import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
-import FKCellWindow from './FKCellWindow.vue'
+import ForeignKeyRowsWindow from './ForeignKeyRowsWindow.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
-import type { ExportFormat } from '@/lib/exportData'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiVerbBar from '@/components/ui/UiVerbBar.vue'
-import UiReadoutBar from '@/components/ui/UiReadoutBar.vue'
-import type { ReadoutEntry } from '@/components/ui/readoutBar'
-import { useUndoKeys, type EditSessionContract } from '@/components/ui/verbBar'
+import type { ReadoutEntry } from '@/lib/readout'
+import type { EditSessionContract } from '@/components/ui/verbBar'
 import { useTableQuery } from './useTableQuery'
+import { useTabReadout } from './useTabReadout'
 import { useTableEdit, type DataRowRef } from './useTableEdit'
 import { insertBlockPasteRow, insertBlockRowAt, partitionRowRefs } from './insertBlock'
 import { useHeaderMenu } from './useHeaderMenu'
-import { useTableExport } from './useTableExport'
 
 const props = defineProps<{ tab: TableTabInfo }>()
 
@@ -103,7 +98,6 @@ const orderTerms = ref<{ column: string; dir: 'asc' | 'desc' }[]>([])
 const {
   result,
   loading,
-  counting,
   error,
   cancelled,
   elapsedMs,
@@ -128,12 +122,11 @@ const {
 
 /** The busy overlay waits out the grace window — a fast page swap or
  *  refresh repaints in place with no flash; only a load slow enough
- *  to wonder about paints over the tab. The COUNT leg of a
- *  jump-to-last-page paints Stop without the overlay (the grid keeps
- *  its current page). */
+ *  to wonder about paints over the tab. The jump to the last page is
+ *  one load request (the server's last-page mode), so loading owns
+ *  its whole wait like any other flip. */
 const loadingPaint = delayedTrue(loading, 250)
-const stopPaint = computed(() => loadingPaint.value || counting.value)
-
+const stopPaint = loadingPaint
 const {
   fkColumns,
   jumpTargets,
@@ -178,7 +171,7 @@ const edit = useTableEdit(() => ({
   },
 }))
 
-/** The live rows' count — the display array's prefix length; the staged
+/** The current rows' count — the display array's prefix length; the staged
  *  insert block follows it (id-addressed, survives page swaps). */
 const pageRowCount = computed(() => result.value?.rows.length ?? 0)
 
@@ -253,7 +246,7 @@ const changedCells = computed(() => {
   return changed
 })
 
-/** The display rows' two identities: live rows by page coordinate, the
+/** The display rows' two identities: current rows by page coordinate, the
  *  trailing block by insert id (insertBlock.ts owns the seam). The one
  *  kind test — every consumer routes through here. */
 function resolveDisplayRow(rowIndex: number): DataRowRef | null {
@@ -303,7 +296,7 @@ const dataWalkIO: SelectionIO<CoordinateRowRef> = {
   apply: dataCellApply,
 }
 
-/** The data grid's wiring bundle: fill and clear walk the live rows
+/** The data grid's wiring bundle: fill and clear walk the current rows
  *  (the primary key drops out of the clear — read-only by contract,
  *  and a whole-row selection always spans it); the paste clamps to
  *  the loaded page (updates cannot grow the table). The row delete
@@ -399,7 +392,7 @@ const displayColumns = computed(() =>
 
 /** A paste with structure (tab or newline) stages cell by cell from
  *  the anchor — the focused cell, the picked column's first row, or
- *  the grid's top-left. An anchor in the live rows clamps to the
+ *  the grid's top-left. An anchor in the current rows clamps to the
  *  loaded page (updates cannot grow the table); an anchor in the
  *  insert block grows it. A plain single value stays with the input's
  *  native paste. The paste replaced the focused cell's content — the
@@ -431,8 +424,8 @@ function onAddRow(): void {
 
 // The last apply's inserted-row count: inserted rows may not be
 // visible (the active WHERE filters them out), so the count needs a
-// channel that does not depend on the grid. The readout footer keeps
-// it as a resident line; the toast is gone — the footer is the record.
+// channel that does not depend on the grid. The window footer keeps
+// it as a standing line; the toast is gone — the footer is the record.
 const appliedNotice = ref('')
 
 function showAppliedNotice(message: string): void {
@@ -443,14 +436,14 @@ function showAppliedNotice(message: string): void {
  *  resize writes and the layout order reads. */
 const widthOverrides = ref<Record<string, number>>({})
 
-/** Row removal by refs: live rows stage their delete (restorable),
- *  insert rows drop out of the block (undoable through the ledger);
- *  one gesture covers a mixed batch. */
+/** Row removal by refs: current rows stage their delete (restorable),
+ *  insert rows drop out of the block outright; one gesture covers a
+ *  mixed batch. */
 function removeRowsByRefs(refs: DataRowRef[]): void {
   edit.runGesture(() => {
-    const { liveRows, insertIds } = partitionRowRefs(refs)
+    const { currentRows, insertIds } = partitionRowRefs(refs)
     for (const id of insertIds) edit.removeInsert(id)
-    if (liveRows.length > 0) edit.stageDeletes(liveRows)
+    if (currentRows.length > 0) edit.stageDeletes(currentRows)
   })
 }
 
@@ -476,10 +469,6 @@ function onDeleteSelectedRows(): void {
     .filter((ref): ref is DataRowRef => ref !== null)
   if (refs.length > 0) removeRowsByRefs(refs)
 }
-
-const pendingModified = computed(
-  () => edit.pending.value.rows - edit.pending.value.deleted - edit.pending.value.inserted,
-)
 
 /** Revert drops everything staged. */
 function onDiscard(): void {
@@ -519,10 +508,10 @@ function emptyValue(text: string, column: string): string | null {
 }
 
 /** Past this scale an apply stops being glance-verifiable — the staged
- *  washes turn one homogeneous tint and the counts beside the verbs
+ *  marks turn one homogeneous tint and the counts beside the verbs
  *  become abstract numbers. The commit is the one irreversible step,
  *  so past the threshold it restates the scale once, as a guard
- *  dialog. Below it, zero friction: the washes ARE the review. */
+ *  dialog. Below it, zero friction: the staged marks ARE the review. */
 const APPLY_CONFIRM_SCALE = 100
 const applyGuard = ref(false)
 
@@ -554,26 +543,17 @@ const contract: EditSessionContract = {
   applying: edit.applying,
   canApply: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
   canDiscard: computed(() => !loading.value && !applyBusy.value && edit.pending.value.rows > 0),
-  canUndo: computed(() => !loading.value && !applyBusy.value && edit.canUndo.value),
-  canRedo: computed(() => !loading.value && !applyBusy.value && edit.canRedo.value),
   apply: onApply,
   discard: onDiscard,
   stop: () => {
     void edit.cancelApply()
   },
-  undo: () => edit.undo(),
-  redo: () => edit.redo(),
 }
-
-useUndoKeys(
-  () => contract,
-  () => props.tab.id === workspace.activeTabId,
-)
 
 async function doApply(): Promise<void> {
   // One batch, one transaction: updates, deletes, and insert rows
   // commit together. The refetch then replaces the page in place —
-  // the staged washes hold the grid steady through the round trip,
+  // the staged marks hold the grid steady through the round trip,
   // and the buffer clears only once the fresh page has loaded (the
   // values never flash back to the originals in between). The refetch
   // is flagged so its epoch bump skips the drop notice: committed
@@ -595,8 +575,8 @@ async function doApply(): Promise<void> {
   revealInserted(applied.inserted_keys)
 }
 
-// The toast announces an apply failure; the footer keeps the durable
-// readout after it fades.
+// The toast announces an apply failure; the window footer keeps the
+// durable readout after it fades.
 const applyToast = ref(false)
 watch(
   () => edit.applyError.value,
@@ -648,21 +628,15 @@ const filterBarEl = ref<InstanceType<typeof FilterBar> | null>(null)
 
 // Tab-strip mirror: this tab's busy/dirty status lives in the store so
 // the strip can signal it while another tab is active.
-watch(
-  [loading, applyBusy, () => edit.pending.value.rows],
-  () => {
-    workspace.setTabStatus(props.tab.id, {
-      busy: loading.value || applyBusy.value,
-      pending: edit.pending.value.rows,
-    })
-  },
-  { immediate: true },
+useRiskGuard(
+  props.tab.id,
+  () => loading.value || applyBusy.value,
+  () => edit.pending.value.rows,
 )
 // Closing the tab (after the discard confirm) kills its in-flight
 // work: the load (and its COUNT sidecar) cancels, an applying
 // transaction rolls back server-side.
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   if (edit.applying.value) void edit.cancelApply()
   else if (loading.value) void cancelLoad()
 })
@@ -673,7 +647,7 @@ watch(loading, (busy) => {
   if (busy) workspace.previewCell = null
 })
 
-// Preview-panel wiring: the grid's live projection reaches the dock
+// Preview-panel wiring: the grid's current projection reaches the dock
 // tagged with this tab; a focused insert-row cell carries the insert
 // origin (the value is the staged projection, dock-side edits route
 // back into the insert channel); edits made in the dock come back
@@ -790,7 +764,7 @@ const findMatches = computed(() =>
   findGridMatches(displayRows.value, findColumnOrder.value, findQuery.value),
 )
 
-// Typing jumps to the first match live (the browser-find behavior);
+// Typing jumps to the first match immediately (the browser-find behavior);
 // every keystroke restarts the walk.
 watch(findQuery, () => {
   findIndex.value = 0
@@ -961,27 +935,23 @@ const {
   togglePin,
 }))
 
-// --- export: the quick items, the wizard entry, and the completion
-// notice live in useTableExport. ---
-const {
-  exportMenu,
-  onExportClick,
-  exportNotice,
-  exportWizard,
-  exportAllDisabled,
-  loadedExportContext,
-  exportAll,
-} = useTableExport(() => ({
-  connectionId: props.tab.connectionId,
-  schema: props.tab.schema,
-  table: props.tab.table,
-  where: whereText.value,
-  order: effectiveOrder(),
-  result: result.value,
-}))
+// --- export: the window opens straight from the toolbar button; the
+// filter/order snapshot is taken at open time — tab edits under an
+// open window never drift into its run. ---
+const exportWizard = ref(false)
+const exportSnapshot = ref<{ where?: string; order?: { column: string; dir: 'asc' | 'desc' }[] }>(
+  {},
+)
+function openExportWizard(): void {
+  exportSnapshot.value = {
+    where: whereText.value || undefined,
+    order: effectiveOrder(),
+  }
+  exportWizard.value = true
+}
 
 // Column visibility lives in a right-edge panel at the table's full
-// height (ColumnPanel); changes are seen live on the grid next to it.
+// height (ColumnPanel); changes are seen at once on the grid next to it.
 const columnsPanel = ref(false)
 const dataTableEl = useTemplateRef<InstanceType<typeof Grid>>('dataTableEl')
 
@@ -1046,12 +1016,57 @@ function doHideColumn(name: string): void {
   hiddenColumns.value = next
 }
 
-// --- cell context menu: the mechanism owns the scope snapshot and
-// the dispatch; the entries declare the host's verbs. Row identity
-// is the display row's kind — live rows by page coordinate + the
-// epoch it was captured under (a pick after a page swap is stale and
-// voids itself), insert rows by id. ---
-const dataMenuIO: MenuIO<DataRowRef> = {
+// --- cell context menu: the factory owns the entries and their
+// section order (dataCellMenu.ts); the page owns the seam — the verbs
+// route by the row kind the snapshot addressed. Row identity is the
+// display row's kind — current rows by page coordinate + the epoch it
+// was captured under (a pick after a page swap is stale and voids
+// itself), insert rows by id. ---
+const dataStageGate = computed(() => dataGrid.view.editable)
+
+/** The renderer's staleness test: a page swap between open and pick
+ *  voids the snapshot (insert rows are id-addressed — no epoch to
+ *  drift). */
+const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
+  scope.rowId.kind === 'coordinate' && scope.rowId.pageEpoch !== pageEpoch.value
+
+/** The current coordinate of a ref — insert rows never carry one (the
+ *  menu suppresses their revert targets). */
+function currentIndexOf(ref: DataRowRef): number | null {
+  return ref.kind === 'coordinate' ? ref.index : null
+}
+
+/** Set-NULL by cell: current rows stage through the page channel, insert
+ *  cells through the insert channel — one gesture covers a mixed
+ *  selection. */
+function stageNullsByCell(cells: Array<{ row: number; column: string }>): void {
+  edit.runGesture(() => {
+    const live = cells.filter((cell) => resolveDisplayRow(cell.row)?.kind === 'coordinate')
+    if (live.length > 0) edit.stageNulls(live)
+    for (const cell of cells) {
+      const ref = resolveDisplayRow(cell.row)
+      if (ref?.kind === 'identity') edit.stageInsertCell(ref.rowId, cell.column, null)
+    }
+  })
+}
+
+/** The menu's paste walk at the anchor cell — the same seam routing
+ *  the keyboard paste takes (an insert anchor grows the block, a
+ *  current anchor clamps to the loaded page). */
+function pasteMatrixAt(matrix: string[][], scope: MenuScope<DataRowRef>): void {
+  const slot = displayColumns.value.findIndex((entry) => entry.column.name === scope.column)
+  const anchor = { row: scope.rowIndex, slot: Math.max(0, slot) }
+  if (resolveDisplayRow(scope.rowIndex)?.kind === 'identity') {
+    edit.runGesture(() => insertActions.onPasteMatrix(matrix, anchor))
+  } else {
+    dataActions.onPasteMatrix(matrix, anchor)
+  }
+}
+
+const { scope: dataMenuScope, open: onDataMenu, entries: dataMenuEntries } = dataCellMenu({
+  t,
+  stageable: () => dataStageGate.value,
+  stale: dataMenuStale,
   rowAt: (rowIndex) => {
     const ref = resolveDisplayRow(rowIndex)
     if (!ref) return null
@@ -1068,247 +1083,59 @@ const dataMenuIO: MenuIO<DataRowRef> = {
         ? new Set(edit.inserts.value.find((row) => row.id === rowRef.rowId)?.values.keys() ?? [])
         : new Set(edit.buffer.value.get(rowRef.index)?.keys() ?? []),
   },
-}
-
-const { scope: dataMenu, open: onDataMenu } = useDraftMenu(dataMenuIO)
-
-/** The renderer's staleness test: a page swap between open and pick
- *  voids the snapshot (insert rows are id-addressed — no epoch to
- *  drift). */
-const dataMenuStale = (scope: MenuScope<DataRowRef>): boolean =>
-  scope.rowId.kind === 'coordinate' && scope.rowId.pageEpoch !== pageEpoch.value
-
-/** The staging entries' shared gate — the instance's merged editable
- *  projection (a read-only table or a running apply keeps the menu
- *  open but drops its staging entries). */
-const dataStageGate = computed(() => dataGrid.view.editable)
-
-/** The cells a set-null may touch: the selection's non-key cells on
- *  live rows, else the clicked cell alone (a key is never null — a
- *  provable failure the verb excludes; deleted rows are owned by
- *  their delete). Insert rows take their key from the user — every
- *  cell is eligible there. */
-function nullEligibleCells(
-  scope: MenuScope<DataRowRef>,
-): Array<{ row: number; column: string }> {
-  const cellEligible = (cell: { row: number; column: string }): boolean =>
-    resolveDisplayRow(cell.row)?.kind === 'identity' ||
-    (!primaryKeys.value.includes(cell.column) && !edit.deletedRows.value.has(cell.row))
-  if (scope.selectedCells.length > 0) return scope.selectedCells.filter(cellEligible)
-  const clicked = { row: scope.rowIndex, column: scope.column }
-  return cellEligible(clicked) ? [clicked] : []
-}
-
-/** The live coordinate of a revert target — insert rows never carry
- * one (the menu suppresses their revert targets). */
-function liveIndexOf(ref: DataRowRef): number | null {
-  return ref.kind === 'coordinate' ? ref.index : null
-}
-
-/** Set-NULL by cell: live rows stage through the page channel, insert
- *  cells through the insert channel — one gesture covers a mixed
- *  selection. */
-function stageNullsByCell(cells: Array<{ row: number; column: string }>): void {
-  edit.runGesture(() => {
-    const live = cells.filter((cell) => resolveDisplayRow(cell.row)?.kind === 'coordinate')
-    if (live.length > 0) edit.stageNulls(live)
-    for (const cell of cells) {
-      const ref = resolveDisplayRow(cell.row)
-      if (ref?.kind === 'identity') edit.stageInsertCell(ref.rowId, cell.column, null)
-    }
-  })
-}
-
-const dataMenuEntries: MenuEntry<DataRowRef>[] = [
-  {
-    verb: 'cellMenu.copySelection',
-    icon: Copy,
-    // An all-NULL selection's TSV is empty — nothing to copy, no entry.
-    visible: (scope) => scope.selectedCells.length > 0 && scope.text !== '',
-    label: () => t('cellMenu.copySelection'),
-    run: (scope) => copyText(scope.text),
+  primaryKeys: () => primaryKeys.value,
+  stagedDeletedRows: () => edit.deletedRows.value,
+  jumpTargets,
+  openDialog,
+  removeRows: removeRowsByRefs,
+  unstageCellAt: (ref, field) => {
+    const row = currentIndexOf(ref)
+    if (row !== null) edit.unstageCell(row, field)
   },
-  {
-    verb: 'dataMenu.divider1',
-    divider: true,
-    visible: (scope) =>
-      scope.selectedCells.length > 0 &&
-      (jumpTargets(scope.column, scope.value).length > 0 || dataStageGate.value),
-  },
-  {
-    verb: 'cellMenu.related',
-    icon: Table2,
-    // A jump filters the target table by a live row's value — insert
-    // rows have no row to jump from yet.
-    visible: (scope) =>
-      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
-    label: () => t('cellMenu.related'),
-    note: (scope) => String(jumpTargets(scope.column, scope.value).length),
-    children: (scope) =>
-      jumpTargets(scope.column, scope.value).map((target, index) => ({
-        verb: `cellMenu.related.${index}`,
-        icon: Table2,
-        mono: true,
-        label: () => target.label,
-        run: () => openDialog(target),
-      })),
-  },
-  {
-    verb: 'dataMenu.divider2',
-    divider: true,
-    visible: (scope) =>
-      scope.rowId.kind === 'coordinate' && jumpTargets(scope.column, scope.value).length > 0,
-  },
-  {
-    verb: 'cellMenu.undo',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && scope.unstageCell !== null,
-    label: () => t('cellMenu.undo'),
-    run: (scope) => {
-      const target = scope.unstageCell
-      const row = target ? liveIndexOf(target.rowId) : null
-      if (row !== null && target) edit.unstageCell(row, target.field)
-    },
-  },
-  {
-    verb: 'cellMenu.undoChanges',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && (scope.unstageCellBatch?.length ?? 0) > 0,
-    label: (scope) =>
-      (scope.unstageCellBatch?.length ?? 0) > 1
-        ? t('cellMenu.undoChanges', { count: scope.unstageCellBatch?.length ?? 0 })
-        : t('cellMenu.undo'),
-    run: (scope) => {
-      const targets = scope.unstageCellBatch ?? []
-      // Live rows revert through the page channel, insert cells through
-      // the insert channel — one gesture covers a mixed selection.
-      edit.runGesture(() => {
-        const live = targets
-          .map((target) => ({ row: liveIndexOf(target.rowId), column: target.field }))
-          .filter((target): target is { row: number; column: string } => target.row !== null)
-        if (live.length > 0) edit.unstageCells(live)
-        for (const target of targets) {
-          if (target.rowId.kind === 'identity') edit.unstageInsertCell(target.rowId.rowId, target.field)
-        }
-      })
-    },
-  },
-  {
-    verb: 'cellMenu.setNull',
-    icon: CircleOff,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length === 0 && nullEligibleCells(scope).length === 1,
-    label: () => t('cellMenu.setNull'),
-    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
-  },
-  {
-    verb: 'cellMenu.setNulls',
-    icon: CircleOff,
-    visible: (scope) => dataStageGate.value && scope.selectedCells.length > 0 && nullEligibleCells(scope).length > 0,
-    label: (scope) =>
-      nullEligibleCells(scope).length > 1
-        ? t('cellMenu.setNulls', { count: nullEligibleCells(scope).length })
-        : t('cellMenu.setNull'),
-    run: (scope) => stageNullsByCell(nullEligibleCells(scope)),
-  },
-  {
-    verb: 'cellMenu.undeleteRow',
-    icon: Undo2,
-    visible: (scope) => dataStageGate.value && (scope.rowDeleted || scope.restoreBatchIds !== null),
-    label: (scope) =>
-      scope.restoreBatchIds && scope.restoreBatchIds.length > 1
-        ? t('cellMenu.undeleteRows', { count: scope.restoreBatchIds.length })
-        : t('cellMenu.undeleteRow'),
-    run: (scope) => {
-      const rows = (scope.restoreBatchIds ?? [])
-        .map((ref) => liveIndexOf(ref))
-        .filter((row): row is number => row !== null)
-      if (rows.length > 0) edit.unstageDeletes(rows)
-      else {
-        const row = liveIndexOf(scope.rowId)
-        if (row !== null) edit.unstageDelete(row)
+  unstageCellsByTargets: (targets) => {
+    // Current rows revert through the page channel, insert cells through
+    // the insert channel — one gesture covers a mixed selection.
+    edit.runGesture(() => {
+      const live = targets
+        .map((target) => ({ row: currentIndexOf(target.rowId), column: target.field }))
+        .filter((target): target is { row: number; column: string } => target.row !== null)
+      if (live.length > 0) edit.unstageCells(live)
+      for (const target of targets) {
+        if (target.rowId.kind === 'identity') edit.unstageInsertCell(target.rowId.rowId, target.field)
       }
-    },
+    })
   },
-  {
-    // Live rows stage their delete; insert rows drop out of the block.
-    verb: 'cellMenu.deleteRow',
-    icon: Trash2,
-    visible: (scope) =>
-      dataStageGate.value &&
-      (scope.rowId.kind === 'identity' || (!scope.rowDeleted || scope.removeBatchIds !== null)),
-    label: (scope) => {
-      const count = scope.removeBatchIds?.length ?? 1
-      if (count > 1) return t('cellMenu.deleteRows', { count })
-      return scope.rowId.kind === 'identity' ? t('edit.removeRow') : t('cellMenu.deleteRow')
-    },
-    run: (scope) => removeRowsByRefs(scope.removeBatchIds ?? [scope.rowId]),
+  unstageDeletes: (indexes) => edit.unstageDeletes(indexes),
+  unstageDeleteAt: (ref) => {
+    const row = currentIndexOf(ref)
+    if (row !== null) edit.unstageDelete(row)
   },
-  {
-    verb: 'dataMenu.divider3',
-    divider: true,
-    visible: () => dataStageGate.value,
+  stageNulls: stageNullsByCell,
+  clipboardText: async () => {
+    try {
+      return await navigator.clipboard.readText()
+    } catch {
+      return '' // a refused clipboard read pastes nothing
+    }
   },
-  {
-    verb: 'cellMenu.copy',
-    icon: Copy,
-    label: () => t('cellMenu.copy'),
-    children: () => [
-      {
-        verb: 'cellMenu.copyValue',
-        icon: Copy,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.copyValue'),
-        run: () => showPlannedNotice(),
-      },
-      {
-        verb: 'cellMenu.copyRowCsv',
-        icon: FileSpreadsheet,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.copyRowCsv'),
-        run: () => showPlannedNotice(),
-      },
-    ],
-  },
-  {
-    verb: 'cellMenu.filter',
-    icon: Filter,
-    label: () => t('cellMenu.filter'),
-    children: () => [
-      {
-        verb: 'cellMenu.filterByValue',
-        icon: Filter,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.filterByValue'),
-        run: () => showPlannedNotice(),
-      },
-      {
-        verb: 'cellMenu.filterNull',
-        icon: FilterX,
-        muted: true,
-        note: () => t('editorMenu.planned'),
-        label: () => t('cellMenu.filterNull'),
-        run: () => showPlannedNotice(),
-      },
-    ],
-  },
-]
+  pasteMatrixAt,
+  insertRow: onAddRow,
+  showPlannedNotice,
+})
 
 /** Ctrl/Cmd+Delete shares the menu's staging primitives; the key is
- *  immediate — no snapshot, no staleness. Live rows keep the single-row
+ *  immediate — no snapshot, no staleness. Current rows keep the single-row
  *  toggle; a lone listed insert row removes itself (the listed row, not
  *  the focus row the single path would take). */
 const runRowDelete = useDraftRowDelete<DataRowRef>(() => ({
   rowIdAt: (rowIndex) => resolveDisplayRow(rowIndex),
   deleteOne: (ref) => removeRowsByRefs([ref]),
   restoreOne: (ref) => {
-    const row = liveIndexOf(ref)
+    const row = currentIndexOf(ref)
     if (row !== null) edit.unstageDelete(row)
   },
   deletedOf: (ref) => {
-    const row = liveIndexOf(ref)
+    const row = currentIndexOf(ref)
     return row !== null && edit.deletedRows.value.has(row)
   },
   deleteMany: (refs) => removeRowsByRefs(refs),
@@ -1335,9 +1162,9 @@ const droppedRows = ref(0)
 const metadataReadonly = ref(false)
 const metadataError = ref('')
 
-// Readout footer entries, priority order: the last apply failure, the
-// rows a replacing load dropped, the stopped apply, the read-only
-// word, the executed SQL — first non-empty wins, one line at a time.
+// Readout entries, priority order: the last apply failure, the rows a
+// replacing load dropped, the stopped apply, the read-only word, the
+// executed SQL — the first non-empty one reads in the window footer.
 const readoutEntries = computed<ReadoutEntry[]>(() => [
   { text: edit.applyError.value ?? '', tone: 'error' },
   {
@@ -1354,6 +1181,8 @@ const readoutEntries = computed<ReadoutEntry[]>(() => [
   { text: appliedNotice.value },
   { text: result.value?.sql ?? '' },
 ])
+
+useTabReadout(props.tab.id, readoutEntries)
 
 // Pending rows, not buffer size: a staged delete must also clear the
 // dropped-rows notice.
@@ -1404,11 +1233,11 @@ function commitPageJump(): void {
   if (!Number.isNaN(target) && target !== page.value) goPage(target)
 }
 
-// The bottom dock overlays the shell's lower edge. Query tabs honor it
-// with their split clamp; this tab has no internal split, so the whole
-// tab yields — rows and the footer stay clear of the dock band instead
-// of hiding under it.
-const dockInset = computed(() => (workspace.bottomOpen ? workspace.bottomHeight : 0))
+// The value editor overlays the shell's lower edge; how much bottom
+// strip it clears is derived per active tab in the store — for this
+// page that strip is the verb bar alone (the run's result reads in
+// the window footer), and the grid's own scrollbar rides the panel's
+// top edge.
 
 onMounted(async () => {
   try {
@@ -1424,17 +1253,14 @@ onMounted(async () => {
     // carries the authoritative column list; the footer names the loss.
     metadataReadonly.value = true
     metadataError.value =
-      error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+      errorMessage(error)
   }
   await load()
 })
 </script>
 
 <template>
-  <div
-    class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card"
-    :style="{ paddingBottom: dockInset + 'px' }"
-  >
+  <div class="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card">
     <!-- filter row: the field alone; every action lives in the row
          right below it (Navicat placement — the completion popup may
          cover that row briefly, which is fine: acting on the buttons
@@ -1459,7 +1285,7 @@ onMounted(async () => {
          buttons join a group; selection-scoped verbs stay in context
          menus. Every item holds its size — nothing appears on demand -->
     <div
-      class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border px-2 py-0.5"
+      class="flex shrink-0 items-center gap-2 overflow-x-auto border-b border-border bg-muted px-2 py-0.5"
       :class="loading ? 'relative z-30' : ''"
     >
       <!-- query group: Run is the tab's primary action; a load slow
@@ -1504,51 +1330,26 @@ onMounted(async () => {
       <div class="h-4 w-px shrink-0 bg-border" />
 
       <!-- export: data leaving the app, not a view toggle on the
-           result set -->
+           result set. The button opens the export window directly —
+           format and options live in the window, not in a menu. -->
       <div class="flex items-center gap-0.5">
         <UiButton
           variant="ghost"
           size="sm"
           class="h-6"
           :disabled="loading"
-          @mousedown.stop
-          @click="onExportClick"
+          @click="openExportWizard"
         >
           <FileOutput class="size-3" />
           {{ t('export.menuTitle') }}
         </UiButton>
-        <UiPopoverMenu
-          :open="!!exportMenu"
-          :x="exportMenu?.x ?? 0"
-          :y="exportMenu?.y ?? 0"
-          @close="exportMenu = null"
-        >
-          <UiPopoverItem
-            v-for="entry in [
-              { key: 'csv', format: 'csv' },
-              { key: 'json', format: 'json' },
-            ]"
-            :key="entry.key"
-            :disabled="exportAllDisabled"
-            @click="exportAll(entry.format as ExportFormat)"
-          >
-            {{ t(`export.${entry.key}`) }}
-          </UiPopoverItem>
-          <UiPopoverItem @click="showPlannedNotice()">
-            {{ t('export.xlsx') }}
-            <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-              {{ t('editorMenu.planned') }}
-            </span>
-          </UiPopoverItem>
-          <div class="mx-2 my-1 h-px bg-border" />
-          <UiPopoverItem @click="exportWizard = true; exportMenu = null">
-            {{ t('export.advanced') }}
-          </UiPopoverItem>
-        </UiPopoverMenu>
       </div>
     </div>
 
-    <div class="flex min-h-0 flex-1">
+    <div
+      class="flex min-h-0 flex-1"
+      :style="workspace.valueEditorOpen ? { marginBottom: workspace.valueEditorHeight + 'px' } : undefined"
+    >
       <!-- column visibility panel: left edge, full table height —
            stays open while adjusting, never covers the grid -->
       <ColumnPanel
@@ -1576,12 +1377,12 @@ onMounted(async () => {
           :instance="dataGrid"
           :columns="result.columns"
           :rows="displayRows"
+          data-region="canvas"
           :cell-editor="dateCellEditor"
           :sort="sort"
           :hidden-columns="hiddenColumnsList"
           :pinned-columns="pinnedColumnsList"
           :column-order="columnOrder"
-          :data-epoch="pageEpoch + insertEpoch"
           :scroll-reset-epoch="scrollEpoch"
           :changed-cells="changedCells"
           :deleted-rows="edit.deletedRows.value"
@@ -1631,7 +1432,7 @@ onMounted(async () => {
          same grouping: row verbs | commit verbs); the staged counts
          sit beside their verbs, and the result's stats and pager
          sit at the right — a read-only table's bar carries the view
-         line alone. The footer below stays a pure readout. -->
+         line alone. -->
     <!-- the write verb bar: the row verbs and the commit group live
          on the shared bar (the structure tab's bar — one grammar); the
          counts' breakdown and the view line (stats, pager) are this
@@ -1639,7 +1440,6 @@ onMounted(async () => {
     <UiVerbBar
       v-if="result"
       :contract="editable ? contract : undefined"
-      :undoable="editable"
       :class="loading ? 'relative z-30' : ''"
     >
       <template v-if="editable" #row-verbs>
@@ -1665,28 +1465,24 @@ onMounted(async () => {
           {{ t('cellMenu.deleteRow') }}
         </UiButton>
       </template>
-      <template v-if="editable" #counts>
-        <span
-          v-if="edit.pending.value.rows > 0"
-          class="flex items-center gap-1.5 font-mono font-medium text-2xs text-foreground"
-        >
-          <template v-if="pendingModified > 0">
-            {{ t('edit.modified', { rows: pendingModified.toLocaleString() }) }}
-          </template>
-          <template v-if="pendingModified > 0 && edit.pending.value.deleted > 0"> · </template>
-          <template v-if="edit.pending.value.deleted > 0">
-            {{ t('edit.deleted', { rows: edit.pending.value.deleted.toLocaleString() }) }}
-          </template>
-          <template v-if="edit.pending.value.inserted > 0 && (pendingModified > 0 || edit.pending.value.deleted > 0)">
-            ·
-          </template>
-          <template v-if="edit.pending.value.inserted > 0">
-            {{ t('edit.inserted', { rows: edit.pending.value.inserted.toLocaleString() }) }}
-          </template>
-        </span>
-      </template>
 
       <template #append>
+        <!-- The value editor's persistent button: a surface verb on
+             the read side — its own group past the commit verbs, never
+             inside the row verbs. The button reads the panel's state
+             (accent while open) and the press toggles it. -->
+        <div v-if="editable" class="h-4 w-px shrink-0 bg-border" />
+        <UiButton
+          variant="ghost"
+          size="sm"
+          class="h-6"
+          :pressed="workspace.valueEditorOpen"
+          :disabled="loading || applyBusy"
+          @click="workspace.pressValueEditor()"
+        >
+          <SquarePen class="size-3" />
+          {{ t('workspace.valueTab') }}
+        </UiButton>
       <!-- the result's view line: the stats and the pager sit to the
            verbs' right; the footer below keeps the pure readouts -->
       <div
@@ -1750,15 +1546,10 @@ onMounted(async () => {
       </template>
     </UiVerbBar>
 
-    <!-- readout footer: resident — the executed-SQL text and the
-         apply-failure lines; the stats and the pager live on the verb
-         bar above -->
-    <UiReadoutBar resident :entries="readoutEntries" />
-
     <!-- busy overlay: covers the whole tab (filter bar included — no
          re-running mid-query), not just the grid — any long task in
          this tab can raise it. The action row sits above it (z-30):
-         Stop is the one live button there, every query verb is
+         Stop is the one enabled button there, every query verb is
          disabled while loading. The apply overlay below covers the
          row too — a transaction owns the tab exclusively -->
     <UiOverlay v-if="loadingPaint">
@@ -1784,15 +1575,15 @@ onMounted(async () => {
       </button>
     </UiOverlay>
 
-    <!-- cell context menu: the mechanism renders the declared entries —
-         relation jumps lead, staging actions follow, the planned
-         copy/filter groups sit in submenus. A pick after a page
-         swap is stale and voids itself (the renderer's epoch test). -->
+    <!-- cell context menu: the factory's entries in the grammar's
+         section order; the filter group sits in a submenu. A pick
+         after a page swap voids itself — the renderer's epoch test,
+         and the paste re-tests across its clipboard read. -->
     <DraftCellMenu
       :entries="dataMenuEntries"
-      :scope="dataMenu"
+      :scope="dataMenuScope"
       :stale="dataMenuStale"
-      @close="dataMenu = null"
+      @close="dataMenuScope = null"
     />
 
     <!-- header menu (right-clicked column): the sort segment first —
@@ -1817,36 +1608,38 @@ onMounted(async () => {
         </button>
       </div>
       <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem @click="copyColumnName(headerMenu?.column ?? '')">
-        <Copy class="size-2.5 shrink-0" />
-        {{ t('headerMenu.copyName') }}
-      </UiPopoverItem>
-      <UiPopoverItem @click="hideColumn(headerMenu?.column ?? '')">
-        <EyeOff class="size-2.5 shrink-0" />
-        {{ t('headerMenu.hide') }}
-      </UiPopoverItem>
-      <UiPopoverItem
-        @click="togglePin(headerMenu?.column ?? ''); headerMenu = null"
-      >
-        <component :is="menuColumnPinned ? PinOff : Pin" class="size-2.5 shrink-0" />
-        {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
-      </UiPopoverItem>
+      <DropdownMenuItem as-child @select="copyColumnName(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <Copy class="size-2.5 shrink-0" />
+          {{ t('headerMenu.copyName') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
+      <DropdownMenuItem as-child @select="hideColumn(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <EyeOff class="size-2.5 shrink-0" />
+          {{ t('headerMenu.hide') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
+      <DropdownMenuItem as-child @select="togglePin(headerMenu?.column ?? '')">
+        <UiPopoverItem>
+          <component :is="menuColumnPinned ? PinOff : Pin" class="size-2.5 shrink-0" />
+          {{ menuColumnPinned ? t('headerMenu.unfreeze') : t('headerMenu.freeze') }}
+        </UiPopoverItem>
+      </DropdownMenuItem>
       <div class="mx-1.5 my-0.5 border-t border-border" />
-      <UiPopoverItem
-        v-if="!headerMenu?.fromPanel"
-        class="cursor-default text-muted-foreground/60"
-        @click="showPlannedNotice()"
-      >
-        <Filter class="size-2.5 shrink-0" />
-        {{ t('headerMenu.filter') }}
-        <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
-          {{ t('editorMenu.planned') }}
-        </span>
-      </UiPopoverItem>
+      <DropdownMenuItem v-if="!headerMenu?.fromPanel" as-child @select="showPlannedNotice()">
+        <UiPopoverItem muted>
+          <Filter class="size-2.5 shrink-0" />
+          {{ t('headerMenu.filter') }}
+          <span class="ml-auto shrink-0 text-3xs text-muted-foreground/60">
+            {{ t('editorMenu.planned') }}
+          </span>
+        </UiPopoverItem>
+      </DropdownMenuItem>
     </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->
-    <FKCellWindow
+    <ForeignKeyRowsWindow
       v-if="dialogTarget"
       :connection-id="dialogTarget.connectionId"
       :schema="dialogTarget.schema"
@@ -1932,25 +1725,17 @@ onMounted(async () => {
 
     <!-- apply failure: transient announcement (footer keeps the record) -->
     <UiToast v-if="applyToast" :message="edit.applyError.value" @close="applyToast = false" />
-    <!-- export completion / failure: the saved file is its own
-         durable record; this only announces the row count -->
-    <UiToast
-      v-if="exportNotice"
-      :message="exportNotice.message"
-      :tone="exportNotice.tone"
-      @close="exportNotice = null"
-    />
 
-    <!-- advanced export: scope (all/loaded), format, encoding options -->
+    <!-- export: format, encoding options, and the destination over a
+         fixed footer stage -->
     <ExportWindow
       v-if="exportWizard"
       :connection-id="tab.connectionId"
       :schema="tab.schema"
       :table="tab.table"
-      :where="whereText"
-      :order="effectiveOrder()"
-      :loaded="loadedExportContext"
-      @notice="exportNotice = $event"
+      :where="exportSnapshot.where"
+      :order="exportSnapshot.order"
+      :tab-id="tab.id"
       @close="exportWizard = false"
     />
   </div>

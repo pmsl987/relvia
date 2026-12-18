@@ -11,6 +11,7 @@
 
 import type { ForeignKeyMeta } from '@/api/metadata'
 import { sameActionWords } from '@/lib/foreignKeyActions'
+import { nameKeyedDiff } from './diffWalk'
 
 export interface StructureDraftForeignKey {
   id: number
@@ -21,7 +22,7 @@ export interface StructureDraftForeignKey {
   /** The reference cell's free text — the single editor. */
   referenceText: string
   /** The staged action word ('restrict' | 'cascade' | 'set null' |
-   *  'no action') or '' (untouched — carry the live value). */
+   *  'no action') or '' (untouched — carry the current value). */
   onUpdate: string
   onDelete: string
   /** A staged delete (a brand-new row leaves outright). */
@@ -41,43 +42,32 @@ export type ForeignKeyChange =
   | { kind: 'redefine'; origin: string; fk: StructureDraftForeignKey; fields: ForeignKeyField[] }
 
 /** The actions compare through the shared synonym rule; an untouched
- *  side ('' — the live value carries) never reads as a change. The
- *  staged words are the lowercase set, the live side the server's own
+ *  side ('' — the current value carries) never reads as a change. The
+ *  staged words are the lowercase set, the current side the server's own
  *  spellings. */
-function sameAction(live: string, staged: string): boolean {
-  return staged === '' || sameActionWords(live, staged)
+function sameAction(current: string, staged: string): boolean {
+  return staged === '' || sameActionWords(current, staged)
 }
 
 export function diffForeignKeys(
   original: ForeignKeyMeta[],
   draft: StructureDraftForeignKey[],
 ): ForeignKeyChange[] {
-  const liveByName = new Map(original.map((constraint) => [constraint.name, constraint]))
-  const changes: ForeignKeyChange[] = []
-  const claimed = new Set<string>()
-
-  for (const row of draft) {
-    if (row.origin === null) {
-      changes.push({ kind: 'add', fk: row })
-      continue
-    }
-    const live = liveByName.get(row.origin)
-    if (!live) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(row.origin)
-    const fields: ForeignKeyField[] = []
-    if (row.name.trim() !== row.origin) fields.push('name')
-    if (JSON.stringify(row.columns) !== JSON.stringify(live.columns)) fields.push('columns')
-    if (row.referenceText !== `${live.ref_table}(${live.ref_columns.join(', ')})`) fields.push('reference')
-    if (!sameAction(live.on_update, row.onUpdate)) fields.push('on_update')
-    if (!sameAction(live.on_delete, row.onDelete)) fields.push('on_delete')
-    if (fields.length > 0) {
-      changes.push({ kind: 'redefine', origin: row.origin, fk: row, fields })
-    }
-  }
-  for (const constraint of original) {
-    if (!claimed.has(constraint.name)) {
-      changes.push({ kind: 'drop', origin: constraint.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<ForeignKeyChange, ForeignKeyMeta, StructureDraftForeignKey, ForeignKeyField>({
+    original,
+    draft,
+    addOf: (fk) => ({ kind: 'add', fk }),
+    fieldsOf: (current, row): ForeignKeyField[] => {
+      const fields: ForeignKeyField[] = []
+      if (row.name.trim() !== row.origin) fields.push('name')
+      if (JSON.stringify(row.columns) !== JSON.stringify(current.columns)) fields.push('columns')
+      if (row.referenceText !== `${current.ref_table}(${current.ref_columns.join(', ')})`) fields.push('reference')
+      if (!sameAction(current.on_update, row.onUpdate)) fields.push('on_update')
+      if (!sameAction(current.on_delete, row.onDelete)) fields.push('on_delete')
+      return fields
+    },
+    changeOf: (origin, fk, _current, fields) =>
+      fields.length > 0 ? { kind: 'redefine', origin, fk, fields } : null,
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+  })
 }

@@ -1,19 +1,38 @@
 <script setup lang="ts">
 /**
- * The date cell-panel: a dumb month calendar positioned under the
- * editing cell by its host (which teleports it out of the clipped
- * grid cell and supplies the coordinates). The host owns focus
- * discipline — every calendar press is mousedown.prevent, so the edit
+ * The date cell-panel: a month calendar positioned under the editing
+ * cell by its host (which teleports it out of the clipped grid cell
+ * and supplies the coordinates). The month grid — weekday glyphs,
+ * Monday-first weeks, fixed six rows, the selection and today marks —
+ * is the reka Calendar primitive; the wrapper keeps the host's focus
+ * discipline (every calendar press is mousedown.prevent, so the edit
  * input never blurs and the session survives the whole visit; the
- * calendar itself never takes the keyboard (arrows stay with the
- * input). The datetime time row is the one deliberate exception: it
- * is an input, it takes focus and keys, and the host's blur
- * tolerance keeps the session alive across the visit.
+ * calendar never takes the keyboard — arrows stay with the input).
+ * Out-of-month padding renders as the old blank squares: hidden and
+ * disabled, so a stray press cannot pick a day the header does not
+ * name. The datetime time row is the one deliberate exception: it is
+ * an input, it takes focus and keys, and the host's blur tolerance
+ * keeps the session alive across the visit.
  */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
-import { monthMatrix } from './calendarGrid'
+import {
+  CalendarCell,
+  CalendarCellTrigger,
+  CalendarGrid,
+  CalendarGridBody,
+  CalendarGridHead,
+  CalendarGridRow,
+  CalendarHeadCell,
+  CalendarHeader,
+  CalendarHeading,
+  CalendarNext,
+  CalendarPrev,
+  CalendarRoot,
+} from 'reka-ui'
+import { parseDate, CalendarDate } from '@internationalized/date'
+import type { DateValue } from 'reka-ui'
 import { parseDateInput } from '@/lib/dateInput'
 
 const props = withDefaults(
@@ -37,7 +56,7 @@ const props = withDefaults(
 )
 const emit = defineEmits<{
   pick: [dateText: string]
-  /** The row's live text — the host merges it while it parses. */
+  /** The row's current text — the host merges it while it parses. */
   timeInput: [timeText: string]
   /** Enter/Tab in the row: the host returns focus to the cell input. */
   timeDone: []
@@ -47,32 +66,34 @@ const emit = defineEmits<{
 
 const { locale, t } = useI18n()
 
-const view = ref({ year: props.initialYear, month: props.initialMonth })
-
-function nav(delta: number): void {
-  const next = new Date(view.value.year, view.value.month - 1 + delta, 1)
-  view.value = { year: next.getFullYear(), month: next.getMonth() + 1 }
-}
-
-const weeks = computed(() => monthMatrix(view.value.year, view.value.month))
-const header = computed(
-  () => `${view.value.year}-${String(view.value.month).padStart(2, '0')}`,
+// The primitive's view month, driven as a controlled placeholder: the
+// numeric header reads it, and the out-of-month disable rule compares
+// against it. The panel mounts per edit session, so the opening
+// month is simply the ref's initial value. The values cross into
+// reka's DateValue with a no-op cast: reka re-exports the library's
+// type, but the class's private-brand identity does not unify across
+// reka's pre-built declarations under vue-tsc, so the two direct
+// bindings below carry an `as any` at the boundary.
+const viewMonth = ref<DateValue>(
+  new CalendarDate(props.initialYear, props.initialMonth, 1) as DateValue,
 )
 
-// Monday-first labels — the header stays numeric, so these are the
-// panel's only locale-conditional glyphs.
-const weekdayLabels = computed(() =>
-  locale.value === 'zh'
-    ? ['一', '二', '三', '四', '五', '六', '日']
-    : ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'],
+const selectedValue = computed<DateValue | undefined>(() =>
+  props.selected ? (parseDate(props.selected) as DateValue) : undefined,
 )
 
-function dayText(day: number): string {
-  return `${header.value}-${String(day).padStart(2, '0')}`
+const headerText = computed(
+  () =>
+    `${String(viewMonth.value.year).padStart(4, '0')}-${String(viewMonth.value.month).padStart(2, '0')}`,
+)
+
+/** Out-of-view padding days are not real picks. */
+function disableOutsideView(date: DateValue): boolean {
+  return date.month !== viewMonth.value.month || date.year !== viewMonth.value.year
 }
 
-function pick(day: number): void {
-  emit('pick', dayText(day))
+function onPick(date: DateValue | undefined): void {
+  if (date) emit('pick', date.toString())
 }
 
 // The calendar presses never steal focus; the time row's press must
@@ -102,53 +123,77 @@ function revertRow(): void {
     class="absolute z-40 w-max rounded-md border border-border bg-popover/90 p-1 shadow-2 backdrop-blur-md"
     @mousedown="guardMousedown"
   >
-    <div class="flex items-center p-1">
-      <button
-        type="button"
-        class="flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-        :title="t('datePanel.prevMonth')"
-        @click="nav(-1)"
-      >
-        <ChevronLeft class="size-2.5" />
-      </button>
-      <span class="min-w-16 text-center font-mono text-3xs text-foreground">
-        {{ header }}
-      </span>
-      <button
-        type="button"
-        class="flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
-        :title="t('datePanel.nextMonth')"
-        @click="nav(1)"
-      >
-        <ChevronRight class="size-2.5" />
-      </button>
-    </div>
-    <div class="grid grid-cols-7 gap-0.5">
-      <span
-        v-for="label in weekdayLabels"
-        :key="label"
-        class="flex h-6 w-6 items-center justify-center text-3xs text-muted-foreground"
-      >
-        {{ label }}
-      </span>
-      <template v-for="(week, weekIndex) in weeks" :key="weekIndex">
-        <template v-for="(cell, dayIndex) in week" :key="dayIndex">
-          <button
-            v-if="cell.inMonth"
-            type="button"
-            class="flex h-6 w-6 cursor-pointer items-center justify-center rounded font-mono text-3xs text-foreground hover:bg-foreground/5"
-            :class="[
-              selected === dayText(cell.day) ? 'bg-accent' : '',
-              today === dayText(cell.day) ? 'font-semibold' : '',
-            ]"
-            @click="pick(cell.day)"
-          >
-            {{ cell.day }}
-          </button>
-          <span v-else class="h-6 w-6"></span>
-        </template>
-      </template>
-    </div>
+    <!-- The wrapper guard keeps input focus on every calendar press,
+         so the primitive's day buttons never take focus or the
+         keyboard; selection still runs on the click. -->
+    <CalendarRoot
+      v-slot="{ weekDays, grid }"
+      :model-value="selectedValue"
+      prevent-deselect
+      :week-starts-on="1"
+      fixed-weeks
+      :weekday-format="locale === 'zh' ? 'narrow' : 'short'"
+      :locale="locale"
+      :placeholder="viewMonth as any"
+      :is-date-disabled="disableOutsideView"
+      @update:placeholder="viewMonth = $event"
+      @update:model-value="onPick"
+    >
+      <CalendarHeader class="flex items-center p-1">
+        <CalendarPrev
+          class="flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          :aria-label="t('datePanel.prevMonth')"
+          :title="t('datePanel.prevMonth')"
+        >
+          <ChevronLeft class="size-2.5" />
+        </CalendarPrev>
+        <!-- The numeric heading keeps the panel's old face; the
+             primitive's own full label stays the screen-reader text -->
+        <CalendarHeading class="min-w-16 text-center font-mono text-3xs text-foreground">
+          {{ headerText }}
+        </CalendarHeading>
+        <CalendarNext
+          class="flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+          :aria-label="t('datePanel.nextMonth')"
+          :title="t('datePanel.nextMonth')"
+        >
+          <ChevronRight class="size-2.5" />
+        </CalendarNext>
+      </CalendarHeader>
+      <!-- The wrapper layers render display:contents so the head and
+           day cells flow as the 7-column grid's direct children -->
+      <CalendarGrid class="grid grid-cols-7 gap-0.5">
+        <CalendarGridHead class="contents">
+          <CalendarGridRow class="contents">
+            <CalendarHeadCell
+              v-for="wd in weekDays"
+              :key="wd"
+              class="flex h-6 w-6 items-center justify-center text-3xs text-muted-foreground"
+            >
+              {{ wd }}
+            </CalendarHeadCell>
+          </CalendarGridRow>
+        </CalendarGridHead>
+        <CalendarGridBody class="contents">
+          <CalendarGridRow v-for="(week, wi) in grid[0].rows" :key="wi" class="contents">
+            <CalendarCell
+              v-for="date in week"
+              :key="date.toString()"
+              :date="date"
+              class="flex h-6 w-6 items-center justify-center"
+            >
+              <CalendarCellTrigger
+                :day="date"
+                :month="viewMonth as any"
+                class="flex h-6 w-6 cursor-pointer items-center justify-center rounded font-mono text-3xs text-foreground outline-none hover:bg-foreground/5 data-[selected]:bg-accent data-[today]:font-semibold data-[disabled]:cursor-default data-[disabled]:invisible data-[disabled]:pointer-events-none"
+              >
+                {{ date.day }}
+              </CalendarCellTrigger>
+            </CalendarCell>
+          </CalendarGridRow>
+        </CalendarGridBody>
+      </CalendarGrid>
+    </CalendarRoot>
     <div class="mt-1 border-t border-border pt-1">
       <button
         type="button"

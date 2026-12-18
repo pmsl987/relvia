@@ -6,15 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
-// columnDefinition is one live column read whole: every attribute a
+// columnDefinition is one current column read whole: every attribute a
 // full-definition ALTER must re-name to survive. MODIFY drops what it
 // does not carry — auto_increment, collation, on-update clauses — so
 // the plan reads them all and re-emits them.
@@ -52,7 +53,7 @@ func (definition *columnDefinition) generated() bool {
 		definition.GenerationExpression != ""
 }
 
-// columnDefinitions reads the table's live columns with every
+// columnDefinitions reads the table's current columns with every
 // definition attribute, in ordinal order. All structure reads and
 // writes go through one pinned pool connection: session state (the
 // sql_mode the quoting dialect probes) stays consistent from probe to
@@ -100,7 +101,7 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 		}
 	}
 	if spatial {
-		srids, err := conn.liveSrids(ctx, pooled, schema, table)
+		srids, err := conn.currentSrids(ctx, pooled, schema, table)
 		if err != nil {
 			return nil, err
 		}
@@ -111,13 +112,12 @@ func (conn *Conn) columnDefinitions(ctx context.Context, pooled *sql.Conn, schem
 	return definitions, nil
 }
 
-// liveSrids reads the SRID attributes of the table's spatial columns
+// currentSrids reads the SRID attributes of the table's spatial columns
 // from SHOW CREATE TABLE.
-func (conn *Conn) liveSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
-	row := pooled.QueryRowContext(ctx, "SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
-	var name, ddl string
-	if err := row.Scan(&name, &ddl); err != nil {
-		return nil, conn.wrapQueryError(err)
+func (conn *Conn) currentSrids(ctx context.Context, pooled *sql.Conn, schema, table string) (map[string]int, error) {
+	ddl, err := conn.showCreateTable(ctx, pooled, schema, table)
+	if err != nil {
+		return nil, err
 	}
 	srids := map[string]int{}
 	for _, line := range strings.Split(ddl, "\n") {
@@ -134,10 +134,10 @@ func (conn *Conn) liveSrids(ctx context.Context, pooled *sql.Conn, schema, table
 
 // --- planning ---------------------------------------------------------
 
-// livePrimaryKey reads the PRIMARY index's member columns in order
+// currentPrimaryKey reads the PRIMARY index's member columns in order
 // (the index list is the authoritative spelling; column_key marks
 // only speak membership). Empty = no primary key.
-func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, table string) ([]string, error) {
+func (conn *Conn) currentPrimaryKey(ctx context.Context, pooled *sql.Conn, schema, table string) ([]string, error) {
 	rows, err := pooled.QueryContext(ctx, `
 		SELECT column_name
 		FROM information_schema.statistics
@@ -160,51 +160,51 @@ func (conn *Conn) livePrimaryKey(ctx context.Context, pooled *sql.Conn, schema, 
 }
 
 // pkPlan is the primary-key change the draft asks for, resolved
-// against the live key. The draft's marked rows are the intended key
-// in draft order; the live key's surviving members — a claimed member
+// against the current key. The draft's marked rows are the intended key
+// in draft order; the current key's surviving members — a claimed member
 // carries its final name, a dropped member leaves with its column —
 // are the key it would replace. Equal member lists need no clause;
 // one ALTER carries the key clauses and the column clauses together,
-// so placement is the clause order's only concern. Seats is the key's
+// so placement is the clause order's only concern. Members is the key's
 // final membership either way (the auto_increment membership union
 // reads it whether or not the key itself changes).
 type pkPlan struct {
-	drop  bool     // a DROP PRIMARY KEY clause is part of the ALTER
-	add   []string // the new key's member columns, draft order; nil = no clause
-	seats []string // the key's final members (the draft's intended key)
+	drop    bool     // a DROP PRIMARY KEY clause is part of the ALTER
+	add     []string // the new key's member columns, draft order; nil = no clause
+	members []string // the key's final members (the draft's intended key)
 }
 
-// primaryKeyChange resolves the draft's key intent against the live
+// primaryKeyChange resolves the draft's key intent against the current
 // key. An auto_increment column must be a key member in the target
 // definition for as long as it exists — the server refuses the whole
 // ALTER otherwise (the 1075 refusal), a locally provable failure.
-func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.StructureDraft) (pkPlan, error) {
+func primaryKeyChange(current []columnDefinition, currentPK []string, draft domain.StructureDraft) (pkPlan, error) {
 	claimed := make(map[string]domain.StructureColumn, len(draft.Columns))
 	for _, column := range draft.Columns {
 		if column.Origin != "" {
 			claimed[column.Origin] = column
 		}
 	}
-	surviving := make([]string, 0, len(livePK))
-	for _, member := range livePK {
+	surviving := make([]string, 0, len(currentPK))
+	for _, member := range currentPK {
 		if row, ok := claimed[member]; ok {
 			surviving = append(surviving, strings.TrimSpace(row.Name))
 		}
 	}
 	add := orderedPrimaryColumns(draft)
-	if sameStrings(surviving, add) {
-		return pkPlan{seats: add}, nil
+	if slices.Equal(surviving, add) {
+		return pkPlan{members: add}, nil
 	}
 
-	member := make(map[string]bool, len(livePK))
-	for _, name := range livePK {
+	member := make(map[string]bool, len(currentPK))
+	for _, name := range currentPK {
 		member[name] = true
 	}
-	for index := range live {
-		if !member[live[index].Name] || !strings.Contains(live[index].Extra, "auto_increment") {
+	for index := range current {
+		if !member[current[index].Name] || !strings.Contains(current[index].Extra, "auto_increment") {
 			continue
 		}
-		row, ok := claimed[live[index].Name]
+		row, ok := claimed[current[index].Name]
 		if !ok {
 			continue // the column drops with its key membership
 		}
@@ -213,13 +213,13 @@ func primaryKeyChange(live []columnDefinition, livePK []string, draft domain.Str
 		// nothing refuses.
 		if !row.Primary && row.AutoIncrement != "off" {
 			return pkPlan{}, planConflict(domain.StructureReasonPkAutoIncrement,
-				"the auto_increment column must stay a primary-key column: "+live[index].Name,
-				map[string]any{"column": live[index].Name})
+				"the auto_increment column must stay a primary-key column: "+current[index].Name,
+				map[string]any{"column": current[index].Name})
 		}
 	}
 
-	drop := len(livePK) > 0 && len(surviving) > 0
-	return pkPlan{drop: drop, add: add, seats: add}, nil
+	drop := len(currentPK) > 0 && len(surviving) > 0
+	return pkPlan{drop: drop, add: add, members: add}, nil
 }
 
 // orderedPrimaryColumns reads the intended key order: the draft's
@@ -258,27 +258,15 @@ func orderedPrimaryColumns(draft domain.StructureDraft) []string {
 	return ordered
 }
 
-func sameStrings(one, other []string) bool {
-	if len(one) != len(other) {
-		return false
-	}
-	for index := range one {
-		if one[index] != other[index] {
-			return false
-		}
-	}
-	return true
-}
-
 // structureStep is one planned change before rendering: the draft row
-// paired with the live column it edits (nil for an add), plus a
-// placement intent when the draft's order differs from the live
+// paired with the current column it edits (nil for an add), plus a
+// placement intent when the draft's order differs from the current
 // order — FIRST, or AFTER the named column (final names: renames
 // apply first).
 type structureStep struct {
 	kind          string // domain statement kind
 	column        string // display name
-	live          *columnDefinition
+	current       *columnDefinition
 	draft         domain.StructureColumn
 	positionFirst bool
 	positionAfter string
@@ -303,81 +291,109 @@ func planFailed(reasonCode, detail string, params map[string]any) error {
 	return domain.NewError(domain.ErrCodeStructurePlanFailed, params, detail)
 }
 
-// PlanStructureChange diffs the draft against the table's live state
-// and renders the ALTER statements it would run. The plan is pure
-// review: nothing executes here. The reads run on one pinned pool
-// connection so the session state they see is one session's.
-func (conn *Conn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+// schemaNameCollision reports a new (or renamed) constraint name that
+// collides with a same-kind constraint the run does not release. A
+// name this run frees is available again — the whole-grid drop (an
+// unclaimed current constraint) or a rename's origin drop precedes the
+// add in statement order, and a same-name pair is legal for checks and
+// triggers (unlike foreign keys' 1826). A name a surviving constraint
+// holds collides: the server's own duplicate-name error would land at
+// apply. owners maps every same-kind name of the schema to its owning
+// table — the schema-scope uniqueness gate's catalog. The collision
+// returns the held name and its owner; the caller codes the refusal
+// (its reason_code stays a literal domain constant at the call site).
+func schemaNameCollision[Draft, Current any](
+	owners map[string]string,
+	draft []Draft,
+	current []Current,
+	claimed map[string]bool,
+	originOf func(Draft) (name, origin string),
+	nameOf func(Current) string,
+) (name, owner string, taken bool) {
+	released := make(map[string]bool, len(current))
+	for _, constraint := range current {
+		if !claimed[nameOf(constraint)] {
+			released[nameOf(constraint)] = true
+		}
+	}
+	for _, row := range draft {
+		name, origin := originOf(row)
+		if origin != "" && name != origin {
+			released[origin] = true
+		}
+	}
+	for _, row := range draft {
+		name, origin := originOf(row)
+		if origin != "" && name == origin {
+			continue
+		}
+		if owner, held := owners[name]; held && !released[name] {
+			return name, owner, true
+		}
+	}
+	return "", "", false
+}
+
+// PlanStructureChange diffs the draft against the snapshot the client
+// loaded — the table state the user saw — and renders the ALTER
+// statements it would run. The plan is pure review: nothing executes
+// here, and no table read happens (only session probes: the quoting
+// dialect, the catalog gates), so the same snapshot and draft always
+// render the same statements. The reads the plan no longer does run on
+// one pinned pool connection.
+func (conn *Conn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	pooled, err := conn.db.Conn(ctx)
 	if err != nil {
 		return domain.StructurePlan{}, conn.wrapQueryError(err)
 	}
 	defer pooled.Close()
-	return conn.planStructure(ctx, pooled, schema, table, draft)
+	return conn.planStructure(ctx, pooled, snapshot, draft)
 }
 
-func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
-	backslashEscapes := conn.backslashEscapes(ctx, pooled)
-	var tableType string
-	var tableComment, engine sql.NullString // NULL on a view row
-	err := pooled.QueryRowContext(ctx, `
-		SELECT table_type, table_comment, engine
-		FROM information_schema.tables
-		WHERE table_schema = ? AND table_name = ?`, schema, table).
-		Scan(&tableType, &tableComment, &engine)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.StructurePlan{}, planFailed(domain.StructureReasonTableMissing,
-			"table not found: "+table, map[string]any{"table": table})
-	}
+func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
+	backslashEscapes, err := conn.backslashEscapes(ctx, pooled)
 	if err != nil {
-		return domain.StructurePlan{}, conn.wrapQueryError(err)
+		return domain.StructurePlan{}, err
 	}
-	if tableType != "BASE TABLE" {
-		return domain.StructurePlan{}, planFailed(domain.StructureReasonNotBaseTable,
-			"not a base table: "+table, map[string]any{"table": table})
-	}
+	base := snapshotToInputs(snapshot)
+	schema, table := snapshot.Schema, snapshot.Table
 
-	live, err := conn.columnDefinitions(ctx, pooled, schema, table)
+	steps, err := structureSteps(base.columns, draft, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	primaryKey, err := conn.livePrimaryKey(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	indexes, err := conn.indexDefinitions(ctx, pooled, schema, table)
-	if err != nil {
-		return domain.StructurePlan{}, err
-	}
-	foreignKeys, err := conn.foreignKeyDefinitions(ctx, pooled, schema, table)
-	if err != nil {
+	if err := simulateNameEvolution(steps, base.columns); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
-	steps, commentValue, err := structureSteps(live, draft, tableComment.String)
+	pk, err := primaryKeyChange(base.columns, base.primaryKey, draft)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := simulateNameEvolution(steps, live); err != nil {
-		return domain.StructurePlan{}, err
-	}
-
-	pk, err := primaryKeyChange(live, primaryKey, draft)
+	indexChangePlan, err := indexChanges(base.indexes, draft.Indexes, base.tableOptions.engine, base.columns, steps, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	indexChangePlan, err := indexChanges(indexes, draft.Indexes, engine.String, live, steps, backslashEscapes)
+	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, base.tableOptions.engine, base.foreignKeys, base.columns, draft.ForeignKeys, steps)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	foreignKeyChangePlan, err := conn.foreignKeyChanges(ctx, pooled, schema, table, engine.String, foreignKeys, live, draft.ForeignKeys, steps)
+	checkChangePlan, err := conn.checkChanges(ctx, pooled, schema, base.checks, draft.Checks, backslashEscapes)
 	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := simulateIndexNameEvolution(indexes, draft.Indexes); err != nil {
+	triggerChangePlan, err := conn.triggerChanges(ctx, pooled, schema, table, base.triggers, draft.Triggers)
+	if err != nil {
 		return domain.StructurePlan{}, err
 	}
-	if err := autoIncrementSeatCheck(live, pk, indexes, draft.Indexes, steps); err != nil {
+	optionClauses, optionTier, err := conn.tableOptionChanges(ctx, pooled, base.tableOptions, draft, backslashEscapes)
+	if err != nil {
+		return domain.StructurePlan{}, err
+	}
+	if err := simulateIndexNameEvolution(base.indexes, draft.Indexes); err != nil {
+		return domain.StructurePlan{}, err
+	}
+	if err := autoIncrementKeyCheck(base.columns, pk, base.indexes, draft.Indexes, steps); err != nil {
 		return domain.StructurePlan{}, err
 	}
 
@@ -386,36 +402,41 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	// One ALTER carries every clause — the server evaluates them as a
 	// whole, so the run either applies completely or not at all (the
 	// per-statement run's partial application is gone). Clause order
-	// carries two semantic rules: the foreign key drops come before the
-	// column and index drops (the columns grid's drop verb may follow),
-	// and the foreign key adds come last (an added constraint may
-	// reference columns and indexes this same ALTER creates).
+	// carries two semantic rules: the constraint drops come before the
+	// column and index drops (a dropped constraint releases its
+	// columns for the columns grid's drop verb), and the constraint
+	// adds come last (a check validates the final column state; a
+	// foreign key may reference columns and indexes this same ALTER
+	// creates — the foreign key adds stay the very last).
 	clauses := make([]string, 0, len(steps)+3)
 	if len(foreignKeyChangePlan.drop) > 0 {
 		clauses = append(clauses, foreignKeyChangePlan.drop...)
 	}
+	if len(checkChangePlan.drop) > 0 {
+		clauses = append(clauses, checkChangePlan.drop...)
+	}
 	tier := domain.StructureTierInstant
 	kind := ""
 	for _, step := range steps {
-		if grade := stepTier(step); tierRank(grade) > tierRank(tier) {
+		if grade := stepTier(step, backslashEscapes); tierRank(grade) > tierRank(tier) {
 			tier = grade
 		}
-		seat := ""
+		placement := ""
 		if step.positionFirst {
-			seat = " FIRST"
+			placement = " FIRST"
 		} else if step.positionAfter != "" {
-			seat = " AFTER " + quoteIdent(step.positionAfter)
+			placement = " AFTER " + quoteIdent(step.positionAfter)
 		}
 		switch step.kind {
 		case domain.StructureKindRename:
 			clauses = append(clauses, "CHANGE COLUMN "+quoteIdent(step.draft.Origin)+" "+
-				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
+				quoteIdent(step.draft.Name)+" "+renderColumnDefinition(step.draft, step.current, backslashEscapes)+placement)
 		case domain.StructureKindModify:
 			clauses = append(clauses, "MODIFY COLUMN "+quoteIdent(step.draft.Name)+" "+
-				renderColumnDefinition(step.draft, step.live, backslashEscapes)+seat)
+				renderColumnDefinition(step.draft, step.current, backslashEscapes)+placement)
 		case domain.StructureKindAdd:
 			clauses = append(clauses, "ADD COLUMN "+quoteIdent(step.draft.Name)+" "+
-				renderColumnDefinition(step.draft, nil, backslashEscapes)+seat)
+				renderColumnDefinition(step.draft, nil, backslashEscapes)+placement)
 		case domain.StructureKindDrop:
 			clauses = append(clauses, "DROP COLUMN "+quoteIdent(step.column))
 		}
@@ -448,7 +469,7 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	}
 	// Secondary-index clauses: all instant (online, reversible, no
 	// rebuild) — drops, then renames, then adds. The foreign key
-	// drops already seated ahead (see the clause order rules above).
+	// drops already placed ahead (see the clause order rules above).
 	if indexClauses := indexChangePlan.clauses(); len(indexClauses) > 0 {
 		clauses = append(clauses, indexClauses...)
 		if kind == "" {
@@ -458,10 +479,36 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	if len(foreignKeyChangePlan.drop) > 0 && kind == "" {
 		kind = domain.StructureKindDrop
 	}
-	if commentValue != nil {
-		clauses = append(clauses, "COMMENT="+quoteString(*commentValue, backslashEscapes))
+	if len(checkChangePlan.drop) > 0 && kind == "" {
+		kind = domain.StructureKindDrop
+	}
+	// Table options: engine, counter, charset, collation, row format,
+	// comment — a fixed internal order, placed where the table comment
+	// always sat (before the check clauses). An engine or row-format
+	// clause rebuilds the table; the rest are metadata edits.
+	if len(optionClauses) > 0 {
+		clauses = append(clauses, optionClauses...)
+		if tierRank(tier) < tierRank(optionTier) {
+			tier = optionTier
+		}
 		if kind == "" {
 			kind = domain.StructureKindModify
+		}
+	}
+	// Check clauses sit just before the foreign key adds: an ALTER
+	// CHECK or ADD CHECK validates the same ALTER's final column state.
+	// All instant — the enforcement scan reads the table, it does not
+	// rebuild it.
+	if len(checkChangePlan.alter) > 0 {
+		clauses = append(clauses, checkChangePlan.alter...)
+		if kind == "" {
+			kind = domain.StructureKindModify
+		}
+	}
+	if len(checkChangePlan.add) > 0 {
+		clauses = append(clauses, checkChangePlan.add...)
+		if kind == "" {
+			kind = domain.StructureKindAdd
 		}
 	}
 	if len(foreignKeyChangePlan.add) > 0 {
@@ -474,7 +521,8 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 		}
 	}
 
-	statements := make([]domain.StructureStatement, 0, 1)
+	statements := make([]domain.StructureStatement, 0,
+		1+len(triggerChangePlan.drop)+len(triggerChangePlan.create))
 	if len(clauses) > 0 {
 		// The terminating semicolon ships in the statement text: what
 		// the plan shows is what the user copies away — runnable as-is.
@@ -486,11 +534,30 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 			body = "\n  " + strings.Join(clauses, ",\n  ")
 		}
 		column := table
-		if len(steps) == 1 && commentValue == nil && !pk.drop && len(pk.add) == 0 && indexChangePlan.empty() {
+		if len(steps) == 1 && len(optionClauses) == 0 && !pk.drop && len(pk.add) == 0 &&
+			indexChangePlan.empty() && foreignKeyChangePlan.empty() && checkChangePlan.empty() {
 			column = steps[0].column
 		}
 		statements = append(statements, domain.StructureStatement{
 			Kind: kind, Column: column, Sql: head + body + ";", Tier: tier,
+		})
+	}
+	// The trigger statements follow the ALTER: a CREATE TRIGGER
+	// validates the column references in its body, so this run's
+	// column renames must land first. Drops run before creates (a
+	// released name is retaken, and a PRECEDES reference outlives the
+	// drop); each statement carries its own tier, instant throughout —
+	// trigger DDL touches metadata only.
+	for _, statement := range triggerChangePlan.drop {
+		statements = append(statements, domain.StructureStatement{
+			Kind: domain.StructureKindDrop, Column: statement.name,
+			Sql: statement.sql + ";", Tier: domain.StructureTierInstant,
+		})
+	}
+	for _, statement := range triggerChangePlan.create {
+		statements = append(statements, domain.StructureStatement{
+			Kind: domain.StructureKindAdd, Column: statement.name,
+			Sql: statement.sql + ";", Tier: domain.StructureTierInstant,
 		})
 	}
 
@@ -501,24 +568,24 @@ func (conn *Conn) planStructure(ctx context.Context, pooled *sql.Conn, schema, t
 	}, nil
 }
 
-// structureSteps matches draft rows to live columns and emits the
+// structureSteps matches draft rows to current columns and emits the
 // steps in execution order: modifies and renames in ordinal order,
-// then adds, then drops. A live column no draft row claims is dropped.
-// The second return is the table comment's new value when the draft
-// edits it (nil = untouched).
-func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTableComment string) ([]structureStep, *string, error) {
-	liveByName := make(map[string]*columnDefinition, len(live))
+// then adds, then drops. A current column no draft row claims is
+// dropped. backslashEscapes is the session's quoting dialect: the type
+// text gate must read quoted values the way the server will.
+func structureSteps(current []columnDefinition, draft domain.StructureDraft, backslashEscapes bool) ([]structureStep, error) {
+	currentByName := make(map[string]*columnDefinition, len(current))
 	claimed := make(map[string]bool, len(draft.Columns))
-	modifySteps := make([]structureStep, 0, len(live))
+	modifySteps := make([]structureStep, 0, len(current))
 	addSteps := make([]structureStep, 0)
 	dropSteps := make([]structureStep, 0)
 
-	for index := range live {
-		liveByName[live[index].Name] = &live[index]
+	for index := range current {
+		currentByName[current[index].Name] = &current[index]
 	}
 
 	// Placement intents: the draft's order is the intended column
-	// order. Over the claimed rows' live indices in draft order, the
+	// order. Over the claimed rows' current indices in draft order, the
 	// longest already-sorted subsequence stays put (the fewest
 	// statements); every other row gets an explicit placement — FIRST,
 	// or AFTER the previous claimed row's final name (renames apply
@@ -526,16 +593,16 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 	// in the same ALTER). An add anchors after the row above it, add
 	// or claimed alike — prior adds have already run by then. Dropped
 	// columns close ranks without dragging their neighbors.
-	liveIndex := make(map[string]int, len(live))
-	for index, definition := range live {
-		liveIndex[definition.Name] = index
+	currentIndex := make(map[string]int, len(current))
+	for index, definition := range current {
+		currentIndex[definition.Name] = index
 	}
 	claimedIndices := make([]int, 0, len(draft.Columns))
 	for _, column := range draft.Columns {
 		if column.Origin == "" {
 			continue
 		}
-		if index, exists := liveIndex[column.Origin]; exists {
+		if index, exists := currentIndex[column.Origin]; exists {
 			claimedIndices = append(claimedIndices, index)
 		}
 	}
@@ -547,20 +614,40 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 	for _, column := range draft.Columns {
 		name := strings.TrimSpace(column.Name)
 		if name == "" {
-			return nil, nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
+			return nil, planConflict(domain.StructureReasonNameEmpty, "every column needs a name", nil)
 		}
-		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText) {
-			return nil, nil, planConflict(domain.StructureReasonTypeInvalid,
+		if typeText := strings.TrimSpace(column.Type); typeText != "" && !validTypeText(typeText, backslashEscapes) {
+			return nil, planConflict(domain.StructureReasonTypeInvalid,
 				"type text is not a plain type word: "+typeText, map[string]any{"type": typeText})
 		}
-		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText) {
-			return nil, nil, planConflict(domain.StructureReasonModifierInvalid,
+		if typeText := strings.TrimSpace(column.Type); typeModifiersInvalid(typeText, backslashEscapes) {
+			return nil, planConflict(domain.StructureReasonModifierInvalid,
 				"the UNSIGNED/ZEROFILL modifiers apply to numeric types only: "+typeText,
 				map[string]any{"type": typeText})
 		}
+		// The word-valued attributes gate like the table options: the
+		// clause list is comma-separated, so a comma or a quote in a
+		// staged value could splice a second clause into the ALTER. The
+		// on-update clause additionally whitelists its only server word —
+		// the render emits the text verbatim after "ON UPDATE ".
+		if word := column.Charset; word != "" && !bareOptionWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the charset is not a bare word: "+word,
+				map[string]any{"column": name, "field": "charset", "value": word})
+		}
+		if word := column.Collation; word != "" && !bareOptionWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the collation is not a bare word: "+word,
+				map[string]any{"column": name, "field": "collation", "value": word})
+		}
+		if word := column.OnUpdate; word != "" && word != "none" && !validOnUpdateWord(word) {
+			return nil, planConflict(domain.StructureReasonValueInvalid,
+				"the on-update clause is not CURRENT_TIMESTAMP: "+word,
+				map[string]any{"column": name, "field": "on_update", "value": word})
+		}
 		if column.Origin == "" {
 			if strings.TrimSpace(column.Type) == "" {
-				return nil, nil, planConflict(domain.StructureReasonTypeMissing,
+				return nil, planConflict(domain.StructureReasonTypeMissing,
 					"new column "+name+" needs a type", map[string]any{"column": name})
 			}
 			addSteps = append(addSteps, structureStep{
@@ -570,16 +657,16 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 			prevAnyName = name
 			continue
 		}
-		definition := liveByName[column.Origin]
+		definition := currentByName[column.Origin]
 		if definition == nil {
-			return nil, nil, planConflict(domain.StructureReasonOriginMissing,
+			return nil, planConflict(domain.StructureReasonOriginMissing,
 				"column no longer exists: "+column.Origin, map[string]any{"column": column.Origin})
 		}
 		if claimed[column.Origin] {
-			return nil, nil, planConflict(domain.StructureReasonOriginDuplicate,
+			return nil, planConflict(domain.StructureReasonOriginDuplicate,
 				"duplicate draft row: "+column.Origin, map[string]any{"column": column.Origin})
 		}
-		seatMoved := !stay[stayPos]
+		slotMoved := !stay[stayPos]
 		stayPos++
 		// Generated columns edit like any other: their expression is
 		// server-owned text the renderer carries verbatim, the plan
@@ -588,7 +675,7 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		prevAnyName = name
 
 		fields := changedFields(definition, column)
-		if fields.none() && column.Name == definition.Name && !seatMoved {
+		if fields.none() && column.Name == definition.Name && !slotMoved {
 			prevOriginName = name
 			continue
 		}
@@ -597,7 +684,7 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 			kind = domain.StructureKindRename
 		}
 		positionFirst, positionAfter := false, ""
-		if seatMoved {
+		if slotMoved {
 			if prevOriginName == "" {
 				positionFirst = true
 			} else {
@@ -605,12 +692,12 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 			}
 		}
 		modifySteps = append(modifySteps, structureStep{
-			kind: kind, column: column.Name, live: definition, draft: column,
+			kind: kind, column: column.Name, current: definition, draft: column,
 			positionFirst: positionFirst, positionAfter: positionAfter,
 		})
 		prevOriginName = name
 	}
-	for _, definition := range live {
+	for _, definition := range current {
 		if claimed[definition.Name] {
 			continue
 		}
@@ -619,19 +706,14 @@ func structureSteps(live []columnDefinition, draft domain.StructureDraft, liveTa
 		})
 	}
 
-	var commentValue *string
-	if draft.TableComment != nil && *draft.TableComment != liveTableComment {
-		commentValue = draft.TableComment
-	}
-
 	steps := make([]structureStep, 0, len(modifySteps)+len(addSteps)+len(dropSteps))
 	steps = append(steps, modifySteps...)
 	steps = append(steps, addSteps...)
 	steps = append(steps, dropSteps...)
-	return steps, commentValue, nil
+	return steps, nil
 }
 
-// lisStay marks, over a sequence of live indices, the longest strictly
+// lisStay marks, over a sequence of current indices, the longest strictly
 // increasing subsequence — those rows already sit in a mutual order
 // the server keeps, so a reorder plan leaves them put (fewest
 // statements).
@@ -671,7 +753,7 @@ func lisStay(indices []int) []bool {
 }
 
 // changedFields reports which of the edited attributes differ between
-// the live column and the draft row. The type comparison normalizes
+// the current column and the draft row. The type comparison normalizes
 // spelling (case, inner whitespace) — the rendered statement keeps the
 // draft's own text; the default comparison applies the nullable-column
 // rule (an explicit "NULL" is the same clause as none).
@@ -706,65 +788,65 @@ func stageState(word string) (untouched, on, off bool) {
 	return true, false, false
 }
 
-// changedFields compares one claimed draft row against its live
-// column. live is non-nil: only rows claiming a live column reach the
+// changedFields compares one claimed draft row against its current
+// column. current is non-nil: only rows claiming a current column reach the
 // comparison — adds plan without it.
-func changedFields(live *columnDefinition, draft domain.StructureColumn) structureFields {
-	liveAuto := strings.Contains(live.Extra, "auto_increment")
+func changedFields(current *columnDefinition, draft domain.StructureColumn) structureFields {
+	currentAuto := strings.Contains(current.Extra, "auto_increment")
 	_, autoOn, autoOff := stageState(draft.AutoIncrement)
-	liveInvisible := strings.Contains(live.Extra, "INVISIBLE")
+	currentInvisible := strings.Contains(current.Extra, "INVISIBLE")
 	_, invisibleOn, invisibleOff := stageState(draft.Invisible)
 	// OnUpdate's stage words differ from the on/off fields: "none"
 	// stages the clause off, anything else non-empty is the expression.
 	onUpdateNone := draft.OnUpdate == "none"
-	liveOnUpdate := ""
-	if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
-		liveOnUpdate = strings.TrimSpace(live.Extra[marker+len("on update"):])
+	currentOnUpdate := ""
+	if marker := strings.Index(current.Extra, "on update"); marker >= 0 {
+		currentOnUpdate = strings.TrimSpace(current.Extra[marker+len("on update"):])
 	}
 	return structureFields{
-		name: strings.TrimSpace(draft.Name) != live.Name,
-		// An empty type text on a claimed row carries the live type
+		name: strings.TrimSpace(draft.Name) != current.Name,
+		// An empty type text on a claimed row carries the current type
 		// (renderColumnDefinition's own rule) — it is not an edit.
 		typ: strings.TrimSpace(draft.Type) != "" &&
-			normalizeTypeText(draft.Type) != normalizeTypeText(live.Type),
-		nullable:      effectiveNullable(draft) != live.Nullable,
-		defaultClause: !defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable),
-		comment:       draft.Comment != live.Comment,
-		autoIncrement: (autoOn && !liveAuto) || (autoOff && liveAuto),
+			normalizeTypeText(draft.Type) != normalizeTypeText(current.Type),
+		nullable:      effectiveNullable(draft) != current.Nullable,
+		defaultClause: !defaultEqual(current.Default, current.Nullable, draft.Default, draft.Nullable),
+		comment:       draft.Comment != current.Comment,
+		autoIncrement: (autoOn && !currentAuto) || (autoOff && currentAuto),
 		// "" = untouched; "none" stages the clause off; text stages the
 		// expression.
-		onUpdate: (onUpdateNone && liveOnUpdate != "") ||
-			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != liveOnUpdate),
-		// "" charset = carry the live pair; comparison in the wire's
+		onUpdate: (onUpdateNone && currentOnUpdate != "") ||
+			(!onUpdateNone && draft.OnUpdate != "" && draft.OnUpdate != currentOnUpdate),
+		// "" charset = carry the current pair; comparison in the wire's
 		// own empty-when-absent shape.
-		charset:   draft.Charset != liveCharset(live) || draft.Collation != liveCollation(live),
-		invisible: (invisibleOn && !liveInvisible) || (invisibleOff && liveInvisible),
+		charset:   draft.Charset != currentCharset(current) || draft.Collation != currentCollation(current),
+		invisible: (invisibleOn && !currentInvisible) || (invisibleOff && currentInvisible),
 	}
 }
 
-// The live charset/collation in the wire's own shape: empty when the
+// The current charset/collation in the wire's own shape: empty when the
 // column has none (binary kinds, non-strings).
-func liveCharset(live *columnDefinition) string {
-	if live == nil || !live.Charset.Valid {
+func currentCharset(current *columnDefinition) string {
+	if current == nil || !current.Charset.Valid {
 		return ""
 	}
-	return live.Charset.String
+	return current.Charset.String
 }
 
-func liveCollation(live *columnDefinition) string {
-	if live == nil || !live.Collation.Valid {
+func currentCollation(current *columnDefinition) string {
+	if current == nil || !current.Collation.Valid {
 		return ""
 	}
-	return live.Collation.String
+	return current.Collation.String
 }
 
 // simulateNameEvolution walks the steps in execution order against the
-// live name set, catching collisions the server would reject mid-run
-// (a rename onto a live name, an add onto a name a drop has not
+// current name set, catching collisions the server would reject mid-run
+// (a rename onto a current name, an add onto a name a drop has not
 // reached yet — the honest answer there is a two-step edit).
-func simulateNameEvolution(steps []structureStep, live []columnDefinition) error {
-	names := make(map[string]bool, len(live))
-	for _, definition := range live {
+func simulateNameEvolution(steps []structureStep, current []columnDefinition) error {
+	names := make(map[string]bool, len(current))
+	for _, definition := range current {
 		names[definition.Name] = true
 	}
 	for _, step := range steps {
@@ -800,24 +882,24 @@ func simulateNameEvolution(steps []structureStep, live []columnDefinition) error
 // the draft row, in the attribute order SHOW CREATE TABLE uses (the
 // server's own spelling of a column: SRID hugs the type, charset and
 // collation follow, comment comes last). Attributes the draft does not
-// edit carry over from the live column (nil on an add): auto_increment,
+// edit carry over from the current column (nil on an add): auto_increment,
 // the on-update clause, the character set and collation, the spatial
 // SRID binding. That carry-over is the point of full-definition
 // rendering — a MODIFY naming only the edited fields silently resets
 // the rest.
-func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition, backslashEscapes bool) string {
+func renderColumnDefinition(draft domain.StructureColumn, current *columnDefinition, backslashEscapes bool) string {
 	typeText := strings.TrimSpace(draft.Type)
-	if typeText == "" && live != nil {
-		typeText = live.Type
+	if typeText == "" && current != nil {
+		typeText = current.Type
 	}
 	parts := []string{typeText}
 	// SRID: the draft does not edit the binding, and a MODIFY without
-	// the attribute silently drops it — carry the live one whenever
+	// the attribute silently drops it — carry the current one whenever
 	// the column has one.
-	if live != nil && live.Srid > 0 {
-		parts = append(parts, fmt.Sprintf("SRID %d", live.Srid))
+	if current != nil && current.Srid > 0 {
+		parts = append(parts, fmt.Sprintf("SRID %d", current.Srid))
 	}
-	// Charset: the draft's staged pair when it stages one, the live
+	// Charset: the draft's staged pair when it stages one, the current
 	// pair carried whole when it stages none — a partial pair renders
 	// as staged (collation binds to its charset server-side).
 	if isStringTypeName(typeText) {
@@ -827,19 +909,19 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 			} else {
 				parts = append(parts, "CHARACTER SET "+draft.Charset)
 			}
-		} else if live != nil && live.Collation.Valid {
-			parts = append(parts, "CHARACTER SET "+live.Charset.String,
-				"COLLATE "+live.Collation.String)
+		} else if current != nil && current.Collation.Valid {
+			parts = append(parts, "CHARACTER SET "+current.Charset.String,
+				"COLLATE "+current.Collation.String)
 		}
 	}
-	if live != nil && live.generated() {
+	if current != nil && current.generated() {
 		// A generated column's expression is server-owned text; carry
 		// it verbatim (the server's own spelling, backticks and all) —
 		// a MODIFY without the AS clause silently turns the column
 		// plain. NOT NULL follows the storage keyword (SHOW CREATE's
 		// own order).
-		parts = append(parts, "GENERATED ALWAYS AS "+live.GenerationExpression)
-		if strings.Contains(live.Extra, "STORED") {
+		parts = append(parts, "GENERATED ALWAYS AS "+current.GenerationExpression)
+		if strings.Contains(current.Extra, "STORED") {
 			parts = append(parts, "STORED")
 		} else {
 			parts = append(parts, "VIRTUAL")
@@ -853,11 +935,11 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 
 	defaultValue := draft.Default
 	generated := false
-	if live != nil && defaultEqual(live.Default, live.Nullable, draft.Default, draft.Nullable) {
-		// Unchanged: carry the live clause verbatim — an expression
+	if current != nil && defaultEqual(current.Default, current.Nullable, draft.Default, draft.Nullable) {
+		// Unchanged: carry the current clause verbatim — an expression
 		// default must not re-render as a quoted literal.
-		defaultValue = live.Default
-		generated = strings.Contains(live.Extra, "DEFAULT_GENERATED")
+		defaultValue = current.Default
+		generated = strings.Contains(current.Extra, "DEFAULT_GENERATED")
 	}
 	// A NOT NULL render (including the NOT NULL a primary member
 	// gets by the server's own rule) cannot carry a NULL default — the
@@ -870,35 +952,35 @@ func renderColumnDefinition(draft domain.StructureColumn, live *columnDefinition
 		parts = append(parts, clause)
 	}
 
-	// AUTO_INCREMENT: staged on renders it; untouched carries the live
+	// AUTO_INCREMENT: staged on renders it; untouched carries the current
 	// attribute (an unrelated edit must not silently drop it — the
 	// whole point of full-definition rendering); staged off drops it.
-	// An untouched-with-live modify step is the one case changedFields
+	// An untouched-with-current modify step is the one case changedFields
 	// does NOT flag, so the carry here is load-bearing.
 	untouchedAuto, autoOn, _ := stageState(draft.AutoIncrement)
-	if autoOn || (untouchedAuto && live != nil && strings.Contains(live.Extra, "auto_increment")) {
+	if autoOn || (untouchedAuto && current != nil && strings.Contains(current.Extra, "auto_increment")) {
 		parts = append(parts, "AUTO_INCREMENT")
 	}
 	// ON UPDATE: staged text renders the clause; staged "none" drops
-	// it (renders nothing); empty carries the live clause (absent on a
+	// it (renders nothing); empty carries the current clause (absent on a
 	// column that never had one).
 	onUpdateNone := draft.OnUpdate == "none"
 	if onUpdateNone {
 		// the clause drops
 	} else if draft.OnUpdate != "" {
 		parts = append(parts, "ON UPDATE "+draft.OnUpdate)
-	} else if live != nil {
-		if marker := strings.Index(live.Extra, "on update"); marker >= 0 {
-			parts = append(parts, live.Extra[marker:])
+	} else if current != nil {
+		if marker := strings.Index(current.Extra, "on update"); marker >= 0 {
+			parts = append(parts, current.Extra[marker:])
 		}
 	}
 	// INVISIBLE goes after the comment, the SHOW CREATE TABLE order —
 	// a plain MODIFY without it would flip the column visible. Staged
-	// on renders it; staged off drops it; untouched carries the live
+	// on renders it; staged off drops it; untouched carries the current
 	// attribute (same load-bearing carry as auto_increment).
 	untouchedInvisible, invisibleOn, _ := stageState(draft.Invisible)
-	liveInvisible := live != nil && strings.Contains(live.Extra, "INVISIBLE")
-	if invisibleOn || (untouchedInvisible && liveInvisible) {
+	currentInvisible := current != nil && strings.Contains(current.Extra, "INVISIBLE")
+	if invisibleOn || (untouchedInvisible && currentInvisible) {
 		parts = append(parts, "INVISIBLE")
 	}
 	if draft.Comment != "" {
@@ -934,30 +1016,33 @@ var (
 	numericPattern     = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 )
 
-// defaultEqual compares a live clause with the draft's three-state
+// defaultEqual compares a current clause with the draft's three-state
 // value under the nullable-column rule: an explicit "NULL" and no
 // clause at all are the same default on a nullable column (servers
 // report both spellings).
-func defaultEqual(live *string, liveNullable bool, draftValue *string, draftNullable bool) bool {
-	liveNorm := live
-	if liveNullable && live != nil && *live == "NULL" {
-		liveNorm = nil
+func defaultEqual(current *string, currentNullable bool, draftValue *string, draftNullable bool) bool {
+	currentNorm := current
+	if currentNullable && current != nil && *current == "NULL" {
+		currentNorm = nil
 	}
 	draftNorm := draftValue
 	if draftNullable && draftValue != nil && *draftValue == "NULL" {
 		draftNorm = nil
 	}
-	if liveNorm == nil || draftNorm == nil {
-		return liveNorm == nil && draftNorm == nil
+	if currentNorm == nil || draftNorm == nil {
+		return currentNorm == nil && draftNorm == nil
 	}
-	return *liveNorm == *draftNorm
+	return *currentNorm == *draftNorm
 }
 
 // normalizeTypeText normalizes a type's spelling for comparison:
 // lowercase with whitespace dropped outside quoted values ("VARCHAR
 // ( 20 )" equals "varchar(20)"; enum('a b') and enum('ab') stay
-// different — dropping an inner space would silently swallow the
-// edit). The draft's own text still renders.
+// different — dropping an inner space would silently discard the
+// edit). The draft's own text still renders. Backslash escape pairs
+// fold as units regardless of dialect: comparisons only, and reading
+// \' as two bare chars would desync the quote scan (a folded-away
+// space in a value that never held one).
 func normalizeTypeText(text string) string {
 	var folded strings.Builder
 	lowered := strings.ToLower(text)
@@ -965,6 +1050,12 @@ func normalizeTypeText(text string) string {
 	for index := 0; index < len(lowered); index++ {
 		ch := lowered[index]
 		if inQuote {
+			if ch == '\\' && index+1 < len(lowered) {
+				folded.WriteByte(ch)
+				folded.WriteByte(lowered[index+1])
+				index++
+				continue
+			}
 			folded.WriteByte(ch)
 			if ch == '\'' {
 				if index+1 < len(lowered) && lowered[index+1] == '\'' {
@@ -1018,13 +1109,14 @@ func quoteString(value string, backslashEscapes bool) string {
 // backslashEscapes reports whether the session's sql_mode treats a
 // backslash as an escape inside literals. The probe runs on the pinned
 // structure connection (its dialect is the statement's dialect); a
-// failed probe falls back to the default dialect.
-func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) bool {
+// failed probe fails the plan — quoting under the wrong dialect
+// silently corrupts string values, so no fallback guesses here.
+func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) (bool, error) {
 	var mode string
 	if err := pooled.QueryRowContext(ctx, "SELECT @@sql_mode").Scan(&mode); err != nil {
-		return true
+		return false, conn.wrapQueryError(err)
 	}
-	return !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES")
+	return !strings.Contains(strings.ToUpper(mode), "NO_BACKSLASH_ESCAPES"), nil
 }
 
 // validTypeText accepts a plain type word: letters and spaces outside
@@ -1032,13 +1124,20 @@ func (conn *Conn) backslashEscapes(ctx context.Context, pooled *sql.Conn) bool {
 // quoted values — enum('a','b') is a type; a clause separator, a
 // comment marker, or a statement break is not. Type text goes into
 // the DDL verbatim, and a comma there is a second ALTER clause in
-// disguise.
-func validTypeText(text string) bool {
+// disguise. backslashEscapes decides whether \' is an escaped quote
+// inside a parameter value (the default dialect) or two bare chars:
+// reading it the wrong way either mis-kills a legal enum value or
+// lets spliced text through the quote scan.
+func validTypeText(text string, backslashEscapes bool) bool {
 	depth := 0
 	inQuote := false
 	for index := 0; index < len(text); index++ {
 		ch := text[index]
 		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
 			if ch == '\'' {
 				if index+1 < len(text) && text[index+1] == '\'' {
 					index++
@@ -1085,6 +1184,86 @@ func isTypeParamByte(ch byte) bool {
 	return ch >= '0' && ch <= '9' || ch == ',' || ch == '.' || ch == ' '
 }
 
+// onUpdateWordPattern is the ON UPDATE whitelist: the clause renders
+// the staged text verbatim after "ON UPDATE ", and CURRENT_TIMESTAMP
+// (optionally with a fractional-seconds precision) is the only server
+// word it takes.
+var onUpdateWordPattern = regexp.MustCompile(`(?i)^current_timestamp(\(\d+\))?$`)
+
+func validOnUpdateWord(word string) bool {
+	return onUpdateWordPattern.MatchString(strings.TrimSpace(word))
+}
+
+// validExpressionText gates the texts that render inside one pair of
+// parentheses (a check condition, a functional index part): the
+// parentheses must balance — an early close would splice the rest of
+// the text into the ALTER's clause list — and the comment markers are
+// refused outside quotes (a marker would eat the closing parenthesis
+// and everything after it). Quoted strings and backtick identifiers
+// hide their contents, \' escapes per the session dialect, and the
+// doubled spellings stay literal — a double quote reads as a string
+// quote, the default sql_mode's word (an ANSI_QUOTES identifier in
+// double quotes is not recognized). A lone semicolon inside
+// the parentheses stays: it is a server syntax error there, not a
+// second statement.
+func validExpressionText(text string, backslashEscapes bool) bool {
+	depth := 0
+	inQuote, inBacktick := false, false
+	quoteByte := byte('\'')
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if inBacktick {
+			if ch == '`' {
+				if index+1 < len(text) && text[index+1] == '`' {
+					index++
+				} else {
+					inBacktick = false
+				}
+			}
+			continue
+		}
+		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
+			if ch == quoteByte {
+				if index+1 < len(text) && text[index+1] == quoteByte {
+					index++
+				} else {
+					inQuote = false
+				}
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = true
+			quoteByte = ch
+		case '`':
+			inBacktick = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case '-':
+			if index+1 < len(text) && text[index+1] == '-' {
+				return false
+			}
+		case '#':
+			return false
+		case '/':
+			if index+1 < len(text) && text[index+1] == '*' {
+				return false
+			}
+		}
+	}
+	return depth == 0 && !inQuote && !inBacktick
+}
+
 // numericTypeFamilies are the families UNSIGNED and ZEROFILL apply to.
 var numericTypeFamilies = map[string]bool{
 	"tinyint": true, "smallint": true, "mediumint": true, "int": true, "integer": true,
@@ -1094,8 +1273,9 @@ var numericTypeFamilies = map[string]bool{
 // typeModifiersInvalid reports a type text carrying UNSIGNED/ZEROFILL
 // outside the numeric families: the server rejects the whole ALTER, a
 // locally provable failure the plan refuses up front. Parameters hide
-// inside parentheses (quote-aware), the modifiers live outside them.
-func typeModifiersInvalid(typeText string) bool {
+// inside parentheses (quote-aware, the same dialect rule as
+// validTypeText), the modifiers live outside them.
+func typeModifiersInvalid(typeText string, backslashEscapes bool) bool {
 	var outside strings.Builder
 	depth := 0
 	inQuote := false
@@ -1103,6 +1283,10 @@ func typeModifiersInvalid(typeText string) bool {
 	for index := 0; index < len(lowered); index++ {
 		ch := lowered[index]
 		if inQuote {
+			if backslashEscapes && ch == '\\' {
+				index++
+				continue
+			}
 			if ch == '\'' {
 				if index+1 < len(lowered) && lowered[index+1] == '\'' {
 					index++
@@ -1156,23 +1340,20 @@ var (
 )
 
 // stepTier grades one step's worst consequence. Narrowings and NOT
-// NULL tightenings lose data; type text changes and default changes
-// rebuild; comments, renames, and tail adds with a default stay
-// metadata-only.
-func stepTier(step structureStep) string {
+// NULL tightenings lose data; type text and charset changes and
+// default changes grade by their own classifier; comments, renames,
+// and adds stay metadata-only — a new column rewrites nothing stored
+// (NOT NULL without a default reads the type's implicit default).
+func stepTier(step structureStep, backslashEscapes bool) string {
 	switch step.kind {
 	case domain.StructureKindDrop:
 		return domain.StructureTierDataLoss
 	case domain.StructureKindAdd:
-		if effectiveNullable(step.draft) || step.draft.Default != nil {
-			return domain.StructureTierInstant
-		}
-		// NOT NULL without a default backfills existing rows.
-		return domain.StructureTierDataLoss
+		return domain.StructureTierInstant
 	}
 
-	live := step.live
-	fields := changedFields(live, step.draft)
+	current := step.current
+	fields := changedFields(current, step.draft)
 	if fields.none() {
 		// A pure placement move: same definition at a new position —
 		// the server rebuilds the table to reorder columns.
@@ -1184,7 +1365,7 @@ func stepTier(step structureStep) string {
 
 	tier := domain.StructureTierInstant
 	if fields.typ {
-		if narrowing(live.Type, step.draft.Type) {
+		if narrowing(current.Type, step.draft.Type, backslashEscapes) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 		} else {
 			tier = maxTier(tier, domain.StructureTierRebuild)
@@ -1194,14 +1375,19 @@ func stepTier(step structureStep) string {
 		// The render's nullability (a primary member renders NOT NULL)
 		// is what tightens — the raw flag would miss the tightening a
 		// primary mark adds.
-		if !live.Nullable && effectiveNullable(step.draft) {
+		if !current.Nullable && effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierRebuild)
-		} else if live.Nullable && !effectiveNullable(step.draft) {
+		} else if current.Nullable && !effectiveNullable(step.draft) {
 			tier = maxTier(tier, domain.StructureTierDataLoss)
 		}
 	}
 	if fields.defaultClause {
 		tier = maxTier(tier, domain.StructureTierRebuild)
+	}
+	// A charset change re-encodes the stored values; its grade is the
+	// re-encoding's own (charsetChangeTier).
+	if fields.charset {
+		tier = maxTier(tier, charsetChangeTier(current, step.draft))
 	}
 	// Any repositioning grades as rebuild too, whatever else changed.
 	if step.positionFirst || step.positionAfter != "" {
@@ -1212,12 +1398,13 @@ func stepTier(step structureStep) string {
 
 // narrowing reports whether the new type text narrows the old one in
 // a way that can lose data. The classifier proves the known-safe
-// widenings — a grown varchar limit, an integer family moving up —
-// and grades everything it cannot prove safe as a narrowing:
-// cross-family moves, a dropped unsigned, precision edits on the time
-// types. A non-strict server truncates silently what a strict one
-// rejects, so the review surface must not promise these safe.
-func narrowing(oldText, newText string) bool {
+// widenings — a grown varchar limit, an integer family moving up, an
+// enum/set growing by appended members — and grades everything it
+// cannot prove safe as a narrowing: cross-family moves, a dropped
+// unsigned, precision edits on the time types. A non-strict server
+// truncates silently what a strict one rejects, so the review surface
+// must not promise these safe.
+func narrowing(oldText, newText string, backslashEscapes bool) bool {
 	oldType, newType := normalizeTypeText(oldText), normalizeTypeText(newText)
 	oldKind, newKind := typeKind(oldType), typeKind(newType)
 
@@ -1235,7 +1422,7 @@ func narrowing(oldText, newText string) bool {
 		return atoiOr0(newParts[2]) < atoiOr0(oldParts[2]) || atoiOr0(newParts[3]) < atoiOr0(oldParts[3])
 	}
 	if oldKind == newKind && enumSetFamilies[oldKind] {
-		return oldType != newType
+		return !enumSetExtends(oldText, newText, backslashEscapes)
 	}
 	// A dropped unsigned halves the value range within any family.
 	if strings.HasSuffix(oldType, "unsigned") && !strings.HasSuffix(newType, "unsigned") {
@@ -1248,6 +1435,128 @@ func narrowing(oldText, newText string) bool {
 		return newWidth < oldWidth
 	}
 	return true
+}
+
+// enumSetExtends reports whether one enum/set type's member list is
+// the other's with values appended at the end — the only enum/set
+// edit that provably keeps every stored member reference (an enum's
+// index, a set's bit) meaning what it meant. Members compare as the
+// raw literal text between the quotes, byte for byte: both spellings
+// were gated under the same dialect, so equal text means equal value,
+// and a spelling that merely resembles another is not trusted equal.
+func enumSetExtends(oldText, newText string, backslashEscapes bool) bool {
+	oldMembers, oldOK := enumSetMembers(oldText, backslashEscapes)
+	newMembers, newOK := enumSetMembers(newText, backslashEscapes)
+	if !oldOK || !newOK || len(newMembers) < len(oldMembers) {
+		return false
+	}
+	for index, member := range oldMembers {
+		if member != newMembers[index] {
+			return false
+		}
+	}
+	return true
+}
+
+// enumSetMembers extracts one enum/set type's member literals: the
+// quoted texts inside its parameter group. The type gate has already
+// proven one balanced parameter group of quoted values, so a scan
+// that still cannot read the list reports not-ok and the caller
+// grades the edit as a narrowing — a member list it cannot read is
+// one it cannot prove safe.
+func enumSetMembers(typeText string, backslashEscapes bool) ([]string, bool) {
+	open := strings.IndexByte(typeText, '(')
+	if open < 0 || !strings.HasSuffix(typeText, ")") {
+		return nil, false
+	}
+	body := typeText[open+1 : len(typeText)-1]
+	members := make([]string, 0, 8)
+	expectQuote := true
+	inQuote := false
+	var member strings.Builder
+	for index := 0; index < len(body); index++ {
+		ch := body[index]
+		if !inQuote {
+			switch ch {
+			case ' ':
+			case ',':
+				if expectQuote {
+					return nil, false
+				}
+				expectQuote = true
+			case '\'':
+				if !expectQuote {
+					return nil, false
+				}
+				inQuote = true
+				member.Reset()
+			default:
+				return nil, false
+			}
+			continue
+		}
+		if backslashEscapes && ch == '\\' {
+			if index+1 >= len(body) {
+				return nil, false
+			}
+			member.WriteByte(ch)
+			member.WriteByte(body[index+1])
+			index++
+			continue
+		}
+		if ch == '\'' {
+			if index+1 < len(body) && body[index+1] == '\'' {
+				index++
+				member.WriteByte('\'')
+				continue
+			}
+			inQuote = false
+			members = append(members, member.String())
+			expectQuote = false
+			continue
+		}
+		member.WriteByte(ch)
+	}
+	if inQuote || expectQuote {
+		return nil, false
+	}
+	return members, true
+}
+
+// charsetChangeTier grades a column charset/collation edit by what the
+// rendered statement does. A collation change inside one charset
+// reorders comparisons and re-encodes nothing; a charset change
+// re-encodes every stored value — the proven expansions cannot lose a
+// character, everything else is unproven (a strict server refuses the
+// lossy ones, a non-strict one rewrites them silently) and grades
+// data_loss. A clause the render will not emit (a charset staged on a
+// non-string type) stays instant.
+func charsetChangeTier(current *columnDefinition, draft domain.StructureColumn) string {
+	typeText := strings.TrimSpace(draft.Type)
+	if typeText == "" && current != nil {
+		typeText = current.Type
+	}
+	if !isStringTypeName(typeText) {
+		return domain.StructureTierInstant
+	}
+	from := strings.ToLower(currentCharset(current))
+	to := strings.ToLower(strings.TrimSpace(draft.Charset))
+	if to == "" || to == from {
+		return domain.StructureTierInstant
+	}
+	if provableCharsetExpansions[to][from] {
+		return domain.StructureTierRebuild
+	}
+	return domain.StructureTierDataLoss
+}
+
+// provableCharsetExpansions holds the charset moves where every source
+// value has a representation in the target, keyed by target — latin1
+// (cp1252) and ascii sit inside the utf8 spellings, utf8mb3 inside
+// utf8mb4 — so the re-encoding cannot lose a character.
+var provableCharsetExpansions = map[string]map[string]bool{
+	"utf8mb4": {"latin1": true, "ascii": true, "utf8": true, "utf8mb3": true},
+	"utf8mb3": {"latin1": true, "ascii": true},
 }
 
 func atoiOr0(text string) int {
@@ -1295,16 +1604,18 @@ func confirmHashOf(statements []domain.StructureStatement) string {
 
 // --- applying ---------------------------------------------------------
 
-// ApplyStructureChange replans the draft against the live table,
-// refuses a hash that no longer matches the reviewed plan, then runs
-// the statements one by one — replan and execution on one pinned pool
-// connection. A read-only connection refuses up front: the server-side
+// ApplyStructureChange replans the draft against the snapshot the plan
+// came from, refuses a hash that no longer matches the reviewed plan
+// (the client's fingerprint check makes that unreachable in practice —
+// the check stays as the invariant's guard), then runs the statements
+// one by one — replan and execution on one pinned pool connection. A
+// read-only connection refuses up front: the server-side
 // transaction_read_only switch does not cover DDL (implicit commit
 // runs outside it), so the client gate is the only DDL line. The
 // first failure stops the run; applied statements stay applied — DDL
 // commits implicitly, there is no rollback to offer, and the report
 // says exactly how far it reached.
-func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *Conn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	if conn.readOnly {
 		return domain.StructureApplyResult{}, domain.NewError(domain.ErrCodeConnReadOnly,
 			map[string]any{"host": conn.host, "port": conn.port}, "")
@@ -1315,7 +1626,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 	}
 	defer pooled.Close()
 
-	plan, err := conn.planStructure(ctx, pooled, schema, table, draft)
+	plan, err := conn.planStructure(ctx, pooled, snapshot, draft)
 	if err != nil {
 		return domain.StructureApplyResult{}, err
 	}
@@ -1329,7 +1640,7 @@ func (conn *Conn) ApplyStructureChange(ctx context.Context, schema, table string
 	for index, statement := range plan.Statements {
 		if _, err := pooled.ExecContext(ctx, statement.Sql); err != nil {
 			if errors.Is(err, context.Canceled) {
-				// The transport maps this to query.cancelled; the live
+				// The transport maps this to query.cancelled; the current
 				// table is the record of how far the run reached.
 				return domain.StructureApplyResult{}, err
 			}

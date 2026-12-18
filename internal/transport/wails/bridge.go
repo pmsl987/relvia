@@ -9,7 +9,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	kingfisherhttp "github.com/ykan821/kingfisher/internal/transport/http"
+	relviahttp "github.com/ykan821/relvia/internal/transport/http"
 )
 
 // CloseRequestEvent asks the frontend to confirm closing the window
@@ -27,13 +27,13 @@ type BridgeRequest struct {
 // service registered once is callable on both transports and the
 // frontend keeps a single entry point instead of a per-method table.
 type Bridge struct {
-	dispatcher *kingfisherhttp.Dispatcher
+	dispatcher *relviahttp.Dispatcher
 	window     *application.WebviewWindow
 	allowClose atomic.Bool
 }
 
 // NewBridge builds the IPC bridge over the shared dispatcher.
-func NewBridge(dispatcher *kingfisherhttp.Dispatcher) *Bridge {
+func NewBridge(dispatcher *relviahttp.Dispatcher) *Bridge {
 	return &Bridge{dispatcher: dispatcher}
 }
 
@@ -66,13 +66,13 @@ func (bridge *Bridge) AllowClose() {
 // Call routes one wire method through the dispatcher. The call
 // outlives the request, matching the HTTP transport: a closing window
 // must not abort a run mid-flight — the lease reaper is the reclaim
-// path (spec-api §5).
+// path.
 func (bridge *Bridge) Call(ctx context.Context, request BridgeRequest) (any, error) {
 	started := time.Now()
 	result, err := bridge.dispatcher.Handle(context.WithoutCancel(ctx), request.Method, request.Params)
 	if err != nil {
 		slog.Warn("ipc call failed", "method", request.Method, "elapsed", time.Since(started), "err", err)
-		return nil, kingfisherhttp.SanitizeError(request.Method, err)
+		return nil, relviahttp.SanitizeError(request.Method, err)
 	}
 	slog.Debug("ipc call", "method", request.Method, "elapsed", time.Since(started))
 	return result, nil

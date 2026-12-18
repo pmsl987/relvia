@@ -6,15 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // fakeRelationConn satisfies driver.Conn with canned column metadata.
-type fakeRelationConn struct{ kingfisherdriver.Conn }
+type fakeRelationConn struct{ relviadriver.Conn }
 
 func (fakeRelationConn) Ping(ctx context.Context) error { return nil }
 func (fakeRelationConn) Close() error                   { return nil }
@@ -54,13 +54,13 @@ func (fakeRelationConn) Query(ctx context.Context, spec domain.QuerySpec) (domai
 type fakeRelationDriver struct{}
 
 func (fakeRelationDriver) Name() string { return "fake-rel" }
-func (fakeRelationDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (fakeRelationDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (relviadriver.Conn, error) {
 	return fakeRelationConn{}, nil
 }
 
 // fakeDownConn mimics an unreachable host: the pool is lazy, so the
 // dial error surfaces on the first metadata call, not at Connect.
-type fakeDownConn struct{ kingfisherdriver.Conn }
+type fakeDownConn struct{ relviadriver.Conn }
 
 func (fakeDownConn) Ping(ctx context.Context) error { return errors.New("dial tcp: i/o timeout") }
 func (fakeDownConn) Close() error                   { return nil }
@@ -71,22 +71,22 @@ func (fakeDownConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 type fakeDownDriver struct{}
 
 func (fakeDownDriver) Name() string { return "fake-down" }
-func (fakeDownDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (fakeDownDriver) Connect(ctx context.Context, cfg domain.ConnConfig) (relviadriver.Conn, error) {
 	return fakeDownConn{}, nil
 }
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()
-	kingfisherdriver.Register(fakeRelationDriver{})
+	relviadriver.Register(fakeRelationDriver{})
 
 	dataDir := t.TempDir()
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { storeInstance.Close() })
 
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {
@@ -241,7 +241,7 @@ func TestSaveRejectsDuplicatePair(t *testing.T) {
 
 func TestLookupSkipsUnreachableConnections(t *testing.T) {
 	service := newTestService(t)
-	kingfisherdriver.Register(fakeDownDriver{})
+	relviadriver.Register(fakeDownDriver{})
 	healthy := seedConnection(t, service, "conn-ok")
 	seedConnectionDriver(t, service, "conn-down", "fake-down")
 	ctx := context.Background()
@@ -310,10 +310,14 @@ func TestLookupMergesManualAndForeignKeys(t *testing.T) {
 	}
 }
 
-func (conn fakeRelationConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn fakeRelationConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn fakeRelationConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn fakeRelationConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn fakeRelationConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

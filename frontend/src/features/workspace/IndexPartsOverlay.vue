@@ -110,7 +110,7 @@ function onPrefixInput(row: PartRow, event: Event): void {
   row.prefix = Number.isFinite(value) && value > 0 ? value : null
 }
 
-// --- the live reorder (the row itself is the ghost) --------------------
+// --- the active reorder (the row itself is the ghost) --------------------
 
 const dragId = ref<number | null>(null)
 

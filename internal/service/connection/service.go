@@ -10,10 +10,10 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // Service orchestrates connection configs (store), credentials (secret
@@ -26,11 +26,11 @@ import (
 type Service struct {
 	store   *store.Store
 	secrets secret.Store
-	manager *kingfisherdriver.Manager
+	manager *relviadriver.Manager
 }
 
 // New builds the connection service.
-func New(store *store.Store, secrets secret.Store, manager *kingfisherdriver.Manager) *Service {
+func New(store *store.Store, secrets secret.Store, manager *relviadriver.Manager) *Service {
 	return &Service{store: store, secrets: secrets, manager: manager}
 }
 
@@ -41,11 +41,14 @@ func (service *Service) List(ctx context.Context) ([]domain.ConnConfig, error) {
 
 // Save creates (empty ID) or updates a connection. A non-empty password
 // replaces the stored credential; an empty one keeps the existing.
+// Updating an existing connection evicts any active pool built from the
+// prior parameters.
 func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (domain.ConnConfig, error) {
 	if err := validate(config); err != nil {
 		return domain.ConnConfig{}, err
 	}
-	if config.ID == "" {
+	updating := config.ID != ""
+	if !updating {
 		config.ID = newConnectionID()
 	}
 
@@ -60,7 +63,20 @@ func (service *Service) Save(ctx context.Context, config domain.ConnConfig) (dom
 			return domain.ConnConfig{}, fmt.Errorf("connection: save credential: %w", err)
 		}
 	}
+	if updating {
+		service.manager.Remove(config.ID)
+	}
 	return config, nil
+}
+
+// Close drops the pooled connection for a saved connection without
+// removing its config or credential. Closing an unopened ID is a no-op.
+func (service *Service) Close(_ context.Context, ref domain.ConnectionRef) (struct{}, error) {
+	if ref.ID == "" {
+		return struct{}{}, domain.NewError(domain.ErrCodeConnInvalid, map[string]any{"field": "id"}, "")
+	}
+	service.manager.Remove(ref.ID)
+	return struct{}{}, nil
 }
 
 // Delete removes the credential first, then the config row together with
@@ -81,14 +97,11 @@ func (service *Service) Delete(ctx context.Context, ref domain.ConnectionRef) (s
 	return struct{}{}, nil
 }
 
-// LoadConfig returns a saved connection's config with its credential
-// attached; a missing credential means passwordless. Every dial site
-// (pooled or probe) resolves through this one path.
-func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, connectionID string) (domain.ConnConfig, error) {
-	config, err := store.GetConnection(ctx, connectionID)
-	if err != nil {
-		return domain.ConnConfig{}, err
-	}
+// attachStoredCredential fills the config's password from the secret
+// store: a stored credential rides in, a missing one dials passwordless,
+// and a failing store aborts with the coded conn.credential error — the
+// one switch every dial site resolves through.
+func attachStoredCredential(secrets secret.Store, config domain.ConnConfig) (domain.ConnConfig, error) {
 	password, err := secrets.Get(config.ID)
 	switch {
 	case err == nil:
@@ -97,9 +110,20 @@ func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, c
 		// No stored credential: connect passwordless.
 	default:
 		return domain.ConnConfig{}, domain.NewError(domain.ErrCodeConnCredential,
-			map[string]any{"id": connectionID}, err.Error())
+			map[string]any{"id": config.ID}, err.Error())
 	}
 	return config, nil
+}
+
+// LoadConfig returns a saved connection's config with its credential
+// attached; a missing credential means passwordless. Every dial site
+// (pooled or probe) resolves through this one path.
+func LoadConfig(ctx context.Context, store *store.Store, secrets secret.Store, connectionID string) (domain.ConnConfig, error) {
+	config, err := store.GetConnection(ctx, connectionID)
+	if err != nil {
+		return domain.ConnConfig{}, err
+	}
+	return attachStoredCredential(secrets, config)
 }
 
 // Test dials the saved connection and reports liveness and true
@@ -120,22 +144,17 @@ func (service *Service) TestConfig(ctx context.Context, config domain.ConnConfig
 		return domain.ConnectionTestResult{}, err
 	}
 	if config.ID != "" && config.Password == "" {
-		password, err := service.secrets.Get(config.ID)
-		switch {
-		case err == nil:
-			config.Password = password
-		case errors.Is(err, secret.ErrNotFound):
-			// No stored credential: connect passwordless.
-		default:
-			return domain.ConnectionTestResult{}, domain.NewError(domain.ErrCodeConnCredential,
-				map[string]any{"id": config.ID}, err.Error())
+		var err error
+		config, err = attachStoredCredential(service.secrets, config)
+		if err != nil {
+			return domain.ConnectionTestResult{}, err
 		}
 	}
 	return probe(ctx, config)
 }
 
 func probe(ctx context.Context, config domain.ConnConfig) (domain.ConnectionTestResult, error) {
-	drv, err := kingfisherdriver.Lookup(config.Driver)
+	drv, err := relviadriver.Lookup(config.Driver)
 	if err != nil {
 		return domain.ConnectionTestResult{}, err
 	}

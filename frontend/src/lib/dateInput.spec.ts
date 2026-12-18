@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { dateInputPrefixTolerable, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
+import { applyPanelDatePick, dateInputPrefixTolerable, mergePanelTime, mysqlDateKind, parseDateInput, type DateInputKind } from './dateInput'
 
 // Fixed clock: 2026-11-22 14:30:05 local.
 const NOW = new Date(2026, 10, 22, 14, 30, 5)
@@ -35,6 +35,10 @@ describe('parseDateInput — date columns', () => {
     expect(parse('2026-11-22 10:00', 'date')).toBeNull() // time does not fit
     expect(parse('', 'date')).toBeNull()
     expect(parse('   ', 'date')).toBeNull()
+    // Year 0 rejects outright: MySQL strict mode takes no such date,
+    // and the calendar library has no year 0 to render one with.
+    expect(parse('0000-02-29', 'date')).toBeNull()
+    expect(parse('0000-02-28', 'date')).toBeNull()
   })
 
   it('expands the keywords', () => {
@@ -158,5 +162,49 @@ describe('dateInputPrefixTolerable — the red ring waits for typing', () => {
     expect(tolerable('2026-11-22 14:3', 'datetime')).toBe(true)
     expect(tolerable('2026-11-22 25:', 'datetime')).toBe(false)
     expect(tolerable('2026-13-01 10:', 'datetime')).toBe(false)
+  })
+})
+
+describe('mergePanelTime', () => {
+  it('replaces the clock and pads, keeping the draft fraction when the row has none', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00.500', '9:5', NOW)).toBe('2026-01-02 09:05:00.500')
+    expect(mergePanelTime('2026-01-02 10:00:00', '14:30:45.25', NOW)).toBe(
+      '2026-01-02 14:30:45.25',
+    )
+  })
+
+  it('a rejecting row text merges nothing', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', '25:00', NOW)).toBeNull()
+    expect(mergePanelTime('2026-01-02 10:00:00', '', NOW)).toBeNull()
+  })
+
+  it('a draft that does not parse rides today', () => {
+    expect(mergePanelTime('garbage', '9:5', NOW)).toBe('2026-11-22 09:05:00')
+  })
+
+  it('the now keyword resolves to the clock time', () => {
+    expect(mergePanelTime('2026-01-02 10:00:00', 'now', NOW)).toBe('2026-01-02 14:30:05')
+  })
+})
+
+describe('applyPanelDatePick', () => {
+  it('a date column takes the picked date verbatim', () => {
+    expect(applyPanelDatePick('2026-11-22', 'date', '2026-12-01', NOW)).toBe('2026-12-01')
+  })
+
+  it('a datetime draft keeps its valid time part', () => {
+    expect(applyPanelDatePick('2026-11-22 09:15', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 09:15:00',
+    )
+    expect(applyPanelDatePick('14:30', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 14:30:00',
+    )
+  })
+
+  it('a datetime draft without a time starts at midnight', () => {
+    expect(applyPanelDatePick('', 'datetime', '2026-12-01', NOW)).toBe('2026-12-01 00:00:00')
+    expect(applyPanelDatePick('garbage', 'datetime', '2026-12-01', NOW)).toBe(
+      '2026-12-01 00:00:00',
+    )
   })
 })

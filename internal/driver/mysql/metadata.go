@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"sort"
 	"strconv"
 	"strings"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // wrapQueryError classifies a failed pool query so the client gets a
@@ -25,6 +24,68 @@ func (conn *Conn) wrapQueryError(err error) error {
 	}
 	return domain.NewError(domain.ErrCodeDriverQuery,
 		nil, err.Error())
+}
+
+// classifyQueryError normalizes a failed watched statement: a killed
+// statement reads as its context outcome, and cancellation escapes as
+// the context error itself — the query service maps it to
+// query.cancelled. Everything surviving classifies through
+// wrapQueryError.
+func (conn *Conn) classifyQueryError(err error) error {
+	err = mapKilled(err)
+	if errors.Is(err, context.Canceled) {
+		return err
+	}
+	return conn.wrapQueryError(err)
+}
+
+// catalogExecutor is the query surface shared by *sql.DB and *sql.Conn,
+// so one catalog read serves both the pinned structure connection and
+// the pool the info panel reads through.
+type catalogExecutor interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// showCreateTable reads the table's CREATE statement verbatim — the one
+// spelling behind the export's DDL section, the index definition-order
+// scan, the SRID attributes, and the check enforcement. The result
+// row's second column is the statement (the first names the table;
+// MariaDB appends a third); reading it by position keeps one shape
+// across all of them. Cancellation stays itself (see the query
+// funnel); every other failure classifies through wrapQueryError.
+func (conn *Conn) showCreateTable(ctx context.Context, exec catalogExecutor, schema, table string) (string, error) {
+	rows, err := exec.QueryContext(ctx,
+		"SHOW CREATE TABLE "+quoteIdent(schema)+"."+quoteIdent(table))
+	if err != nil {
+		return "", conn.classifyQueryError(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		err = rows.Err()
+		if err == nil {
+			err = domain.NewError(domain.ErrCodeDriverQuery,
+				map[string]any{"reason": "the table's CREATE statement did not come back"}, "")
+		}
+		return "", err
+	}
+	columns, err := rows.Columns()
+	if err != nil {
+		return "", conn.wrapQueryError(err)
+	}
+	scan := make([]sql.RawBytes, len(columns))
+	args := make([]any, len(columns))
+	for index := range scan {
+		args[index] = &scan[index]
+	}
+	if err := rows.Scan(args...); err != nil {
+		return "", conn.wrapQueryError(err)
+	}
+	if len(scan) < 2 || scan[1] == nil {
+		return "", domain.NewError(domain.ErrCodeDriverQuery,
+			map[string]any{"reason": "the CREATE statement column is missing"}, "")
+	}
+	return string(scan[1]), nil
 }
 
 // Schemas lists every schema on the server, system schemas included;
@@ -48,6 +109,15 @@ func (conn *Conn) Schemas(ctx context.Context) ([]domain.Schema, error) {
 	return schemas, rows.Err()
 }
 
+// tableKindOf maps the catalog's table_type word onto the domain kind;
+// anything but the base-table word reads as a view.
+func tableKindOf(tableType string) domain.TableKind {
+	if tableType == "BASE TABLE" {
+		return domain.TableKindTable
+	}
+	return domain.TableKindView
+}
+
 // Tables lists tables and views of one schema with estimated row counts.
 func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta, error) {
 	rows, err := conn.db.QueryContext(ctx, `
@@ -67,10 +137,7 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 		if err := rows.Scan(&name, &tableType, &rowsEst); err != nil {
 			return nil, fmt.Errorf("mysql: scan table: %w", err)
 		}
-		kind := domain.TableKindTable
-		if tableType != "BASE TABLE" {
-			kind = domain.TableKindView
-		}
+		kind := tableKindOf(tableType)
 		var estimated int64
 		if rowsEst != nil {
 			estimated = *rowsEst
@@ -80,6 +147,33 @@ func (conn *Conn) Tables(ctx context.Context, schema string) ([]domain.TableMeta
 		})
 	}
 	return tables, rows.Err()
+}
+
+// TableNames reads every schema's tables and views in one statement.
+// Only name-ish columns read here: a statistics column (table_rows and
+// friends) makes MySQL ≤5.7 open every table against its engine and
+// churn the table cache, so the listing must not select one.
+func (conn *Conn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	rows, err := conn.db.QueryContext(ctx, `
+		SELECT table_schema, table_name, table_type
+		FROM information_schema.tables
+		ORDER BY table_schema, table_name`)
+	if err != nil {
+		return nil, conn.wrapQueryError(err)
+	}
+	defer rows.Close()
+
+	names := make([]domain.TableName, 0)
+	for rows.Next() {
+		var schema, name, tableType string
+		if err := rows.Scan(&schema, &name, &tableType); err != nil {
+			return nil, fmt.Errorf("mysql: scan table name: %w", err)
+		}
+		names = append(names, domain.TableName{
+			Schema: schema, Name: name, Kind: tableKindOf(tableType),
+		})
+	}
+	return names, rows.Err()
 }
 
 // Columns lists columns of one table in definition order.
@@ -145,6 +239,34 @@ func columnInsertRequired(nullable bool, defaultValue *string, extra string) boo
 	return true
 }
 
+// freshStatsConn takes a dedicated connection for the reads that hit
+// the 8.0 dynamic-statistics cache (information_schema_stats_expiry,
+// default a full day): the auto-increment counter moves with every
+// insert — this client's or any other client's — and the cached read
+// keeps serving the value computed at priming time, so the info panel
+// and the options echo lag the table. The SET is best-effort — 5.7 and
+// MariaDB lack the variable and carry no cache, so the
+// unknown-variable failure is the tolerant case; a dead connection
+// surfaces on the reads that follow. The release restores the session
+// value before the connection returns to the pool: the pool's other
+// reads keep the server's own caching policy, and a schema-wide list
+// landing on this connection pays no live-stats cost.
+func (conn *Conn) freshStatsConn(ctx context.Context) (*sql.Conn, func(), error) {
+	sqlConn, err := conn.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, conn.wrapQueryError(err)
+	}
+	_, _ = sqlConn.ExecContext(ctx, "SET SESSION information_schema_stats_expiry = 0")
+	release := func() {
+		// DEFAULT puts the session value back on the global value — the
+		// server's own policy, whatever a DBA set it to.
+		_, _ = sqlConn.ExecContext(context.Background(),
+			"SET SESSION information_schema_stats_expiry = DEFAULT")
+		_ = sqlConn.Close()
+	}
+	return sqlConn, release, nil
+}
+
 // TableInfo returns the statistics and indexes of one table or view.
 // The property pairs mirror what the server reports — display names
 // in the server's own wording, raw values, empties dropped — so the
@@ -153,17 +275,28 @@ func columnInsertRequired(nullable bool, defaultValue *string, extra string) boo
 func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.TableInfo, error) {
 	var info domain.TableInfo
 	var kind string
-	var engine, rowFormat, collation, comment, createdAt, updatedAt sql.NullString
-	var rowsEst, dataLength, indexLength, autoIncrement *int64 // views report NULL
-	err := conn.db.QueryRowContext(ctx, `
-		SELECT table_type, engine, row_format, table_rows, data_length, index_length,
-		       auto_increment, table_collation, table_comment,
-		       DATE_FORMAT(create_time, '%Y-%m-%d %H:%i:%s'),
-		       DATE_FORMAT(update_time, '%Y-%m-%d %H:%i:%s')
-		FROM information_schema.tables
-		WHERE table_schema = ? AND table_name = ?`, schema, table).
+	var engine, rowFormat, collation, comment, createdAt, updatedAt, charset sql.NullString
+	var rowsEst, dataLength, indexLength *int64 // views report NULL
+	// The counter is BIGINT UNSIGNED and can sit past int64's ceiling;
+	// as CHAR it scans clean.
+	var autoIncrement sql.NullString
+	statsConn, release, err := conn.freshStatsConn(ctx)
+	if err != nil {
+		return info, err
+	}
+	defer release()
+	err = statsConn.QueryRowContext(ctx, `
+		SELECT t.table_type, t.engine, t.row_format, t.table_rows, t.data_length, t.index_length,
+		       CAST(t.auto_increment AS CHAR), t.table_collation, t.table_comment,
+		       DATE_FORMAT(t.create_time, '%Y-%m-%d %H:%i:%s'),
+		       DATE_FORMAT(t.update_time, '%Y-%m-%d %H:%i:%s'),
+		       c.character_set_name
+		FROM information_schema.tables t
+		LEFT JOIN information_schema.collations c
+		  ON c.collation_name = t.table_collation
+		WHERE t.table_schema = ? AND t.table_name = ?`, schema, table).
 		Scan(&kind, &engine, &rowFormat, &rowsEst, &dataLength, &indexLength,
-			&autoIncrement, &collation, &comment, &createdAt, &updatedAt)
+			&autoIncrement, &collation, &comment, &createdAt, &updatedAt, &charset)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			err = fmt.Errorf("table not found: %s.%s", schema, table)
@@ -175,7 +308,7 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		Schema:     schema,
 		Name:       table,
 		Kind:       domain.TableKindTable,
-		Properties: make([]domain.Property, 0, 11),
+		Properties: make([]domain.Property, 0, 12),
 		Indexes:    make([]domain.IndexMeta, 0),
 	}
 	if kind != "BASE TABLE" {
@@ -215,7 +348,8 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		{Name: "Rows", Value: int64Text(rowsEst)},
 		{Name: "Data length", Value: byteText(dataLength)},
 		{Name: "Index length", Value: byteText(indexLength)},
-		{Name: "Auto increment", Value: int64Text(autoIncrement)},
+		{Name: "Auto increment", Value: autoIncrement.String},
+		{Name: "Charset", Value: charset.String},
 		{Name: "Collation", Value: collation.String},
 		{Name: "Create time", Value: createdAt.String},
 		{Name: "Update time", Value: updatedAt.String},
@@ -245,7 +379,7 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 		WHERE table_schema = ? AND table_name = ?
 		ORDER BY index_name, seq_in_index`
 	}
-	rows, err := conn.db.QueryContext(ctx, statsQuery, schema, table)
+	rows, err := statsConn.QueryContext(ctx, statsQuery, schema, table)
 	if err != nil {
 		return domain.TableInfo{}, conn.wrapQueryError(err)
 	}
@@ -311,76 +445,43 @@ func (conn *Conn) TableInfo(ctx context.Context, schema, table string) (domain.T
 	if info.Kind == domain.TableKindTable {
 		// Definition order (SHOW CREATE's KEY clause order), not the
 		// alphabetical read order: adds and renames keep their position.
-		order, err := indexDefinitionOrder(ctx, conn.db, schema, table)
+		order, err := conn.indexDefinitionOrder(ctx, conn.db, schema, table)
 		if err != nil {
-			return domain.TableInfo{}, conn.wrapQueryError(err)
+			return domain.TableInfo{}, err
 		}
-		rank := func(name string) int {
-			if position, ok := order[name]; ok {
-				return position
-			}
-			return len(order)
-		}
-		sort.SliceStable(info.Indexes, func(i, j int) bool {
-			return rank(info.Indexes[i].Name) < rank(info.Indexes[j].Name)
-		})
+		sortByDefinitionOrder(info.Indexes,
+			func(meta domain.IndexMeta) string { return meta.Name }, order)
 	}
-	foreignKeys, err := conn.tableForeignKeyConstraints(ctx, schema, table)
+	foreignKeys, err := conn.foreignKeyDefinitions(ctx, conn.db, schema, table)
 	if err != nil {
 		return domain.TableInfo{}, err
 	}
 	info.ForeignKeys = foreignKeys
-	return info, nil
-}
-
-// tableForeignKeyConstraints reads the table's foreign keys as
-// constraint-level aggregates: one row per constraint, member columns
-// in key order, actions in the server's own words. A read failure
-// fails the whole TableInfo — an empty set must never read as "no
-// foreign keys" downstream.
-func (conn *Conn) tableForeignKeyConstraints(ctx context.Context, schema, table string) ([]domain.ForeignKeyMeta, error) {
-	rows, err := conn.db.QueryContext(ctx, `
-		SELECT kcu.constraint_name, kcu.column_name,
-		       rc.referenced_table_name, kcu.referenced_column_name,
-		       rc.update_rule, rc.delete_rule
-		FROM information_schema.key_column_usage kcu
-		JOIN information_schema.referential_constraints rc
-		  ON kcu.constraint_schema = rc.constraint_schema
-		 AND kcu.constraint_name = rc.constraint_name
-		WHERE kcu.table_schema = ? AND kcu.table_name = ?
-		  AND kcu.referenced_table_name IS NOT NULL
-		ORDER BY kcu.constraint_name, kcu.ordinal_position`, schema, table)
-	if err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	defer rows.Close()
-
-	constraints := make([]domain.ForeignKeyMeta, 0, 2)
-	for rows.Next() {
-		var name, refTable, refColumn, onUpdate, onDelete string
-		var column string
-		if err := rows.Scan(&name, &column, &refTable, &refColumn, &onUpdate, &onDelete); err != nil {
-			return nil, fmt.Errorf("mysql: scan foreign key constraint: %w", err)
+	// The enforcement flags ride the checks' own read (SHOW CREATE
+	// TABLE) — base tables only; a view holds no constraints or
+	// triggers anyway.
+	if info.Kind == domain.TableKindTable {
+		checks, err := conn.checkDefinitions(ctx, conn.db, schema, table)
+		if err != nil {
+			return domain.TableInfo{}, err
 		}
-		if len(constraints) == 0 || constraints[len(constraints)-1].Name != name {
-			constraints = append(constraints, domain.ForeignKeyMeta{
-				Name:       name,
-				Columns:    []string{column},
-				RefTable:   refTable,
-				RefColumns: []string{refColumn},
-				OnUpdate:   onUpdate,
-				OnDelete:   onDelete,
+		info.Checks = checks
+		definitions, err := conn.triggerDefinitions(ctx, conn.db, schema, table)
+		if err != nil {
+			return domain.TableInfo{}, err
+		}
+		// The wire's TriggerMeta carries no order — the slot stays the
+		// plan path's internal field.
+		triggers := make([]domain.TriggerMeta, 0, len(definitions))
+		for _, definition := range definitions {
+			triggers = append(triggers, domain.TriggerMeta{
+				Name: definition.Name, Timing: definition.Timing,
+				Event: definition.Event, Body: definition.Body,
 			})
-			continue
 		}
-		constraint := &constraints[len(constraints)-1]
-		constraint.Columns = append(constraint.Columns, column)
-		constraint.RefColumns = append(constraint.RefColumns, refColumn)
+		info.Triggers = triggers
 	}
-	if err := rows.Err(); err != nil {
-		return nil, conn.wrapQueryError(err)
-	}
-	return constraints, nil
+	return info, nil
 }
 
 // AllForeignKeys lists every foreign key of the instance (user schemas

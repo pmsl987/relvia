@@ -14,7 +14,7 @@ const name = ref('orders')
 </script>
 
 <template>
-  <DocShell name="Dialog" purpose="Modal layer (L2 elevation): solid card, Escape closes, focus stays inside.">
+  <DocShell name="Dialog" purpose="Modal layer (L2 elevation): solid card with a title bar; Escape and the corner X close.">
     <DocSection title="Sizes">
       <div class="flex gap-2">
         <UiButton variant="default" size="sm" @click="small = true">sm — compact form</UiButton>
@@ -59,8 +59,9 @@ const name = ref('orders')
       </UiDialog>
       <template #notes>
         sm (28rem) for compact forms, md (40rem) for two-column forms,
-        lg (56rem) for content that needs a table. Escape and the
-        overlay close; no OK/Cancel pair — actions apply immediately.
+        lg (56rem) for content that needs a table. Escape, the corner
+        X and the overlay close; forms apply immediately, a danger
+        confirm answers through its verb pair.
       </template>
     </DocSection>
   </DocShell>

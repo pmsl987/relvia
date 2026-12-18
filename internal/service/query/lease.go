@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/cancel"
 )
 
 // leaseTTL is the presence window one renewal buys: a read query whose
@@ -75,10 +75,8 @@ func (l *leases) retainActive(active map[string]struct{}) {
 // the records of calls no longer in flight.
 func reapOnce(l *leases, cancels *cancel.Registry) {
 	now := time.Now()
-	inFlight := cancels.Active()
-	active := make(map[string]struct{}, len(inFlight))
-	for _, id := range inFlight {
-		active[id] = struct{}{}
+	active := cancels.ActiveSet()
+	for id := range active {
 		if l.expired(id, now) {
 			cancels.Cancel(id)
 		}

@@ -94,7 +94,7 @@ export function reconcileOrder(
 }
 
 /** The insertion slot a header drop targets within one region (the
- *  pane or the scrolled band — a drag never crosses regions): the
+ *  pane or the scrolled range — a drag never crosses regions): the
  *  first slot whose midpoint the pointer crossed, the region's end
  *  when it crossed none. `offsets` are the shared prefix-sum edges. */
 export function insertionSlot(offsets: number[], x: number, start: number, end: number): number {
@@ -134,7 +134,7 @@ export function visibleColumnRange(
 
 /** The scrolled window under a frozen prefix: the pinned pane occludes
  *  the first `frozen` column widths of the scrollport, so the visible
- *  band runs [scrollLeft + paneWidth, scrollLeft + viewportWidth].
+ *  range runs [scrollLeft + paneWidth, scrollLeft + viewportWidth].
  *  Slots below `frozen` are never returned — the pane renders them
  *  unconditionally, not through the window. */
 export function scrolledColumnRange(

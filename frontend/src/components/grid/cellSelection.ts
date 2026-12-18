@@ -54,15 +54,3 @@ export function cellSetSize(set: CellSet): number {
   for (const columns of set.values()) size += columns.size
   return size
 }
-
-/** "row,column" pairs, rows then columns ascending — the assertion
- *  and debug projection. */
-export function cellSetKeyList(set: CellSet): string[] {
-  const keys: string[] = []
-  for (const row of cellSetRows(set)) {
-    for (const column of [...(set.get(row) ?? [])].sort((a, b) => a - b)) {
-      keys.push(`${row},${column}`)
-    }
-  }
-  return keys
-}

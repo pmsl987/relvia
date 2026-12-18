@@ -11,17 +11,17 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // TestMetadataIntegration verifies the information_schema queries against
-// a real MySQL server. Set KF_TEST_MYSQL_DSN to run, e.g.
+// a real MySQL server. Set RV_TEST_MYSQL_DSN to run, e.g.
 //
-//	KF_TEST_MYSQL_DSN='root:123456@tcp(127.0.0.1:3306)/' go test ./internal/driver/mysql/
+//	RV_TEST_MYSQL_DSN='root:123456@tcp(127.0.0.1:3306)/' go test ./internal/driver/mysql/
 func TestMetadataIntegration(t *testing.T) {
-	dsn := os.Getenv("KF_TEST_MYSQL_DSN")
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
 	if dsn == "" {
-		t.Skip("KF_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
 	}
 	ctx := context.Background()
 
@@ -35,7 +35,7 @@ func TestMetadataIntegration(t *testing.T) {
 		t.Fatalf("ping: %v", err)
 	}
 
-	schema := fmt.Sprintf("kingfisher_it_%d", time.Now().UnixNano())
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
 	exec := func(query string) {
 		t.Helper()
 		if _, err := control.ExecContext(ctx, query); err != nil {
@@ -89,6 +89,25 @@ func TestMetadataIntegration(t *testing.T) {
 		}
 	})
 
+	// The instance-wide name listing carries the same kinds as the
+	// per-schema read: every fixture object must appear with its kind.
+	t.Run("table_names", func(t *testing.T) {
+		names, err := conn.TableNames(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		kinds := map[string]domain.TableKind{}
+		for _, entry := range names {
+			if entry.Schema == schema {
+				kinds[entry.Name] = entry.Kind
+			}
+		}
+		if kinds["users"] != domain.TableKindTable || kinds["orders"] != domain.TableKindTable ||
+			kinds["v_users"] != domain.TableKindView {
+			t.Fatalf("name listing kinds wrong: %v", kinds)
+		}
+	})
+
 	t.Run("columns", func(t *testing.T) {
 		columns, err := conn.Columns(ctx, schema, "users")
 		if err != nil {
@@ -109,7 +128,7 @@ func TestMetadataIntegration(t *testing.T) {
 			t.Fatalf("column key projection wrong: id=%q name=%q created_at=%q",
 				id.ColumnKey, name.ColumnKey, createdAt.ColumnKey)
 		}
-		// A bare NOT NULL PK with no default: the insert band's
+		// A bare NOT NULL PK with no default: the insert block's
 		// required flag.
 		if id.Default != nil || !id.InsertRequired {
 			t.Fatalf("id must be insert-required without a default: %+v", id)
@@ -279,7 +298,7 @@ func TestMetadataIntegration(t *testing.T) {
 	// the adds emit in name order.
 	t.Run("foreign_key_plan", func(t *testing.T) {
 		draft := domain.StructureDraft{
-			// The columns grid is whole-grid too: every live column is
+			// The columns grid is whole-grid too: every current column is
 			// present, and the rename edits its row in place.
 			Columns: []domain.StructureColumn{
 				{Origin: "id", Name: "id", Type: "int", Nullable: false, Primary: true},
@@ -291,7 +310,7 @@ func TestMetadataIntegration(t *testing.T) {
 				{Origin: "fk_orders_user", Name: "fk_orders_member", Columns: []string{"user_id"}, RefTable: "users", RefColumns: []string{"id"}, OnDelete: "cascade"},
 			},
 		}
-		plan, err := conn.PlanStructureChange(ctx, schema, "orders", draft)
+		plan, err := planFromCurrent(ctx, conn, schema, "orders", draft)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -315,11 +334,109 @@ func TestMetadataIntegration(t *testing.T) {
 		changeColumn := strings.Index(sqlText, "CHANGE COLUMN")
 		zz := strings.Index(sqlText, "`zz_new_fk`")
 		if !(dropFk < changeColumn && changeColumn < addFk && addFk < zz) {
-			t.Fatalf("clause seats wrong (dropFk %d, changeColumn %d, addFk %d, zz %d): %s",
+			t.Fatalf("clauses ordered wrong (dropFk %d, changeColumn %d, addFk %d, zz %d): %s",
 				dropFk, changeColumn, addFk, zz, sqlText)
 		}
 		if plan.Statements[0].Tier != domain.StructureTierRebuild {
 			t.Fatalf("an add foreign key is a rebuild: %+v", plan.Statements[0])
 		}
 	})
+}
+
+// TestTableInfoFreshAutoIncrement pins the table-info read against the
+// 8.0 dynamic-statistics cache: the counter moves with every insert,
+// and the cache keeps serving the value computed at priming time, so
+// only a live read tracks the table.
+func TestTableInfoFreshAutoIncrement(t *testing.T) {
+	dsn := os.Getenv("RV_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("RV_TEST_MYSQL_DSN not set; skipping real-MySQL integration")
+	}
+	ctx := context.Background()
+
+	control, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("open control: %v", err)
+	}
+	t.Cleanup(func() { _ = control.Close() })
+	if err := control.PingContext(ctx); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+
+	schema := fmt.Sprintf("relvia_it_%d", time.Now().UnixNano())
+	exec := func(query string) {
+		t.Helper()
+		if _, err := control.ExecContext(ctx, query); err != nil {
+			t.Fatalf("exec %q: %v", query, err)
+		}
+	}
+	exec("CREATE DATABASE `" + schema + "`")
+	t.Cleanup(func() { exec("DROP DATABASE `" + schema + "`") })
+	exec("CREATE TABLE `" + schema + "`.counter (id BIGINT PRIMARY KEY AUTO_INCREMENT)")
+	// A bare table's counter reads NULL in information_schema, and a
+	// NULL drops out of the properties — seed a row so the counter
+	// exists.
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (1)")
+
+	// Precondition self-check: one raw session proves this server
+	// serves cached counter values at all — primed at 2, the insert to
+	// 3 stays hidden behind the cache. A server without the cache has
+	// no subject here.
+	session, err := control.Conn(ctx)
+	if err != nil {
+		t.Fatalf("take control session: %v", err)
+	}
+	defer session.Close()
+	primed := func() string {
+		t.Helper()
+		var value sql.NullString
+		if err := session.QueryRowContext(ctx,
+			"SELECT auto_increment FROM information_schema.tables WHERE table_schema = ? AND table_name = 'counter'",
+			schema).Scan(&value); err != nil {
+			t.Fatalf("read counter: %v", err)
+		}
+		return value.String
+	}
+	if got := primed(); got != "2" {
+		t.Fatalf("primed counter wrong: got %q, want 2", got)
+	}
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (2)")
+	if got := primed(); got == "3" {
+		t.Skip("server serves no cached dynamic stats — nothing to pin")
+	}
+
+	conn, err := openPool(dsn)
+	if err != nil {
+		t.Fatalf("open pool: %v", err)
+	}
+	defer conn.Close()
+
+	readCounter := func() string {
+		t.Helper()
+		info, err := conn.TableInfo(ctx, schema, "counter")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, property := range info.Properties {
+			if property.Name == "Auto increment" {
+				return property.Value
+			}
+		}
+		t.Fatal("Auto increment property absent — the read served nothing")
+		return ""
+	}
+	// Warm every pooled session: the priming read caches on whichever
+	// connection carries it, and database/sql keeps at most two idle
+	// sessions — four reads cover each more than once. Without this,
+	// the assert read can land on a cold session and pass for the
+	// wrong reason.
+	for range 4 {
+		if got := readCounter(); got != "3" {
+			t.Fatalf("primed counter wrong: got %q, want 3", got)
+		}
+	}
+	exec("INSERT INTO `" + schema + "`.counter (id) VALUES (3)")
+	if got := readCounter(); got != "4" {
+		t.Fatalf("stale counter after insert: got %q, want 4", got)
+	}
 }

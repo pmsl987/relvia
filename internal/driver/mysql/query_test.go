@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
-// The wire cell-encoding contract (spec-api §3): the integration suite
-// covers the mainstream types on a live table; this pins the branches
+// The wire cell-encoding contract: the integration suite
+// covers the mainstream types on a real table; this pins the branches
 // only reachable here — blob length markers, parse-failure fallbacks,
 // and the unsigned variants.
 func TestEncodeCell(t *testing.T) {
@@ -111,6 +111,37 @@ func TestBuildSelectCursor(t *testing.T) {
 	}
 }
 
+// TestBuildSelectStream pins the export stream path's statement shape:
+// a limit of zero or less emits no LIMIT/OFFSET clause, so the
+// statement scans the whole matching set. A reintroduced clause would
+// silently truncate the streamed file.
+func TestBuildSelectStream(t *testing.T) {
+	ordered := domain.QuerySpec{
+		Schema: "app", Table: "users",
+		Order: []domain.OrderTerm{{Column: "id", Dir: domain.SortAsc}},
+	}
+	sqlText, args, err := buildSelect(ordered, "age > ?", []any{18}, 0, 0)
+	if err != nil {
+		t.Fatalf("stream build: %v", err)
+	}
+	wantSql := "SELECT * FROM `app`.`users` WHERE age > ? ORDER BY `id` ASC"
+	if sqlText != wantSql {
+		t.Fatalf("ordered stream sql:\n got %s\nwant %s", sqlText, wantSql)
+	}
+	if len(args) != 1 || args[0] != 18 {
+		t.Fatalf("stream args must keep the where args, got %#v", args)
+	}
+
+	unordered := domain.QuerySpec{Schema: "app", Table: "users"}
+	sqlText, _, err = buildSelect(unordered, "", nil, -1, 0)
+	if err != nil {
+		t.Fatalf("unordered stream build: %v", err)
+	}
+	if sqlText != "SELECT * FROM `app`.`users`" {
+		t.Fatalf("unordered stream sql:\n got %s", sqlText)
+	}
+}
+
 func TestBuildSelectCursorRejectsNonPrefixColumns(t *testing.T) {
 	spec := domain.QuerySpec{
 		Schema: "app", Table: "users",
@@ -170,5 +201,45 @@ func TestQueryRejectsCursorWithIncludeTotal(t *testing.T) {
 	var domainErr *domain.Error
 	if !errors.As(err, &domainErr) || domainErr.Code != domain.ErrCodeRpcBadParams {
 		t.Fatalf("expected rpc bad params, got %#v", err)
+	}
+}
+
+// The last-page mode derives the window from COUNT itself — a cursor
+// would fight the derived position, so the combination is rejected up
+// front (same guard stage as cursor+include_total: no server needed).
+func TestQueryRejectsCursorWithLastPageMode(t *testing.T) {
+	conn := &Conn{}
+	spec := domain.QuerySpec{
+		Schema: "app", Table: "users",
+		Page:   domain.Page{Mode: domain.PageModeLast},
+		Cursor: &domain.Cursor{Columns: []string{"id"}, Values: []any{42}},
+	}
+	if _, err := conn.Query(context.Background(), spec); !isBadParams(t, err) {
+		t.Fatal("cursor combined with page mode last must be rejected")
+	}
+}
+
+// buildSelect never sees the mode — the last-page branch resolves the
+// window before the statement assembly, so the emitted SQL is a plain
+// offset window at the derived position. Exhaustive arithmetic check:
+// every total/limit pair must land the window's first row on
+// (pages-1)·limit and cover the remainder.
+func TestLastPageWindowArithmetic(t *testing.T) {
+	cases := []struct {
+		total   int64
+		limit   int
+		wantOff int
+	}{
+		{total: 2500, limit: 1000, wantOff: 2000}, // exact multiple: last full page
+		{total: 2501, limit: 1000, wantOff: 2000}, // remainder: same page number
+		{total: 999, limit: 1000, wantOff: 0},     // single partial page
+		{total: 1, limit: 1000, wantOff: 0},
+		{total: 1000, limit: 1000, wantOff: 0}, // exact one page
+	}
+	for _, tc := range cases {
+		got := int(((tc.total - 1) / int64(tc.limit)) * int64(tc.limit))
+		if got != tc.wantOff {
+			t.Fatalf("total %d limit %d: offset %d, want %d", tc.total, tc.limit, got, tc.wantOff)
+		}
 	}
 }

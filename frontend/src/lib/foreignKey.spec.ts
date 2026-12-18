@@ -17,7 +17,7 @@ function draftRow(overrides: Partial<StructureDraftForeignKey> = {}): StructureD
   }
 }
 
-function liveRow(overrides: Partial<ForeignKeyMeta> = {}): ForeignKeyMeta {
+function currentRow(overrides: Partial<ForeignKeyMeta> = {}): ForeignKeyMeta {
   return {
     name: 'fk_a',
     columns: ['a'],
@@ -44,11 +44,23 @@ describe('parseReferenceText', () => {
     })
   })
 
+  it('reads a quoted table name with a comma-bearing column list', () => {
+    // A backquoted table may carry spaces, and the splitter must keep
+    // the shared scanner's quote-and-depth rules (the '' pair inside a
+    // quoted span stays a span — the shared sqlText splitter's
+    // sentinel).
+    expect(parseReferenceText('`order items`(id, tenant_id)')).toEqual({
+      table: 'order items',
+      columns: ['id', 'tenant_id'],
+    })
+  })
+
   it('fails soft on shapes it cannot route', () => {
     expect(parseReferenceText('customers')).toBeNull() // no columns
     expect(parseReferenceText('customers()')).toBeNull() // empty list
     expect(parseReferenceText('other_db.customers(id)')).toBeNull() // cross-schema spelling
     expect(parseReferenceText('customers(id + 1)')).toBeNull() // not a column reference
+    expect(parseReferenceText('customers(,id)')).toBeNull() // a blank column slot
     expect(parseReferenceText('')).toBeNull()
   })
 
@@ -59,9 +71,9 @@ describe('parseReferenceText', () => {
 })
 
 describe('diffForeignKeys', () => {
-  it('an untouched row renders nothing; a dropped live name is a drop', () => {
-    expect(diffForeignKeys([liveRow()], [draftRow()])).toEqual([])
-    expect(diffForeignKeys([liveRow()], [])).toEqual([{ kind: 'drop', origin: 'fk_a' }])
+  it('an untouched row renders nothing; a dropped current name is a drop', () => {
+    expect(diffForeignKeys([currentRow()], [draftRow()])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [])).toEqual([{ kind: 'drop', origin: 'fk_a' }])
   })
 
   it('a new row is an add; any definition change is a redefine naming the fields', () => {
@@ -69,7 +81,7 @@ describe('diffForeignKeys', () => {
       { kind: 'add', fk: expect.objectContaining({ name: 'fk_a' }) },
     ])
     const changes = diffForeignKeys(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ onDelete: 'cascade' })],
     )
     expect(changes).toHaveLength(1)
@@ -77,24 +89,24 @@ describe('diffForeignKeys', () => {
   })
 
   it('the NO ACTION / RESTRICT synonym folds in the comparison only', () => {
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'cascade' })])).toHaveLength(1)
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'cascade' })])).toHaveLength(1)
   })
 
   it('the comparison is case-insensitive across the server spellings', () => {
-    // the staged word is lowercase; the live side keeps the server's
+    // the staged word is lowercase; the current side keeps the server's
     // own spelling
-    expect(diffForeignKeys([liveRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
-    expect(diffForeignKeys([liveRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
+    expect(diffForeignKeys([currentRow()], [draftRow({ onUpdate: 'no action' })])).toEqual([])
+    expect(diffForeignKeys([currentRow({ on_update: 'RESTRICT' })], [draftRow({ onUpdate: 'restrict' })])).toEqual([])
   })
 
-  it('an untouched action never reads as a change (the live value carries)', () => {
-    expect(diffForeignKeys([liveRow({ on_update: 'CASCADE', on_delete: 'SET NULL' })], [draftRow()])).toEqual([])
+  it('an untouched action never reads as a change (the current value carries)', () => {
+    expect(diffForeignKeys([currentRow({ on_update: 'CASCADE', on_delete: 'SET NULL' })], [draftRow()])).toEqual([])
   })
 
   it('column order is part of the definition', () => {
     const changes = diffForeignKeys(
-      [liveRow()],
+      [currentRow()],
       [draftRow({ columns: ['b', 'a'], referenceText: 'other(id)' })],
     )
     expect(changes).toHaveLength(1)
@@ -113,14 +125,14 @@ describe('foreignKeyGridColumns', () => {
     ])
   })
 
-  it('the untouched actions carry the live words; a touched row rides its own DDL spelling', () => {
+  it('the untouched actions carry the current words; a touched row rides its own DDL spelling', () => {
     expect(
       foreignKeyRowValues(
         { name: 'fk', columnsText: 'a', referenceText: 'other(id)', onUpdate: '', onDelete: 'cascade' },
         { on_update: 'NO ACTION', on_delete: 'RESTRICT' },
       ),
     ).toEqual(['fk', 'a', 'other(id)', 'NO ACTION', 'CASCADE'])
-    // No live row (a brand-new constraint): the server default shows.
+    // No current row (a brand-new constraint): the server default shows.
     expect(
       foreignKeyRowValues(
         { name: 'fk', columnsText: '', referenceText: '', onUpdate: '', onDelete: '' },

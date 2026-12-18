@@ -12,6 +12,7 @@ import { computed, ref, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, ChevronRight, KeyRound, Pin, PinOff } from 'lucide-vue-next'
 import { useRelationsStore } from '@/stores/relations'
+import { DropdownMenuItem } from 'reka-ui'
 import UiPopoverMenu from '@/components/ui/UiPopoverMenu.vue'
 import UiPopoverItem from '@/components/ui/UiPopoverItem.vue'
 import {
@@ -23,10 +24,10 @@ import {
 } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
 import ErCardinalityToggle from './ErCardinalityToggle.vue'
-import { tableRefKey, type MetaTable } from '@/lib/relationModel'
+import { tableRefKey, type TableCard } from '@/lib/relationModel'
 
 /** Card payload: the table plus the canvas-injected column highlight. */
-interface ErTableData extends MetaTable {
+interface ErTableData extends TableCard {
   fkColumns: string[]
 }
 
@@ -153,7 +154,7 @@ function togglePin(): void {
         {{ table.name }}
       </span>
       <span
-        class="shrink-0 rounded bg-info/15 px-1 text-4xs font-semibold text-info-text"
+        class="shrink-0 rounded bg-info/12 px-1 text-4xs font-semibold text-info-text"
         :title="connectionLabel"
       >
         {{ connectionLabel }}
@@ -231,11 +232,13 @@ function togglePin(): void {
         :y="rowMenuAt.y"
         @close="rowMenuFor = null"
       >
-        <UiPopoverItem @click="togglePin">
-          <PinOff v-if="menuColumnPinned" class="size-2.5 shrink-0" />
-          <Pin v-else class="size-2.5 shrink-0" />
-          {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
-        </UiPopoverItem>
+        <DropdownMenuItem as-child @select="togglePin">
+          <UiPopoverItem>
+            <PinOff v-if="menuColumnPinned" class="size-2.5 shrink-0" />
+            <Pin v-else class="size-2.5 shrink-0" />
+            {{ menuColumnPinned ? t('relations.unpin') : t('relations.pin') }}
+          </UiPopoverItem>
+        </DropdownMenuItem>
       </UiPopoverMenu>
 
       <div v-if="popoverFor" class="fixed inset-0 z-40" @click="popoverFor = null" />

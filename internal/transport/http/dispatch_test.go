@@ -3,9 +3,12 @@ package http
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 // The wire convention is lower snake_case: multi-word Go method names
@@ -60,5 +63,28 @@ func TestDispatcherWarnsOnShapeMismatch(t *testing.T) {
 	}
 	if strings.Contains(log.String(), "foreign_keys") {
 		t.Fatalf("a well-shaped method must not warn, got: %s", log.String())
+	}
+}
+
+// A handler panic must surface as rpc.internal for that one call — the
+// process (and every other wire method) keeps serving.
+type panicProbeService struct{}
+
+func (panicProbeService) Boom(ctx context.Context) (string, error) {
+	panic("boom")
+}
+
+func TestDispatcherRecoversHandlerPanics(t *testing.T) {
+	dispatcher := NewDispatcher()
+	dispatcher.Register("probe", panicProbeService{})
+
+	_, err := dispatcher.Handle(context.Background(), "probe.boom", nil)
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeRpcInternal {
+		t.Fatalf("a handler panic must surface as rpc.internal, got %v", err)
+	}
+	// The dispatcher keeps working after the recovery.
+	if _, err := dispatcher.Handle(context.Background(), "probe.boom", nil); err == nil {
+		t.Fatal("the dispatcher must keep serving after a recovered panic")
 	}
 }

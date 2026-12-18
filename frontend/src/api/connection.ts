@@ -47,6 +47,10 @@ export function deleteConnection(id: string): Promise<unknown> {
   return rpc('connection.delete', { id })
 }
 
+export function closeConnection(id: string): Promise<unknown> {
+  return rpc('connection.close', { id })
+}
+
 export function testConnection(id: string): Promise<ConnectionTestResult> {
   return rpc<ConnectionTestResult>('connection.test', { id })
 }

@@ -3,18 +3,21 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
-	kingfisherapp "github.com/ykan821/kingfisher/internal/app"
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
+	relviaapp "github.com/ykan821/relvia/internal/app"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/exportdownloads"
 )
 
 // fakeConn and fakeDriver keep the endpoint test network-free.
-type fakeConn struct{ kingfisherdriver.Conn }
+type fakeConn struct{ relviadriver.Conn }
 
 func (fakeConn) Ping(ctx context.Context) error { return nil }
 func (fakeConn) Close() error                   { return nil }
@@ -39,16 +42,16 @@ func (fakeConn) ForeignKeys(ctx context.Context, schema, table string) ([]domain
 type fakeDriver struct{}
 
 func (fakeDriver) Name() string { return "fake" }
-func (fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (fakeDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return fakeConn{}, nil
 }
 
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	t.Setenv("KF_PASSPHRASE", "test-passphrase") // deterministic secret backend
-	kingfisherdriver.Register(fakeDriver{})
+	t.Setenv("RV_PASSPHRASE", "test-passphrase") // deterministic secret backend
+	relviadriver.Register(fakeDriver{})
 
-	application, err := kingfisherapp.New(t.TempDir())
+	application, err := relviaapp.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("assemble app: %v", err)
 	}
@@ -111,6 +114,11 @@ func TestRPCEndToEnd(t *testing.T) {
 	test := callRPC(t, testServer, `{"method":"connection.test","params":{"id":"`+connectionID+`"}}`)
 	if test["ok"] != true {
 		t.Fatalf("test: %+v", test)
+	}
+
+	closed := callRPC(t, testServer, `{"method":"connection.close","params":{"id":"`+connectionID+`"}}`)
+	if closed["ok"] != true {
+		t.Fatalf("close: %+v", closed)
 	}
 
 	deleted := callRPC(t, testServer, `{"method":"connection.delete","params":{"id":"`+connectionID+`"}}`)
@@ -215,6 +223,50 @@ func TestIsLocalHost(t *testing.T) {
 	}
 }
 
+// The download route proves the file readable before answering: a
+// healthy export serves as an attachment and dies with its token, and
+// an export whose file vanished answers the route's own 500 — never
+// ServeFile's bare 404, which would lose the artifact without a trace
+// in the code path that deleted it.
+func TestExportDownloadFileLifecycle(t *testing.T) {
+	testServer := newTestServer(t)
+
+	healthy := exportdownloads.TempPath("csv")
+	if err := os.WriteFile(healthy, []byte("a,b\n1,2\n"), 0o644); err != nil {
+		t.Fatalf("write export: %v", err)
+	}
+	exportdownloads.Register("token-healthy", healthy, "orders.csv")
+	res, err := testServer.Client().Get(testServer.URL + "/export/download?token=token-healthy")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || string(body) != "a,b\n1,2\n" {
+		t.Fatalf("healthy download: status=%d body=%q", res.StatusCode, body)
+	}
+	if _, err := os.Stat(healthy); !os.IsNotExist(err) {
+		t.Fatalf("served file must be removed, stat err=%v", err)
+	}
+
+	lost := exportdownloads.TempPath("csv")
+	if err := os.WriteFile(lost, []byte("soon gone"), 0o644); err != nil {
+		t.Fatalf("write export: %v", err)
+	}
+	exportdownloads.Register("token-lost", lost, "orders.csv")
+	if err := os.Remove(lost); err != nil {
+		t.Fatalf("remove export: %v", err)
+	}
+	res, err = testServer.Client().Get(testServer.URL + "/export/download?token=token-lost")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("lost file: status=%d, want 500", res.StatusCode)
+	}
+}
+
 func (fakeConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	return domain.Result{
 		Columns: []domain.ResultColumn{
@@ -263,35 +315,39 @@ func TestQueryExecOverHTTP(t *testing.T) {
 	}
 }
 
-func (conn fakeConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn fakeConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn fakeConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn fakeConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn fakeConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
 
 // The handler derives a non-cancelling context: a closed tab or a hot
 // reload disconnecting mid-plan must not abort the run — stopping is
 // query.cancel's job alone (spec §5).
-type planWitnessConn struct {
+type planRecordingConn struct {
 	entered chan struct{}
 	release chan struct{}
 	seen    chan error
 	fakeConn
 }
 
-func (conn planWitnessConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn planRecordingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	conn.entered <- struct{}{}
 	<-conn.release
 	conn.seen <- ctx.Err()
 	return domain.StructurePlan{}, nil
 }
 
-type witnessDriver struct{ conn kingfisherdriver.Conn }
+type recordingDriver struct{ conn relviadriver.Conn }
 
-func (driver witnessDriver) Name() string { return "fake" }
-func (driver witnessDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver recordingDriver) Name() string { return "fake" }
+func (driver recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return driver.conn, nil
 }
 
@@ -300,7 +356,7 @@ func TestStructurePlanSurvivesDisconnectedRequest(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	seen := make(chan error, 1)
-	kingfisherdriver.Register(witnessDriver{conn: planWitnessConn{
+	relviadriver.Register(recordingDriver{conn: planRecordingConn{
 		entered: entered, release: release, seen: seen,
 	}})
 

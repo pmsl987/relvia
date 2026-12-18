@@ -1,4 +1,36 @@
+import type { Component } from 'vue'
 import type { CellSet } from './cellSelection'
+
+/** The rendered column view: the slot-addressed cell one body row
+ *  paints (the Grid body and the canvas body share the shape). */
+export interface GridView {
+  column: GridColumn
+  index: number
+  slot: number
+  left: number
+  width: number
+  pinned: boolean
+}
+
+/** A cell's icon mark: the glyph a read-only mark cell paints instead
+ *  of its text. */
+export interface CellIconEntry {
+  icon: Component
+  class?: string
+}
+
+/** One overlay cell above the canvas bitmap: the checkbox control or
+ *  the icon glyph — the parts the bitmap cannot draw. `entry` is the
+ *  cell's resolved icon (null on a checkbox row), resolved once at
+ *  the list build; the template reads it, never re-resolves. */
+export interface OverlayCell {
+  kind: 'checkbox' | 'icon'
+  row: number
+  top: number
+  left: number
+  entry: CellIconEntry | null
+  view: GridView
+}
 
 /** The engine ⇄ middle-layer decoration mark set
  *  (ARCHITECTURE-FRONTEND.md §1.2). Marks are semantic names; the
@@ -20,10 +52,10 @@ export type HeaderMark = 'selected' | 'arrival-flash' | 'primary-key'
 /** Header decorations: the marks of the column at a raw index. */
 export type HeaderDecorations = (index: number) => HeaderMark[]
 
-/** Marks a gutter band can carry. */
+/** Marks a gutter range can carry. */
 export type GutterMark = 'selected'
 
-/** A gutter band's decoration: one inclusive row run. */
+/** A gutter range's decoration: one inclusive row run. */
 export interface GutterRange {
   fromRow: number
   toRow: number
@@ -61,7 +93,7 @@ export interface CellMenuPayload {
   selection: SelectionScope | null
 }
 
-/** The row band's ladder, resolved to one tone: deleted > moved >
+/** The row stripe's tone priority, resolved to one tone: deleted > moved >
  *  focused > hovered. The single semantic point the decoration
  *  producer delegates to. */
 export function resolveRowTone(
@@ -80,13 +112,13 @@ export function resolveRowTone(
   return null
 }
 
-/** The row band's resolved tone — one per the ladder (deleted > moved
+/** The row stripe's resolved tone — one per the tone priority (deleted > moved
  *  > focused > hovered); the producer merges the sources, the engine
  *  paints. */
 export type RowTone = 'row-deleted' | 'row-moved' | 'row-focused' | 'row-hovered'
 
 /** Body decorations: the per-cell mark probe, the column-identity
- *  marks, and the row band's resolved tone. Pull per rendered cell —
+ *  marks, and the row stripe's resolved tone. Pull per rendered cell —
  *  the visible window only. isMarked answers single-mark queries
  *  without allocating (the hot shadow path runs it five times per
  *  cell). */
@@ -98,16 +130,43 @@ export interface BodyDecorations {
   rowTone: (row: number) => RowTone | null
 }
 
-/** Auto-scroll band: inside this rim the viewport chases the drag,
- *  ramping from rest at the band's inner edge to full speed at the
- *  viewport rim — deep enough to reach, narrow enough not to fire on
+/** Auto-scroll zone: inside this edge zone the viewport follows the drag,
+ *  ramping from rest at the zone's inner edge to full speed at the
+ *  viewport edge — deep enough to reach, narrow enough not to fire on
  *  edge-adjacent work. */
 export const DRAG_EDGE_PX = 48
-/** Full-speed auto-scroll per frame, per axis: horizontal chases wide
+
+/** The press-to-drag upgrade gate's constants, one home for every drag
+ *  machine (the cell rectangle, the gutter span, the header reorder):
+ *  past the dead zone, and past the delay window unless the move is a
+ *  wide swipe. A quick click twitches 5–15px well within 120ms, and
+ *  with 28px rows that crosses into a neighboring cell — reading it as
+ *  a drag left selections the user never made. */
+export const DRAG_DEAD_ZONE_PX = 4
+export const DRAG_SWIPE_PX = 16
+export const DRAG_DELAY_MS = 120
+
+/** The press-to-drag upgrade gate: distance squared against the dead
+ *  zone, then the wide swipe or the held window. */
+export function dragGate(distSq: number, elapsedMs: number): boolean {
+  if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return false
+  return distSq >= DRAG_SWIPE_PX * DRAG_SWIPE_PX || elapsedMs >= DRAG_DELAY_MS
+}
+/** Full-speed auto-scroll per frame, per axis: horizontal follows wide
  *  tables (a sweep covers dozens of columns), vertical only 28px rows
  *  — the axes earned different speeds, the horizontal one user-tuned
  *  twice. The horizontal pair serves the header drag's scroll too. */
 export const DRAG_SPEED_X_PX = 36
+export const DRAG_SPEED_Y_PX = 24
+
+/** The zone's speed ramp: full at the viewport edge and beyond it, at
+ *  rest at the zone's inner edge — a flung pointer leaves the viewport,
+ *  and distance past the edge must not outrun full speed. The one
+ *  formula all three edge scrollers (cell drag, gutter drag, header
+ *  drag) speak. */
+export function edgeRamp(full: number, depth: number): number {
+  return full * Math.min(1, Math.max(0, 1 - depth / DRAG_EDGE_PX))
+}
 
 /** The instance's decoration bundle: accessor functions over the
  *  controller's decoration projections. The engine reads them per
@@ -136,12 +195,10 @@ export interface GridInstance {
     selectionAnchor: { row: number; column: number } | null
     selectionExtent: { row: number; column: number } | null
     selectedCells: CellSet
-    pureRectangle: boolean
     isAllSelected: boolean
     selectedColumn: number | null
     selectedRows: number[]
     selectedColumns: Set<number>
-    fillPendingKeys: CellSet
     dragArmed: boolean
     dragStarted: boolean
     pendingFillText(row: number, index: number): string | null
@@ -149,7 +206,7 @@ export interface GridInstance {
   decorations: GridDecorations
   handlers: {
     cancelEdit(): void
-    /** The widget picks replace the draft out of band; the diverged
+    /** The widget picks replace the draft directly; the diverged
      *  flag recomputes inside the machine. */
     replaceDraft(text: string): void
     clearFocus(): void
@@ -174,6 +231,9 @@ export interface GridInstance {
     endRowDrag(event?: MouseEvent): void
     cellKeydown(event: KeyboardEvent): void
     editInput(event: Event): void
+    editBeforeinput(event: InputEvent): void
+    editCopy(event: ClipboardEvent): void
+    editCut(event: ClipboardEvent): void
     editBlur(event?: FocusEvent): void
     compositionStart(event: CompositionEvent): void
     compositionEnd(event: CompositionEvent): void

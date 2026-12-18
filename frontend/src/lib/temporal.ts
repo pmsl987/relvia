@@ -4,7 +4,7 @@
  * parses. */
 
 /** The expected-input hint for a temporal column's empty cell (the
- *  band's placeholder); '' on non-temporal columns. */
+ *  insert block's placeholder); '' on non-temporal columns. */
 export function temporalHint(type: string): string {
   const kind = type.toUpperCase()
   if (kind === 'DATE') return 'YYYY-MM-DD'

@@ -1,0 +1,61 @@
+name: Bug report
+description: Report something that behaves incorrectly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug. Issues are welcome in English or Chinese.
+
+        **Never paste real connection strings, passwords, business data, or unredacted logs.**
+        Security issues do not belong here — use [private vulnerability reporting](SECURITY.md) instead.
+  - type: input
+    id: sha
+    attributes:
+      label: Commit SHA or version
+      description: The commit you built or ran (see `git rev-parse HEAD`).
+    validations:
+      required: true
+  - type: dropdown
+    id: form
+    attributes:
+      label: How do you run Relvia?
+      options:
+        - Desktop (Windows)
+        - Web service
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: e.g. Windows 11, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database type and version
+      description: e.g. MySQL 8.0.36 — "not applicable" if the bug shows without a connection
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps starting from a fresh state, with test data.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Actual vs. expected result
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Redact credentials and personal data first. Optional.
+    validations:
+      required: false

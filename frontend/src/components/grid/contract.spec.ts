@@ -1,41 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { resolveRowTone, type RowTone } from './contract'
+import {
+  DRAG_DEAD_ZONE_PX,
+  DRAG_DELAY_MS,
+  DRAG_SWIPE_PX,
+  dragGate,
+  edgeRamp,
+} from './contract'
 
-describe('the row band ladder', () => {
-  const facts = (overrides: Partial<Parameters<typeof resolveRowTone>[1]> = {}) => ({
-    deleted: undefined,
-    moved: undefined,
-    focusedRow: -1,
-    hoveredRow: -1,
-    ...overrides,
+// The press-to-drag gate is one formula for every drag machine (the
+// cell rectangle, the gutter span, the header reorder): the table
+// pins the dead zone, the wide swipe, and the delay window at their
+// exact boundaries — a threshold drift here rewrites the grid's
+// click-vs-drag feel everywhere at once.
+
+describe('dragGate', () => {
+  it.each([
+    ['inside the dead zone, held long enough', 2 * 2, DRAG_DELAY_MS + 500, false],
+    ['exactly on the dead-zone edge, held', 4 * 4, DRAG_DELAY_MS + 500, true],
+    ['past the dead zone but inside the delay window', 6 * 6, DRAG_DELAY_MS - 1, false],
+    ['past the dead zone once the window closes', 6 * 6, DRAG_DELAY_MS, true],
+    ['a wide swipe fires immediately, no window', 17 * 17, 0, true],
+    ['exactly on the swipe edge fires', 16 * 16, 0, true],
+  ] as const)('%s', (_name, distSq, elapsedMs, expected) => {
+    expect(dragGate(distSq, elapsedMs)).toBe(expected)
   })
 
-  it('deleted outranks moved, focused, and hovered', () => {
-    const tone = resolveRowTone(1, facts({
-      deleted: new Set([1]),
-      moved: new Set([1]),
-      focusedRow: 1,
-      hoveredRow: 1,
-    }))
-    expect(tone).toBe<RowTone>('row-deleted')
+  it('exposes the constants the gate reads (the machines square them)', () => {
+    expect(DRAG_DEAD_ZONE_PX).toBe(4)
+    expect(DRAG_SWIPE_PX).toBe(16)
+    expect(DRAG_DELAY_MS).toBe(120)
+  })
+})
+
+describe('edgeRamp', () => {
+  it('rests at the zone\'s inner edge and runs full speed at the viewport edge', () => {
+    expect(edgeRamp(36, 48)).toBe(0)
+    expect(edgeRamp(36, 0)).toBe(36)
+    expect(edgeRamp(36, 24)).toBeCloseTo(18)
   })
 
-  it('moved outranks focused and hovered', () => {
-    const tone = resolveRowTone(1, facts({ moved: new Set([1]), focusedRow: 1, hoveredRow: 1 }))
-    expect(tone).toBe<RowTone>('row-moved')
-  })
-
-  it('focused outranks hovered', () => {
-    const tone = resolveRowTone(1, facts({ focusedRow: 1, hoveredRow: 1 }))
-    expect(tone).toBe<RowTone>('row-focused')
-  })
-
-  it('hovered alone is the hover band', () => {
-    const tone = resolveRowTone(1, facts({ hoveredRow: 1 }))
-    expect(tone).toBe<RowTone>('row-hovered')
-  })
-
-  it('no fact touches the row — null (the zebra fallback paints)', () => {
-    expect(resolveRowTone(1, facts())).toBeNull()
+  it('past the viewport edge stays at full speed', () => {
+    expect(edgeRamp(36, -10)).toBe(36)
   })
 })

@@ -2,12 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Pencil, Plug, Plus, Trash2 } from 'lucide-vue-next'
-import { RpcError } from '@/api/rpc'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
-import { rpcErrorMessage } from '@/lib/errors'
-import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
+import { errorMessage } from '@/lib/errors'
+import { deleteConnection, listConnections, type ConnConfig } from '@/api/connection'
+import { pendingProbe, probeConnection, probePillTone, type ProbePill } from '@/lib/probeConnection'
 
 const emit = defineEmits<{ create: []; edit: [config: ConnConfig] }>()
 
@@ -30,7 +30,7 @@ const filteredConnections = computed(() => {
 })
 
 // Per-row transient state: test outcome, delete confirmation.
-const testResult = ref<Record<string, { ok: boolean; text: string }>>({})
+const testResult = ref<Record<string, ProbePill>>({})
 const confirmingDelete = ref<string | null>(null)
 let confirmResetTimer = 0
 
@@ -40,7 +40,7 @@ async function load(): Promise<void> {
   try {
     connections.value = await listConnections()
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadError.value = errorMessage(error)
   } finally {
     loading.value = false
   }
@@ -55,19 +55,8 @@ function openEdit(config: ConnConfig): void {
 }
 
 async function runTest(config: ConnConfig): Promise<void> {
-  testResult.value[config.id] = { ok: true, text: t('connections.testing') }
-  try {
-    const result = await testConnection(config.id)
-    testResult.value[config.id] = {
-      ok: true,
-      text: t('connections.testOk', { ms: result.latency_ms }),
-    }
-  } catch (error) {
-    testResult.value[config.id] = {
-      ok: false,
-      text: error instanceof RpcError ? rpcErrorMessage(error) : String(error),
-    }
-  }
+  testResult.value[config.id] = pendingProbe()
+  testResult.value[config.id] = await probeConnection(config.id)
 }
 
 async function remove(config: ConnConfig): Promise<void> {
@@ -83,7 +72,7 @@ async function remove(config: ConnConfig): Promise<void> {
     await deleteConnection(config.id)
     await load()
   } catch (error) {
-    loadError.value = error instanceof RpcError ? rpcErrorMessage(error) : String(error)
+    loadError.value = errorMessage(error)
   }
 }
 
@@ -126,14 +115,14 @@ onMounted(load)
             <span class="truncate text-sm font-medium">{{ config.name }}</span>
             <span
               v-if="config.readonly"
-              class="shrink-0 rounded-full bg-warning/10 px-1.5 py-px text-4xs font-medium text-warning-text"
+              class="shrink-0 rounded-full bg-warning/12 px-1.5 py-px text-4xs font-medium text-warning-text"
             >
               {{ t('connections.readonly') }}
             </span>
             <span
               v-if="testResult[config.id]"
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
-              :class="testResult[config.id].ok ? 'bg-success/10 text-success-text' : 'bg-error/10 text-error-text'"
+              :class="probePillTone(testResult[config.id])"
             >
               {{ testResult[config.id].text }}
             </span>

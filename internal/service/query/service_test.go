@@ -4,20 +4,26 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/cancel"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/exportdownloads"
+	"github.com/ykan821/relvia/internal/exportprogress"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/cancel"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // The happy paths of Exec are covered end-to-end by the transport
 // tests (query.exec over the wire); the one property only this package
-// can witness is cancellation actually reaching the connection.
+// can observe is cancellation actually reaching the connection.
 
 // blockingConn parks inside Query until its context is cancelled.
 type blockingConn struct {
@@ -44,8 +50,11 @@ func (conn *blockingConn) ForeignKeys(ctx context.Context, schema, table string)
 func (conn *blockingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
+func (conn *blockingConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
 
-func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *blockingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	close(conn.entered)
 	<-ctx.Done()
 	return domain.ExportResult{}, ctx.Err()
@@ -70,26 +79,26 @@ func (conn *blockingConn) ApplyChanges(ctx context.Context, changes domain.Chang
 // test so global registrations never collide.
 type scriptableDriver struct {
 	name string
-	conn kingfisherdriver.Conn
+	conn relviadriver.Conn
 }
 
 func (driver *scriptableDriver) Name() string { return driver.name }
-func (driver *scriptableDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver *scriptableDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return driver.conn, nil
 }
 
-func newTestService(t *testing.T, conn kingfisherdriver.Conn) *Service {
+func newTestService(t *testing.T, conn relviadriver.Conn) *Service {
 	t.Helper()
 	dataDir := t.TempDir()
 
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { storeInstance.Close() })
 
 	driverName := "fake-query-" + t.Name()
-	kingfisherdriver.Register(&scriptableDriver{name: driverName, conn: conn})
+	relviadriver.Register(&scriptableDriver{name: driverName, conn: conn})
 	config := domain.ConnConfig{
 		ID: "conn-q", Name: "Query test", Driver: driverName,
 		Host: "h", Port: 1, User: "u", Database: "d",
@@ -98,7 +107,7 @@ func newTestService(t *testing.T, conn kingfisherdriver.Conn) *Service {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {
@@ -163,7 +172,7 @@ func TestCancelAbortsInFlightApply(t *testing.T) {
 // A deadline is the server's own cancellation — it follows the same
 // coded contract, not the internal fallback.
 func TestDeadlineExceededSurfacesCancelled(t *testing.T) {
-	err := cancellationError(context.DeadlineExceeded)
+	err := cancel.CancellationError(context.DeadlineExceeded)
 	var coded *domain.Error
 	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeQueryCancelled {
 		t.Fatalf("deadline exceeded must surface query.cancelled, got %v", err)
@@ -231,7 +240,10 @@ func (conn *countingConn) ForeignKeys(ctx context.Context, schema, table string)
 func (conn *countingConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
-func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *countingConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
+func (conn *countingConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 func (conn *countingConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
@@ -324,7 +336,10 @@ func (conn *gatedConn) ForeignKeys(ctx context.Context, schema, table string) ([
 func (conn *gatedConn) AllForeignKeys(ctx context.Context) ([]domain.FK, error) {
 	return nil, nil
 }
-func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions) (domain.ExportResult, error) {
+func (conn *gatedConn) TableNames(ctx context.Context) ([]domain.TableName, error) {
+	return nil, nil
+}
+func (conn *gatedConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	return domain.ExportResult{}, nil
 }
 func (conn *gatedConn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
@@ -410,8 +425,133 @@ func TestApplyBatchIDRetryAfterRollbackExecutes(t *testing.T) {
 }
 
 // TestExportRequestDecode pins the wire shape of query.export: the
-// request embeds QuerySpec, whose own decoder would swallow the whole
+// request embeds QuerySpec, whose own decoder would consume the whole
 // payload — the override must keep Format, Path, and Options.
+// TestExportTempMode pins the browser channel: an empty path exports
+// into the server's temp space, the result carries the one-shot
+// download token, and consuming the token hands over the file once.
+// pathEchoConn echoes the target path back as the written file — the
+// temp-mode assertions need the echo, not the gatedConn's empty result.
+type pathEchoConn struct {
+	gatedConn
+}
+
+func (conn *pathEchoConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
+	return domain.ExportResult{Path: path}, nil
+}
+
+func TestExportTempMode(t *testing.T) {
+	service := newTestService(t, &pathEchoConn{gatedConn{}})
+	exportprogress.Create("exp1")
+	defer exportprogress.Delete("exp1")
+
+	result, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "exp1"},
+		exportTail: exportTail{Format: "csv", Filename: "users.csv"},
+	})
+	if err != nil {
+		t.Fatalf("temp export: %v", err)
+	}
+	if result.Download == "" || filepath.ToSlash(result.Download)[:len("/export/download?token=")] != "/export/download?token=" {
+		t.Fatalf("temp export must carry the download token, got %q", result.Download)
+	}
+	if !strings.Contains(filepath.ToSlash(result.Path), "relvia-export") {
+		t.Fatalf("temp export must land in the server's export temp dir, got %q", result.Path)
+	}
+
+	path, filename, ok := exportdownloads.Take(tokenOf(result.Download))
+	if !ok || filename != "users.csv" {
+		t.Fatalf("the token must hand over the file once, got %q %q %v", path, filename, ok)
+	}
+	if _, _, again := exportdownloads.Take(tokenOf(result.Download)); again {
+		t.Fatal("a consumed token must not serve twice")
+	}
+	os.Remove(path)
+}
+
+// tokenOf pulls the token out of a /export/download?token= URL.
+func tokenOf(download string) string {
+	_, query, _ := strings.Cut(download, "?")
+	_, value, _ := strings.Cut(query, "=")
+	return value
+}
+
+// parkingExportConn parks inside Export until released — the fixture
+// for holding every concurrency gate slot open. entered is a signal
+// only: the test consumes it to confirm the runs reached their
+// exports, so the fixture never drains it back.
+type parkingExportConn struct {
+	gatedConn
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
+	conn.entered <- struct{}{}
+	select {
+	case <-conn.release:
+		return domain.ExportResult{Path: path}, nil
+	case <-ctx.Done():
+		return domain.ExportResult{}, ctx.Err()
+	}
+}
+
+// TestExportConcurrencyGate pins the export resource gate: four
+// runs fill the gate, the fifth rejects with export.busy, and released
+// slots accept new runs again.
+func TestExportConcurrencyGate(t *testing.T) {
+	conn := &parkingExportConn{entered: make(chan struct{}, exportConcurrencyLimit), release: make(chan struct{})}
+	service := newTestService(t, conn)
+
+	run := func(queryID string) chan error {
+		done := make(chan error, 1)
+		go func() {
+			_, err := service.Export(context.Background(), ExportRequest{
+				QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: queryID},
+				exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), queryID+".csv")},
+			})
+			done <- err
+		}()
+		return done
+	}
+
+	runs := make([]chan error, 0, exportConcurrencyLimit)
+	for index := 1; index <= exportConcurrencyLimit; index++ {
+		runs = append(runs, run(fmt.Sprintf("gate-%d", index)))
+	}
+	for index := 0; index < exportConcurrencyLimit; index++ {
+		select {
+		case <-conn.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the gate runs never reached their exports")
+		}
+	}
+
+	_, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-full"},
+		exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), "full.csv")},
+	})
+	var coded *domain.Error
+	if !errors.As(err, &coded) || coded.Code != domain.ErrCodeExportBusy {
+		t.Fatalf("a full gate must reject with export.busy, got %v", err)
+	}
+
+	close(conn.release)
+	for index, done := range runs {
+		if runErr := <-done; runErr != nil {
+			t.Fatalf("gate run %d: %v", index+1, runErr)
+		}
+	}
+
+	// A released slot accepts a new run — the gate must not leak.
+	if _, err := service.Export(context.Background(), ExportRequest{
+		QuerySpec:  domain.QuerySpec{ConnID: "conn-q", Schema: "app", Table: "users", QueryID: "gate-next"},
+		exportTail: exportTail{Format: "csv", Path: filepath.Join(t.TempDir(), "next.csv")},
+	}); err != nil {
+		t.Fatalf("a released slot must accept a new run: %v", err)
+	}
+}
+
 func TestExportRequestDecode(t *testing.T) {
 	payload := []byte(`{"conn_id":"c1","schema":"s","table":"t","format":"csv","path":"C:/x.csv","order":[{"column":"id","dir":"asc"}],"options":{"delimiter":";","null_literal":"NULL"}}`)
 	var request ExportRequest
@@ -426,26 +566,78 @@ func TestExportRequestDecode(t *testing.T) {
 	}
 }
 
-func (conn *blockingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+// TestExportProgressContract pins the progress read: an unknown or
+// finished id answers the zero progress and not running, an in-flight
+// id reports its written count and running, and a deleted counter
+// reads as the no-op zero again.
+func TestExportProgressContract(t *testing.T) {
+	service := &Service{cancels: cancel.New(), leases: newLeases()}
+	if progress, err := service.ExportProgress(context.Background(), CancelRequest{QueryID: "unknown"}); err != nil || progress.RowsWritten != 0 || progress.Running {
+		t.Fatalf("unknown id must be the zero no-op, got %+v %v", progress, err)
+	}
+
+	exportprogress.Create("inflight")
+	counter := exportprogress.Counter("inflight")
+	if counter == nil {
+		t.Fatal("the created counter must resolve")
+	}
+	counter.Add(42)
+	if got := exportprogress.Get("inflight"); got != 42 {
+		t.Fatalf("the counter must carry the written rows, got %d", got)
+	}
+	exportprogress.Delete("inflight")
+	if got := exportprogress.Get("inflight"); got != 0 {
+		t.Fatalf("a deleted counter must read the no-op zero, got %d", got)
+	}
+	if got := exportprogress.Get("never-created"); got != 0 {
+		t.Fatalf("an unknown id must read the no-op zero, got %d", got)
+	}
+
+	exportprogress.Create("inflight")
+	defer exportprogress.Delete("inflight")
+	if !service.cancels.Register("inflight", func() {}) {
+		t.Fatal("register the fixture id")
+	}
+	defer service.cancels.Unregister("inflight")
+
+	progress, err := service.ExportProgress(context.Background(), CancelRequest{QueryID: "inflight"})
+	if err != nil || progress.RowsWritten != 0 || !progress.Running {
+		t.Fatalf("in-flight id must report running, got %+v %v", progress, err)
+	}
+}
+
+func (conn *blockingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *blockingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *blockingConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *blockingConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
 
-func (conn *countingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *countingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *countingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *countingConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *countingConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }
 
-func (conn *gatedConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *gatedConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *gatedConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *gatedConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *gatedConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

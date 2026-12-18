@@ -13,7 +13,7 @@
  * make way around the slot; the reset button, shown only while an
  * arrangement exists, returns the table's own); beside the search,
  * the set-level hide/show-everything button. Runs along the table's
- * left edge at its full height, so changes are seen live; search narrows
+ * left edge at its full height, so changes are seen at once; search narrows
  * wide tables.
  */
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
@@ -156,7 +156,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
 
 <template>
   <div
-    class="flex min-w-40 shrink-0 flex-col border-r border-border bg-popover/40"
+    class="flex min-w-40 shrink-0 flex-col border-r border-seam bg-popover/40"
     :style="{ width: panelWidth }"
   >
     <div class="mx-1.5 mt-1.5 mb-1 flex items-center gap-1.5">

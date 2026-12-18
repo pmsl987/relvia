@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ScanEye, FileCode2, TableProperties } from 'lucide-vue-next'
+import { Copy, TableProperties } from 'lucide-vue-next'
 import TopMenuBar from '@/components/shell/TopMenuBar.vue'
-import UiCommandPalette from '@/components/ui/UiCommandPalette.vue'
+import UiSearchPanel from '@/components/ui/UiSearchPanel.vue'
 import UiDock from '@/components/ui/UiDock.vue'
+import UiIconButton from '@/components/ui/UiIconButton.vue'
 import UiToast from '@/components/ui/UiToast.vue'
 import UiResizeHandle from '@/components/ui/UiResizeHandle.vue'
 import ConnectionsWindow from '@/features/connections/ConnectionsWindow.vue'
@@ -13,12 +14,13 @@ import SettingsWindow from '@/features/settings/SettingsWindow.vue'
 import { erTeleport } from '@/features/relations/erTeleport'
 import SchemaTree from '@/features/schema-tree/SchemaTree.vue'
 import CellValuePanel from '@/features/workspace/CellValuePanel.vue'
+import ValueEditorPanel from '@/features/workspace/ValueEditorPanel.vue'
 import DdlPanel from '@/features/workspace/DdlPanel.vue'
 import TableInfoPanel from '@/features/workspace/TableInfoPanel.vue'
 import WorkspaceMain from '@/features/workspace/WorkspaceMain.vue'
 import { useShellBehaviors } from '@/components/shell/useShellBehaviors'
 import { useSidebarResize } from '@/components/shell/useSidebarResize'
-import { useCommandPalette } from '@/components/shell/useCommandPalette'
+import { useSearchPanel } from '@/components/shell/useSearchPanel'
 import { useCloseGuard } from '@/components/shell/useCloseGuard'
 import { type MenuAction } from '@/lib/commands'
 import { plannedNoticeText, plannedNoticeVisible, showPlannedNotice } from '@/lib/plannedNotice'
@@ -28,14 +30,13 @@ import {
   useUiScale,
   isThemeChoice,
   setThemeChoice,
-} from '@/lib/theme'
+} from '@/lib/appearance'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
-import { structurePlanPanelOpen } from '@/features/workspace/structurePlanPanel'
 import type { ConnConfig } from '@/api/connection'
 
 const { backendVersion, backendMemory, jsMemory } = useShellBehaviors()
-const { effectiveSidebarWidth, effectiveDockWidth, effectiveBottomHeight, onResizeStart } =
+const { effectiveSidebarWidth, effectiveDockWidth, effectiveValueEditorHeight, onResizeStart } =
   useSidebarResize()
 useCloseGuard()
 
@@ -63,7 +64,12 @@ function openConnectionForm(editing: ConnConfig | null): void {
 }
 
 function closeConnectionForm(): void {
+  const editing = connectionForm.value?.editing ?? null
   connectionForm.value = null
+  // An edited connection's tree state is suspect wholesale (host,
+  // port, credentials may all have moved) — back to gray, refetched on
+  // the next open; a created one has no state to drop.
+  if (editing) schemaTree.value?.resetConnection(editing.id)
   schemaTree.value?.reloadConnections()
 }
 
@@ -82,8 +88,8 @@ function runMenuAction(action: MenuAction): void {
     openConnectionForm(null)
     return
   }
-  if (action.key === 'commandPalette') {
-    paletteOpen.value = true
+  if (action.key === 'globalSearch') {
+    searchOpen.value = true
     return
   }
   if (action.key === 'settings') {
@@ -111,9 +117,13 @@ function runMenuAction(action: MenuAction): void {
   }
 }
 
-const { paletteOpen, paletteItems, onPaletteRun } = useCommandPalette({ runAction: runMenuAction })
+const { searchOpen, items, runEntry } = useSearchPanel({
+  runAction: runMenuAction,
+  openConnection: (connectionId) => void schemaTree.value?.openConnectionById(connectionId),
+})
 
 const schemaTree = ref<InstanceType<typeof SchemaTree> | null>(null)
+const ddlPanel = ref<InstanceType<typeof DdlPanel> | null>(null)
 
 function closeConnections(): void {
   connectionsOpen.value = false
@@ -137,7 +147,7 @@ onMounted(() => window.addEventListener('hashchange', onHashChange))
 onUnmounted(() => window.removeEventListener('hashchange', onHashChange))
 
 // The right dock inspects one captured object: table-tab switches move
-// it (the store's follow hook), other summon paths pin their own.
+// it (the store's follow hook), other opening paths pin their own.
 const dockContext = computed(() => workspace.dockContext)
 const dockViews = ['ddl', 'info'] as const
 
@@ -178,44 +188,50 @@ onMounted(() => void relationsStore.loadEdges())
           @inspect-table="workspace.openDock"
         />
       </aside>
-      <UiResizeHandle direction="col" class="shrink-0" @mousedown="onResizeStart" />
-      <!-- content column: the main area; the bottom dock overlays its
-           lower edge (between the nav tree and the right dock). The
-           sheet shadow casts on the sidebar — content floats above
-           chrome -->
-      <div class="relative flex min-w-0 flex-1 flex-col shadow-sheet">
+      <UiResizeHandle
+        direction="col"
+        surface="background"
+        :seam-inset="workspace.tabs.length > 0"
+        class="shrink-0"
+        @mousedown="onResizeStart"
+      />
+      <!-- content column: the main area; the value editor overlays its
+           lower edge (between the nav tree and the right dock). Sibling
+           panes stay flat — the frame seam and hairlines separate them -->
+      <div class="relative flex min-w-0 flex-1 flex-col">
         <main class="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <WorkspaceMain
             @reveal-table="
               (payload) => schemaTree?.revealTable(payload.connectionId, payload.schema, payload.table)
             "
             @create-connection="openConnectionForm(null)"
-            @open-palette="paletteOpen = true"
+            @open-search="searchOpen = true"
           />
         </main>
-        <UiDock
-          edge="bottom"
-          :open="workspace.bottomOpen"
-          :size="effectiveBottomHeight"
+        <ValueEditorPanel
+          :open="workspace.valueEditorOpen"
+          :height="effectiveValueEditorHeight"
+          :inset="workspace.valueEditorInset"
           :title="`${t('workspace.valueTab')}${workspace.previewCell ? ' · ' + workspace.previewCell.column : ''}`"
           :close-title="t('workspace.close')"
-          @close="workspace.toggleBottomDock()"
-          @resize="workspace.setBottomHeight"
+          @close="workspace.toggleValueEditor()"
+          @resize="workspace.setValueEditorHeight"
           @resized="workspace.persist()"
         >
           <CellValuePanel
             :cell="workspace.previewCell"
             :edit-locked="!!workspace.tabStatus[workspace.previewCell?.tabId ?? '']?.busy"
+            :focus-request="workspace.valueEditorFocusTick"
             @edit="workspace.stagePreviewEditFromCell($event)"
           />
-        </UiDock>
+        </ValueEditorPanel>
       </div>
       <!-- right dock: the object inspector — DDL / table-info sub-views
            over one captured context -->
       <UiDock
-        edge="right"
         :open="workspace.dockOpen"
         :size="effectiveDockWidth"
+        :seam-inset="workspace.tabs.length > 0"
         :title="dockContext ? `${dockContext.schema}.${dockContext.table}` : t('menuItems.view.inspector')"
         :close-title="t('workspace.close')"
         @close="workspace.toggleDock()"
@@ -241,12 +257,21 @@ onMounted(() => void relationsStore.loadEdges())
             >
               {{ view === 'ddl' ? 'DDL' : t('workspace.infoTab') }}
             </button>
+            <UiIconButton
+              v-if="workspace.dockView === 'ddl'"
+              :icon="Copy"
+              :title="t('workspace.copy')"
+              :disabled="!ddlPanel?.hasDdl"
+              class="ml-auto"
+              @click="ddlPanel?.copy()"
+            />
           </div>
           <!-- v-show, not v-if: switching sub-views keeps both panels'
                loaded state; the key above already refetches on context
                change -->
           <DdlPanel
             v-show="workspace.dockView === 'ddl'"
+            ref="ddlPanel"
             :connection-id="dockContext.connectionId"
             :schema="dockContext.schema"
             :table="dockContext.table"
@@ -260,9 +285,8 @@ onMounted(() => void relationsStore.loadEdges())
         </div>
         <p v-else class="p-3 text-2xs text-muted-foreground">{{ t('workspace.dockHint') }}</p>
       </UiDock>
-      <!-- tool strip: the docks' summon rail, split like the JetBrains
-           grammar — upper half owns right-dock views, lower half owns
-           bottom-dock views; panels stay discoverable while collapsed -->
+      <!-- tool strip: the toolbar that opens the inspector dock — the
+           value editor opens from the grids' verb bars instead -->
       <div class="flex w-8 shrink-0 flex-col items-center border-l border-border py-1">
         <button
           class="flex size-6 cursor-pointer items-center justify-center rounded"
@@ -275,34 +299,6 @@ onMounted(() => void relationsStore.loadEdges())
           @click="workspace.toggleDock()"
         >
           <TableProperties class="size-3" />
-        </button>
-        <span class="flex-1" />
-        <!-- plan band summon: the structure page's staged-DDL review
-             surface (a horizontal band over the page's verb bar) -->
-        <button
-          class="flex size-6 cursor-pointer items-center justify-center rounded disabled:pointer-events-none disabled:opacity-35"
-          :class="
-            structurePlanPanelOpen
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-          "
-          :disabled="workspace.activeTab?.kind !== 'structure'"
-          :title="t('structure.shared.sqlPreview')"
-          @click="structurePlanPanelOpen = !structurePlanPanelOpen"
-        >
-          <FileCode2 class="size-3" />
-        </button>
-        <button
-          class="flex size-6 cursor-pointer items-center justify-center rounded"
-          :class="
-            workspace.bottomOpen
-              ? 'bg-accent text-foreground'
-              : 'text-muted-foreground hover:bg-foreground/5 hover:text-foreground'
-          "
-          :title="t('workspace.valueTab')"
-          @click="workspace.toggleBottomDock()"
-        >
-          <ScanEye class="size-3" />
         </button>
       </div>
     </div>
@@ -321,8 +317,9 @@ onMounted(() => void relationsStore.loadEdges())
     />
     <SettingsWindow v-if="settingsOpen" @close="settingsOpen = false" />
 
-    <!-- command palette: Ctrl+K summon, entries from the shell -->
-    <UiCommandPalette :open="paletteOpen" :items="paletteItems" @run="onPaletteRun" @close="paletteOpen = false" />
+    <!-- global search panel: double-Shift opens it, entries from the
+         shell's sources -->
+    <UiSearchPanel :open="searchOpen" :items="items" @run="runEntry" @close="searchOpen = false" />
 
     <!-- global planned-feature notice (shells with unimplemented actions) -->
     <Transition name="fade">
@@ -342,12 +339,35 @@ onMounted(() => void relationsStore.loadEdges())
       @close="workspace.acknowledgeWorkspaceReset()"
     />
 
-    <!-- status bar: version/memory readouts only — no contextual text
-         and no action buttons by design; revisit when a real need comes up -->
+    <!-- status bar: left slot aligns its right border with the tree's
+         vertical seam (sidebar width + the resize handle's 0.25rem —
+         rem, so UI scale keeps the two lines aligned), followed by the
+         active tab's SQL/status readout and right-aligned runtime
+         readouts. -->
     <footer
-      class="flex h-7 shrink-0 items-center justify-end border-t border-border bg-background px-3 font-mono text-2xs text-muted-foreground"
+      class="flex h-7 shrink-0 items-center border-t border-seam bg-background font-mono text-2xs text-muted-foreground"
     >
-      <span class="flex select-text items-center gap-2">
+      <div
+        aria-hidden="true"
+        class="h-full shrink-0 border-r border-seam"
+        :style="{ width: `calc(${effectiveSidebarWidth}px + 0.25rem)` }"
+      />
+      <div class="flex h-full min-w-0 flex-1 items-center px-3">
+        <input
+          v-if="workspace.activeTabReadout"
+          class="h-full min-w-0 flex-1 bg-transparent font-mono text-2xs outline-none"
+          :class="
+            workspace.activeTabReadout.tone === 'error'
+              ? 'text-error-text'
+              : 'text-muted-foreground'
+          "
+          :value="workspace.activeTabReadout.text"
+          :title="workspace.activeTabReadout.title ?? workspace.activeTabReadout.text"
+          readonly
+          spellcheck="false"
+        />
+      </div>
+      <span class="flex shrink-0 select-text items-center gap-2 pr-3">
         <template v-if="isDev">
           <span v-if="backendMemory">Go {{ backendMemory }}</span>
           <span v-if="jsMemory">JS {{ jsMemory }}</span>

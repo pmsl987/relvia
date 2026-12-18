@@ -127,7 +127,7 @@ const {
   onInputKeydown: onWordInputKeydown,
 } = wordList
 
-// --- the live reorder (the shared row-geometry helpers) ---------------
+// --- the active reorder (the shared row-geometry helpers) ---------------
 
 const dragId = ref<number | null>(null)
 

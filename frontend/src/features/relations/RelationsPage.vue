@@ -147,7 +147,7 @@ onMounted(reload)
       </p>
 
       <div class="relative min-h-0 flex-1">
-        <div v-if="relationsStore.loading" class="absolute inset-0 z-30 flex items-center justify-center bg-background">
+        <div v-if="relationsStore.loading" class="absolute inset-0 z-30 flex items-center justify-center bg-board">
           <div class="flex flex-col items-center gap-2">
             <Loader2 class="size-5 animate-spin text-muted-foreground" />
             <span class="text-xs text-muted-foreground">{{ t('relations.loading') }}</span>

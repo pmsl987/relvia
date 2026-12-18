@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * Settings page form (modal variant): a near-fullscreen layer over a
- * visible rim of the workspace — theme changes preview through the rim
+ * visible edge of the workspace — theme changes preview through the edge
  * without leaving the modal. Left category nav + top search + right
  * form; search is the primary path once categories multiply.
  */
@@ -27,10 +27,10 @@ const nullStyle = ref('italic-gray')
 const dateFormat = ref('driver')
 
 const notes = [
-  'Modal layer, inset ~6% on every side — the workspace stays visible as a live rim',
+  'Modal layer, inset ~6% on every side — the workspace stays visible as the previewing edge',
   'Left nav = categories, top = search, right = form; the only shape that scales past a dozen settings',
   'Categories with no settings yet render empty states (shell first), never placeholders in the nav',
-  'Changes apply immediately (no OK/Cancel pair) — the rim is the preview',
+  'Changes apply immediately (no OK/Cancel pair) — the edge is the preview',
 ]
 </script>
 

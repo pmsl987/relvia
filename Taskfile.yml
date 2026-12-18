@@ -1,0 +1,69 @@
+version: '3'
+
+vars:
+  EXE: '{{if eq OS "windows"}}.exe{{end}}'
+
+tasks:
+  setup:
+    desc: Install Go and frontend dependencies
+    cmds:
+      - go version
+      - node --version
+      - npm --version
+      - go mod download
+      - npm --prefix frontend ci
+
+  dev:
+    desc: Run the local API and Vite with separate development data
+    cmds:
+      - go build -o tmp/relvia-dev{{.EXE}} ./cmd/relvia-server
+      - node frontend/scripts/dev.mjs
+
+  check:
+    desc: Check formatting, lint, test and build without connecting to MySQL
+    cmds:
+      - |
+        files=$(gofmt -l internal cmd)
+        if [ -n "$files" ]; then echo "$files"; exit 1; fi
+      - npm --prefix frontend run lint
+      - npm --prefix frontend run design:audit
+      - npm --prefix frontend test
+      - task: build:server
+      - platforms: [windows]
+        task: build:desktop
+      - |
+        unset RV_TEST_MYSQL_DSN
+        {{if eq OS "linux"}}
+        # Linux desktop builds need additional GTK and WebKit libraries.
+        packages=$(go list ./internal/... ./cmd/relvia-server | grep -v /transport/wails)
+        {{else}}
+        packages="./internal/... ./cmd/..."
+        {{end}}
+        go vet $packages
+        go test $packages
+
+  test:integration:
+    desc: Run MySQL tests against a disposable RV_TEST_MYSQL_DSN
+    preconditions:
+      - sh: test -n "$RV_TEST_MYSQL_DSN"
+        msg: Set RV_TEST_MYSQL_DSN to a disposable MySQL instance first.
+    cmds:
+      - go test -count=1 ./internal/driver/mysql
+
+  build:web:
+    desc: Type-check and build the embedded web assets
+    run: once
+    cmds:
+      - npm --prefix frontend run build
+
+  build:server:
+    desc: Build the standalone HTTP server
+    cmds:
+      - task: build:web
+      - go build -trimpath -o bin/relvia-server{{.EXE}} ./cmd/relvia-server
+
+  build:desktop:
+    desc: Build the Wails desktop application
+    cmds:
+      - task: build:web
+      - go build -trimpath -o bin/relvia-desktop{{.EXE}} ./cmd/relvia-desktop

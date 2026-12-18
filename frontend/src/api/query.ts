@@ -12,6 +12,10 @@ export interface ResultColumn {
 export interface Page {
   offset: number
   limit: number
+  /** The wire's paging contract (domain/query.go): "last" = the server
+   *  counts first, then fetches ceil(total/limit) offset, total riding
+   *  the same response. */
+  mode?: 'last'
 }
 
 export interface QueryResult {
@@ -181,9 +185,12 @@ export function execSql(params: {
   )
 }
 
-/** Abort an in-flight query (no-op when it already finished). */
+/** Abort an in-flight query (no-op when it already finished). A short
+ *  cap: a hung cancel must never hold the Stop button for the full
+ *  default timeout — the call is idempotent, a failed one can simply
+ *  be repeated. */
 export function cancelQuery(queryId: string): Promise<unknown> {
-  return rpc('query.cancel', { query_id: queryId })
+  return rpc('query.cancel', { query_id: queryId }, { timeoutMs: 5000 })
 }
 
 /** Renew the presence proof of in-flight read queries (query.renew).
@@ -214,15 +221,30 @@ async function cancelOnTimeout<T>(
 
 // ---- File export (spec-api: query.export streams the full match set) ----
 
-/** Encoding options of one export (spec-api §10); omitted fields mean
- *  the quick-path defaults. */
+/** Encoding options of one export; omitted fields mean
+ *  the quick-path defaults. `overwrite` is the write-target clause,
+ *  not an encoding: true only when the caller already confirmed the
+ *  replace (the native save dialog). */
 export interface ExportWireOptions {
   delimiter?: ',' | ';' | '\t'
   null_literal?: '\\N' | 'NULL' | 'EMPTY'
   formula_guard?: boolean
   bom?: boolean
   header?: boolean
+  /** The CSV file encoding; omitted = the server default (utf-8). */
+  encoding?: 'utf-8' | 'gbk'
   indent?: boolean
+  /** All-ASCII json output: every rune past ASCII becomes \uXXXX. */
+  escape_non_ascii?: boolean
+  /** The xlsx cell typing; omitted = the server default (numeric). */
+  cell_type?: 'numeric' | 'text'
+  /** The sql INSERT semantics; omitted = the server default (insert). */
+  insert_verb?: 'insert' | 'insert_ignore' | 'replace'
+  /** The sql rows per INSERT statement; omitted = the server default. */
+  batch_rows?: number
+  /** Open the sql file with the table's CREATE statement. */
+  ddl?: boolean
+  overwrite?: boolean
 }
 
 export interface ExportParams {
@@ -231,15 +253,37 @@ export interface ExportParams {
   table: string
   where?: string
   order?: { column: string; dir: 'asc' | 'desc' }[]
-  format: 'csv' | 'json'
-  /** Target path from the desktop save dialog. */
-  path: string
+  format: 'csv' | 'json' | 'xlsx' | 'sql'
+  /** Target path from the desktop save dialog; empty in the browser
+   *  channel — the server writes its own temp file instead. */
+  path?: string
+  /** The attachment name of a temp export (the browser channel). */
+  filename?: string
   options?: ExportWireOptions
   query_id?: string
 }
 
 export interface ExportResult {
   rows_written: number
+  /** The file actually written: a taken target takes a sequence
+   *  suffix (the export never overwrites), so the done readout shows
+   *  this, not the requested path. */
+  path: string
+  /** The one-shot attachment URL of a temp export (the browser
+   *  channel). */
+  download?: string
+}
+
+export interface ExportProgress {
+  rows_written: number
+  running: boolean
+}
+
+/** Read how far one in-flight export has written (query.export_progress).
+ *  Unknown or finished ids read as {0, false}. A short cap: the poll
+ *  cadence is 500ms and a hung read must not pile up behind it. */
+export function exportProgress(queryId: string): Promise<ExportProgress> {
+  return rpc<ExportProgress>('query.export_progress', { query_id: queryId }, { timeoutMs: 2000 })
 }
 
 /** Stream every matching row into a file server-side; the partial file
@@ -251,7 +295,7 @@ export function exportRows(params: ExportParams, options?: RpcOptions): Promise<
   )
 }
 
-// ---- binary cell marker (spec-api §3) ----
+// ---- binary cell marker ----
 
 /** A binary cell crosses the wire as a length marker, never the bytes:
  *  it keeps "has data" visibly apart from NULL in every grid. */

@@ -16,6 +16,12 @@ const (
 	StructureReasonRenameCollision = "rename_collision"
 	StructureReasonNameExists      = "name_exists"
 	StructureReasonPkAutoIncrement = "pk_auto_increment"
+	// ValueInvalid is the columns/indexes/checks shared value gate: a
+	// staged value that could splice clause text into the rendered
+	// statement (a non-bare-word charset or collation, an on-update
+	// clause outside the CURRENT_TIMESTAMP whitelist, an expression
+	// with unbalanced parentheses or a comment marker).
+	StructureReasonValueInvalid = "value_invalid"
 	// Indexes (structure.plan_conflict).
 	StructureReasonIndexNameEmpty       = "index_name_empty"
 	StructureReasonIndexNameExists      = "index_name_exists"
@@ -38,6 +44,22 @@ const (
 	StructureReasonReferenceColumnMissing  = "reference_column_missing"
 	StructureReasonEngineUnsupported       = "engine_unsupported"
 	StructureReasonActionInvalid           = "action_invalid"
+	// Checks (structure.plan_conflict).
+	StructureReasonCheckNameEmpty       = "check_name_empty"
+	StructureReasonCheckNameExists      = "check_name_exists"
+	StructureReasonCheckOriginMissing   = "check_origin_missing"
+	StructureReasonCheckExpressionEmpty = "check_expression_empty"
+	// Triggers (structure.plan_conflict).
+	StructureReasonTriggerNameEmpty     = "trigger_name_empty"
+	StructureReasonTriggerNameExists    = "trigger_name_exists"
+	StructureReasonTriggerOriginMissing = "trigger_origin_missing"
+	StructureReasonTriggerBodyEmpty     = "trigger_body_empty"
+	StructureReasonTriggerTimingInvalid = "trigger_timing_invalid"
+	StructureReasonTriggerEventInvalid  = "trigger_event_invalid"
+	// Table options (structure.plan_conflict).
+	StructureReasonTableAutoIncrementInvalid = "table_auto_increment_invalid"
+	StructureReasonTableCollationMismatch    = "table_collation_mismatch"
+	StructureReasonTableOptionWordInvalid    = "table_option_word_invalid"
 	// Plan failures (structure.plan_failed).
 	StructureReasonTableMissing = "table_missing"
 	StructureReasonNotBaseTable = "not_base_table"
@@ -55,6 +77,7 @@ var StructurePlanReasons = []string{
 	StructureReasonRenameCollision,
 	StructureReasonNameExists,
 	StructureReasonPkAutoIncrement,
+	StructureReasonValueInvalid,
 	StructureReasonIndexNameEmpty,
 	StructureReasonIndexNameExists,
 	StructureReasonIndexRenameCollision,
@@ -75,6 +98,19 @@ var StructurePlanReasons = []string{
 	StructureReasonReferenceColumnMissing,
 	StructureReasonEngineUnsupported,
 	StructureReasonActionInvalid,
+	StructureReasonCheckNameEmpty,
+	StructureReasonCheckNameExists,
+	StructureReasonCheckOriginMissing,
+	StructureReasonCheckExpressionEmpty,
+	StructureReasonTriggerNameEmpty,
+	StructureReasonTriggerNameExists,
+	StructureReasonTriggerOriginMissing,
+	StructureReasonTriggerBodyEmpty,
+	StructureReasonTriggerTimingInvalid,
+	StructureReasonTriggerEventInvalid,
+	StructureReasonTableAutoIncrementInvalid,
+	StructureReasonTableCollationMismatch,
+	StructureReasonTableOptionWordInvalid,
 	StructureReasonTableMissing,
 	StructureReasonNotBaseTable,
 }

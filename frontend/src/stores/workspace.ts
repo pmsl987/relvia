@@ -6,6 +6,7 @@
 import { defineStore } from 'pinia'
 import { uuid } from '@/lib/id'
 import { listConnections } from '@/api/connection'
+import type { ReadoutEntry } from '@/lib/readout'
 
 export interface TableTab {
   kind: 'table'
@@ -93,7 +94,7 @@ export function queryContextOf(tab: WorkspaceTab | undefined): QueryContext | nu
   return read ? read(tab) : null
 }
 
-/** The inspected object of the right dock: captured at summon, followed
+/** The inspected object of the right dock: captured when the dock opens, followed
  *  between table tabs, persisted with the dock's open state. */
 export interface DockContext {
   connectionId: string
@@ -111,7 +112,7 @@ export interface StructureApplied extends DockContext {
 /** The right dock's internal views (the object inspector's sub-tabs). */
 export type DockView = 'ddl' | 'info'
 
-/** Focused-cell projection shown in the bottom dock; the owning tab
+/** Focused-cell projection shown in the value editor; the owning tab
  *  writes it, the dock reads it — lifted out of the tab component when
  *  the preview became a shell-level panel. row/tabId/editable enable
  *  the return direction: an edit made in the dock routes back into
@@ -128,7 +129,7 @@ export interface PreviewCell {
   editable?: boolean
   /** 'insert' when the focused cell lives in the grid's trailing insert
    *  block (row is a display row; the host resolves it to the insert
-   *  buffer by id, and the empty-text rule differs); absent = a live
+   *  buffer by id, and the empty-text rule differs); absent = a current
    *  page row. */
   origin?: 'insert'
 }
@@ -139,7 +140,7 @@ export interface PreviewEdit {
   tabId: string
   row: number
   column: string
-  /** Raw text; empty string stages NULL on live rows (same rule as grid
+  /** Raw text; empty string stages NULL on current rows (same rule as grid
    *  edits) and runs the insert empty-text rule on insert-block rows. */
   text: string
   seq: number
@@ -147,7 +148,7 @@ export interface PreviewEdit {
   origin?: 'insert'
 }
 
-const STORAGE_KEY = 'kingfisher.workspace'
+const STORAGE_KEY = 'relvia.workspace'
 
 /** A table the user opened — the empty panel's resume list. */
 export interface RecentTableRef {
@@ -169,8 +170,8 @@ interface PersistedState {
   tabs: WorkspaceTab[]
   activeTabId: string
   sidebarWidth: number
-  /** Right dock (panel views): exists only while a view is summoned;
-   *  width persists so a summoned layout stays as the user shaped it. */
+  /** Right dock (panel views): exists only while a view is open;
+   *  width persists so an opened layout stays as the user shaped it. */
   dockOpen: boolean
   dockWidth: number
   /** Which inspector sub-view the dock shows; a shape preference like
@@ -179,9 +180,8 @@ interface PersistedState {
   /** The inspected object reopens with the dock: a restart restores the
    *  inspector as it stood, not contextless. */
   dockContext: DockContext | null
-  /** Bottom dock (output views), same lifecycle contract as the right. */
-  bottomOpen: boolean
-  bottomHeight: number
+  /** The value editor's height; a start always opens it closed. */
+  valueEditorHeight: number
   /** Resume lists for the empty panel — newest first, capped (see
    *  noteRecentTable / pushQueryHistory). */
   recentTables: RecentTableRef[]
@@ -229,8 +229,10 @@ function loadPersisted(): PersistedState {
         dockWidth: parsed.dockWidth ?? 280,
         dockView: parsed.dockView === 'info' ? 'info' : 'ddl',
         dockContext: dockContextOf(parsed.dockContext),
-        bottomOpen: false,
-        bottomHeight: parsed.bottomHeight ?? 120,
+        // The pre-rename key answers once: users who resized the old
+        // dock keep their height across the rename.
+        valueEditorHeight:
+          parsed.valueEditorHeight ?? (parsed as { bottomHeight?: number }).bottomHeight ?? 120,
         recentTables: (parsed.recentTables ?? [])
           .filter(
             (entry) =>
@@ -259,8 +261,7 @@ function loadPersisted(): PersistedState {
     dockWidth: 280,
     dockView: 'ddl',
     dockContext: null,
-    bottomOpen: false,
-    bottomHeight: 120,
+    valueEditorHeight: 120,
     recentTables: [],
     queryHistory: [],
   }
@@ -273,9 +274,13 @@ export const useWorkspaceStore = defineStore('workspace', {
     closeCount: number
     previewCell: PreviewCell | null
     previewEdit: PreviewEdit | null
+    valueEditorOpen: boolean
+    valueEditorFocusTick: number
     dockContext: DockContext | null
     structureApplied: StructureApplied | null
     tabStatus: Record<string, { busy: boolean; pending: number }>
+    tabReadout: Record<string, ReadoutEntry | null>
+    overlayRisk: number
     closeWindowRequested: boolean
     workspaceReset: boolean
   } => ({
@@ -283,10 +288,14 @@ export const useWorkspaceStore = defineStore('workspace', {
     navigationStack: [], // tab back-history for the mouse back button
     tabFilters: {}, // jump-injected filters, one-shot per tab
     closeCount: 0, // bumps on every close; kept for store spec assertions
-    previewCell: null, // focused-cell mirror for the bottom dock
-    previewEdit: null, // dock→tab edit channel, consumed by the owning tab
+    previewCell: null, // focused-cell mirror for the value editor
+    previewEdit: null, // editor→tab edit channel, consumed by the owning tab
+    valueEditorOpen: false, // panel visibility; a start always opens closed
+    valueEditorFocusTick: 0, // the open verb's focus request (never persisted)
     structureApplied: null, // the inspector panels' refresh signal (never persisted)
     tabStatus: {}, // per-tab busy/dirty for the tab strip (never persisted)
+    tabReadout: {}, // per-tab status/SQL line shown in the window footer (never persisted)
+    overlayRisk: 0, // window-level risk (the export window), outside any tab (never persisted)
     closeWindowRequested: false, // native-close handshake, answered by WorkspaceMain
     // The persisted state was unreadable and the session started from
     // scratch — the notice owes the user that fact (never persisted).
@@ -316,8 +325,23 @@ export const useWorkspaceStore = defineStore('workspace', {
         return !!status && (status.pending > 0 || status.busy)
       }
     },
-    anyTabAtRisk(): boolean {
-      return this.tabs.some((tab) => this.tabAtRisk(tab.id))
+    anyTabAtRisk(state): boolean {
+      return this.tabs.some((tab) => this.tabAtRisk(tab.id)) || state.overlayRisk > 0
+    },
+    activeTabReadout(state): ReadoutEntry | null {
+      return state.activeTabId ? (state.tabReadout[state.activeTabId] ?? null) : null
+    },
+    /** The bottom chrome the value editor clears on the active page:
+     *  grid pages carry a verb bar (a 1.75rem button row over a 1px
+     *  border); their status/SQL readout lives in the window footer.
+     *  The pages themselves reserve the panel's height in their layout,
+     *  so the grid's scrollbar stays flush above the panel. The other
+     *  pages have no strip. Built in rem so the inset tracks UI scale
+     *  above 100%, and derived from the active tab because pages stay
+     *  mounted inside KeepAlive. */
+    valueEditorInset(state): string {
+      const kind = state.tabs.find((tab) => tab.id === state.activeTabId)?.kind
+      return kind === 'table' || kind === 'structure' ? 'calc(1.75rem + 1px)' : '0px'
     },
   },
 
@@ -337,8 +361,7 @@ export const useWorkspaceStore = defineStore('workspace', {
             dockWidth: this.dockWidth,
             dockView: this.dockView,
             dockContext: this.dockContext,
-            bottomOpen: this.bottomOpen,
-            bottomHeight: this.bottomHeight,
+            valueEditorHeight: this.valueEditorHeight,
             recentTables: this.recentTables,
             queryHistory: this.queryHistory,
           }),
@@ -526,6 +549,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.tabs.splice(index, 1)
       delete this.tabFilters[id]
       delete this.tabStatus[id]
+      delete this.tabReadout[id]
       if (this.activeTabId === id) {
         const next = this.tabs[Math.min(index, this.tabs.length - 1)]
         this.activeTabId = next?.id ?? ''
@@ -540,13 +564,14 @@ export const useWorkspaceStore = defineStore('workspace', {
      *  the first tab when the active one is among the closed. */
     closeTabs(ids: string[]): void {
       if (ids.length === 0) return
-      const doomed = new Set(ids)
-      this.tabs = this.tabs.filter((tab) => !doomed.has(tab.id))
+      const closing = new Set(ids)
+      this.tabs = this.tabs.filter((tab) => !closing.has(tab.id))
       for (const id of ids) {
         delete this.tabFilters[id]
         delete this.tabStatus[id]
+        delete this.tabReadout[id]
       }
-      if (doomed.has(this.activeTabId)) {
+      if (closing.has(this.activeTabId)) {
         this.activeTabId = this.tabs[0]?.id ?? ''
         this.previewCell = null // closes bypass activateTab; same reset applies
         this.followDockContext()
@@ -555,7 +580,40 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
-    /** Per-tab live status for the tab strip (busy sweep, dirty dot);
+    /** Ids of every open tab scoped to a connection (excludes global tabs
+     *  like the ER canvas). */
+    connectionTabIds(connectionId: string): string[] {
+      return this.tabs
+        .filter((tab) => tab.kind !== 'canvas' && tab.connectionId === connectionId)
+        .map((tab) => tab.id)
+    },
+
+    /** Tear down a connection's workspace surface: close its tabs and
+     *  release the inspector dock if it was inspecting an object on that
+     *  connection. */
+    closeConnectionWorkspace(connectionId: string): void {
+      const ids = this.connectionTabIds(connectionId)
+      if (ids.length > 0) {
+        const closing = new Set(ids)
+        this.closeTabs(ids)
+        this.navigationStack = this.navigationStack.filter((id) => !closing.has(id))
+        if (this.previewCell?.tabId && closing.has(this.previewCell.tabId)) {
+          this.previewCell = null
+        }
+        if (this.previewEdit && closing.has(this.previewEdit.tabId)) {
+          this.previewEdit = null
+        }
+      }
+      if (this.structureApplied?.connectionId === connectionId) {
+        this.structureApplied = null
+      }
+      if (this.dockContext?.connectionId === connectionId) {
+        this.dockContext = tableContextOf(this.activeTab)
+        this.persist()
+      }
+    },
+
+    /** Per-tab current status for the tab strip (busy sweep, dirty dot);
      *  owned by the mounted tab component, cleared on close. */
     setTabStatus(id: string, status: { busy: boolean; pending: number }): void {
       this.tabStatus[id] = status
@@ -565,9 +623,20 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.tabStatus[id]
     },
 
+    /** Per-tab readout entry (executed SQL, apply error, or status note)
+     *  displayed in the window footer for the active tab. */
+    setTabReadout(id: string, entry: ReadoutEntry | null): void {
+      if (entry && entry.text !== '') this.tabReadout[id] = entry
+      else delete this.tabReadout[id]
+    },
+
+    clearTabReadout(id: string): void {
+      delete this.tabReadout[id]
+    },
+
     /** Clamp the sidebar width without persisting — the drag loop calls
      *  this every frame; persistence happens once on drag end. Only a
-     *  floor here: the physical max (leave the main area its band) is a
+     *  floor here: the physical max (leave the main area its strip) is a
      *  render-time clamp in useSidebarResize. */
     setSidebarWidth(width: number): void {
       this.sidebarWidth = Math.max(180, width)
@@ -584,7 +653,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.persist()
     },
 
-    /** Summon the dock for a context. Every entry point (menu, tool
+    /** Open the dock for a context. Every entry point (menu, tool
      *  strip, tree) comes through here: an explicit context wins, else
      *  the active tab's table context, else the previously inspected
      *  object stays. */
@@ -608,7 +677,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.structureApplied = { ...context, seq: (this.structureApplied?.seq ?? 0) + 1 }
     },
 
-    /** Summon/dismiss the dock; a summon persists the shape the user
+    /** Open/dismiss the dock; an opening persists the shape the user
      *  left it in, a dismiss only the width. Closing keeps the context
      *  for the session — reopening shows the last object without a
      *  flash of the hint. */
@@ -621,15 +690,28 @@ export const useWorkspaceStore = defineStore('workspace', {
       this.openDock()
     },
 
-    /** Bottom dock mirrors the right dock's contract: a floor here, the
-     *  physical max at render (the overlay must not eat the main area). */
-    setBottomHeight(height: number): void {
-      this.bottomHeight = Math.max(72, height)
+    /** A floor here, the physical max at render (the overlay must not
+     *  eat the main area). */
+    setValueEditorHeight(height: number): void {
+      this.valueEditorHeight = Math.max(72, height)
     },
 
-    toggleBottomDock(): void {
-      this.bottomOpen = !this.bottomOpen
+    toggleValueEditor(): void {
+      this.valueEditorOpen = !this.valueEditorOpen
       this.persist()
+    },
+    /** The value editor's one verb: open the panel and put the caret
+     *  in its textarea — feedback exists in every panel state. */
+    openValueEditor(): void {
+      this.valueEditorOpen = true
+      this.valueEditorFocusTick++
+    },
+    /** The verb-bar button's press: the button reads the panel's open
+     *  state, so the press follows it — closed opens (with the caret),
+     *  open closes. */
+    pressValueEditor(): void {
+      if (this.valueEditorOpen) this.toggleValueEditor()
+      else this.openValueEditor()
     },
   },
 })

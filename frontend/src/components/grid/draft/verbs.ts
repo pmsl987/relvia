@@ -79,7 +79,7 @@ export interface RowDeleteIO<Id = number> {
   rowIdAt: (rowIndex: number) => Id | null
   deleteOne: (id: Id) => void
   /** The single-row toggle's restore branch; absent planes delete
-   *  outright (the insert rows have no undo). */
+   *  outright (the insert rows have nothing to restore). */
   restoreOne?: (id: Id) => void
   deletedOf: (id: Id) => boolean
   deleteMany: (ids: Id[]) => void
@@ -90,7 +90,7 @@ export interface RowDeleteIO<Id = number> {
 
 /** Ctrl/Cmd+Delete and the menu entries share this: a selection past
  *  the host's threshold batch-deletes; a single row toggles where the
- *  host has an undo. */
+ *  host can restore. */
 export function useDraftRowDelete<Id = number>(
   io: () => RowDeleteIO<Id>,
 ): (payload: RowDeletePayload) => void {

@@ -6,12 +6,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 func openTestStore(t *testing.T) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	path := filepath.Join(t.TempDir(), "relvia.db")
 	store, err := Open(context.Background(), path)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -60,13 +60,13 @@ func TestConnectionCRUD(t *testing.T) {
 		t.Fatalf("upsert duplicated rows: %d", len(list))
 	}
 
-	if err := store.DeleteConnection(ctx, config.ID); err != nil {
+	if err := store.DeleteConnectionCascade(ctx, config.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}
 	if _, err := store.GetConnection(ctx, config.ID); !isNotFound(t, err) {
 		t.Fatalf("expected conn.not_found, got %v", err)
 	}
-	if err := store.DeleteConnection(ctx, config.ID); !isNotFound(t, err) {
+	if err := store.DeleteConnectionCascade(ctx, config.ID); !isNotFound(t, err) {
 		t.Fatalf("delete missing should report conn.not_found, got %v", err)
 	}
 
@@ -165,7 +165,7 @@ func TestConnectionNilParamsAndTimestamps(t *testing.T) {
 }
 
 func TestMigrationsIdempotent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "kingfisher.db")
+	path := filepath.Join(t.TempDir(), "relvia.db")
 	ctx := context.Background()
 
 	first, err := Open(ctx, path)

@@ -3,7 +3,7 @@
  * One open SQL editor: execution context (connection + schema), the
  * CodeMirror editor, and the result panel with its run history. The
  * editor text lives in component state (KeepAlive caches it); runs go
- * through useSqlExecution one statement at a time.
+ * through useQueryExecution one statement at a time.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -18,9 +18,10 @@ import { fetchSchemas, fetchTables, type Schema } from '@/api/metadata'
 import { useWorkspaceStore, type QueryTab as QueryTabInfo } from '@/stores/workspace'
 import SqlEditor from '@/components/sql/SqlEditor.vue'
 import QueryResultPanel from './QueryResultPanel.vue'
-import { useSqlExecution } from './useSqlExecution'
+import { useQueryExecution } from './useQueryExecution'
 import { splitStatements } from '@/components/sql/statementSplitter'
 import { showPlannedNotice } from '@/lib/plannedNotice'
+import { useRiskGuard } from '@/lib/riskGuard'
 
 const props = defineProps<{ tab: QueryTabInfo }>()
 
@@ -90,20 +91,20 @@ function onSchemaChange(schema: string): void {
   void loadTables()
 }
 
-const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExecution(
+const { latest, running, history, run, runAll, cancel, removeEntry } = useQueryExecution(
   () => ({ connectionId: props.tab.connectionId, schema: props.tab.schema }),
 )
 
-// A new run invalidates the focused-cell mirror in the bottom dock —
+// A new run invalidates the focused-cell mirror in the value editor —
 // the projected cell belongs to a result set about to disappear.
-// The run state also feeds the tab-strip busy sweep.
-watch(
-  running,
-  (busy) => {
-    if (busy) workspace.previewCell = null
-    workspace.setTabStatus(props.tab.id, { busy, pending: 0 })
-  },
-  { immediate: true },
+watch(running, (busy) => {
+  if (busy) workspace.previewCell = null
+})
+// The run state feeds the tab-strip busy sweep.
+useRiskGuard(
+  props.tab.id,
+  () => running.value,
+  () => 0,
 )
 
 const selectedId = ref('')
@@ -188,7 +189,7 @@ function onMenuPick(entry: MenuEntry): void {
 }
 
 // --- editor/results split: the editor leads (flex), results hold the
-// dragged height. The bottom dock overlays the shell's lower edge —
+// dragged height. The value editor overlays the shell's lower edge —
 // nothing reflows on dock resizes, and this drag clamp alone senses the
 // dock, stopping the divider at its top. Incremental (starts from the
 // current height, follows pointer deltas) so a stale height above the
@@ -199,12 +200,13 @@ const dragging = ref(false)
 let splitStartY = 0
 let splitStartHeight = 0
 
-// The dock covers the shell's bottom band — the panel must keep its
-// divider above the dock's top with a readable band of grid visible,
-// so the floor rises with the dock; the ceiling guards the editor.
+// The value editor covers the shell's bottom strip — the panel must
+// keep its divider above the panel's top with a readable strip of grid
+// visible, so the floor rises with the panel; the ceiling guards the
+// editor.
 function clampHeight(next: number, bounds: DOMRect): number {
-  const dockInset = workspace.bottomOpen ? workspace.bottomHeight : 0
-  const floor = dockInset + 120
+  const editorInset = workspace.valueEditorOpen ? workspace.valueEditorHeight : 0
+  const floor = editorInset + 120
   const ceiling = bounds.height - 160
   return Math.max(0, Math.min(ceiling, Math.max(floor, next)))
 }
@@ -221,23 +223,23 @@ function onSplitMove(event: MouseEvent): void {
   resultsHeight.value = clampHeight(splitStartHeight + (splitStartY - event.clientY), bounds)
 }
 
-// Summoning the dock re-legitimizes the panel once: a panel now sitting
-// inside the dock's band is lifted to the floor so the divider starts
-// legal — including the remount case (KeepAlive rebuilds run this setup
-// with the dock already open). Resizing an open dock stays hands-off —
-// the grid never moves.
+// Opening the value editor re-legitimizes the panel once: a panel now
+// sitting inside the editor's strip is lifted to the floor so the
+// divider starts legal — including the remount case (KeepAlive rebuilds
+// run this setup with the editor already open). Resizing an open editor
+// stays hands-off — the grid never moves.
 watch(
-  () => workspace.bottomOpen,
+  () => workspace.valueEditorOpen,
   (open) => {
     if (!open) return
-    const floor = workspace.bottomHeight + 120
+    const floor = workspace.valueEditorHeight + 120
     resultsHeight.value = Math.max(resultsHeight.value, floor)
   },
   { immediate: true },
 )
 
 // Window shrinks tighten the ceiling without a drag ever running —
-// re-clamp the saved height back inside the legal band.
+// re-clamp the saved height back inside the legal range.
 const shellObserver = new ResizeObserver(() => {
   const bounds = shell.value?.getBoundingClientRect()
   if (bounds) resultsHeight.value = clampHeight(resultsHeight.value, bounds)
@@ -253,7 +255,6 @@ onMounted(() => {
   window.addEventListener('mouseup', onSplitEnd)
 })
 onBeforeUnmount(() => {
-  workspace.clearTabStatus(props.tab.id)
   // Closing after the discard confirm also stops the server-side run.
   if (running.value) void cancel()
   shellObserver.disconnect()

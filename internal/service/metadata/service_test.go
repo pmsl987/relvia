@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ykan821/kingfisher/internal/domain"
-	kingfisherdriver "github.com/ykan821/kingfisher/internal/driver"
-	"github.com/ykan821/kingfisher/internal/secret"
-	"github.com/ykan821/kingfisher/internal/service/connector"
-	"github.com/ykan821/kingfisher/internal/store"
+	"github.com/ykan821/relvia/internal/domain"
+	relviadriver "github.com/ykan821/relvia/internal/driver"
+	"github.com/ykan821/relvia/internal/secret"
+	"github.com/ykan821/relvia/internal/service/connector"
+	"github.com/ykan821/relvia/internal/store"
 )
 
 // recordingConn remembers the arguments of the call under test — the
@@ -17,7 +17,7 @@ import (
 // exactly what needs asserting. One method stands in for the four:
 // they share the same forwarding shape.
 type recordingConn struct {
-	kingfisherdriver.Conn
+	relviadriver.Conn
 	columns [][2]string
 }
 
@@ -46,7 +46,7 @@ func (conn *recordingConn) Query(ctx context.Context, spec domain.QuerySpec) (do
 type recordingDriver struct{ conn *recordingConn }
 
 func (driver *recordingDriver) Name() string { return "fake-meta" }
-func (driver *recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (kingfisherdriver.Conn, error) {
+func (driver *recordingDriver) Connect(ctx context.Context, config domain.ConnConfig) (relviadriver.Conn, error) {
 	return driver.conn, nil
 }
 
@@ -54,13 +54,13 @@ func newTestService(t *testing.T, conn *recordingConn) *Service {
 	t.Helper()
 	dataDir := t.TempDir()
 
-	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "kingfisher.db"))
+	storeInstance, err := store.Open(context.Background(), filepath.Join(dataDir, "relvia.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { storeInstance.Close() })
 
-	kingfisherdriver.Register(&recordingDriver{conn: conn})
+	relviadriver.Register(&recordingDriver{conn: conn})
 	config := domain.ConnConfig{
 		ID: "conn-meta", Name: "Metadata test", Driver: "fake-meta",
 		Host: "h", Port: 1, User: "u", Database: "d",
@@ -69,7 +69,7 @@ func newTestService(t *testing.T, conn *recordingConn) *Service {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := kingfisherdriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {
@@ -96,10 +96,14 @@ func TestColumnsForwardsTable(t *testing.T) {
 	}
 }
 
-func (conn *recordingConn) PlanStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft) (domain.StructurePlan, error) {
+func (conn *recordingConn) PlanStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft) (domain.StructurePlan, error) {
 	return domain.StructurePlan{}, nil
 }
 
-func (conn *recordingConn) ApplyStructureChange(ctx context.Context, schema, table string, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
+func (conn *recordingConn) ReadStructureSnapshot(ctx context.Context, schema, table string) (domain.StructureSnapshot, error) {
+	return domain.StructureSnapshot{}, nil
+}
+
+func (conn *recordingConn) ApplyStructureChange(ctx context.Context, snapshot domain.StructureSnapshot, draft domain.StructureDraft, confirmHash string) (domain.StructureApplyResult, error) {
 	return domain.StructureApplyResult{}, nil
 }

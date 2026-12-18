@@ -1,27 +1,29 @@
 <script setup lang="ts">
 /**
- * One row of a popover menu: the inset-hover shape shared by every
- * menu (pattern layer). mono fits identifier-ish rows (table names);
- * danger marks destructive entries with its own error-tinted hover;
- * disabled rows read as unavailable and swallow their click.
+ * One row of a menu (shape layer): the inset shape shared by every
+ * menu item. Behavior — keyboard highlight, selection, typeahead,
+ * disabling — comes from the Reka menu item this shape merges onto
+ * via `as-child`: the highlight rides the item's data-highlighted,
+ * the disabled state its data-disabled. mono fits identifier-ish
+ * rows (table names); danger marks destructive entries.
  */
-withDefaults(defineProps<{ mono?: boolean; danger?: boolean; disabled?: boolean }>(), {
+withDefaults(defineProps<{ mono?: boolean; danger?: boolean; muted?: boolean }>(), {
   mono: false,
   danger: false,
-  disabled: false,
+  muted: false,
 })
 </script>
 
 <template>
   <button
-    :disabled="disabled"
-    class="flex w-full items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-left"
+    type="button"
+    class="flex w-full cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1 text-left data-[disabled]:cursor-default data-[disabled]:text-muted-foreground/60"
     :class="[
-      disabled
-        ? 'cursor-default text-muted-foreground/60'
-        : 'cursor-pointer hover:bg-foreground/5',
       mono ? 'font-mono' : '',
-      danger ? 'text-error-text hover:bg-error/10' : '',
+      muted ? 'text-muted-foreground/60' : '',
+      danger
+        ? 'text-error-text data-[highlighted]:bg-error/10'
+        : 'data-[highlighted]:bg-foreground/5',
     ]"
   >
     <slot />

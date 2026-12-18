@@ -1,111 +1,69 @@
 <script setup lang="ts">
 /**
- * Floating-menu pattern (pattern layer): the fixed-position card at the
- * caller's coordinates, dismissed by Escape, a press outside the card, or
- * any scroll (the card is screen-anchored; scrolling would detach it from
- * the anchor it points at).
- * No backdrop overlay — it would swallow the hover events a menubar
- * needs for open-then-sweep title switching. Toggle-style callers must
- * stopPropagation on their trigger's mousedown or the closing press
- * would immediately reopen on the same click. Items go in the slot as
- * UiPopoverItem rows; this component owns placement and dismissal, not
- * item content — callers hand over raw anchor coordinates and never
- * pre-compensate for overflow: a card that would cross the viewport's
- * edge flips above / shrinks back inside itself.
+ * Point-anchored menu (pattern layer): the Reka dropdown menu with a
+ * hidden zero-size trigger pinned at the caller's coordinates — the
+ * virtual-anchor pattern for menus that open from logic (a canvas
+ * node, a cell, a text-edit point) rather than from a standing
+ * button. Controlled open: `open` in, every primitive-driven close
+ * (Escape, outside press, item pick) lands on `close` for the caller
+ * to unmount. Collision-aware placement replaces the old flip math.
+ * The content start-aligns to the point — a right-click menu opens
+ * down-right from the pointer — not reka's popper default of center.
+ * Trigger-anchored callers (a corner button, a menubar title) use the
+ * DropdownMenu / Menubar families directly and skip this shell.
  */
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import {
+  DropdownMenuContent,
+  DropdownMenuPortal,
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+} from 'reka-ui'
+import { MENU_CARD_CLASS } from './menuSurface'
 
 const props = defineProps<{
   open: boolean
   x: number
   y: number
+  /** Where DOM focus returns on close. Reka's menu refocuses its own
+   *  trigger on close — here the hidden zero-size point, a dead end
+   *  for the keyboard flow — unless the event is prevented and the
+   *  target focused. Absent keeps reka's default. */
+  focusReturn?: HTMLElement | null
 }>()
 
 const emit = defineEmits<{ close: [] }>()
 
-const card = ref<HTMLElement | null>(null)
-
-const MARGIN = 8
-
-// Placement runs after the card renders (its size depends on the slot);
-// the card stays hidden until then so it never flashes at the raw spot.
-const pos = ref<{ left: number; top: number } | null>(null)
-
-async function place(): Promise<void> {
-  await nextTick()
-  const rect = card.value?.getBoundingClientRect()
-  if (!rect) return
-  const flipUp = props.y + rect.height > window.innerHeight - MARGIN
-  const flipLeft = props.x + rect.width > window.innerWidth - MARGIN
-  pos.value = {
-    left: flipLeft ? Math.max(MARGIN, props.x - rect.width) : props.x,
-    top: flipUp ? Math.max(MARGIN, props.y - rect.height) : props.y,
-  }
+function onOpenChange(open: boolean): void {
+  if (!open) emit('close')
 }
 
-watch(
-  () => [props.open, props.x, props.y],
-  ([open]) => {
-    pos.value = null
-    if (open) void place()
-  },
-  { immediate: true },
-)
-
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') emit('close')
+function onCloseAutoFocus(event: Event): void {
+  const target = props.focusReturn
+  if (!target) return
+  event.preventDefault()
+  target.focus({ preventScroll: true })
 }
-
-function onPointerDown(event: MouseEvent): void {
-  if (card.value?.contains(event.target as Node)) return
-  emit('close')
-}
-
-// Scroll does not bubble; capture on document sees it from any scrollable
-// container, so every open menu detaches on scroll, not just this one.
-// Exempt: scrolls inside the card itself (the card is fixed — its own
-// scrolling moves nothing) and editor-internal scrolls (input caret
-// reveal) — neither can shift the anchor.
-function onAnyScroll(event: Event): void {
-  if (event.target instanceof Node && card.value?.contains(event.target)) return
-  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
-    return
-  }
-  emit('close')
-}
-
-watch(
-  () => props.open,
-  (open) => {
-    document.removeEventListener('keydown', onKeydown)
-    document.removeEventListener('mousedown', onPointerDown)
-    document.removeEventListener('scroll', onAnyScroll, true)
-    if (open) {
-      document.addEventListener('keydown', onKeydown)
-      document.addEventListener('mousedown', onPointerDown)
-      document.addEventListener('scroll', onAnyScroll, true)
-    }
-  },
-  { immediate: true },
-)
-
-onBeforeUnmount(() => {
-  document.removeEventListener('keydown', onKeydown)
-  document.removeEventListener('mousedown', onPointerDown)
-  document.removeEventListener('scroll', onAnyScroll, true)
-})
 </script>
 
 <template>
-  <Teleport to="body">
-    <div
-      v-if="open"
-      ref="card"
-      class="invisible fixed z-50 rounded-md border border-border bg-popover/90 p-1 text-3xs text-foreground shadow-2 backdrop-blur-md"
-      :class="pos ? 'visible' : ''"
-      :style="pos ? { left: `${pos.left}px`, top: `${pos.top}px` } : undefined"
-    >
-      <slot />
-    </div>
-  </Teleport>
+  <DropdownMenuRoot :open="open" @update:open="onOpenChange">
+    <DropdownMenuTrigger
+      class="fixed z-40 h-0 w-0 cursor-default outline-none"
+      :style="{ left: `${x}px`, top: `${y}px` }"
+      aria-hidden="true"
+      tabindex="-1"
+    />
+    <DropdownMenuPortal>
+      <DropdownMenuContent
+        as-child
+        align="start"
+        :side-offset="2"
+        @close-auto-focus="onCloseAutoFocus"
+      >
+        <div :class="MENU_CARD_CLASS">
+          <slot />
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenuPortal>
+  </DropdownMenuRoot>
 </template>

@@ -19,6 +19,22 @@ export interface TableMeta {
   rows_est: number
 }
 
+/** One entry of the instance-wide name listing: a table or view by
+ *  name, with its owning schema and kind. No statistics ride along. */
+export interface TableName {
+  schema: string
+  name: string
+  kind: 'table' | 'view'
+}
+
+/** The engine's built-in schemas: the tree renders them muted in
+ *  place, the search panel keeps them out of its table entries. */
+const SYSTEM_SCHEMAS = new Set(['information_schema', 'performance_schema', 'mysql', 'sys'])
+
+export function isSystemSchema(name: string): boolean {
+  return SYSTEM_SCHEMAS.has(name)
+}
+
 export interface ColumnMeta {
   name: string
   type: string
@@ -31,7 +47,7 @@ export interface ColumnMeta {
   default?: string | null
   /** An INSERT omitting this column would fail (NOT NULL, no
    *  default, no auto-increment escape) — the driver judges, the
-   *  band flags it before the server rejects the apply. */
+   *  bar flags it before the server rejects the apply. */
   insert_required?: boolean
   /** The server's column-level index projection: 'PRI' | 'UNI' |
    *  'MUL' | absent (none). Composite members beyond the leading
@@ -97,6 +113,8 @@ export interface TableInfo {
   /** The wire is the server's json tag verbatim (snake_case) — rpc
    *  renames nothing. */
   foreign_key_constraints?: ForeignKeyMeta[]
+  check_constraints?: CheckMeta[]
+  triggers?: TriggerMeta[]
 }
 
 /** One foreign key constraint of a table, the constraint-level
@@ -111,6 +129,23 @@ export interface ForeignKeyMeta {
   on_delete: string
 }
 
+/** One check constraint of a table: the bare condition (the stored
+ *  clause, the server's own spelling) and its enforced state. */
+export interface CheckMeta {
+  name: string
+  expression: string
+  enforced: boolean
+}
+
+/** One trigger of a table: the timing and event words in the server's
+ *  own spelling and the body verbatim. */
+export interface TriggerMeta {
+  name: string
+  timing: string
+  event: string
+  body: string
+}
+
 export function fetchSchemas(connectionId: string): Promise<Schema[]> {
   return rpc<Schema[]>('metadata.schemas', { connection_id: connectionId })
 }
@@ -119,7 +154,13 @@ export function fetchTables(connectionId: string, schema: string): Promise<Table
   return rpc<TableMeta[]>('metadata.tables', { connection_id: connectionId, schema })
 }
 
-/** Not memoized: storage stats drift, so every summon refetches. */
+/** The instance-wide name listing in one round trip — the tree's open
+ *  gesture loads every schema's table list with it. */
+export function fetchTableNames(connectionId: string): Promise<TableName[]> {
+  return rpc<TableName[]>('metadata.table_names', { connection_id: connectionId })
+}
+
+/** Not memoized: storage stats drift, so every opening refetches. */
 export function fetchTableInfo(
   connectionId: string,
   schema: string,
@@ -141,10 +182,28 @@ export function clearMetadataCache(): void {
   foreignKeysCache.clear()
 }
 
+/** Drop one connection's memoized columns and foreign keys without
+ *  disturbing other open connections. */
+export function invalidateConnectionMetadata(connectionId: string): void {
+  const prefix = `${connectionId}:`
+  for (const key of columnsCache.keys()) {
+    if (key.startsWith(prefix)) columnsCache.delete(key)
+  }
+  for (const key of foreignKeysCache.keys()) {
+    if (key.startsWith(prefix)) foreignKeysCache.delete(key)
+  }
+}
+
 /** Drop one table's memoized columns — the structure editor refetches
- *  after its applies changed the live shape. */
+ *  after its applies changed the current shape. */
 export function invalidateColumns(connectionId: string, schema: string, table: string): void {
   columnsCache.delete(`${connectionId}:${schema}.${table}`)
+}
+
+/** Drop one table's memoized foreign keys — the tree's table refresh
+ *  invalidates it alongside the columns. */
+export function invalidateForeignKeys(connectionId: string, schema: string, table: string): void {
+  foreignKeysCache.delete(`${connectionId}:${schema}.${table}`)
 }
 
 export function fetchColumns(

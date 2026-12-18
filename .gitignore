@@ -5,6 +5,7 @@
 # frontend
 node_modules/
 frontend/dist/
+frontend/.grid-bench/
 
 # Embedded frontend build output (only the placeholder is tracked;
 # run the frontend build before compiling after a fresh clone)
@@ -29,16 +30,10 @@ build/
 .DS_Store
 Thumbs.db
 
-# docs: whitelist — public files only, everything else is internal
-docs/*
-!docs/design.md
-!docs/spec-api.md
-!docs/assets
-!docs/assets/**
-
-# agent files: linked from the notes repo by docs/setup.sh; the
-# personal copies never leave their machine
+/AGENTS.md
+.agents/
 /CLAUDE.md
+/note/
 claude.local.md
 .claude/
 

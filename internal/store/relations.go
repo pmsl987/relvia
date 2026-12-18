@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ykan821/kingfisher/internal/domain"
+	"github.com/ykan821/relvia/internal/domain"
 )
 
 const relationColumns = `id, from_connection_id, from_schema, from_table, from_column, from_card,
@@ -31,18 +31,6 @@ func (s *Store) ListRelations(ctx context.Context) ([]domain.Relation, error) {
 		relations = append(relations, relation)
 	}
 	return relations, rows.Err()
-}
-
-// GetRelation returns one relation by ID.
-func (s *Store) GetRelation(ctx context.Context, id string) (domain.Relation, error) {
-	row := s.db.QueryRowContext(ctx,
-		`SELECT `+relationColumns+` FROM relations WHERE id = ?`, id)
-	relation, err := scanRelation(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return domain.Relation{}, domain.NewError(domain.ErrCodeRelationNotFound,
-			map[string]any{"id": id}, "")
-	}
-	return relation, err
 }
 
 // SaveRelation inserts or updates a relation (upsert by ID).
