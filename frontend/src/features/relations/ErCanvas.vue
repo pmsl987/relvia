@@ -17,18 +17,19 @@ import ErTableNode from './ErTableNode.vue'
 import { erExpandedTables, erHoveredRelations, useErCardState, visibleColumnsOf } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
 import { computeTopologicalLayout, relatedTableKeys } from './erLayout'
-import { buildPorts, COLLAPSE_ANCHOR, NODE_WIDTH, nodeHeight, portSideOf, portsSignatureOf } from './erGeometry'
+import { buildPorts, COLLAPSE_ANCHOR, NODE_WIDTH, nodeHeight, parsePortId, portSideOf, portsSignatureOf } from './erGeometry'
+import { columnDragPayload, isRelviaDrag, tableDragPayload } from '@/lib/dragPayload'
 import {
   lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
-  type MetaTable,
+  type TableCard,
   type TableRef,
 } from '@/lib/relationModel'
 import type { LookupEdge, Relation } from '@/api/relation'
 
 const props = defineProps<{
-  tables: MetaTable[]
+  tables: TableCard[]
   relations: Relation[]
   /** Declared FK edges — dashed, read-only. */
   fkEdges: LookupEdge[]
@@ -49,10 +50,10 @@ const { t } = useI18n()
 const { connectedColumnsByKey, pinnedColumnsByKey } = useErCardState()
 
 /** Composite node identity for every table on the canvas. */
-const keyOf = (table: MetaTable): string => tableRefKey(table)
+const keyOf = (table: TableCard): string => tableRefKey(table)
 
 /** Resolve a node key back to its table (cards are always loaded). */
-function tableByKey(key: string): MetaTable | undefined {
+function tableByKey(key: string): TableCard | undefined {
   return props.tables.find((table) => keyOf(table) === key)
 }
 
@@ -174,20 +175,12 @@ defineExpose({ zoomToFit, placeTableAt })
 
 // ---- drag-drop from the schema tree ----
 
-const TABLE_DRAG_MIME = 'application/x-relvia-table'
-const COLUMN_DRAG_MIME = 'application/x-relvia-column'
-
 const dragDepth = ref(0)
 
 /** Canvas drops accept whole tables and single columns (pin onto
- *  the working set). */
-function isCanvasDrag(event: DragEvent): boolean {
-  const types = event.dataTransfer?.types
-  return !!types?.includes(TABLE_DRAG_MIME) || !!types?.includes(COLUMN_DRAG_MIME)
-}
-
+ *  the working set); the payload protocol lives in lib/dragPayload. */
 function onDragEnter(event: DragEvent): void {
-  if (!isCanvasDrag(event)) return
+  if (!isRelviaDrag(event)) return
   dragDepth.value++
   syncDragCursor()
 }
@@ -210,7 +203,7 @@ function syncDragCursor(): void {
 }
 
 function onDragOver(event: DragEvent): void {
-  if (!isCanvasDrag(event)) return
+  if (!isRelviaDrag(event)) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
 }
@@ -219,29 +212,21 @@ function onDrop(event: DragEvent): void {
   dragDepth.value = 0
   syncDragCursor()
   if (!graph) return
-  const data = event.dataTransfer
-  if (!data) return
-  try {
-    const tableRaw = data.getData(TABLE_DRAG_MIME)
-    if (tableRaw) {
-      event.preventDefault()
-      const payload = JSON.parse(tableRaw) as TableRef
-      const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
-      placeTableAt(tableRefKey(payload), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
-      emit('addTables', [payload])
-      return
-    }
-    const columnRaw = data.getData(COLUMN_DRAG_MIME)
-    if (columnRaw) {
-      event.preventDefault()
-      const payload = JSON.parse(columnRaw) as TableRef & { column: string }
-      const { column, ...ref } = payload
-      const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
-      placeTableAt(tableRefKey(ref), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
-      emit('pinColumns', [{ ref, columns: [column] }])
-    }
-  } catch {
-    // Foreign payload — ignore.
+  const table = tableDragPayload(event)
+  if (table) {
+    event.preventDefault()
+    const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
+    placeTableAt(tableRefKey(table), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
+    emit('addTables', [table])
+    return
+  }
+  const dropped = columnDragPayload(event)
+  if (dropped) {
+    event.preventDefault()
+    const { column, ...ref } = dropped
+    const local = graph.clientToLocal({ x: event.clientX, y: event.clientY })
+    placeTableAt(tableRefKey(ref), { x: local.x - NODE_WIDTH / 2, y: local.y - 30 })
+    emit('pinColumns', [{ ref, columns: [column] }])
   }
 }
 
@@ -373,40 +358,27 @@ const portsSignature = new Map<string, string>()
  * rendering leaves orphan paths behind when edges are removed and
  * re-created in bulk (the ghost-line bug).
  */
-function renderEdges(): void {
+function renderEdges(geometry = nodeGeometry()): void {
   if (!graph) return
 
-  // Connected columns are store-derived — cards and the canvas read the
-  // same computation, no manual mirror to keep in sync.
-  const connectedColumns = connectedColumnsByKey.value
-
   graph.batchUpdate(() => {
-    const tablesByNodeKey = new Map(props.tables.map((table) => [keyOf(table), table]))
     // Per-node visible column sets — edge terminals whose column is
     // collapsed anchor to the collapse row instead.
     const visibleColumnsByNode = new Map<string, Set<string>>()
     // Node sizes always; ports only when the visible column set changed.
     for (const node of graph!.getNodes()) {
       const nodeKey = node.id as string
-      const table = tablesByNodeKey.get(nodeKey)
-      if (!table) continue
-      const connected = connectedColumns[nodeKey] ?? []
-      const pinned = pinnedColumnsByKey.value[nodeKey]?.columns ?? []
-      const isExpanded = erExpandedTables.has(nodeKey)
-      const visible = visibleColumnsOf(table, connected, pinned, isExpanded)
-      const hasMore = visible.length < table.columns.length || isExpanded
-      visibleColumnsByNode.set(
-        nodeKey,
-        new Set(visible.map((column) => column.name)),
-      )
-      node.resize(NODE_WIDTH, nodeHeight(visible.length, hasMore))
+      const shape = geometry.get(nodeKey)
+      if (!shape) continue
+      visibleColumnsByNode.set(nodeKey, shape.visibleNames)
+      node.resize(NODE_WIDTH, shape.height)
 
-      const signature = portsSignatureOf(visible, isExpanded, hasMore)
+      const signature = portsSignatureOf(shape.visible, shape.isExpanded, shape.hasMore)
       if (portsSignature.get(nodeKey) === signature) continue
       portsSignature.set(nodeKey, signature)
       // Rebuild ports so edge anchors follow re-ordered columns; the
       // setSource pass below re-resolves every edge onto them.
-      updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, nodeKey, visible)
+      updateNodePorts(node as unknown as { id: string; removePort: (id: string) => void; addPort: (p: unknown) => void }, nodeKey, shape.visible)
     }
 
     const desired = collectEdges()
@@ -537,7 +509,42 @@ function nodePortsOf(nodeId: string): string[] {
 }
 
 /** Incremental node render: add new, remove stale, update heights + ports in place. */
-function renderNodes(): void {
+/** One layout pass: the per-node geometry both sides read — the node
+ *  render sizes the card with it, the edge render anchors its ports
+ *  with it (one computation per render, never one per side). */
+interface NodeGeometry {
+  visible: { name: string }[]
+  visibleNames: Set<string>
+  isExpanded: boolean
+  hasMore: boolean
+  height: number
+  /** The card's relation-connected columns (the node data's fkColumns). */
+  connected: string[]
+}
+
+function nodeGeometry(): Map<string, NodeGeometry> {
+  const geometry = new Map<string, NodeGeometry>()
+  for (const table of props.tables) {
+    const nodeKey = keyOf(table)
+    const connected = connectedColumnsByKey.value[nodeKey] ?? []
+    const pinned = pinnedColumnsByKey.value[nodeKey]?.columns ?? []
+    const isExpanded = erExpandedTables.has(nodeKey)
+    const visible = visibleColumnsOf(table, connected, pinned, isExpanded)
+    const hasMore = visible.length < table.columns.length || isExpanded
+    geometry.set(nodeKey, {
+      visible,
+      visibleNames: new Set(visible.map((column) => column.name)),
+      isExpanded,
+      hasMore,
+      height: nodeHeight(visible.length, hasMore),
+      connected,
+    })
+  }
+  return geometry
+}
+
+/** Incremental node render: add new, remove stale, update heights + ports in place. */
+function renderNodes(geometry = nodeGeometry()): void {
   if (!graph) return
   const shownKeys = new Set(props.tables.map((table) => keyOf(table)))
 
@@ -553,7 +560,7 @@ function renderNodes(): void {
         node.remove()
       }
     }
-    const unplaced = addOrUpdateNodes()
+    const unplaced = addOrUpdateNodes(geometry)
     // Nodes placed by the topological/grid fallback may sit outside
     // the viewport — frame them once instead of making the user hunt.
     if (unplaced > 0) requestAnimationFrame(() => zoomToFit())
@@ -562,7 +569,7 @@ function renderNodes(): void {
 
 /** Returns how many nodes were created without a placement basis
  *  (no saved/dropped position — topological or grid fallback). */
-function addOrUpdateNodes(): number {
+function addOrUpdateNodes(geometry: Map<string, NodeGeometry>): number {
   let unplaced = 0
   const existing = new Map(graph!.getNodes().map((node) => [node.id as string, node]))
 
@@ -575,18 +582,14 @@ function addOrUpdateNodes(): number {
 
   props.tables.forEach((table, index) => {
     const nodeKey = keyOf(table)
-    const connected = connectedColumnsByKey.value[nodeKey] ?? []
-    const pinned = pinnedColumnsByKey.value[nodeKey]?.columns ?? []
-    const isExpanded = erExpandedTables.has(nodeKey)
-    const visible = visibleColumnsOf(table, connected, pinned, isExpanded)
-    const hasMore = visible.length < table.columns.length || isExpanded
-    const height = nodeHeight(visible.length, hasMore)
-    const data = { ...table, fkColumns: connected }
+    const shape = geometry.get(nodeKey)
+    if (!shape) return
+    const data = { ...table, fkColumns: shape.connected }
 
     const node = existing.get(nodeKey)
     if (node) {
       node.setData(data)
-      node.resize(NODE_WIDTH, height)
+      node.resize(NODE_WIDTH, shape.height)
       return
     }
     const saved = nodePositions.get(nodeKey)
@@ -601,35 +604,37 @@ function addOrUpdateNodes(): number {
       x: saved?.x ?? topo?.x ?? 20 + gridColumn * 220,
       y: saved?.y ?? topo?.y ?? 20 + gridRow * 280,
       width: NODE_WIDTH,
-      height,
+      height: shape.height,
       zIndex: 10,
       data,
-      ports: buildPorts(nodeKey, visible),
+      ports: buildPorts(nodeKey, shape.visible),
     })
-    portsSignature.set(nodeKey, portsSignatureOf(visible, isExpanded, hasMore))
+    portsSignature.set(nodeKey, portsSignatureOf(shape.visible, shape.isExpanded, shape.hasMore))
   })
   return unplaced
 }
 
 function render(): void {
-  renderNodes()
-  renderEdges()
+  const geometry = nodeGeometry()
+  renderNodes(geometry)
+  renderEdges(geometry)
+}
+
+/** The terminal's raw port id — X6 hands either the id string or the
+ *  port metadata object. */
+function portIdOf(terminal: unknown): string | null {
+  const portId = (terminal as { port?: string | { id?: string } } | null)?.port
+  if (typeof portId === 'string') return portId
+  return (portId as { id?: string } | null)?.id ?? null
 }
 
 /** Resolve a drag-connected port back to a structured column target. */
 function portTarget(endpoint: unknown) {
-  const portId = (endpoint as { port?: unknown }).port
-  const id = typeof portId === 'string' ? portId : (portId as { id?: string } | null)?.id
-  if (!id) return null
-  // Strip the @L/@R suffix; the column is the segment after the last dot
-  // (node keys contain colons and dots of their own).
-  const clean = id.replace(/@[LR]$/, '')
-  const dot = clean.lastIndexOf('.')
-  if (dot < 0) return null
-  const table = tableByKey(clean.slice(0, dot))
-  const column = clean.slice(dot + 1)
-  if (!table || !column) return null
-  return { connectionId: table.connectionId, schema: table.schema, table: table.name, column }
+  const parsed = parsePortId(portIdOf(endpoint))
+  if (!parsed) return null
+  const table = tableByKey(parsed.nodeKey)
+  if (!table || !parsed.column) return null
+  return { connectionId: table.connectionId, schema: table.schema, table: table.name, column: parsed.column }
 }
 
 let themeObserver: MutationObserver | null = null
@@ -657,17 +662,12 @@ function onNodeMoved(): void {
  *  X6 can leave ghost paths behind when edges are removed right after a
  *  node drag. */
 /** Parse an edge terminal back into node key + column (port ids are
- *  `${nodeKey}.${column}@L/R`; node keys contain their own dots). A
+ *  `${nodeKey}.${column}@L/R` — parsePortId in erGeometry). A
  *  coordinate-anchored (broken) terminal yields null — the next
  *  reconcile re-anchors it. */
 function portEndpointOf(terminal: unknown): { cell: string; column: string } | null {
-  const portId = (terminal as { port?: unknown } | null)?.port
-  const id = typeof portId === 'string' ? portId : (portId as { id?: string } | null)?.id
-  if (!id) return null
-  const clean = id.replace(/@[LR]$/, '')
-  const dot = clean.lastIndexOf('.')
-  if (dot < 0) return null
-  return { cell: clean.slice(0, dot), column: clean.slice(dot + 1) }
+  const parsed = parsePortId(portIdOf(terminal))
+  return parsed ? { cell: parsed.nodeKey, column: parsed.column } : null
 }
 
 function rerouteEdges(): void {
@@ -776,7 +776,7 @@ onMounted(() => {
 
 watch(
   () => [props.relations, props.fkEdges],
-  renderEdges,
+  () => renderEdges(),
   { deep: true },
 )
 

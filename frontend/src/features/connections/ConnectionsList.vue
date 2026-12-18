@@ -6,7 +6,8 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiDriverIcon from '@/components/ui/UiDriverIcon.vue'
 import { errorMessage } from '@/lib/errors'
-import { deleteConnection, listConnections, testConnection, type ConnConfig } from '@/api/connection'
+import { deleteConnection, listConnections, type ConnConfig } from '@/api/connection'
+import { pendingProbe, probeConnection, probePillTone, type ProbePill } from '@/lib/probeConnection'
 
 const emit = defineEmits<{ create: []; edit: [config: ConnConfig] }>()
 
@@ -29,7 +30,7 @@ const filteredConnections = computed(() => {
 })
 
 // Per-row transient state: test outcome, delete confirmation.
-const testResult = ref<Record<string, { ok: boolean; text: string }>>({})
+const testResult = ref<Record<string, ProbePill>>({})
 const confirmingDelete = ref<string | null>(null)
 let confirmResetTimer = 0
 
@@ -54,19 +55,8 @@ function openEdit(config: ConnConfig): void {
 }
 
 async function runTest(config: ConnConfig): Promise<void> {
-  testResult.value[config.id] = { ok: true, text: t('connections.testing') }
-  try {
-    const result = await testConnection(config.id)
-    testResult.value[config.id] = {
-      ok: true,
-      text: t('connections.testOk', { ms: result.latency_ms }),
-    }
-  } catch (error) {
-    testResult.value[config.id] = {
-      ok: false,
-      text: errorMessage(error),
-    }
-  }
+  testResult.value[config.id] = pendingProbe()
+  testResult.value[config.id] = await probeConnection(config.id)
 }
 
 async function remove(config: ConnConfig): Promise<void> {
@@ -132,7 +122,7 @@ onMounted(load)
             <span
               v-if="testResult[config.id]"
               class="shrink-0 rounded-full px-1.5 py-px text-4xs font-medium"
-              :class="testResult[config.id].ok ? 'bg-success/12 text-success-text' : 'bg-error/12 text-error-text'"
+              :class="probePillTone(testResult[config.id])"
             >
               {{ testResult[config.id].text }}
             </span>

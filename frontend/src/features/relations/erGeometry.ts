@@ -16,6 +16,20 @@ const ROW_CENTER = ROW_HEIGHT / 2
  *  here while the card is collapsed (overview mode). */
 export const COLLAPSE_ANCHOR = '@collapse'
 
+/** Parse a port id back into node key + column: ids are
+ *  `${nodeKey}.${column}@L/R`, and node keys carry dots of their own,
+ *  so the column is the segment after the last dot. A malformed or
+ *  missing id yields null. */
+export function parsePortId(
+  id: string | null | undefined,
+): { nodeKey: string; column: string } | null {
+  if (!id) return null
+  const clean = id.replace(/@[LR]$/, '')
+  const dot = clean.lastIndexOf('.')
+  if (dot < 0) return null
+  return { nodeKey: clean.slice(0, dot), column: clean.slice(dot + 1) }
+}
+
 /** Exact node height for the visible column count. */
 export function nodeHeight(visibleCount: number, hasMore: boolean): number {
   return (

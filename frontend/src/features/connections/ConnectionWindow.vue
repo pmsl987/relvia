@@ -6,10 +6,10 @@ import UiButton from '@/components/ui/UiButton.vue'
 import UiInput from '@/components/ui/UiInput.vue'
 import UiWindow from '@/components/ui/UiWindow.vue'
 import { errorMessage } from '@/lib/errors'
+import { probeForm } from '@/lib/probeConnection'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
 import {
   saveConnection,
-  testConnectionForm,
   type ConnConfig,
   type ConnectionForm,
 } from '@/api/connection'
@@ -76,13 +76,7 @@ async function runTest(): Promise<void> {
   testing.value = true
   testResult.value = null
   try {
-    const result = await testConnectionForm(form.value)
-    testResult.value = { ok: true, text: t('connections.testOk', { ms: result.latency_ms }) }
-  } catch (error) {
-    testResult.value = {
-      ok: false,
-      text: errorMessage(error),
-    }
+    testResult.value = await probeForm(form.value)
   } finally {
     testing.value = false
   }

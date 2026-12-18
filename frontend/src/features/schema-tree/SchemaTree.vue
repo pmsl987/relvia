@@ -45,11 +45,12 @@ import {
   closeConnection,
   deleteConnection,
   listConnections,
-  testConnection,
   type ConnConfig,
 } from '@/api/connection'
 import { errorMessage } from '@/lib/errors'
+import { pendingProbe, probeConnection, probePillTone, type ProbePill } from '@/lib/probeConnection'
 import { copyText } from '@/lib/clipboard'
+import { setColumnDragPayload, setTableDragPayload } from '@/lib/dragPayload'
 import { highlightRegExp, nameParts, patternRegExp } from '@/lib/searchCore'
 import ExportWindow from '@/components/export/ExportWindow.vue'
 import UiDialog from '@/components/ui/UiDialog.vue'
@@ -61,7 +62,7 @@ import UiToast from '@/components/ui/UiToast.vue'
 import { queryContextOf, tableContextOf, useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import { useCatalogStore } from '@/stores/catalog'
-import { SCALE_BASE_PX, useUiScale } from '@/lib/theme'
+import { SCALE_BASE_PX, useUiScale } from '@/lib/appearance'
 import { tableRefKey } from '@/lib/relationModel'
 import {
   clearMetadataCache,
@@ -335,17 +336,10 @@ function isRelationsScope(): boolean {
 }
 
 /** Drag a table onto the ER canvas (relations mode's add gesture), or a
- *  single column to pin it onto its card (working set). */
-const TABLE_DRAG_MIME = 'application/x-relvia-table'
-const COLUMN_DRAG_MIME = 'application/x-relvia-column'
-
+ *  single column to pin it onto its card (working set). The payload
+ *  protocol lives in lib/dragPayload. */
 function onDragStart(connectionId: string, schemaName: string, tableName: string, event: DragEvent): void {
-  if (!event.dataTransfer) return
-  event.dataTransfer.setData(
-    TABLE_DRAG_MIME,
-    JSON.stringify({ connectionId, schema: schemaName, table: tableName }),
-  )
-  event.dataTransfer.effectAllowed = 'copy'
+  setTableDragPayload(event, { connectionId, schema: schemaName, table: tableName })
 }
 
 function onColumnDragStart(
@@ -355,12 +349,12 @@ function onColumnDragStart(
   columnName: string,
   event: DragEvent,
 ): void {
-  if (!event.dataTransfer) return
-  event.dataTransfer.setData(
-    COLUMN_DRAG_MIME,
-    JSON.stringify({ connectionId, schema: schemaName, table: tableName, column: columnName }),
-  )
-  event.dataTransfer.effectAllowed = 'copy'
+  setColumnDragPayload(event, {
+    connectionId,
+    schema: schemaName,
+    table: tableName,
+    column: columnName,
+  })
 }
 
 function isTableShown(connectionId: string, schemaName: string, tableName: string): boolean {
@@ -1862,25 +1856,14 @@ function editConnectionFromMenu(): void {
 
 // Inline test outcome on the connection row (the same pill style as
 // the manager panel).
-const connectionTests = ref<Record<string, { ok: boolean; text: string }>>({})
+const connectionTests = ref<Record<string, ProbePill>>({})
 
 async function testConnectionFromMenu(): Promise<void> {
   const connection = connectionOfMenu()
   closeConnectionMenu()
   if (!connection) return
-  connectionTests.value[connection.id] = { ok: true, text: t('connections.testing') }
-  try {
-    const result = await testConnection(connection.id)
-    connectionTests.value[connection.id] = {
-      ok: true,
-      text: t('connections.testOk', { ms: result.latency_ms }),
-    }
-  } catch (error) {
-    connectionTests.value[connection.id] = {
-      ok: false,
-      text: errorMessage(error),
-    }
-  }
+  connectionTests.value[connection.id] = pendingProbe()
+  connectionTests.value[connection.id] = await probeConnection(connection.id)
 }
 
 /** Refresh re-reads the schema list and the name list, replacing the
@@ -2315,11 +2298,7 @@ function openExportFromMenu(): void {
                 <span
                   v-if="connectionTests[row.key]"
                   class="shrink-0 rounded-full px-1.5 py-px text-3xs font-medium"
-                  :class="
-                    connectionTests[row.key].ok
-                      ? 'bg-success/12 text-success-text'
-                      : 'bg-error/12 text-error-text'
-                  "
+                  :class="probePillTone(connectionTests[row.key])"
                 >
                   {{ connectionTests[row.key].text }}
                 </span>
