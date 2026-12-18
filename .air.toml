@@ -6,8 +6,7 @@ tmp_dir = "tmp"
 [build]
 cmd = "go build -o ./tmp/relvia-server.exe ./cmd/relvia-server"
 bin = "tmp/relvia-server.exe"
-# ReclaimPort in the binary recycles a stale instance before binding.
-full_bin = "./tmp/relvia-server.exe"
+full_bin = "./tmp/relvia-server.exe -data ./tmp/dev-data"
 include_ext = ["go"]
 exclude_dir = ["frontend", "tmp", "node_modules"]
 delay = 1000

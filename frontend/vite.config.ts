@@ -29,13 +29,9 @@ export default defineConfig(({ command }) => ({
     },
   },
   server: {
-    // 5173 carries a persistent self-claimed port exclusion (admin:
-    // `netsh int ipv4 add excludedportrange protocol=tcp
-    // startport=5173 numberofports=1`) so Hyper-V's boot-time dynamic
-    // ranges can never take it. LAN-exposed on purpose (other devices
-    // open the app through this port); /rpc proxies to the loopback-only
-    // backend, so the database port stays local.
-    host: true,
+    // The proxy can access saved connections without authentication.
+    host: '127.0.0.1',
+    strictPort: true,
     proxy: {
       '/rpc': 'http://127.0.0.1:8787',
       '/export/download': 'http://127.0.0.1:8787',
