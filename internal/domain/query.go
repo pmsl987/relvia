@@ -21,7 +21,7 @@ type OrderTerm struct {
 const PageModeLast = "last"
 
 // Page is an offset pagination window. Mode "last" turns the fetch
-// into a count-then-seek (spec-api §3); empty means a plain window.
+// into a count-then-seek; empty means a plain window.
 type Page struct {
 	Offset int    `json:"offset"`
 	Limit  int    `json:"limit"`

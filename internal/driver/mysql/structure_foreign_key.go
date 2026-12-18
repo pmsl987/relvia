@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -228,9 +229,9 @@ func (conn *Conn) foreignKeyChanges(
 		// the columns grid in this same run, reports through the
 		// claimed-column gate below.
 		if currentRow != nil && name == row.Origin &&
-			sameStrings(effectiveColumns(row.Columns, renameMap), effectiveColumns(currentRow.Columns, renameMap)) &&
+			slices.Equal(effectiveColumns(row.Columns, renameMap), effectiveColumns(currentRow.Columns, renameMap)) &&
 			strings.TrimSpace(row.RefTable) == currentRow.RefTable &&
-			sameStrings(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(currentRow.RefColumns, renameMap)) &&
+			slices.Equal(effectiveColumns(row.RefColumns, renameMap), effectiveColumns(currentRow.RefColumns, renameMap)) &&
 			sameActionStrings(row.OnUpdate, currentRow.OnUpdate) &&
 			sameActionStrings(row.OnDelete, currentRow.OnDelete) {
 			continue

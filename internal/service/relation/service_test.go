@@ -86,7 +86,7 @@ func newTestService(t *testing.T) *Service {
 	}
 	t.Cleanup(func() { storeInstance.Close() })
 
-	manager := relviadriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {

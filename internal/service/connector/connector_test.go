@@ -92,7 +92,7 @@ func newResolver(t *testing.T, secrets secret.Store) (*Resolver, *captureDriver)
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := relviadriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	return New(manager, storeInstance, secrets), driver
 }

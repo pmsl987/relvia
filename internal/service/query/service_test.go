@@ -107,7 +107,7 @@ func newTestService(t *testing.T, conn relviadriver.Conn) *Service {
 		t.Fatalf("seed connection: %v", err)
 	}
 
-	manager := relviadriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	secrets, err := secret.OpenMasterPassword(filepath.Join(dataDir, "secrets.bin"), "test-passphrase")
 	if err != nil {
@@ -496,7 +496,7 @@ func (conn *parkingExportConn) Export(ctx context.Context, spec domain.QuerySpec
 	}
 }
 
-// TestExportConcurrencyGate pins the resource gate (spec-api §8): four
+// TestExportConcurrencyGate pins the export resource gate: four
 // runs fill the gate, the fifth rejects with export.busy, and released
 // slots accept new runs again.
 func TestExportConcurrencyGate(t *testing.T) {

@@ -84,7 +84,7 @@ func TestQueryIntegration(t *testing.T) {
 		typeByName[column.Name] = index
 	}
 
-	// Cell encoding rules (spec-api §3).
+	// Cell encoding rules.
 	if cell := first[typeByName["id"]]; cell != "9223372036854775807" {
 		t.Fatalf("bigint must be string, got %T %v", cell, cell)
 	}

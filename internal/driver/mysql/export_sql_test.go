@@ -10,7 +10,7 @@ import (
 	"github.com/ykan821/relvia/internal/domain"
 )
 
-// The sql writer contract (spec-api §8 导出编码): batched multi-row
+// The sql writer contract: batched multi-row
 // INSERTs, quoted-string values, the bare NULL keyword, and the shared
 // binary placeholder.
 

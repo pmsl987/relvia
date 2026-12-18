@@ -18,7 +18,7 @@ type ExportProgress struct {
 	Running     bool  `json:"running"`
 }
 
-// ExportOptions tunes the encoding of one export (spec-api §8); zero
+// ExportOptions tunes the encoding of one export; zero
 // values select the defaults of the quick path. NullLiteral is an enum
 // ("\N", "NULL", "EMPTY") because the wire cannot carry an empty
 // string as a choice.
@@ -28,7 +28,7 @@ type ExportOptions struct {
 	FormulaGuard *bool  `json:"formula_guard,omitempty"`
 	Bom          *bool  `json:"bom,omitempty"`
 	Header       *bool  `json:"header,omitempty"`
-	// Encoding picks the CSV file's character set (spec-api §8): utf-8
+	// Encoding picks the CSV file's character set: utf-8
 	// (the default) or gbk. A GBK file never carries the BOM — it is a
 	// UTF-8 marker — so the writer forces bom off.
 	Encoding string `json:"encoding,omitempty"`
@@ -38,11 +38,11 @@ type ExportOptions struct {
 	// EscapeNonAscii switches json output to all-ASCII: every rune
 	// past ASCII becomes its \uXXXX escape.
 	EscapeNonAscii bool `json:"escape_non_ascii,omitempty"`
-	// CellType picks the xlsx cell typing (spec-api §8): numeric (the
+	// CellType picks the xlsx cell typing: numeric (the
 	// default) writes plain integers and float/double as number cells;
 	// text writes every value as literal text.
 	CellType string `json:"cell_type,omitempty"`
-	// InsertVerb picks the sql INSERT semantics (spec-api §8): insert
+	// InsertVerb picks the sql INSERT semantics: insert
 	// (the default) fails on a duplicate key, insert_ignore skips the
 	// conflicting row, replace deletes the old row first.
 	InsertVerb string `json:"insert_verb,omitempty"`

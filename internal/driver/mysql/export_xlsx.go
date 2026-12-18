@@ -9,7 +9,7 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// The xlsx writer (spec-api §8 导出编码): one worksheet named after
+// The xlsx writer: one worksheet named after
 // the table, a header line of literal column names, and one sheet row
 // per matching record through the shared paging loop. Text is stored
 // as literal strings — the stream writer has no formula path, so a
@@ -121,8 +121,8 @@ func (sink *xlsxSink) discard() {
 }
 
 // xlsxCell renders one database cell for the sheet: NULL is an empty
-// cell, binary columns are the length placeholder (spec-api §8), and
-// the numeric mode follows the wire cell-encoding set (spec-api §3):
+// cell, binary columns are the length placeholder, and
+// the numeric mode follows the wire cell-encoding set:
 // plain integers and float/double become number cells, while BIGINT
 // and DECIMAL stay strings — a sheet number is an IEEE double, so a
 // value past 2^53 or a decimal would lose digits on the way in.

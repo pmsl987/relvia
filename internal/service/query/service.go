@@ -45,7 +45,7 @@ type Service struct {
 // applyBatchLimit bounds the idempotency replay window.
 const applyBatchLimit = 128
 
-// The export resource gates (spec-api §8): at most four runs at once,
+// The export resource gates: at most four runs at once,
 // each capped at thirty minutes — over either line the run aborts
 // through the same cancellation path a Stop takes.
 const (

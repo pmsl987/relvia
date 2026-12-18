@@ -66,7 +66,7 @@ func (bridge *Bridge) AllowClose() {
 // Call routes one wire method through the dispatcher. The call
 // outlives the request, matching the HTTP transport: a closing window
 // must not abort a run mid-flight — the lease reaper is the reclaim
-// path (spec-api §5).
+// path.
 func (bridge *Bridge) Call(ctx context.Context, request BridgeRequest) (any, error) {
 	started := time.Now()
 	result, err := bridge.dispatcher.Handle(context.WithoutCancel(ctx), request.Method, request.Params)

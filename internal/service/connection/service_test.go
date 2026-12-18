@@ -73,7 +73,7 @@ func newTestService(t *testing.T) *Service {
 	if err != nil {
 		t.Fatalf("open secrets: %v", err)
 	}
-	manager := relviadriver.NewManager()
+	manager := relviadriver.NewManager(nil)
 	t.Cleanup(manager.Close)
 	return New(storeInstance, secrets, manager)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -191,7 +192,7 @@ func primaryKeyChange(current []columnDefinition, currentPK []string, draft doma
 		}
 	}
 	add := orderedPrimaryColumns(draft)
-	if sameStrings(surviving, add) {
+	if slices.Equal(surviving, add) {
 		return pkPlan{members: add}, nil
 	}
 
@@ -255,18 +256,6 @@ func orderedPrimaryColumns(draft domain.StructureDraft) []string {
 		return names // a stale or partial list falls back to the draft order
 	}
 	return ordered
-}
-
-func sameStrings(one, other []string) bool {
-	if len(one) != len(other) {
-		return false
-	}
-	for index := range one {
-		if one[index] != other[index] {
-			return false
-		}
-	}
-	return true
 }
 
 // structureStep is one planned change before rendering: the draft row

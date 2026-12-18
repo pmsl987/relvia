@@ -15,8 +15,9 @@ import (
 const defaultPageLimit = 100
 
 // Query executes one bounded, structured query. Cell encoding follows
-// spec-api §3: values that would lose precision in JavaScript (BIGINT,
-// DECIMAL) travel as strings; date-times keep database display format.
+// the wire's contract (domain/query.go): values that would lose
+// precision in JavaScript (BIGINT, DECIMAL) travel as strings;
+// date-times keep database display format.
 func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Result, error) {
 	if spec.Schema == "" || spec.Table == "" {
 		return domain.Result{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -55,7 +56,7 @@ func (conn *Conn) Query(ctx context.Context, spec domain.QuerySpec) (domain.Resu
 	if limit > domain.MaxPageLimit {
 		limit = domain.MaxPageLimit
 	}
-	spec.Page.Limit = limit // echo the resolved window back (spec-api §3)
+	spec.Page.Limit = limit // echo the resolved window back
 	offset := spec.Page.Offset
 	if offset < 0 {
 		offset = 0
@@ -140,7 +141,7 @@ func buildSelect(spec domain.QuerySpec, where string, whereArgs []any, limit, of
 					map[string]any{"reason": "cursor values must not be null"}, "")
 			}
 		}
-		// The keyset contract (spec-api §3): cursor columns are the
+		// The keyset contract: cursor columns are the
 		// order prefix. A row constructor carries one comparison for
 		// every column, so an order mixing directions over the cursor
 		// prefix has no correct single comparison — it must fail loudly
@@ -255,8 +256,6 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64, page domain.Page) (dom
 	}
 
 	columns := make([]domain.ResultColumn, len(columnNames))
-	scanArgs := make([]any, len(columnNames))
-	rawValues := make([]sql.RawBytes, len(columnNames))
 	for index := range columnNames {
 		nullable, _ := columnTypes[index].Nullable()
 		columns[index] = domain.ResultColumn{
@@ -264,8 +263,8 @@ func collectRows(rows *sql.Rows, rowCap, elapsedMs int64, page domain.Page) (dom
 			Type:     columnTypes[index].DatabaseTypeName(),
 			Nullable: nullable,
 		}
-		scanArgs[index] = &rawValues[index]
 	}
+	scanArgs, rawValues := rawScanArgs(columnNames)
 
 	rowList := make([][]any, 0, rowCap)
 	truncated := false
@@ -377,7 +376,7 @@ func encodeCell(raw sql.RawBytes, databaseType string) any {
 	if raw == nil {
 		return nil
 	}
-	// Binary payload preview (spec-api §3): a length marker, never the
+	// Binary payload preview: a length marker, never the
 	// bytes — keeps "has data" visibly apart from NULL without moving
 	// the payload across the wire. Export files write the shared length
 	// placeholder instead (exportCell).

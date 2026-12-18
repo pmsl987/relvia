@@ -14,9 +14,10 @@ import (
 	"github.com/ykan821/relvia/internal/domain"
 )
 
-// The export encoding rules are a shared contract with the frontend
-// encoders (spec-api §8): these tests pin the Go side, both the
-// defaults and the wizard-tunable options.
+// The export encoding rules are the export contract's single home —
+// the frontend mirrors only the option vocabulary, no encoder: these
+// tests pin the Go side, both the defaults and the wizard-tunable
+// options.
 
 func defaultRules() exportRules {
 	rules, err := resolveExportRules("csv", domain.ExportOptions{})
@@ -34,7 +35,7 @@ func jsonRules(indent bool) exportRules {
 	return rules
 }
 
-// TestCreateExportFile pins the collision contract (spec-api §8): a
+// TestCreateExportFile pins the collision contract: a
 // taken name is never overwritten — the writer takes the next numbered
 // name and reports it, and an exhausted namespace fails loudly.
 func TestCreateExportFile(t *testing.T) {
@@ -191,7 +192,7 @@ func TestJsonRecordCompact(t *testing.T) {
 }
 
 // Binary columns carry the shared length placeholder in export files,
-// not the wire's preview marker (spec-api §8 over §3).
+// not the wire's preview marker.
 func TestJsonRecordBinaryPlaceholder(t *testing.T) {
 	row := []sql.RawBytes{[]byte("\x00\xff"), nil}
 	got := jsonRecord([]string{"blob", "name"}, []string{"BLOB", "VARCHAR"}, row, jsonRules(false))
@@ -221,7 +222,7 @@ func TestJsonRecordIndented(t *testing.T) {
 }
 
 // escape_non_ascii rewrites string text to all-ASCII: BMP runes as
-// \uXXXX, astral runes as surrogate pairs (spec-api §8).
+// \uXXXX, astral runes as surrogate pairs.
 func TestJsonRecordAsciiEscape(t *testing.T) {
 	rules, err := resolveExportRules("json", domain.ExportOptions{EscapeNonAscii: true})
 	if err != nil {

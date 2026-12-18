@@ -40,12 +40,12 @@ type Manager struct {
 	stopOnce   sync.Once
 }
 
-// NewManager starts the reaper. The optional tracker turns the reaper
-// into an orphan sweeper; without it only idle pools are reaped.
-func NewManager(tracker ...Tracker) *Manager {
+// NewManager starts the reaper. A non-nil tracker turns the reaper
+// into an orphan sweeper; nil leaves only idle pools reaped.
+func NewManager(tracker Tracker) *Manager {
 	manager := &Manager{entries: map[string]*managedEntry{}, stopReaper: make(chan struct{})}
-	if len(tracker) > 0 {
-		manager.tracker = tracker[0]
+	if tracker != nil {
+		manager.tracker = tracker
 	}
 	go manager.reapLoop()
 	return manager

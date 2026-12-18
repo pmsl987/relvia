@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// The sql writer (spec-api §8 导出编码): a header comment naming the
+// The sql writer: a header comment naming the
 // table, an optional DDL statement, then batched multi-row INSERTs —
 // one statement per batch_rows rows. Every value is a quoted string
 // literal; MySQL converts the text back to the column's type on

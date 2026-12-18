@@ -68,7 +68,7 @@ func testConfig() domain.ConnConfig {
 func TestManagerReusesPool(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -88,7 +88,7 @@ func TestManagerReusesPool(t *testing.T) {
 func TestManagerInvalidatesOnConfigChange(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -108,7 +108,7 @@ func TestManagerInvalidatesOnConfigChange(t *testing.T) {
 func TestManagerCloseClosesPools(t *testing.T) {
 	fake := &countingDriver{name: "fake-pool"}
 	Register(fake)
-	manager := NewManager()
+	manager := NewManager(nil)
 	ctx := context.Background()
 
 	if _, err := manager.Get(ctx, testConfig()); err != nil {
@@ -144,7 +144,7 @@ func (driver *signalDriver) Connect(ctx context.Context, config domain.ConnConfi
 func TestManagerRemoveClosesPool(t *testing.T) {
 	conn := &closeSignalConn{closed: make(chan struct{})}
 	Register(&signalDriver{conn: conn})
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 
@@ -281,7 +281,7 @@ func (driver *blockingDriver) Connect(ctx context.Context, config domain.ConnCon
 func TestReapClosesOutsideLock(t *testing.T) {
 	conn := &blockingCloseConn{entered: make(chan struct{}), release: make(chan struct{})}
 	Register(&blockingDriver{conn: conn})
-	manager := NewManager()
+	manager := NewManager(nil)
 	defer manager.Close()
 	ctx := context.Background()
 

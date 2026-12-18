@@ -11,7 +11,7 @@ import (
 	"github.com/ykan821/relvia/internal/domain"
 )
 
-// The xlsx writer contract (spec-api §8 导出编码): typed cells, literal
+// The xlsx writer contract: typed cells, literal
 // text, an empty cell for NULL, and the binary placeholder.
 
 func xlsxRules(cellType string) exportRules {

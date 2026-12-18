@@ -11,7 +11,7 @@ import (
 	"github.com/ykan821/relvia/internal/domain"
 )
 
-// The wire cell-encoding contract (spec-api §3): the integration suite
+// The wire cell-encoding contract: the integration suite
 // covers the mainstream types on a real table; this pins the branches
 // only reachable here — blob length markers, parse-failure fallbacks,
 // and the unsigned variants.

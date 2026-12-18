@@ -56,7 +56,7 @@ type exportRules struct {
 }
 
 // resolveExportRules layers the request options over the quick-path
-// defaults and rejects values outside the contract (spec-api §8). The
+// defaults and rejects values outside the contract. The
 // format gates its own options: cell_type is an xlsx option, the
 // other formats ignore it.
 func resolveExportRules(format string, options domain.ExportOptions) (exportRules, error) {
@@ -171,14 +171,14 @@ func createExportFile(path string) (*os.File, string, error) {
 }
 
 // Export streams every row matching the spec into path as csv, json
-// or xlsx. The paging path follows the order columns (spec-api §8):
+// or xlsx. The paging path follows the order columns:
 // an order with its primary-key tiebreaker (NOT NULL, unique tuple)
 // keysets 1000-row pages; orders where keyset paging is unavailable —
 // no order, no primary key, or a nullable order column — run one
 // statement and stream it, one snapshot so concurrent writes cannot
 // duplicate or skip rows. Any failure removes the partial file. The
 // encoding rules are the export contract shared with the frontend
-// encoders (spec-api §8).
+// encoders.
 func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, path string, options domain.ExportOptions, progress func(int64)) (domain.ExportResult, error) {
 	if format != "csv" && format != "json" && format != "xlsx" && format != "sql" {
 		return domain.ExportResult{}, domain.NewError(domain.ErrCodeRpcBadParams,
@@ -251,7 +251,7 @@ func (conn *Conn) Export(ctx context.Context, spec domain.QuerySpec, format, pat
 }
 
 // exportSink is the per-format file writer behind the shared export
-// loop (spec-api §8 导出编码): the loop pages the matching rows, the
+// loop: the loop pages the matching rows, the
 // sink encodes the file body. begin receives the result shape before
 // the first row; finish completes the body and flushes it to disk;
 // discard releases pending resources on every settle — after finish
@@ -393,7 +393,7 @@ func (sink *jsonSink) finish() error {
 
 func (sink *jsonSink) discard() {}
 
-// exportRows picks the paging path (spec-api §8) and hands the rows
+// exportRows picks the paging path and hands the rows
 // to the format sink.
 func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.QuerySpec, sink exportSink, progress func(int64), where string, whereArgs []any) (int64, error) {
 	keyTerms, stream, err := resolveKeysetKey(ctx, db, spec)
@@ -410,7 +410,7 @@ func exportRows(ctx context.Context, db *sql.DB, cfg *mysql.Config, spec domain.
 }
 
 // resolveKeysetKey decides the paging path and resolves the keyset
-// key (spec-api §8): the order terms gain a primary-key tiebreaker in
+// key: the order terms gain a primary-key tiebreaker in
 // the first term's direction, making the cursor tuple unique —
 // without it, tied key values straddling a page boundary would be
 // skipped silently. The stream path runs when there is no order to
@@ -729,8 +729,8 @@ func keysetValues(keyIndexes []int, rawValues []sql.RawBytes) ([]any, bool) {
 }
 
 // binaryKind reports the database types whose payload is binary, not
-// text: the query wire carries a length marker for them (spec-api §3),
-// the export files a length placeholder (spec-api §8) — never the
+// text: the query wire carries a length marker for them,
+// the export files a length placeholder — never the
 // bytes themselves.
 func binaryKind(databaseType string) bool {
 	switch databaseType {
@@ -764,7 +764,7 @@ func csvLineValues(columns, columnTypes []string, rawValues []sql.RawBytes, rule
 
 // csvCell applies the CSV cell rule to one database cell: SQL NULL is
 // the configured NULL literal, binary columns the shared length
-// placeholder (spec-api §8) — their bytes are not text and would
+// placeholder — their bytes are not text and would
 // corrupt the file — everything else the raw display text.
 func csvCell(raw sql.RawBytes, databaseType string, rules exportRules) string {
 	if raw == nil {
@@ -798,9 +798,9 @@ func csvQuoted(text string, rules exportRules) string {
 // Shared with the frontend encoders — the export encoding contract.
 var numericLiteral = regexp.MustCompile(`^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$`)
 
-// exportCell applies the export file's cell rule (spec-api §8): binary
+// exportCell applies the export file's cell rule: binary
 // columns the shared length placeholder instead of the wire's preview
-// marker, everything else the wire cell-encoding rules (spec-api §3).
+// marker, everything else the wire cell-encoding rules.
 func exportCell(raw sql.RawBytes, databaseType string) any {
 	if binaryKind(databaseType) {
 		return binaryPlaceholder(raw)
@@ -833,7 +833,7 @@ func asciiEscape(fragment string) string {
 }
 
 // jsonRecord assembles one record with the column order preserved and
-// values typed by the export cell rule (spec-api §8); manual assembly
+// values typed by the export cell rule; manual assembly
 // because map marshalling sorts keys alphabetically. Compact records
 // sit on one line; indented records spread one field per line.
 func jsonRecord(columns, columnTypes []string, rawValues []sql.RawBytes, rules exportRules) string {
