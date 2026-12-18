@@ -104,6 +104,13 @@ function sortStateOf(name: string): 'asc' | 'desc' | null {
   return props.sort?.column === name ? props.sort.dir : null
 }
 
+function nextSortLabel(name: string): string {
+  const state = sortStateOf(name)
+  if (state === 'asc') return t('headerMenu.sortDesc')
+  if (state === 'desc') return t('headerMenu.removeSort')
+  return t('headerMenu.sortAsc')
+}
+
 // Row drag: the tab strip's vertical sibling — the grabbed row
 // lifts as a fixed ghost, a placeholder keeps its slot, and the
 // siblings reflow around the slot via flex order.
@@ -199,7 +206,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
 
     <div ref="listEl" class="flex min-h-0 flex-1 flex-col overflow-y-auto p-1">
       <template v-for="(column, index) in matches" :key="column.name">
-        <button
+        <div
           :data-col-name="column.name"
           :style="draggingName ? { order: index + 1 } : undefined"
           class="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
@@ -209,8 +216,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             hiddenSet.has(column.name) || emit('menu', { x: $event.clientX, y: $event.clientY, name: column.name })
           "
         >
-          <!-- the eye toggles visibility in place; the row click keeps
-               its jump meaning, so the toggle stops propagation -->
+          <!-- 列名按钮的点击和键盘激活都冒泡到行，其他操作只处理自己的点击。 -->
           <button
             type="button"
             data-row-action
@@ -218,7 +224,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
             @click.stop="emit('toggle', column.name)"
           >
-            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
+            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
             <EyeOff v-else class="size-3 text-muted-foreground" />
           </button>
           <!-- the pin freezes the column into the pane — the fast, always
@@ -234,41 +240,35 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             @click.stop="emit('pin', column.name)"
           >
             <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-foreground" />
-            <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100" />
+            <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
           </button>
           <span v-else class="inline-block size-4 shrink-0" />
-          <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
-          <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
-          <span
-            class="truncate font-mono text-xs"
-            :class="hiddenSet.has(column.name) ? 'text-muted-foreground/50' : ''"
-          >
-            {{ column.name }}
-          </span>
+          <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+            <KeyRound v-if="column.is_primary" class="size-3 shrink-0 text-warning-text" />
+            <Link2 v-else-if="relationSet.has(column.name)" class="size-3 shrink-0 text-primary" />
+            <span
+              class="truncate font-mono text-xs"
+              :class="hiddenSet.has(column.name) ? 'text-muted-foreground/50' : ''"
+            >
+              {{ column.name }}
+            </span>
+          </button>
           <!-- sort cycle: hidden columns carry no visible order to
                read — show it once the column is back -->
-          <template v-if="!hiddenSet.has(column.name)">
-            <ArrowUp
-              v-if="sortStateOf(column.name) === 'asc'"
-              data-row-action
-              class="ml-auto size-3 shrink-0 text-foreground"
-              @click.stop="emit('sort', column.name)"
-            />
-            <ArrowDown
-              v-else-if="sortStateOf(column.name) === 'desc'"
-              data-row-action
-              class="ml-auto size-3 shrink-0 text-foreground"
-              @click.stop="emit('sort', column.name)"
-            />
-            <ArrowUpDown
-              v-else
-              data-row-action
-              class="ml-auto size-3 shrink-0 text-muted-foreground/60 opacity-0 group-hover:opacity-100 hover:text-foreground"
-              @click.stop="emit('sort', column.name)"
-            />
-          </template>
-          <span v-else class="ml-auto inline-block size-3 shrink-0" />
-        </button>
+          <button
+            v-if="!hiddenSet.has(column.name)"
+            type="button"
+            data-row-action
+            class="size-3 shrink-0 cursor-pointer text-foreground"
+            :title="nextSortLabel(column.name)"
+            @click.stop="emit('sort', column.name)"
+          >
+            <ArrowUp v-if="sortStateOf(column.name) === 'asc'" class="size-3" />
+            <ArrowDown v-else-if="sortStateOf(column.name) === 'desc'" class="size-3" />
+            <ArrowUpDown v-else class="size-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground" />
+          </button>
+          <span v-else class="inline-block size-3 shrink-0" />
+        </div>
       </template>
       <!-- the lifted row's slot: siblings reflow around it via flex
            order (rows carry order = index + 1 while a drag runs) -->
