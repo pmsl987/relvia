@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 
 # A rapid-fire push replaces its own pending run instead of queueing.
@@ -30,8 +30,7 @@ jobs:
         # Supply-chain gate: high/critical advisories fail the build
         # (moderate findings in dev tooling are tracked, not blocking).
       - run: npm audit --audit-level=high
-        # The lint script carries --fix; CI checks without rewriting.
-      - run: npx eslint .
+      - run: npm run lint
       - run: npm run design:audit
       - run: npm test
       # npm run build runs vue-tsc first, so this is also the type check.
@@ -84,7 +83,7 @@ jobs:
       # -race needs a C toolchain on Windows (CONTRIBUTING), so Linux CI
       # is where the discipline lands.
       - run: go test -race $(go list ./internal/... ./cmd/relvia-server | grep -v transport/wails)
-      - run: go build -o /tmp/relvia-server ./cmd/relvia-server
+      - run: go build -trimpath -o /tmp/relvia-server ./cmd/relvia-server
 
   desktop:
     runs-on: windows-latest
@@ -101,4 +100,4 @@ jobs:
       # The Windows webview bridge is pure Go — a plain build verifies
       # the desktop form compiles. Cross-platform release packaging is
       # M3 scope.
-      - run: go build ./cmd/relvia-desktop
+      - run: go build -trimpath ./cmd/relvia-desktop
