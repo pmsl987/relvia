@@ -1,49 +1,48 @@
 # Relvia
 
-A relational database exploration tool — browse, filter, and query your data, with table relationships made visible.
+简体中文 · [English](README.en.md)
 
-> **Status: early development.** Features and data formats are still changing. Try it with test data, and include the commit SHA when reporting problems. Installable builds are not available yet.
+Relvia 是一款关系型数据库探索工具。你可以浏览、筛选和查询数据，也可以沿着外键查看其他表中的关联记录。
 
-## What it does
+> **项目处于早期开发阶段。** 功能与数据格式仍会调整。请使用测试数据试用，反馈问题时附上提交 SHA。安装包尚未提供。
 
-- **Relation-aware exploration** — select a row and matching rows across foreign-key-related tables are highlighted
-- **Structured filtering** — build parameterized conditions visually, no hand-written SQL required
-- **Multiple result views** — table, tree, ER diagram, master-detail
-- **SQL editor** for free-form queries
-- **Data export** — csv, json, xlsx
+## 它能做什么
 
-## How it runs
+- **关联浏览**——选中一行，外键关联表中的匹配行同时高亮
+- **结构化筛选**——以可视化方式组装参数化条件，无需手写 SQL
+- **多种结果视图**——表格、树、ER 图、主从视图
+- **SQL 编辑器**——自由执行查询
+- **数据导出**——CSV、JSON、XLSX
 
-Relvia connects to MySQL databases. Its own data — saved connections and workspace state — is stored locally in SQLite.
+## 运行方式
 
-Two forms are provided:
+Relvia 连接 MySQL 数据库，并使用本地 SQLite 数据库存储连接配置和工作区状态。你可以选择以下两种运行方式。
 
-- **Desktop application** (Windows x64, built on Wails v3)
-- **Self-hosted web service** (a single Go binary; Linux and Windows builds)
+- **桌面应用**（Windows x64，基于 Wails v3）
+- **自托管 Web 服务**（可在 Linux 和 Windows 上构建为单个可执行文件）
 
-Other platforms have not been tested yet. The backend is Go; the frontend is Vue 3 + TypeScript.
+其他平台尚未实测。后端是 Go，前端是 Vue 3 + TypeScript。
 
-> The web service has **no authentication**. By default it listens on `127.0.0.1:8787` only. Do not expose it to the internet.
+> Web 服务**没有认证机制**。默认只监听 `127.0.0.1:8787`，请勿暴露到公网。
 
-## Quick start
+## 快速开始
 
-Prerequisites: Go 1.26+, Node.js 22, npm. The [Task](https://taskfile.dev) runner is optional but recommended.
+开发需要 Go 1.26.12 或更高版本、Node.js 22 和 npm。安装 [Task](https://taskfile.dev) 后，在仓库根目录运行以下命令。
 
 ```sh
-task setup   # install Go and frontend dependencies
-task dev     # start the API server and the Vite dev server
+task setup   # 安装 Go 与前端依赖
+task dev     # 启动 API 服务与 Vite 开发服务器
 ```
 
-Then open <http://127.0.0.1:5173>. Without Task — and for builds, tests, and troubleshooting — see [docs/development.md](docs/development.md).
+然后打开 <http://127.0.0.1:5173>。不用 Task 的原生命令，以及构建、测试与常见问题，见 [docs/development.md](docs/development.md)。
 
-## Documentation
+## 文档
 
-- [Contributing](CONTRIBUTING.md)（含中文快速开始）
-- [Development guide](docs/development.md)
-- [Design system](docs/design.md) · [API spec](docs/spec-api.md)
-- [中文说明](README.zh-CN.md)
-- [Security policy](SECURITY.md) · [Code of Conduct](CODE_OF_CONDUCT.md)
+- [贡献指南](CONTRIBUTING.md)（含中文快速开始）
+- [开发指南](docs/development.md)
+- [设计系统](docs/design.md) · [接口规范](docs/spec-api.md)
+- [安全策略](SECURITY.md) · [行为准则](CODE_OF_CONDUCT.md)
 
-## License
+## 许可证
 
 [Apache-2.0](LICENSE)
