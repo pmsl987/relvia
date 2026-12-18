@@ -81,7 +81,7 @@ const escapeNonAscii = ref(memory?.escapeNonAscii ?? false)
 const cellType = ref<'numeric' | 'text'>(memory?.cellType ?? 'numeric')
 const insertVerb = ref<'insert' | 'insert_ignore' | 'replace'>(memory?.insertVerb ?? 'insert')
 // An empty field means the server default; the cap mirrors the
-// backend's exportMaxBatchRows (spec-api §8: 1–1000).
+// backend's exportMaxBatchRows cap (1–1000).
 const batchRows = ref<number | null>(memory?.batchRows ?? 100)
 const ddl = ref(memory?.ddl ?? false)
 // A GBK file cannot carry the UTF-8 BOM.

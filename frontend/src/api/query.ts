@@ -12,8 +12,9 @@ export interface ResultColumn {
 export interface Page {
   offset: number
   limit: number
-  /** spec-api §3: "last" = the server counts first, then fetches
-   *  ceil(total/limit) offset, total riding the same response. */
+  /** The wire's paging contract (domain/query.go): "last" = the server
+   *  counts first, then fetches ceil(total/limit) offset, total riding
+   *  the same response. */
   mode?: 'last'
 }
 
@@ -220,7 +221,7 @@ async function cancelOnTimeout<T>(
 
 // ---- File export (spec-api: query.export streams the full match set) ----
 
-/** Encoding options of one export (spec-api §8); omitted fields mean
+/** Encoding options of one export; omitted fields mean
  *  the quick-path defaults. `overwrite` is the write-target clause,
  *  not an encoding: true only when the caller already confirmed the
  *  replace (the native save dialog). */
@@ -294,7 +295,7 @@ export function exportRows(params: ExportParams, options?: RpcOptions): Promise<
   )
 }
 
-// ---- binary cell marker (spec-api §3) ----
+// ---- binary cell marker ----
 
 /** A binary cell crosses the wire as a length marker, never the bytes:
  *  it keeps "has data" visibly apart from NULL in every grid. */

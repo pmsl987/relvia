@@ -78,7 +78,7 @@ describe('a timeout cancels the orphaned query', () => {
   })
 })
 
-describe('binary cell marker (spec-api §3)', () => {
+describe('binary cell marker', () => {
   it('labels byte lengths in readable units', () => {
     expect(binaryLabel({ binary: 45 })).toBe('(binary 45 B)')
     expect(binaryLabel({ binary: 1500 })).toBe('(binary 1.5 KB)')

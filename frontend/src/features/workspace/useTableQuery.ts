@@ -171,7 +171,7 @@ export function useTableQuery(params: () => TableQueryParams) {
    *  scroll. The rows arrive without the total — a big table's COUNT
    *  costs seconds and no screen waits on it; a readout that needs
    *  one counts on demand (the export scope). Mode "last" delegates
-   *  the window to the server (spec-api §3); the target page number
+   *  the window to the server; the target page number
    *  resolves from the echoed result.page after the load. */
   function fetchPage(target: number, requery: boolean, mode?: 'last'): Promise<void> {
     const spec = params()

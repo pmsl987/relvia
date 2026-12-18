@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-// The wire contract of the per-format options (spec-api §8): only the
+// The wire contract of the per-format options: only the
 // non-default choices cross the wire — the server defaults cover the
 // rest.
 
