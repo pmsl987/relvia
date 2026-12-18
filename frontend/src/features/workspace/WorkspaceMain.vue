@@ -225,7 +225,7 @@ function copyTabName(): void {
         ]"
         :style="
           draggingTabId && tab.id !== draggingTabId
-            ? { order: index >= insertBefore ? index + 1 : index }
+            ? { order: index >= (insertBefore ?? Infinity) ? index + 1 : index }
             : undefined
         "
         @pointerdown="onTabPress($event, tab)"
@@ -259,7 +259,7 @@ function copyTabName(): void {
       <div
         v-if="draggingTabId"
         class="shrink-0"
-        :style="{ order: insertBefore, width: placeholderWidth + 'px' }"
+        :style="{ order: insertBefore ?? workspace.tabs.length, width: placeholderWidth + 'px' }"
       />
     </div>
 
