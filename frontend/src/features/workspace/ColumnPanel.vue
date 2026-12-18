@@ -209,7 +209,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
         <div
           :data-col-name="column.name"
           :style="draggingName ? { order: index + 1 } : undefined"
-          class="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5"
+          class="group flex w-full cursor-pointer select-none items-center gap-1.5 rounded px-1.5 py-1.5 text-left hover:bg-foreground/5 [&>button:focus-visible]:ring-2 [&>button:focus-visible]:ring-primary/50"
           @pointerdown="onRowPointerDown($event, column.name)"
           @click="emit('locate', column.name)"
           @contextmenu.prevent.stop="
@@ -224,7 +224,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             :title="hiddenSet.has(column.name) ? t('toolbar.showColumn') : t('headerMenu.hide')"
             @click.stop="emit('toggle', column.name)"
           >
-            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
+            <Eye v-if="!hiddenSet.has(column.name)" class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100" />
             <EyeOff v-else class="size-3 text-muted-foreground" />
           </button>
           <!-- the pin freezes the column into the pane — the fast, always
@@ -240,7 +240,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
             @click.stop="emit('pin', column.name)"
           >
             <Pin v-if="pinnedSet.has(column.name)" class="size-3 text-foreground" />
-            <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
+            <PinOff v-else class="size-3 text-muted-foreground opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100" />
           </button>
           <span v-else class="inline-block size-4 shrink-0" />
           <button type="button" class="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
@@ -265,7 +265,7 @@ const editMenu = ref<{ x: number; y: number } | null>(null)
           >
             <ArrowUp v-if="sortStateOf(column.name) === 'asc'" class="size-3" />
             <ArrowDown v-else-if="sortStateOf(column.name) === 'desc'" class="size-3" />
-            <ArrowUpDown v-else class="size-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground" />
+            <ArrowUpDown v-else class="size-3 text-muted-foreground/60 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100 hover:text-foreground" />
           </button>
           <span v-else class="inline-block size-3 shrink-0" />
         </div>
