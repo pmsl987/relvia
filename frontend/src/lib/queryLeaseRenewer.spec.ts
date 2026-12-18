@@ -9,7 +9,7 @@ vi.mock('@/api/query', () => ({
   renewQueries,
 }))
 
-import { LeaseRenewer } from '@/lib/leaseRenewer'
+import { LeaseRenewer } from '@/lib/queryLeaseRenewer'
 
 describe('LeaseRenewer', () => {
   beforeEach(() => {

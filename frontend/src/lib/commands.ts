@@ -4,7 +4,7 @@
  * would read it too. Titles stay as i18n keys — every consumer renders
  * in its own locale.
  */
-import { PACK_KEYS, themeChoice, type ThemeChoice } from '@/lib/theme'
+import { PACK_KEYS, themeChoice, type ThemeChoice } from '@/lib/appearance'
 
 export interface MenuAction {
   key: string

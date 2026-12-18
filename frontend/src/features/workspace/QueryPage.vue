@@ -3,7 +3,7 @@
  * One open SQL editor: execution context (connection + schema), the
  * CodeMirror editor, and the result panel with its run history. The
  * editor text lives in component state (KeepAlive caches it); runs go
- * through useSqlExecution one statement at a time.
+ * through useQueryExecution one statement at a time.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -18,7 +18,7 @@ import { fetchSchemas, fetchTables, type Schema } from '@/api/metadata'
 import { useWorkspaceStore, type QueryTab as QueryTabInfo } from '@/stores/workspace'
 import SqlEditor from '@/components/sql/SqlEditor.vue'
 import QueryResultPanel from './QueryResultPanel.vue'
-import { useSqlExecution } from './useSqlExecution'
+import { useQueryExecution } from './useQueryExecution'
 import { splitStatements } from '@/components/sql/statementSplitter'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { useRiskGuard } from '@/lib/riskGuard'
@@ -91,7 +91,7 @@ function onSchemaChange(schema: string): void {
   void loadTables()
 }
 
-const { latest, running, history, run, runAll, cancel, removeEntry } = useSqlExecution(
+const { latest, running, history, run, runAll, cancel, removeEntry } = useQueryExecution(
   () => ({ connectionId: props.tab.connectionId, schema: props.tab.schema }),
 )
 

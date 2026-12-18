@@ -13,7 +13,7 @@ import { useGridInstance } from '@/components/grid/controller'
 import UiButton from '@/components/ui/UiButton.vue'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { HistoryEntry } from './useSqlExecution'
+import type { HistoryEntry } from './useQueryExecution'
 
 const props = defineProps<{
   entries: HistoryEntry[]

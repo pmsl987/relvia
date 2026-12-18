@@ -5,7 +5,7 @@
  *  cancels a read query whose renewals stop past the TTL. */
 
 import { getCurrentInstance, onUnmounted } from 'vue'
-import { LeaseRenewer } from '@/lib/leaseRenewer'
+import { LeaseRenewer } from '@/lib/queryLeaseRenewer'
 
 // The renewal clock lives in a dedicated worker: main-thread timers
 // are throttled for background tabs, and a query keeps running (and
@@ -18,7 +18,7 @@ const renewer = new LeaseRenewer()
 
 function ensureClock(): void {
   if (worker || typeof Worker === 'undefined') return
-  worker = new Worker(new URL('./leaseWorker.ts', import.meta.url), { type: 'module' })
+  worker = new Worker(new URL('./queryLeaseWorker.ts', import.meta.url), { type: 'module' })
   worker.onmessage = () => {
     void renewer.tick()
   }

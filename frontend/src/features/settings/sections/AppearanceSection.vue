@@ -20,7 +20,7 @@ import {
   themeChoice,
   type ThemeChoice,
   type UiScale,
-} from '@/lib/theme'
+} from '@/lib/appearance'
 
 const { t, locale } = useI18n()
 const { scale, scaleRange, setScale } = useUiScale()

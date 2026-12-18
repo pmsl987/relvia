@@ -64,7 +64,7 @@ import { fetchColumns, type ColumnMeta } from '@/api/metadata'
 import { useWorkspaceStore, type TableTab as TableTabInfo } from '@/stores/workspace'
 import ColumnPanel from './ColumnPanel.vue'
 import FilterBar from './FilterBar.vue'
-import FKCellWindow from './FKCellWindow.vue'
+import ForeignKeyRowsWindow from './ForeignKeyRowsWindow.vue'
 import { useEndpointJump } from './useEndpointJump'
 import { showPlannedNotice } from '@/lib/plannedNotice'
 import { delayedTrue } from '@/lib/delayedTrue'
@@ -1639,7 +1639,7 @@ onMounted(async () => {
     </UiPopoverMenu>
 
     <!-- relation cell preview: target table filtered to the cell value -->
-    <FKCellWindow
+    <ForeignKeyRowsWindow
       v-if="dialogTarget"
       :connection-id="dialogTarget.connectionId"
       :schema="dialogTarget.schema"

@@ -30,7 +30,7 @@ import {
   useUiScale,
   isThemeChoice,
   setThemeChoice,
-} from '@/lib/theme'
+} from '@/lib/appearance'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRelationsStore } from '@/stores/relations'
 import type { ConnConfig } from '@/api/connection'

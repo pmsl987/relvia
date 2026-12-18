@@ -23,7 +23,7 @@ export interface HistoryEntry {
 
 const HISTORY_LIMIT = 20
 
-export function useSqlExecution(context: () => { connectionId: string; schema: string }) {
+export function useQueryExecution(context: () => { connectionId: string; schema: string }) {
   // The presence lease of this editor's statements: the query_id renews
   // while the owning editor lives, and the server reaps the statement
   // when renewals stop.

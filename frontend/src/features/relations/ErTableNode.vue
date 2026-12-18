@@ -24,10 +24,10 @@ import {
 } from './erNodeData'
 import { useErAuthoring } from './erAuthoring'
 import ErCardinalityToggle from './ErCardinalityToggle.vue'
-import { tableRefKey, type MetaTable } from '@/lib/relationModel'
+import { tableRefKey, type TableCard } from '@/lib/relationModel'
 
 /** Card payload: the table plus the canvas-injected column highlight. */
-interface ErTableData extends MetaTable {
+interface ErTableData extends TableCard {
   fkColumns: string[]
 }
 

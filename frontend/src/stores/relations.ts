@@ -19,7 +19,7 @@ import {
   lookupEndpointRefs,
   relationEndpoints,
   tableRefKey,
-  type MetaTable,
+  type TableCard,
   type TableRef,
 } from '@/lib/relationModel'
 
@@ -82,7 +82,7 @@ export const useRelationsStore = defineStore('relations', {
   state: () => ({
     connections: [] as ConnConfig[],
     /** Tables known to the canvas (relation endpoints + user additions). */
-    tables: [] as MetaTable[],
+    tables: [] as TableCard[],
     relations: [] as Relation[],
     /** Declared FK edges (manual duplicates suppressed backend-side). */
     fkEdges: [] as LookupEdge[],
@@ -104,7 +104,7 @@ export const useRelationsStore = defineStore('relations', {
   }),
 
   getters: {
-    tableByKey(state): Map<string, MetaTable> {
+    tableByKey(state): Map<string, TableCard> {
       return new Map(state.tables.map((table) => [tableRefKey(table), table]))
     },
 
@@ -162,11 +162,11 @@ export const useRelationsStore = defineStore('relations', {
       return pairs
     },
 
-    shownTables(): MetaTable[] {
+    shownTables(): TableCard[] {
       const byKey = this.tableByKey
       return this.shownRefs
         .map((ref) => byKey.get(tableRefKey(ref)))
-        .filter((table): table is MetaTable => table !== undefined)
+        .filter((table): table is TableCard => table !== undefined)
     },
 
     /** Composite node key → the column names that are relation endpoints
