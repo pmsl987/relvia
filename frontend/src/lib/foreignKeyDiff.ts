@@ -11,6 +11,7 @@
 
 import type { ForeignKeyMeta } from '@/api/metadata'
 import { sameActionWords } from '@/lib/foreignKeyActions'
+import { nameKeyedDiff } from './diffWalk'
 
 export interface StructureDraftForeignKey {
   id: number
@@ -52,32 +53,21 @@ export function diffForeignKeys(
   original: ForeignKeyMeta[],
   draft: StructureDraftForeignKey[],
 ): ForeignKeyChange[] {
-  const currentByName = new Map(original.map((constraint) => [constraint.name, constraint]))
-  const changes: ForeignKeyChange[] = []
-  const claimed = new Set<string>()
-
-  for (const row of draft) {
-    if (row.origin === null) {
-      changes.push({ kind: 'add', fk: row })
-      continue
-    }
-    const current = currentByName.get(row.origin)
-    if (!current) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(row.origin)
-    const fields: ForeignKeyField[] = []
-    if (row.name.trim() !== row.origin) fields.push('name')
-    if (JSON.stringify(row.columns) !== JSON.stringify(current.columns)) fields.push('columns')
-    if (row.referenceText !== `${current.ref_table}(${current.ref_columns.join(', ')})`) fields.push('reference')
-    if (!sameAction(current.on_update, row.onUpdate)) fields.push('on_update')
-    if (!sameAction(current.on_delete, row.onDelete)) fields.push('on_delete')
-    if (fields.length > 0) {
-      changes.push({ kind: 'redefine', origin: row.origin, fk: row, fields })
-    }
-  }
-  for (const constraint of original) {
-    if (!claimed.has(constraint.name)) {
-      changes.push({ kind: 'drop', origin: constraint.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<ForeignKeyChange, ForeignKeyMeta, StructureDraftForeignKey, ForeignKeyField>({
+    original,
+    draft,
+    addOf: (fk) => ({ kind: 'add', fk }),
+    fieldsOf: (current, row): ForeignKeyField[] => {
+      const fields: ForeignKeyField[] = []
+      if (row.name.trim() !== row.origin) fields.push('name')
+      if (JSON.stringify(row.columns) !== JSON.stringify(current.columns)) fields.push('columns')
+      if (row.referenceText !== `${current.ref_table}(${current.ref_columns.join(', ')})`) fields.push('reference')
+      if (!sameAction(current.on_update, row.onUpdate)) fields.push('on_update')
+      if (!sameAction(current.on_delete, row.onDelete)) fields.push('on_delete')
+      return fields
+    },
+    changeOf: (origin, fk, _current, fields) =>
+      fields.length > 0 ? { kind: 'redefine', origin, fk, fields } : null,
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+  })
 }

@@ -11,6 +11,7 @@
  */
 
 import type { TriggerMeta } from '@/api/metadata'
+import { nameKeyedDiff } from './diffWalk'
 
 export interface StructureDraftTrigger {
   id: number
@@ -32,31 +33,20 @@ export type TriggerChange =
   | { kind: 'redefine'; origin: string; trigger: StructureDraftTrigger; fields: TriggerField[] }
 
 export function diffTriggers(original: TriggerMeta[], draft: StructureDraftTrigger[]): TriggerChange[] {
-  const currentByName = new Map(original.map((trigger) => [trigger.name, trigger]))
-  const changes: TriggerChange[] = []
-  const claimed = new Set<string>()
-
-  for (const row of draft) {
-    if (row.origin === null) {
-      changes.push({ kind: 'add', trigger: row })
-      continue
-    }
-    const current = currentByName.get(row.origin)
-    if (!current) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(row.origin)
-    const fields: TriggerField[] = []
-    if (row.name.trim() !== row.origin) fields.push('name')
-    if (row.timing.trim().toUpperCase() !== current.timing) fields.push('timing')
-    if (row.event.trim().toUpperCase() !== current.event) fields.push('event')
-    if (row.body.trim() !== current.body) fields.push('body')
-    if (fields.length > 0) {
-      changes.push({ kind: 'redefine', origin: row.origin, trigger: row, fields })
-    }
-  }
-  for (const trigger of original) {
-    if (!claimed.has(trigger.name)) {
-      changes.push({ kind: 'drop', origin: trigger.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<TriggerChange, TriggerMeta, StructureDraftTrigger, TriggerField>({
+    original,
+    draft,
+    addOf: (trigger) => ({ kind: 'add', trigger }),
+    fieldsOf: (current, row): TriggerField[] => {
+      const fields: TriggerField[] = []
+      if (row.name.trim() !== row.origin) fields.push('name')
+      if (row.timing.trim().toUpperCase() !== current.timing) fields.push('timing')
+      if (row.event.trim().toUpperCase() !== current.event) fields.push('event')
+      if (row.body.trim() !== current.body) fields.push('body')
+      return fields
+    },
+    changeOf: (origin, trigger, _current, fields) =>
+      fields.length > 0 ? { kind: 'redefine', origin, trigger, fields } : null,
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+  })
 }

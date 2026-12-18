@@ -9,6 +9,7 @@
  *  order column exists here. */
 
 import type { StructureDraftTrigger } from './triggerDiff'
+import { gridColumnMaps } from './gridColumnMaps'
 
 export interface TriggerGridColumnSpec {
   name: string
@@ -23,23 +24,11 @@ export const TRIGGER_COLUMN_SPEC: readonly TriggerGridColumnSpec[] = [
   { name: 'Definition', field: 'body', clear: '' },
 ]
 
-/** field -> slot, for the changed-cell marks. */
-export const TRIGGER_FIELD_COLUMNS: Record<string, number> = Object.fromEntries(
-  TRIGGER_COLUMN_SPEC.map((column, index) => [column.field, index]),
-)
-
-/** header name -> field, for the text verbs (fill, paste). */
-export const TRIGGER_TEXT_COLUMNS: Partial<Record<string, string>> = Object.fromEntries(
-  TRIGGER_COLUMN_SPEC.map(({ name, field }) => [name, field]),
-)
-
-/** header name -> the Delete verb's staged value. */
-export const TRIGGER_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = Object.fromEntries(
-  TRIGGER_COLUMN_SPEC.filter((column) => column.clear !== undefined).map(({ name, clear }) => [
-    name,
-    clear as string,
-  ]),
-)
+export const {
+  fieldColumns: TRIGGER_FIELD_COLUMNS,
+  textColumns: TRIGGER_TEXT_COLUMNS,
+  clearText: TRIGGER_SELECTION_CLEAR_TEXT,
+} = gridColumnMaps(TRIGGER_COLUMN_SPEC)
 
 /** The draft row's cell values, slot-aligned to TRIGGER_COLUMN_SPEC's
  *  order; every field stages what it shows — there is no untouched

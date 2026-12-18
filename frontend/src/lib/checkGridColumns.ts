@@ -7,6 +7,7 @@
  *  toggle). toggle marks a checkbox column (no text verb). */
 
 import type { StructureDraftCheck } from './checkDiff'
+import { gridColumnMaps } from './gridColumnMaps'
 
 export interface CheckGridColumnSpec {
   name: string
@@ -21,24 +22,11 @@ export const CHECK_COLUMN_SPEC: readonly CheckGridColumnSpec[] = [
   { name: 'Enforced', field: 'enforced', toggle: true },
 ]
 
-/** field -> slot, for the changed-cell marks. */
-export const CHECK_FIELD_COLUMNS: Record<string, number> = Object.fromEntries(
-  CHECK_COLUMN_SPEC.map((column, index) => [column.field, index]),
-)
-
-/** header name -> field, for the text verbs (fill, paste) — toggle
- *  columns carry no text verb. */
-export const CHECK_TEXT_COLUMNS: Partial<Record<string, string>> = Object.fromEntries(
-  CHECK_COLUMN_SPEC.filter((column) => !column.toggle).map(({ name, field }) => [name, field]),
-)
-
-/** header name -> the Delete verb's staged value. */
-export const CHECK_SELECTION_CLEAR_TEXT: Partial<Record<string, string>> = Object.fromEntries(
-  CHECK_COLUMN_SPEC.filter((column) => column.clear !== undefined).map(({ name, clear }) => [
-    name,
-    clear as string,
-  ]),
-)
+export const {
+  fieldColumns: CHECK_FIELD_COLUMNS,
+  textColumns: CHECK_TEXT_COLUMNS,
+  clearText: CHECK_SELECTION_CLEAR_TEXT,
+} = gridColumnMaps(CHECK_COLUMN_SPEC)
 
 /** The draft row's cell values, slot-aligned to CHECK_COLUMN_SPEC's
  *  order; the untouched enforced carries the current value, a brand-new

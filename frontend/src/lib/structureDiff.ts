@@ -12,6 +12,7 @@
 
 import type { ColumnMeta } from '@/api/metadata'
 import { foldSqlText } from '@/lib/sqlText'
+import { nameKeyedDiff } from './diffWalk'
 
 /** One draft row. `id` is the draft's own stable row identity (rows
  *  are addressed by it, not by name — names are editable); `origin`
@@ -170,10 +171,6 @@ export function diffStructure(
   draft: StructureDraftColumn[],
   primaryKeys: readonly string[] = [],
 ): StructureChange[] {
-  const currentByName = new Map(original.map((column) => [column.name, column]))
-  const changes: StructureChange[] = []
-  const claimed = new Set<string>()
-
   // Moves: of the claimed rows' current indices in draft order, the
   // longest already-sorted subsequence stays put and the rest count
   // as moved.
@@ -189,26 +186,19 @@ export function diffStructure(
     if (!stays.has(position)) movedRowIds.add(entry.id)
   })
 
-  for (const column of draft) {
-    if (column.origin === null) {
-      changes.push({ kind: 'add', column })
-      continue
-    }
-    const current = currentByName.get(column.origin)
-    if (!current) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(column.origin)
-    const fields = changedFields(current, column, primaryKeys)
-    if (movedRowIds.has(column.id)) {
-      fields.push('position')
-    }
-    if (fields.length > 0) {
-      changes.push({ kind: 'modify', origin: column.origin, column, fields })
-    }
-  }
-  for (const column of original) {
-    if (!claimed.has(column.name)) {
-      changes.push({ kind: 'drop', origin: column.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<StructureChange, ColumnMeta, StructureDraftColumn, StructureField>({
+    original,
+    draft,
+    addOf: (column) => ({ kind: 'add', column }),
+    fieldsOf: (current, column) => {
+      const fields = changedFields(current, column, primaryKeys)
+      if (movedRowIds.has(column.id)) {
+        fields.push('position')
+      }
+      return fields
+    },
+    changeOf: (origin, column, _current, fields) =>
+      fields.length > 0 ? { kind: 'modify', origin, column, fields } : null,
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+  })
 }

@@ -10,6 +10,7 @@
  */
 
 import type { CheckMeta } from '@/api/metadata'
+import { nameKeyedDiff } from './diffWalk'
 
 export interface StructureDraftCheck {
   id: number
@@ -32,30 +33,19 @@ export type CheckChange =
   | { kind: 'redefine'; origin: string; check: StructureDraftCheck; fields: CheckField[] }
 
 export function diffChecks(original: CheckMeta[], draft: StructureDraftCheck[]): CheckChange[] {
-  const currentByName = new Map(original.map((constraint) => [constraint.name, constraint]))
-  const changes: CheckChange[] = []
-  const claimed = new Set<string>()
-
-  for (const row of draft) {
-    if (row.origin === null) {
-      changes.push({ kind: 'add', check: row })
-      continue
-    }
-    const current = currentByName.get(row.origin)
-    if (!current) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(row.origin)
-    const fields: CheckField[] = []
-    if (row.name.trim() !== row.origin) fields.push('name')
-    if (row.expression.trim() !== current.expression) fields.push('expression')
-    if (row.enforced !== null && row.enforced !== current.enforced) fields.push('enforced')
-    if (fields.length > 0) {
-      changes.push({ kind: 'redefine', origin: row.origin, check: row, fields })
-    }
-  }
-  for (const constraint of original) {
-    if (!claimed.has(constraint.name)) {
-      changes.push({ kind: 'drop', origin: constraint.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<CheckChange, CheckMeta, StructureDraftCheck, CheckField>({
+    original,
+    draft,
+    addOf: (check) => ({ kind: 'add', check }),
+    fieldsOf: (current, row): CheckField[] => {
+      const fields: CheckField[] = []
+      if (row.name.trim() !== row.origin) fields.push('name')
+      if (row.expression.trim() !== current.expression) fields.push('expression')
+      if (row.enforced !== null && row.enforced !== current.enforced) fields.push('enforced')
+      return fields
+    },
+    changeOf: (origin, check, _current, fields) =>
+      fields.length > 0 ? { kind: 'redefine', origin, check, fields } : null,
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+  })
 }

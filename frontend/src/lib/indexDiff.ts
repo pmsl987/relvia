@@ -14,6 +14,7 @@
 import type { IndexMeta, IndexPartMeta } from '@/api/metadata'
 import { parseIndexParts } from '@/lib/parseIndexParts'
 import { foldSqlText } from '@/lib/sqlText'
+import { nameKeyedDiff } from './diffWalk'
 
 /** One draft row. Same identity mind as the column draft: `id` is the
  *  stable row identity, `origin` names the current index (null = new). */
@@ -113,36 +114,23 @@ export function diffIndexes(
   original: IndexMeta[],
   draft: StructureDraftIndex[],
 ): IndexChange[] {
-  const currentByName = new Map(original.map((index) => [index.name, index]))
-  const changes: IndexChange[] = []
-  const claimed = new Set<string>()
-
-  for (const row of draft) {
-    if (row.origin === null) {
-      changes.push({ kind: 'add', index: row })
-      continue
-    }
-    const current = currentByName.get(row.origin)
-    if (!current) continue // a vanished origin is the plan channel's error to raise
-    claimed.add(row.origin)
-    if (row.name.trim() !== row.origin) {
-      const fields = changedIndexFields(current, row)
-      changes.push(
-        fields.length > 0
-          ? { kind: 'redefine', origin: row.origin, index: row, fields: ['name', ...fields] }
-          : { kind: 'rename', origin: row.origin, index: row },
-      )
-      continue
-    }
-    const fields = changedIndexFields(current, row)
-    if (fields.length > 0) {
-      changes.push({ kind: 'redefine', origin: row.origin, index: row, fields })
-    }
-  }
-  for (const index of original) {
-    if (index.name !== 'PRIMARY' && !claimed.has(index.name)) {
-      changes.push({ kind: 'drop', origin: index.name })
-    }
-  }
-  return changes
+  return nameKeyedDiff<IndexChange, IndexMeta, StructureDraftIndex, IndexField>({
+    original,
+    draft,
+    addOf: (index) => ({ kind: 'add', index }),
+    fieldsOf: changedIndexFields,
+    changeOf: (origin, index, _current, fields) => {
+      // A renamed row classifies itself: name-only is the rename's
+      // own change, a rename with further fields redefines with the
+      // name field included.
+      if (index.name.trim() !== origin) {
+        return fields.length > 0
+          ? { kind: 'redefine', origin, index, fields: ['name', ...fields] }
+          : { kind: 'rename', origin, index }
+      }
+      return fields.length > 0 ? { kind: 'redefine', origin, index, fields } : null
+    },
+    dropOf: (origin) => ({ kind: 'drop', origin }),
+    skipDrop: (index) => index.name === 'PRIMARY',
+  })
 }
