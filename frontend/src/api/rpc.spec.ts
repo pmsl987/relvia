@@ -48,3 +48,50 @@ describe('rpc IPC transport', () => {
     })
   })
 })
+
+describe('rpc HTTP transport', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('maps an aborted fetch to rpc.timeout', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new DOMException('The operation was aborted.', 'AbortError')
+      }),
+    )
+    await expect(rpc('system.ping', {}, { timeoutMs: 1000 })).rejects.toMatchObject({
+      code: 'rpc.timeout',
+    })
+  })
+
+  it('maps a non-JSON answer to rpc.unreachable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON at position 0')
+        },
+      })),
+    )
+    await expect(rpc('system.ping')).rejects.toMatchObject({ code: 'rpc.unreachable' })
+  })
+
+  it('surfaces the server envelope error with its code, params, and detail', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        json: async () => ({
+          ok: false,
+          error: { code: 'query.cancelled', params: { reason: 'user stop' }, detail: 'step 2' },
+        }),
+      })),
+    )
+    await expect(rpc('query.cancel', { id: 'x' })).rejects.toMatchObject({
+      code: 'query.cancelled',
+      params: { reason: 'user stop' },
+      detail: 'step 2',
+    })
+  })
+})

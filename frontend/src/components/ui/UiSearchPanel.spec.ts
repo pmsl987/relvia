@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { SearchItem } from './UiSearchPanel.vue'
 
@@ -49,11 +49,16 @@ function optionRows(): DOMWrapper<Element>[] {
   )
 }
 
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
 afterEach(async () => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   // Drain the debounced filter before the next test reopens the panel.
-  await new Promise((resolve) => setTimeout(resolve, 200))
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
+  vi.useRealTimers()
 })
 
 describe('UiSearchPanel', () => {
