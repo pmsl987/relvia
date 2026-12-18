@@ -24,7 +24,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { binaryLabel, isBinaryValue, paintCellText } from '@/lib/cellDisplay'
 import type { GridColumn } from '../contract'
 import { copyText } from '@/lib/clipboard'
-import { DRAG_SPEED_X_PX, edgeRamp } from '../contract'
+import { DRAG_SPEED_X_PX, DRAG_SPEED_Y_PX, dragGate, edgeRamp } from '../contract'
 import type { CellMenuPayload, SelectionScope } from '../contract'
 import { cellSet, cellSetAdd, cellSetClone, cellSetDelete, cellSetHas, cellSetRows, cellSetSize, cellSetToggle, type CellSet } from '../cellSelection'
 import { spreadsheetField } from '../draft/paste'
@@ -181,25 +181,95 @@ export interface CellInteractionHost {
   viewportRows?: () => number
 }
 
-/** True between a press and its release — only a press that started
- *  on a plain cell (not the focused input) arms the drag. The drag
- *  starts only past the dead zone AND past the delay window (or on a
- *  wide swipe): a quick click twitches 5–15px well within 120ms, and
- *  with 28px rows that crosses into a neighboring cell — reading it
- *  as a drag left selections the user never made. */
-const DRAG_DEAD_ZONE_PX = 4
-const DRAG_SWIPE_PX = 16
-const DRAG_DELAY_MS = 120
-const DRAG_SPEED_Y_PX = 24
+/** One press-drag machine: the arm state, the shared gate (contract's
+ *  dragGate), and the edge auto-scroll loop over one axis set — the
+ *  cell rectangle and the gutter span are two instances. The two
+ *  never run at once (a press is either on a cell or on the gutter)
+ *  but each ends itself on its own release. The press seeds the
+ *  pointer before any move arrives — the auto-scroll reads it from
+ *  the drag's first frame on; a document-level mousemove keeps it
+ *  current, because cell hovers are too discrete a source (a fast
+ *  fling's last hover fires far from the edge, or the pointer leaves
+ *  the grid entirely, and the edge zone then never arms). */
+function createAxisDrag(
+  host: CellInteractionHost,
+  io: {
+    /** The horizontal ramp's speed; null = the drag never scrolls sideways. */
+    speedX: number | null
+    speedY: number
+    /** The auto-scroll frame's extension verb (the hover extends itself). */
+    extend: (cell: { row: number; column: number }) => void
+  },
+) {
+  const armed = ref(false)
+  const started = ref(false)
+  const start = { x: 0, y: 0, t: 0 }
+  const pointer = { x: 0, y: 0 }
+  let raf = 0
 
-/** The press-to-drag upgrade gate, shared by the cell drag and the
- *  gutter drag: past the dead zone, and past the delay window unless
- *  the move is a wide swipe. A quick click twitches 5–15px well within
- *  120ms, and with 28px rows that crosses into a neighboring cell —
- *  reading it as a drag left selections the user never made. */
-function dragGate(distSq: number, elapsedMs: number): boolean {
-  if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return false
-  return distSq >= DRAG_SWIPE_PX * DRAG_SWIPE_PX || elapsedMs >= DRAG_DELAY_MS
+  function press(event: MouseEvent): void {
+    pointer.x = event.clientX
+    pointer.y = event.clientY
+    armed.value = true
+    started.value = false
+    start.x = event.clientX
+    start.y = event.clientY
+    start.t = event.timeStamp
+  }
+
+  /** The move-side gate: false while still gated; true once the drag
+   *  runs (the caller extends on true). */
+  function admit(event: MouseEvent): boolean {
+    if (started.value) return true
+    const dx = event.clientX - start.x
+    const dy = event.clientY - start.y
+    if (!dragGate(dx * dx + dy * dy, event.timeStamp - start.t)) return false
+    started.value = true
+    document.addEventListener('mousemove', trackPointer)
+    if (!raf) raf = requestAnimationFrame(step)
+    return true
+  }
+
+  function trackPointer(event: MouseEvent): void {
+    pointer.x = event.clientX
+    pointer.y = event.clientY
+  }
+
+  /** One auto-scroll frame: scroll by the edge ramp, then extend
+   *  through a hit-test — the pointer never moves during the scroll,
+   *  so no hover ever arrives to do it. */
+  function step(): void {
+    const rect = host.viewportRect()
+    if (!started.value || !rect) {
+      raf = 0
+      return
+    }
+    let dx = 0
+    if (io.speedX !== null) {
+      const xDepth = pointer.x - rect.left
+      const xFromRight = rect.right - pointer.x
+      dx = xDepth < xFromRight ? -edgeRamp(io.speedX, xDepth) : edgeRamp(io.speedX, xFromRight)
+    }
+    const yDepth = pointer.y - rect.top
+    const yFromBottom = rect.bottom - pointer.y
+    const dy = yDepth < yFromBottom ? -edgeRamp(io.speedY, yDepth) : edgeRamp(io.speedY, yFromBottom)
+    host.scrollBy(dx, dy)
+    const cell = host.hitTest(pointer.x, pointer.y)
+    if (cell) io.extend(cell)
+    raf = requestAnimationFrame(step)
+  }
+
+  function end(): void {
+    armed.value = false
+    started.value = false
+    document.removeEventListener('mousemove', trackPointer)
+    if (raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+  }
+
+  return { armed, started, press, admit, end }
 }
 
 export function useCellInteraction(host: CellInteractionHost) {
@@ -302,25 +372,21 @@ export function useCellInteraction(host: CellInteractionHost) {
   const editFill = ref<SelectionScope | null>(null)
   const editFillCells = ref<CellSet>(cellSet())
 
-  const dragStart = { x: 0, y: 0, t: 0 }
-  const dragArmed = ref(false)
-  const dragStarted = ref(false)
-  // Last known pointer position while dragging (client coordinates).
-  // A document-level mousemove keeps it current — cell hovers are too
-  // discrete a source: a fast fling's last hover fires far from the
-  // edge, or the pointer leaves the grid entirely, and the edge zone
-  // then never arms.
-  const dragPointer = { x: 0, y: 0 }
-  let dragScrollRaf = 0
-  // The gutter's own drag (whole-row spans) — the row-shaped sibling
-  // of the cell drag above, same arm constants, separate state: the
-  // two never run at once (a press is either on a cell or on the
-  // gutter) but each ends itself on its own release.
-  const rowDragStart = { x: 0, y: 0, t: 0 }
-  const rowDragArmed = ref(false)
-  const rowDragStarted = ref(false)
+  // --- the two press-drag machines: the cell rectangle and the gutter
+  // span — one axis factory, two instances. The two never run at once
+  // (a press is either on a cell or on the gutter) but each ends
+  // itself on its own release. ---
+  const cellDrag = createAxisDrag(host, {
+    speedX: DRAG_SPEED_X_PX,
+    speedY: DRAG_SPEED_Y_PX,
+    extend: (cell) => extendSelection(cell, true),
+  })
   const rowDragAnchor = ref<number | null>(null)
-  let rowDragRaf = 0
+  const rowDrag = createAxisDrag(host, {
+    speedX: null,
+    speedY: DRAG_SPEED_Y_PX,
+    extend: (cell) => spanRows(rowDragAnchor.value ?? cell.row, cell.row),
+  })
 
   /** Data-column indexes in display order — identity when the host
    *  provides none (no pins, no hides: table order). */
@@ -767,69 +833,14 @@ export function useCellInteraction(host: CellInteractionHost) {
       setFocus(row, column)
       return
     }
-    // The press seeds the pointer before any move arrives — the
-    // auto-scroll reads it from the drag's first frame on.
-    dragPointer.x = event.clientX
-    dragPointer.y = event.clientY
+    cellDrag.press(event)
     setSelection({ row, column })
     setFocus(row, column)
-    dragArmed.value = true
-    dragStarted.value = false
-    dragStart.x = event.clientX
-    dragStart.y = event.clientY
-    dragStart.t = event.timeStamp
   }
 
   function hoverCell(event: MouseEvent, row: number, column: number): void {
-    if (!dragArmed.value || !(event.buttons & 1)) return
-    if (!dragStarted.value) {
-      const dx = event.clientX - dragStart.x
-      const dy = event.clientY - dragStart.y
-      if (!dragGate(dx * dx + dy * dy, event.timeStamp - dragStart.t)) return
-      dragStarted.value = true
-      startDragScroll()
-    }
-    extendSelection({ row, column }, true)
-  }
-
-  // Continue tracking outside the viewport so edge scrolling follows the pointer.
-  function trackDragPointer(event: MouseEvent): void {
-    dragPointer.x = event.clientX
-    dragPointer.y = event.clientY
-  }
-
-  /** One auto-scroll frame: scroll by the edge ramp, then extend the
-   *  selection through a hit-test — the pointer never moves during
-   *  the scroll, so no hover ever arrives to do it. */
-  function dragScrollStep(): void {
-    const rect = host.viewportRect()
-    if (!dragStarted.value || !rect) {
-      dragScrollRaf = 0
-      return
-    }
-    const xDepth = dragPointer.x - rect.left
-    const xFromRight = rect.right - dragPointer.x
-    const dx = xDepth < xFromRight ? -edgeRamp(DRAG_SPEED_X_PX, xDepth) : edgeRamp(DRAG_SPEED_X_PX, xFromRight)
-    const yDepth = dragPointer.y - rect.top
-    const yFromBottom = rect.bottom - dragPointer.y
-    const dy = yDepth < yFromBottom ? -edgeRamp(DRAG_SPEED_Y_PX, yDepth) : edgeRamp(DRAG_SPEED_Y_PX, yFromBottom)
-    host.scrollBy(dx, dy)
-    const cell = host.hitTest(dragPointer.x, dragPointer.y)
-    if (cell) extendSelection(cell, true)
-    dragScrollRaf = requestAnimationFrame(dragScrollStep)
-  }
-
-  function startDragScroll(): void {
-    document.addEventListener('mousemove', trackDragPointer)
-    if (!dragScrollRaf) dragScrollRaf = requestAnimationFrame(dragScrollStep)
-  }
-
-  function stopDragScroll(): void {
-    document.removeEventListener('mousemove', trackDragPointer)
-    if (dragScrollRaf) {
-      cancelAnimationFrame(dragScrollRaf)
-      dragScrollRaf = 0
-    }
+    if (!cellDrag.armed.value || !(event.buttons & 1)) return
+    if (cellDrag.admit(event)) extendSelection({ row, column }, true)
   }
 
   function clickCell(event: MouseEvent, row: number, column: number): void {
@@ -872,21 +883,15 @@ export function useCellInteraction(host: CellInteractionHost) {
    *  its anchor goes back (the release-side click may not fire — the
    *  twitch moved the up-target to a neighboring cell). */
   function endDrag(): void {
-    if (dragArmed.value && !dragStarted.value) clearSelection()
-    dragArmed.value = false
-    dragStarted.value = false
-    stopDragScroll()
+    if (cellDrag.armed.value && !cellDrag.started.value) clearSelection()
+    cellDrag.end()
   }
 
   /** The drag cannot survive a deactivation (KeepAlive tab switch):
    *  the release will never come. */
   function resetDrag(): void {
-    dragArmed.value = false
-    dragStarted.value = false
-    stopDragScroll()
-    rowDragArmed.value = false
-    rowDragStarted.value = false
-    stopRowDragScroll()
+    cellDrag.end()
+    rowDrag.end()
   }
 
   /** The right-clicked cell is also the anchor: once the menu closes,
@@ -1005,13 +1010,7 @@ export function useCellInteraction(host: CellInteractionHost) {
       // Unlike the cell drag, a row press is already a selection — a
       // no-drag release keeps it; the arm only serves the span drag.
       rowDragAnchor.value = row
-      rowDragArmed.value = true
-      rowDragStarted.value = false
-      rowDragStart.x = event.clientX
-      rowDragStart.y = event.clientY
-      rowDragStart.t = event.timeStamp
-      dragPointer.x = event.clientX
-      dragPointer.y = event.clientY
+      rowDrag.press(event)
     }
     const column = focusedCell.value?.column
     setFocus(row, column !== undefined && order.includes(column) ? column : first)
@@ -1043,63 +1042,21 @@ export function useCellInteraction(host: CellInteractionHost) {
   }
 
   /** Hover over a gutter row while the row drag runs — the row-shaped
-   *  sibling of hoverCell: same dead zone, delay window and wide
-   *  swipe, so a click's twitch never spans a second row. */
+   *  sibling of hoverCell: the shared gate (contract's dragGate), so a
+   *  click's twitch never spans a second row. The span follows the
+   *  pointer wherever it goes over the grid — the gutter is where the
+   *  drag starts, not where it must stay (the auto-scroll frame's
+   *  hit-test reads the row from any column). */
   function hoverRowHeader(event: MouseEvent, row: number): void {
-    if (!rowDragArmed.value || !(event.buttons & 1)) return
-    if (!rowDragStarted.value) {
-      const dx = event.clientX - rowDragStart.x
-      const dy = event.clientY - rowDragStart.y
-      if (!dragGate(dx * dx + dy * dy, event.timeStamp - rowDragStart.t)) return
-      rowDragStarted.value = true
-      startRowDragScroll()
-    }
-    spanRows(rowDragAnchor.value ?? row, row)
-  }
-
-  /** One auto-scroll frame for the gutter drag: the vertical ramp only
-   *  (the row selection has no horizontal axis), then the row under
-   *  the pointer extends the span. The span follows the pointer
-   *  wherever it goes over the grid — the gutter is where the drag
-   *  starts, not where it must stay: the cell drag's own clamped
-   *  hit-test reads the row from any column (a fling past the edge
-   *  reads as its edge row), hit-tested per frame because the scroll
-   *  moves rows under a still pointer. */
-  function rowDragStep(): void {
-    const rect = host.viewportRect()
-    if (!rowDragStarted.value || !rect) {
-      rowDragRaf = 0
-      return
-    }
-    const yDepth = dragPointer.y - rect.top
-    const yFromBottom = rect.bottom - dragPointer.y
-    const dy = yDepth < yFromBottom ? -edgeRamp(DRAG_SPEED_Y_PX, yDepth) : edgeRamp(DRAG_SPEED_Y_PX, yFromBottom)
-    host.scrollBy(0, dy)
-    const cell = host.hitTest(dragPointer.x, dragPointer.y)
-    if (cell) spanRows(rowDragAnchor.value ?? cell.row, cell.row)
-    rowDragRaf = requestAnimationFrame(rowDragStep)
-  }
-
-  function startRowDragScroll(): void {
-    document.addEventListener('mousemove', trackDragPointer)
-    if (!rowDragRaf) rowDragRaf = requestAnimationFrame(rowDragStep)
-  }
-
-  function stopRowDragScroll(): void {
-    document.removeEventListener('mousemove', trackDragPointer)
-    if (rowDragRaf) {
-      cancelAnimationFrame(rowDragRaf)
-      rowDragRaf = 0
-    }
+    if (!rowDrag.armed.value || !(event.buttons & 1)) return
+    if (rowDrag.admit(event)) spanRows(rowDragAnchor.value ?? row, row)
   }
 
   /** Any release ends the gutter drag — mounted on the document by the
    *  host, like endDrag: the release may happen outside the gutter. The
    *  standing selection stays (the press already made it). */
   function endRowDrag(): void {
-    rowDragArmed.value = false
-    rowDragStarted.value = false
-    stopRowDragScroll()
+    rowDrag.end()
   }
 
   // --- keyboard ---
@@ -1682,8 +1639,8 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectedColumns,
     fillPendingKeys,
     pendingFillText,
-    dragArmed,
-    dragStarted,
+    dragArmed: cellDrag.armed,
+    dragStarted: cellDrag.started,
     // abort the open edit without committing — for hosts that
     // programmatically replace the focused cell's content (the staged
     // paste); the draft is stale the moment the buffer is written
@@ -1704,13 +1661,11 @@ export function useCellInteraction(host: CellInteractionHost) {
     selectColumn,
     toggleColumn,
     pressRowHeader,
-    selectTable,
     toggleSelectAll,
     hoverRowHeader,
     endRowDrag,
     cellKeydown,
     columnKeydown,
-    selectionText,
     editInput,
     editBeforeinput,
     editCopy,

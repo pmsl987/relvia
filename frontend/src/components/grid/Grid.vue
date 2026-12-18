@@ -15,7 +15,7 @@
  * fact — the capability packages live in the middle layer.
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
-import type { Component, ComponentPublicInstance } from 'vue'
+import type { ComponentPublicInstance } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   ArrowDown,
@@ -41,15 +41,17 @@ import {
 } from 'reka-ui'
 import { MENU_CARD_CLASS } from '@/components/ui/menuSurface'
 import UiCheckbox from '@/components/ui/UiCheckbox.vue'
+import GridOverlayCell from './GridOverlayCell.vue'
 import { useVirtualizer } from '@tanstack/vue-virtual'
 import { useSettingsStore } from '@/stores/settings'
 import { binaryLabel, isBinaryValue } from '@/lib/cellDisplay'
 import { isMagnitudeType } from '@/lib/mysqlTypes'
 import type { GridColumn } from './contract'
 import { cellDisplay, cellMarks, isNull } from '@/lib/cellDisplay'
+import { frozenBgRecipe, mutedItalicOf } from './paint'
 import { cellSetHas, cellSetSize, type CellSet } from './cellSelection'
-import { DRAG_SPEED_X_PX, edgeRamp } from './contract'
-import type { GridInstance, RowTone } from './contract'
+import { DRAG_SPEED_X_PX, dragGate, edgeRamp } from './contract'
+import type { GridInstance, CellIconEntry, GridView, OverlayCell, RowTone } from './contract'
 import { walkSelectionBounds, type SelectionBounds } from './selectionBounds'
 import {
   applyPanelDatePick,
@@ -97,7 +99,7 @@ const props = withDefaults(defineProps<{
   /** The icon a cell paints instead of its text (null keeps text): a
    *  read-only mark column — the structure grid's key marks. The
    *  value stays the text's (the title and the copy payload). */
-  cellIcon?: (column: GridColumn, value: unknown) => { icon: Component; class?: string } | null
+  cellIcon?: (column: GridColumn, value: unknown) => CellIconEntry | null
   /** The active sort (single column; null = natural order). */
   sort?: { column: string; dir: 'asc' | 'desc' } | null
   /** Column names hidden from view; row data stays full-width. */
@@ -557,7 +559,7 @@ function isCheckboxCellDisabled(row: number, column: number): boolean {
  *  session, clicked, focused, or typed into. */
 function isIconCell(row: number | null, column: number): boolean {
   if (row === null || !props.cellIcon) return false
-  return cellIconEntry(props.columns[column], props.rows[row] ?? null) !== null
+  return cellIconEntry(props.columns[column], props.rows[row]?.[column] ?? null) !== null
 }
 
 /** The first display index of the trailing new-row block. */
@@ -1136,14 +1138,7 @@ const paneScrolls = computed(() => totalWidth.value > viewportWidth.value)
  *  window. Header and body iterate this one list; a frozen cell and a
  *  scrolled cell differ only in positioning, never in content. */
 const gridCells = computed(() => {
-  const cells: {
-    column: GridColumn
-    index: number
-    slot: number
-    left: number
-    width: number
-    pinned: boolean
-  }[] = []
+  const cells: GridView[] = []
   for (let slot = 0; slot < pinnedCount.value; slot++) {
     const { column, index } = shownColumns.value[slot]
     cells.push({
@@ -1184,14 +1179,6 @@ const gridCells = computed(() => {
  *  base + live dx the bitmap floats. Pinned cells live in their own
  *  layer: the wrapper counter-translates horizontally in onScroll, so
  *  the cells keep content coordinates while staying viewport-stable. */
-interface OverlayCell {
-  kind: 'checkbox' | 'icon'
-  row: number
-  top: number
-  left: number
-  view: (typeof gridCells.value)[number]
-}
-
 function overlayCellList(pinned: boolean): OverlayCell[] {
   if (!canvasBody.value) return []
   const cells: OverlayCell[] = []
@@ -1204,6 +1191,7 @@ function overlayCellList(pinned: boolean): OverlayCell[] {
         kind: icon ? 'icon' : 'checkbox',
         row: row.index,
         top: row.start,
+        entry: icon,
         left:
           headerDragged.value === view.column.name
             ? headerGrabLeft.value + headerGhostDx.value
@@ -1222,15 +1210,6 @@ const overlayPinnedEl = ref<HTMLElement | null>(null)
 watch(overlayPinnedEl, (el) => {
   if (el) el.style.transform = `translateX(${viewport.value?.scrollLeft ?? 0}px)`
 })
-
-function overlayCellStyle(cell: OverlayCell): Record<string, string> {
-  return {
-    left: cell.left + 'px',
-    top: cell.top + 'px',
-    width: cell.view.width + 'px',
-    height: ROW_HEIGHT + 'px',
-  }
-}
 
 let widthObserver: ResizeObserver | undefined
 
@@ -1334,8 +1313,8 @@ function autofitColumn(column: GridColumn): void {
 onBeforeUnmount(endResize)
 
 // --- header drag: reorder columns by dragging the header, the tab
-// strip's own model. The press reuses the cell drag's thresholds
-// (dead zone + press delay, or a wide swipe) — a sloppy click must
+// strip's own model. The press passes the shared dragGate (contract:
+// dead zone + press delay, or a wide swipe) — a sloppy click must
 // not jumble columns. Past the threshold the dragged header floats
 // under the pointer (a ghost), and each midpoint the pointer crosses
 // splices a PREVIEW order: the other columns FLIP aside in real time — body
@@ -1344,9 +1323,6 @@ onBeforeUnmount(endResize)
 // already shows it). A drag never crosses the pane boundary: pinning
 // is membership, not position, and dragging into the pane must not
 // read as pinning. ---
-const HEADER_DRAG_DEAD_PX = 4
-const HEADER_DRAG_SWIPE_PX = 16
-const HEADER_DRAG_DELAY_MS = 120
 
 let headerPress: { name: string; x: number; y: number; t: number } | null = null
 /** The dragged column's name, null while no drag runs. */
@@ -1397,10 +1373,10 @@ function pressHeader(event: MouseEvent, slot: number): void {
 function trackHeaderDrag(event: MouseEvent): void {
   const press = headerPress
   if (!press) return
-  const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y)
   if (headerDragged.value === null) {
-    const held = event.timeStamp - press.t >= HEADER_DRAG_DELAY_MS
-    if (!((moved > HEADER_DRAG_DEAD_PX && held) || moved > HEADER_DRAG_SWIPE_PX)) return
+    const dx = event.clientX - press.x
+    const dy = event.clientY - press.y
+    if (!dragGate(dx * dx + dy * dy, event.timeStamp - press.t)) return
     headerDragged.value = press.name
     headerGrabX = event.clientX
     headerGrabScroll = viewport.value?.scrollLeft ?? 0
@@ -1816,33 +1792,15 @@ function previewText(row: number, index: number, value: unknown): unknown {
   return draft === null ? value : draft
 }
 
-/** A frozen cell is the only opaque cell in the grid — the pane must
- *  not leak the scrolled content behind it. The tints that normally
- *  stack as translucent layers (the row stripe under the cell, the
- *  changed fill on it) collapse into one computed background: several
- *  background-color utilities on one element resolve by stylesheet
- *  order, not by intent. The zebra stripe merges into the base at the
- *  same rank it holds on the row (under deleted, focused, and
- *  hovered). */
+/** The frozen cell's background — the shared recipe (grid/paint) over
+ *  the row's tone and marks. */
 function frozenCellBg(row: number, index: number): string {
-  const tone = bodyDecorations.value.rowTone(row)
-  let base =
-    settings.rowStripe && row % 2 === 1
-      ? 'color-mix(in oklab, var(--muted) 30%, var(--card))'
-      : 'var(--card)'
-  if (tone === 'row-deleted') base = 'color-mix(in oklab, var(--error) 15%, var(--card))'
-  else if (tone === 'row-focused') {
-    base = 'color-mix(in oklab, var(--primary) 10%, var(--card))'
-  } else if (tone === 'row-hovered') {
-    base = 'color-mix(in oklab, var(--muted) 40%, var(--card))'
-  }
-  if (bodyDecorations.value.isMarked(row, index, 'fill-pending')) {
-    base = `color-mix(in oklab, var(--primary) 7%, ${base})`
-  }
-  if (cellSetHas(props.changedCells, row, index)) {
-    base = `color-mix(in oklab, var(--success) 15%, ${base})`
-  }
-  return base
+  return frozenBgRecipe(
+    bodyDecorations.value.rowTone(row),
+    settings.rowStripe && row % 2 === 1,
+    bodyDecorations.value.isMarked(row, index, 'fill-pending'),
+    cellSetHas(props.changedCells, row, index),
+  )
 }
 
 /** The frozen header cell's backdrop: the header tint (bg-muted/75)
@@ -2246,10 +2204,7 @@ onActivated(() => {
 })
 
 /** The cell's icon entry — null keeps the text paint. */
-function cellIconEntry(
-  column: GridColumn,
-  value: unknown,
-): { icon: Component; class?: string } | null {
+function cellIconEntry(column: GridColumn, value: unknown): CellIconEntry | null {
   return props.cellIcon ? (props.cellIcon(column, value) ?? null) : null
 }
 
@@ -2258,12 +2213,7 @@ function cellIconEntry(
 function cellClasses(index: number, value: unknown): string[] {
   const marks = bodyDecorations.value.columnMarks(index)
   return [
-    // The binary placeholder is a marker, not data — always the muted
-    // italic, whatever the NULL style says.
-    isBinaryValue(value) ||
-    (isNull(value) && settings.nullStyle === 'italic-gray')
-      ? 'text-muted-foreground/60 italic'
-      : '',
+    mutedItalicOf(value, settings.nullStyle) ? 'text-muted-foreground/60 italic' : '',
     // Bold only: the primary key has no navigation, so an underline
     // would read as a link (or worse, strikethrough). The FK marks
     // identity (which column is a relation endpoint), not a clickable
@@ -2624,101 +2574,39 @@ defineExpose({
              control and the glyph stay components, the bitmap paints
              nothing under them. The pinned layer counter-translates
              horizontally in onScroll — sticky positioning is a DOM
-             body affordance the overlay cannot inherit. -->
+             body affordance the overlay cannot inherit. Both layers
+             render the one overlay-cell component; they differ only
+             in positioning, never in content. -->
         <div
           v-if="canvasBody && pinnedOverlayCells.length"
           ref="overlayPinnedEl"
           class="pointer-events-none absolute inset-0"
         >
-          <template
+          <GridOverlayCell
             v-for="cell in pinnedOverlayCells"
             :key="'p' + cell.kind + ',' + cell.row + ',' + cell.view.index"
-          >
-            <div
-              v-if="cell.kind === 'checkbox'"
-              class="pointer-events-auto absolute flex items-center justify-center"
-              :class="[
-                isCheckboxCellDisabled(cell.row, cell.view.index)
-                  ? 'cursor-not-allowed'
-                  : 'cursor-pointer',
-                isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : '',
-              ]"
-              :style="overlayCellStyle(cell)"
-            >
-              <component
-                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
-                v-if="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)"
-                class="pointer-events-none size-2.5"
-                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
-              />
-              <UiCheckbox
-                v-else
-                class="pointer-events-none"
-                :model-value="(rows[cell.row]?.[cell.view.index] ?? null) === true"
-                :disabled="isCheckboxCellDisabled(cell.row, cell.view.index)"
-              />
-            </div>
-            <div
-              v-else
-              class="pointer-events-auto absolute flex items-center px-2"
-              :class="isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : ''"
-              :style="overlayCellStyle(cell)"
-              :title="display(rows[cell.row]?.[cell.view.index])"
-            >
-              <component
-                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
-                class="size-2.5"
-                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
-              />
-            </div>
-          </template>
+            :cell="cell"
+            :value="rows[cell.row]?.[cell.view.index]"
+            :disabled="isCheckboxCellDisabled"
+            :focused="isFocusedCell"
+            :display="display"
+            :focus-tint="FOCUS_CELL_TINT"
+          />
         </div>
         <div
           v-if="canvasBody && scrolledOverlayCells.length"
           class="pointer-events-none absolute inset-0"
         >
-          <template
+          <GridOverlayCell
             v-for="cell in scrolledOverlayCells"
             :key="cell.kind + ',' + cell.row + ',' + cell.view.index"
-          >
-            <div
-              v-if="cell.kind === 'checkbox'"
-              class="pointer-events-auto absolute flex items-center justify-center"
-              :class="[
-                isCheckboxCellDisabled(cell.row, cell.view.index)
-                  ? 'cursor-not-allowed'
-                  : 'cursor-pointer',
-                isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : '',
-              ]"
-              :style="overlayCellStyle(cell)"
-            >
-              <component
-                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
-                v-if="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)"
-                class="pointer-events-none size-2.5"
-                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
-              />
-              <UiCheckbox
-                v-else
-                class="pointer-events-none"
-                :model-value="(rows[cell.row]?.[cell.view.index] ?? null) === true"
-                :disabled="isCheckboxCellDisabled(cell.row, cell.view.index)"
-              />
-            </div>
-            <div
-              v-else
-              class="pointer-events-auto absolute flex items-center px-2"
-              :class="isFocusedCell(cell.row, cell.view.index) ? FOCUS_CELL_TINT : ''"
-              :style="overlayCellStyle(cell)"
-              :title="display(rows[cell.row]?.[cell.view.index])"
-            >
-              <component
-                :is="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.icon"
-                class="size-2.5"
-                :class="cellIconEntry(cell.view.column, rows[cell.row]?.[cell.view.index] ?? null)?.class ?? ''"
-              />
-            </div>
-          </template>
+            :cell="cell"
+            :value="rows[cell.row]?.[cell.view.index]"
+            :disabled="isCheckboxCellDisabled"
+            :focused="isFocusedCell"
+            :display="display"
+            :focus-tint="FOCUS_CELL_TINT"
+          />
         </div>
         <template v-if="!canvasBody">
         <!-- Rows position by `top`, not transform: a transformed row is

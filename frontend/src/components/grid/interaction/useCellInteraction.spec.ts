@@ -3,8 +3,12 @@ import { nextTick, reactive, ref } from 'vue'
 import type { GridColumn } from '../contract'
 import { draftFromInput, useCellInteraction } from './useCellInteraction'
 import { cellMarks } from '@/lib/cellDisplay'
-import { cellSet, cellSetAdd, cellSetHas, cellSetKeyList, cellSetSize, type CellSet } from '../cellSelection'
+import { cellSet, cellSetAdd, cellSetHas, cellSetRows, cellSetSize, type CellSet } from '../cellSelection'
+import { copyText } from '@/lib/clipboard'
 import { parsePasteMatrix } from '../draft/paste'
+
+vi.mock('@/lib/clipboard', () => ({ copyText: vi.fn() }))
+const mockedCopyText = vi.mocked(copyText)
 
 // The machine is tested headless: the engine command stubs are inert
 // (no DOM lives in this suite). State, not DOM, is the contract. The
@@ -64,6 +68,18 @@ function key(name: string, overrides: Record<string, unknown> = {}): KeyboardEve
     preventDefault: vi.fn(),
     ...overrides,
   } as unknown as KeyboardEvent
+}
+
+/** "row,column" pairs, rows then columns ascending — the assertion
+ *  projection (the production helper stays unexported). */
+function keyList(set: CellSet): string[] {
+  const keys: string[] = []
+  for (const row of cellSetRows(set)) {
+    for (const column of [...(set.get(row) ?? [])].sort((a, b) => a - b)) {
+      keys.push(`${row},${column}`)
+    }
+  }
+  return keys
 }
 
 function harness(
@@ -262,7 +278,9 @@ describe('pointer selection', () => {
   it('hover inside the dead zone never starts the drag', () => {
     const { grid } = harness()
     grid.pressCell(mouse(100, 100, 1000), 1, 1)
-    grid.hoverCell(mouse(102, 102, 1010), 0, 0)
+    // The timestamp sits past the delay window: the dead zone alone
+    // must hold the drag (inside the window the delay masks it).
+    grid.hoverCell(mouse(102, 102, 1200), 0, 0)
     expect(grid.dragStarted.value).toBe(false)
     expect(grid.selectionExtent.value).toEqual({ row: 1, column: 1 })
   })
@@ -295,7 +313,7 @@ describe('pointer selection', () => {
     grid.hoverCell(mouse(120, 100, 1005), 0, 0)
     expect(grid.focusedCell.value).toEqual({ row: 1, column: 1 })
     grid.endDrag()
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '1,0', '1,1'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '1,0', '1,1'])
   })
 
   it('a same-cell extension keeps the set wholesale', () => {
@@ -307,7 +325,7 @@ describe('pointer selection', () => {
     expect(grid.selectedCells.value).toBe(before)
     grid.hoverCell(mouse(130, 110, 1015), 0, 2)
     expect(grid.selectedCells.value).not.toBe(before)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,1', '0,2', '1,1', '1,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,1', '0,2', '1,1', '1,2'])
   })
 
   it('selectedRows covers the shapes without the cell listing', () => {
@@ -819,7 +837,7 @@ describe('row gutter selection', () => {
   it('a gutter press selects the whole visible row and parks the focus on it', () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 1 })
   })
 
@@ -853,8 +871,9 @@ describe('row gutter selection', () => {
   it("a click's twitch inside the dead zone never spans a second row", () => {
     const { grid } = focused()
     grid.pressRowHeader(mouse(0, 0, 1000), 0)
-    grid.hoverRowHeader(mouse(0, 2, 1050), 1)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
+    // Past the delay window: the dead zone alone must hold the drag.
+    grid.hoverRowHeader(mouse(0, 2, 1200), 1)
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
   })
 
   it('a gutter press clears a standing column pick', () => {
@@ -987,7 +1006,7 @@ describe('multi-column pick (ctrl+click)', () => {
     h.grid.columnKeydown(key('7'))
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // first writable pick
-    expect(cellSetKeyList(h.grid.fillPendingKeys.value)).toEqual([
+    expect(keyList(h.grid.fillPendingKeys.value)).toEqual([
       '0,1',
       '0,2',
       '1,1',
@@ -1147,7 +1166,7 @@ describe('selection fill (typing on a spanning selection)', () => {
     const { grid } = focused()
     grid.cellKeydown(key('ArrowUp', { shiftKey: true }))
     grid.cellKeydown(key('5'))
-    expect(cellSetKeyList(grid.fillPendingKeys.value)).toEqual(['0,1', '1,1'])
+    expect(keyList(grid.fillPendingKeys.value)).toEqual(['0,1', '1,1'])
     grid.editInput({ target: { value: '5' } } as unknown as Event)
     grid.cellKeydown(key('Enter'))
     expect(cellSetSize(grid.fillPendingKeys.value)).toBe(0) // hands over to the staged tint
@@ -1250,7 +1269,7 @@ describe('column typing', () => {
     expect(h.grid.editing.value).toBe(true)
     expect(h.grid.focusedCell.value).toEqual({ row: 0, column: 1 }) // topmost rendered row
     expect(h.grid.editDraft.value).toBe('x') // the opening stroke itself, first char in
-    expect(cellSetKeyList(h.grid.fillPendingKeys.value)).toEqual(['0,1', '1,1', '2,1'])
+    expect(keyList(h.grid.fillPendingKeys.value)).toEqual(['0,1', '1,1', '2,1'])
     expect(h.grid.selectedColumn.value).toBeNull() // spent at entry, like a cell selection
     h.grid.editInput({ target: { value: 'xx' } } as unknown as Event)
     h.grid.cellKeydown(key('Enter'))
@@ -1328,41 +1347,44 @@ describe('copy (ctrl+c)', () => {
     return h
   }
 
+  /** The copy verb's clipboard text — read through the real Ctrl+C
+   *  path (the selection's text shape never exposed itself). */
+  function copied(h = harness()): string | null {
+    mockedCopyText.mockClear()
+    h.grid.cellKeydown(key('c', { ctrlKey: true }))
+    return ((mockedCopyText.mock.calls[0] as unknown[] | undefined)?.[0] as string | null) ?? null
+  }
+
   it('renders the range as TSV, NULL as empty', () => {
-    const { grid } = dragged()
-    expect(grid.selectionText()).toBe('a\t\nb\tx')
+    expect(copied(dragged())).toBe('a\t\nb\tx')
   })
 
   it('falls back to the focused cell when no range spans', () => {
-    const { grid } = focused()
-    expect(grid.selectionText()).toBe('b')
+    expect(copied(focused())).toBe('b')
   })
 
   it('copies a binary cell as its placeholder, not [object Object]', () => {
     const rows = defaultRows()
     rows[2][2] = { binary: 45 } // the wire marker a BLOB cell arrives as
-    const { grid } = focused(harness(rows), 2, 2)
-    expect(grid.selectionText()).toBe('(binary 45 B)')
+    expect(copied(focused(harness(rows), 2, 2))).toBe('(binary 45 B)')
   })
 
   it('quotes a newline cell — the paste reads it back as the one cell', () => {
     const rows = defaultRows()
     rows[2][2] = 'a\nb'
-    const { grid } = focused(harness(rows), 2, 2)
-    expect(grid.selectionText()).toBe('"a\nb"')
-    expect(parsePasteMatrix(grid.selectionText() ?? '')).toEqual([['a\nb']])
+    const text = copied(focused(harness(rows), 2, 2))
+    expect(text).toBe('"a\nb"')
+    expect(parsePasteMatrix(text ?? '')).toEqual([['a\nb']])
   })
 
   it('a block with a newline cell keeps its frame', () => {
     const rows = defaultRows()
     rows[0][2] = 'x\ny'
-    const { grid } = dragged(harness(rows))
-    expect(grid.selectionText()).toBe('a\t"x\ny"\nb\tx')
+    expect(copied(dragged(harness(rows)))).toBe('a\t"x\ny"\nb\tx')
   })
 
-  it('returns null with nothing selected to copy', () => {
-    const { grid } = harness()
-    expect(grid.selectionText()).toBeNull()
+  it('copies nothing with nothing selected', () => {
+    expect(copied(harness())).toBeNull()
   })
 
   it('ctrl+c with a selection is consumed, in edit mode it stays native', () => {
@@ -1394,7 +1416,7 @@ describe('selection under a pinned display order', () => {
     grid.hoverCell(mouse(140, 100, 1200), 0, 2) // data 2 → slot 0
     // slots 0–1 = note + id; data 1 ('name') sits between the endpoints
     // in declaration order but is NOT between them on screen
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '0,2'])
   })
 
   it('a drag never sweeps columns the eye cannot see (occluded under the pane)', () => {
@@ -1406,7 +1428,7 @@ describe('selection under a pinned display order', () => {
     })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0
     h.grid.hoverCell(mouse(140, 100, 1200), 0, 2) // slot 2
-    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,2'])
+    expect(keyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,2'])
   })
 
   it('a shift span keeps its interval — even the slots the eye cannot see', () => {
@@ -1420,7 +1442,7 @@ describe('selection under a pinned display order', () => {
     })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0) // slot 0 — anchors
     h.grid.pressCell(mouse(140, 100, 1200, { shiftKey: true }), 0, 2) // slot 2
-    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
+    expect(keyList(h.grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2'])
   })
 
   it('a pin change keeps the selected cells — identity, not position', () => {
@@ -1430,9 +1452,9 @@ describe('selection under a pinned display order', () => {
     const h = harness(defaultRows(), { displayOrder: () => [...order.value] })
     h.grid.pressCell(mouse(100, 100, 1000), 0, 0)
     h.grid.hoverCell(mouse(140, 100, 1200), 0, 2)
-    const before = cellSetKeyList(h.grid.selectedCells.value)
+    const before = keyList(h.grid.selectedCells.value)
     order.value = [2, 0, 1]
-    expect(cellSetKeyList(h.grid.selectedCells.value)).toEqual(before)
+    expect(keyList(h.grid.selectedCells.value)).toEqual(before)
   })
 
   it('the payload lists the selected columns as data indexes in display order', () => {
@@ -1485,7 +1507,7 @@ describe('ctrl+click split selection', () => {
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.clickCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     grid.endDrag()
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,2'])
     expect(grid.focusedCell.value).toEqual({ row: 0, column: 2 })
     expect(grid.editing.value).toBe(false)
   })
@@ -1502,10 +1524,10 @@ describe('ctrl+click split selection', () => {
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
     // extend a rectangle from the toggled anchor: rows 0..1 × cols 2..2
     grid.pressCell(mouse(100, 100, 1200, { shiftKey: true }), 1, 2)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2', '1,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,2', '1,2'])
     // shrink back: the rectangle part follows the extent, the base stays
     grid.pressCell(mouse(100, 100, 1300, { shiftKey: true }), 0, 2)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,2'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,2'])
   })
 
   it('a finished drag rectangle folds into the split selection', () => {
@@ -1515,7 +1537,7 @@ describe('ctrl+click split selection', () => {
     grid.endDrag()
     // ctrl+click adds to the rectangle instead of replacing it
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 2)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2', '1,0', '1,1'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '0,1', '0,2', '1,0', '1,1'])
   })
 
   it('ctrl+click a cell inside the folded rectangle toggles it out', () => {
@@ -1524,7 +1546,7 @@ describe('ctrl+click split selection', () => {
     grid.hoverCell(mouse(120, 100, 1005), 1, 1) // rows 0..1 × cols 0..1
     grid.endDrag()
     grid.pressCell(mouse(100, 100, 1100, { ctrlKey: true }), 0, 1)
-    expect(cellSetKeyList(grid.selectedCells.value)).toEqual(['0,0', '1,0', '1,1'])
+    expect(keyList(grid.selectedCells.value)).toEqual(['0,0', '1,0', '1,1'])
   })
 
   it('a plain press discards the split selection wholesale', () => {
@@ -1567,7 +1589,7 @@ describe('ctrl+click split selection', () => {
 describe('select all', () => {
   it('replaces a standing selection with the whole table', () => {
     const { grid } = focused()
-    grid.selectTable()
+    grid.toggleSelectAll()
     expect(grid.selectionAnchor.value).toEqual({ row: 0, column: 0 })
     expect(grid.selectionExtent.value).toEqual({ row: 2, column: 2 })
     expect(cellSetSize(grid.selectedCells.value)).toBe(9)
@@ -1585,7 +1607,7 @@ describe('select all', () => {
 
   it('is a no-op on an empty table', () => {
     const { grid } = harness([])
-    grid.selectTable()
+    grid.toggleSelectAll()
     expect(cellSetSize(grid.selectedCells.value)).toBe(0)
     expect(grid.selectionAnchor.value).toBeNull()
   })

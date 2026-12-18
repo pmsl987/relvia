@@ -1,4 +1,36 @@
+import type { Component } from 'vue'
 import type { CellSet } from './cellSelection'
+
+/** The rendered column view: the slot-addressed cell one body row
+ *  paints (the Grid body and the canvas body share the shape). */
+export interface GridView {
+  column: GridColumn
+  index: number
+  slot: number
+  left: number
+  width: number
+  pinned: boolean
+}
+
+/** A cell's icon mark: the glyph a read-only mark cell paints instead
+ *  of its text. */
+export interface CellIconEntry {
+  icon: Component
+  class?: string
+}
+
+/** One overlay cell above the canvas bitmap: the checkbox control or
+ *  the icon glyph — the parts the bitmap cannot draw. `entry` is the
+ *  cell's resolved icon (null on a checkbox row), resolved once at
+ *  the list build; the template reads it, never re-resolves. */
+export interface OverlayCell {
+  kind: 'checkbox' | 'icon'
+  row: number
+  top: number
+  left: number
+  entry: CellIconEntry | null
+  view: GridView
+}
 
 /** The engine ⇄ middle-layer decoration mark set
  *  (ARCHITECTURE-FRONTEND.md §1.2). Marks are semantic names; the
@@ -103,11 +135,29 @@ export interface BodyDecorations {
  *  viewport edge — deep enough to reach, narrow enough not to fire on
  *  edge-adjacent work. */
 export const DRAG_EDGE_PX = 48
+
+/** The press-to-drag upgrade gate's constants, one home for every drag
+ *  machine (the cell rectangle, the gutter span, the header reorder):
+ *  past the dead zone, and past the delay window unless the move is a
+ *  wide swipe. A quick click twitches 5–15px well within 120ms, and
+ *  with 28px rows that crosses into a neighboring cell — reading it as
+ *  a drag left selections the user never made. */
+export const DRAG_DEAD_ZONE_PX = 4
+export const DRAG_SWIPE_PX = 16
+export const DRAG_DELAY_MS = 120
+
+/** The press-to-drag upgrade gate: distance squared against the dead
+ *  zone, then the wide swipe or the held window. */
+export function dragGate(distSq: number, elapsedMs: number): boolean {
+  if (distSq < DRAG_DEAD_ZONE_PX * DRAG_DEAD_ZONE_PX) return false
+  return distSq >= DRAG_SWIPE_PX * DRAG_SWIPE_PX || elapsedMs >= DRAG_DELAY_MS
+}
 /** Full-speed auto-scroll per frame, per axis: horizontal follows wide
  *  tables (a sweep covers dozens of columns), vertical only 28px rows
  *  — the axes earned different speeds, the horizontal one user-tuned
  *  twice. The horizontal pair serves the header drag's scroll too. */
 export const DRAG_SPEED_X_PX = 36
+export const DRAG_SPEED_Y_PX = 24
 
 /** The zone's speed ramp: full at the viewport edge and beyond it, at
  *  rest at the zone's inner edge — a flung pointer leaves the viewport,

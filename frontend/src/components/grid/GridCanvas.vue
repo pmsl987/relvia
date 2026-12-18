@@ -32,19 +32,13 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useSettingsStore } from '@/stores/settings'
-import { binaryLabel, cellDisplay, cellMarks, isBinaryValue, isNull } from '@/lib/cellDisplay'
+import { binaryLabel, cellDisplay, cellMarks, isBinaryValue } from '@/lib/cellDisplay'
+import { frozenBgRecipe, mutedItalicOf } from './paint'
 import { isMagnitudeType } from '@/lib/mysqlTypes'
 import { ROW_HEIGHT } from './columnSizing'
-import type { BodyDecorations } from './contract'
+import type { BodyDecorations, GridView, RowTone } from './contract'
 import type { CellSet } from './cellSelection'
 
-interface GridView {
-  column: { name: string; type: string }
-  index: number
-  left: number
-  width: number
-  pinned: boolean
-}
 interface RowItem {
   index: number
   start: number
@@ -188,14 +182,6 @@ interface Palette {
   boundary: string
   paneEdge: string
   flashPeak: string
-  /** Frozen cells: the opaque single-mix recipes of frozenCellBg. */
-  frozen: {
-    base: string
-    zebra: string
-    deleted: string
-    focused: string
-    hovered: string
-  }
 }
 
 let paletteCache: Palette | null = null
@@ -268,49 +254,21 @@ function palette(): Palette {
     boundary: stack('transparent', 'var(--primary)', 100),
     paneEdge: stack('transparent', 'var(--foreground)', 30),
     flashPeak: resolveColor('color-mix(in oklab, var(--primary) 24%, var(--card))'),
-    frozen: {
-      base: resolveColor('var(--card)'),
-      zebra: stack('var(--card)', 'var(--muted)', 30),
-      deleted: stack('var(--card)', 'var(--error)', 15),
-      focused: stack('var(--card)', 'var(--primary)', 10),
-      hovered: stack('var(--card)', 'var(--muted)', 40),
-    },
   }
   paletteCache = value
   return value
 }
 
-/** A frozen cell's opaque background — frozenCellBg's decision tree.
- *  The fill-pending and changed stacks compose over whichever base
- *  the tone picked, so those combinations resolve on demand; the
- *  browser accepts a computed value nested inside color-mix. */
+/** A frozen cell's opaque background — the shared recipe (grid/paint)
+ *  resolved to its computed value; resolveColor caches per recipe
+ *  string, so each combination costs one resolution. */
 function frozenBg(
-  pal: Palette,
-  tone: string | null,
+  tone: RowTone | null,
   zebra: boolean,
   fillPending: boolean,
   changed: boolean,
 ): string {
-  let key = tone ?? (zebra ? 'zebra' : 'base')
-  if (fillPending) key += '+fill'
-  if (changed) key += '+changed'
-  const cached = mixCache.get('frozen/' + key)
-  if (cached) return cached
-  const { frozen } = pal
-  let color =
-    tone === 'row-deleted'
-      ? frozen.deleted
-      : tone === 'row-focused'
-        ? frozen.focused
-        : tone === 'row-hovered'
-          ? frozen.hovered
-          : zebra
-            ? frozen.zebra
-            : frozen.base
-  if (fillPending) color = resolveColor(`color-mix(in oklab, var(--primary) 7%, ${color})`)
-  if (changed) color = resolveColor(`color-mix(in oklab, var(--success) 15%, ${color})`)
-  mixCache.set('frozen/' + key, color)
-  return color
+  return resolveColor(frozenBgRecipe(tone, zebra, fillPending, changed))
 }
 
 // --- paint inputs -------------------------------------------------------
@@ -602,7 +560,6 @@ function draw(): void {
       const tone = props.decorations.rowTone(index)
       const zebra = !tone && settings.rowStripe && index % 2 === 1
       ctx.fillStyle = frozenBg(
-        pal,
         tone,
         zebra,
         props.decorations.isMarked(index, plan.view.index, 'fill-pending'),
@@ -705,10 +662,7 @@ function draw(): void {
         props.decorations.isMarked(index, view.index, 'fill-pending'),
       )
       if (!text) continue
-      // The DOM's cellClasses rule: binary always reads muted italic;
-      // an explicit NULL does only under the italic-gray style.
-      const mutedItalic =
-        isBinaryValue(value) || (isNull(value) && settings.nullStyle === 'italic-gray')
+      const mutedItalic = mutedItalicOf(value, settings.nullStyle)
       ctx.fillStyle = mutedItalic
         ? pal.nullForeground
         : plan.fk
