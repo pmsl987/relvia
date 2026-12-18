@@ -6,13 +6,13 @@
  * a stat means adding a query column, not UI code. Indexes live in
  * the DDL view, not here.
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Loader2 } from 'lucide-vue-next'
 import UiStateBlock from '@/components/ui/UiStateBlock.vue'
 import { fetchTableInfo, type TableInfo } from '@/api/metadata'
 import { delayedTrue } from '@/lib/delayedTrue'
-import { useWorkspaceStore } from '@/stores/workspace'
+import { useTablePanelLoad } from './useTablePanelLoad'
 
 const props = defineProps<{
   connectionId: string
@@ -22,55 +22,18 @@ const props = defineProps<{
 
 const { t } = useI18n()
 const info = ref<TableInfo | null>(null)
-const error = ref('')
-const loading = ref(false)
+
+// Async loads ride the shared panel lifecycle (the generation guard,
+// the identity watch, the structure-apply refetch); this panel's own
+// fetch fills the property list.
+const { loading, error } = useTablePanelLoad(props, async (current) => {
+  const result = await fetchTableInfo(props.connectionId, props.schema, props.table)
+  if (!current()) return
+  info.value = result
+})
 // The list stays mounted across a context switch or refresh; the
 // spinner paints only once a load outlives the grace window.
 const loadingPaint = delayedTrue(loading, 250)
-
-// Async loads stamp the generation they started in; a context switch
-// invalidates late arrivals.
-let generation = 0
-
-async function load(): Promise<void> {
-  const stamp = ++generation
-  error.value = ''
-  loading.value = true
-  try {
-    const result = await fetchTableInfo(props.connectionId, props.schema, props.table)
-    if (stamp !== generation) return
-    info.value = result
-  } catch (e) {
-    if (stamp !== generation) return
-    error.value = String(e)
-  } finally {
-    if (stamp === generation) loading.value = false
-  }
-}
-
-watch(() => [props.connectionId, props.schema, props.table], () => void load(), { immediate: true })
-
-// The structure editor's apply runs statements against this table:
-// the shown stats re-fetch (same generation guard as a context
-// switch).
-const workspace = useWorkspaceStore()
-watch(
-  () => workspace.structureApplied?.seq,
-  (seq, previous) => {
-    const applied = workspace.structureApplied
-    if (
-      seq === undefined ||
-      seq === previous ||
-      !applied ||
-      applied.connectionId !== props.connectionId ||
-      applied.schema !== props.schema ||
-      applied.table !== props.table
-    ) {
-      return
-    }
-    void load()
-  },
-)
 
 const showList = computed(() => error.value === '' && info.value !== null)
 </script>

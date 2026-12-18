@@ -327,10 +327,30 @@ function staged(wrapper: VueWrapper): boolean {
 }
 
 async function settlePlan(): Promise<void> {
-  // Three beats of the real debounce: a real-timer wait keeps the MSW
-  // round trips honest, and the multiplier leaves CI headroom.
-  await new Promise((resolve) => setTimeout(resolve, PLAN_DEBOUNCE_MS * 3))
-  await flushPromises()
+  // The staged edit's plan round trip, awaited on its own landing: the
+  // captured plan count grows, or the debounce window closes with no
+  // session ever arming a request (a guard's staging reached nothing).
+  // A condition, not a sleep — the fixed-beat waits dominated this
+  // file's wall time.
+  const before = captured.plans.length
+  const start = Date.now()
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    await flushPromises()
+    if (captured.plans.length > before) return
+    const elapsed = Date.now() - start
+    if (elapsed > PLAN_DEBOUNCE_MS + 100 && !anyPlanning()) return
+    if (elapsed > 2000) return
+  }
+}
+
+/** Whether any mounted page session still runs its plan request. */
+function anyPlanning(): boolean {
+  return wrappers.some(
+    (wrapper) =>
+      (wrapper.vm.$ as unknown as { setupState: { edit?: { planning?: { value: boolean } } } })
+        .setupState.edit?.planning?.value === true,
+  )
 }
 
 /** The index grid's fixture: one existing secondary index (the grid
@@ -392,10 +412,14 @@ beforeEach(() => {
 afterEach(async () => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   invalidateColumns(tab.connectionId, tab.schema, tab.table)
-  // Drain the strays (a debounced plan, a reload after apply) before
-  // the server closes under them — an in-flight fetch at close reads
-  // as an unhandled rejection.
-  await new Promise((resolve) => setTimeout(resolve, PLAN_DEBOUNCE_MS * 2))
+  // Drain the strays before the server closes under them — an
+  // in-flight fetch at close reads as an unhandled rejection. The
+  // unmount itself cancels the pending debounce (the session's scope
+  // disposal); an already-firing request waits out its landing.
+  const deadline = Date.now() + 500
+  while (Date.now() < deadline && anyPlanning()) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   await flushPromises()
   server.resetHandlers()
   server.close()

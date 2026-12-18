@@ -12,6 +12,7 @@
  */
 
 import { computed, onScopeDispose, ref, watch } from 'vue'
+import type { Ref } from 'vue'
 import { cancelQuery } from '@/api/query'
 import {
   fetchColumns,
@@ -64,6 +65,7 @@ import {
   withTypeParams,
 } from '@/lib/mysqlTypes'
 import { useDraftLedger } from './useDraftLedger'
+import type { DraftLedger, StructureRowIdentity } from './useDraftLedger'
 
 /** Milliseconds a quiet draft waits before asking for a plan. */
 export const PLAN_DEBOUNCE_MS = 150
@@ -130,6 +132,74 @@ export function useStructureEdit(tab: {
   const nextCheckRowId = ref(1)
   const nextTriggerRowId = ref(1)
 
+  // --- the five sessions' shared machinery -------------------------------
+  // The per-tab staging verbs, stable-id allocation, and row verbs are
+  // one mechanism each over the session's own ledger; a tab adds only
+  // its field mappings.
+
+  /** One gesture's cell writes as one action; fields already carrying
+   *  their value drop out (a no-op gesture stages nothing). The equal
+   *  test reads "already carrying" — identity by default; the fk's
+   *  columns list compares by value. */
+  function cellWriter<Row extends StructureRowIdentity>(
+    ledger: Pick<DraftLedger<Row>, 'append'>,
+    rows: Ref<Row[]>,
+    equal: (current: unknown, after: unknown) => boolean = (current, after) => current === after,
+  ) {
+    return (rowId: number, writes: Array<{ field: string; after: unknown }>): void => {
+      const row = rows.value.find((candidate) => candidate.id === rowId)
+      if (!row) return
+      const record = row as unknown as Record<string, unknown>
+      const ops = writes
+        .filter((write) => !equal(record[write.field], write.after))
+        .map((write) => ({
+          kind: 'cell' as const,
+          row: { kind: 'identity' as const, rowId },
+          field: write.field,
+          after: write.after,
+        }))
+      if (ops.length > 0) ledger.append(ops)
+    }
+  }
+
+  const stageWrites = cellWriter(fieldsLedger, draft)
+  const stageIndexWrites = cellWriter(indexLedger, indexDraft)
+  // The columns list stages as an array — a member swap is a real edit
+  // even though the identity test would call it unchanged.
+  const stageFkWrites = cellWriter(fkLedger, fkDraft, (current, after) =>
+    Array.isArray(current) && Array.isArray(after)
+      ? JSON.stringify(current) === JSON.stringify(after)
+      : current === after,
+  )
+  const stageCheckWrites = cellWriter(checksLedger, checkDraft)
+  const stageTriggerWrites = cellWriter(triggersLedger, triggerDraft)
+
+  /** Stable row ids across reloads: name-keyed when possible, the
+   *  running counter as the fallback. The draft builders consult the
+   *  map while it still answers for the previous reload's names; the
+   *  rebuild repopulates it from the built rows. */
+  function rowIdAllocator(counter: Ref<number>) {
+    const byName = new Map<string, number>()
+    return {
+      forName(name: string): number {
+        const known = byName.get(name)
+        if (known !== undefined) return known
+        const id = counter.value++
+        byName.set(name, id)
+        return id
+      },
+      repopulate(rows: ReadonlyArray<{ name: string; id: number }>): void {
+        byName.clear()
+        for (const row of rows) byName.set(row.name, row.id)
+      },
+    }
+  }
+
+  const indexRowIds = rowIdAllocator(nextIndexRowId)
+  const fkRowIds = rowIdAllocator(nextFkRowId)
+  const checkRowIds = rowIdAllocator(nextCheckRowId)
+  const triggerRowIds = rowIdAllocator(nextTriggerRowId)
+
   const loading = ref(true)
   const error = ref('')
 
@@ -170,7 +240,7 @@ export function useStructureEdit(tab: {
     return indexes
       .filter((index) => index.name !== 'PRIMARY')
       .map((index) => ({
-        id: nextIdForIndex(index.name),
+        id: indexRowIds.forName(index.name),
         origin: index.name,
         name: index.name,
         kind: '', // untouched — the current kind carries
@@ -198,23 +268,11 @@ export function useStructureEdit(tab: {
       .join(', ')
   }
 
-  /** Stable ids across reloads: name-keyed when possible, falls back
-   *  to the running counter. */
-  const indexRowIdByName = new Map<string, number>()
-  function nextIdForIndex(name: string): number {
-    const known = indexRowIdByName.get(name)
-    if (known !== undefined) return known
-    const id = nextIndexRowId.value++
-    indexRowIdByName.set(name, id)
-    return id
-  }
-
   function rebuildIndexDraft(): void {
     // The name-keyed ids consult the existing map during the build —
     // stable ids across reloads — then the map repopulates from it.
     const base = draftFromIndexes(originalIndexes.value)
-    indexRowIdByName.clear()
-    for (const row of base) indexRowIdByName.set(row.name, row.id)
+    indexRowIds.repopulate(base)
     derivedIndexNames.clear()
     indexLedger.reset(base)
   }
@@ -225,7 +283,7 @@ export function useStructureEdit(tab: {
    *  stage as the staged words ('' carries the current value). */
   function draftFromForeignKeys(constraints: ForeignKeyMeta[]): StructureDraftForeignKey[] {
     return constraints.map((constraint) => ({
-      id: nextIdForForeignKey(constraint.name),
+      id: fkRowIds.forName(constraint.name),
       origin: constraint.name,
       name: constraint.name,
       columns: [...constraint.columns],
@@ -235,19 +293,9 @@ export function useStructureEdit(tab: {
     }))
   }
 
-  const fkRowIdByName = new Map<string, number>()
-  function nextIdForForeignKey(name: string): number {
-    const known = fkRowIdByName.get(name)
-    if (known !== undefined) return known
-    const id = nextFkRowId.value++
-    fkRowIdByName.set(name, id)
-    return id
-  }
-
   function rebuildFkDraft(): void {
     const base = draftFromForeignKeys(originalForeignKeys.value)
-    fkRowIdByName.clear()
-    for (const row of base) fkRowIdByName.set(row.name, row.id)
+    fkRowIds.repopulate(base)
     derivedFkNames.clear()
     fkLedger.reset(base)
   }
@@ -257,7 +305,7 @@ export function useStructureEdit(tab: {
    *  stages null = untouched. */
   function draftFromChecks(constraints: CheckMeta[]): StructureDraftCheck[] {
     return constraints.map((constraint) => ({
-      id: nextIdForCheck(constraint.name),
+      id: checkRowIds.forName(constraint.name),
       origin: constraint.name,
       name: constraint.name,
       expression: constraint.expression,
@@ -265,19 +313,9 @@ export function useStructureEdit(tab: {
     }))
   }
 
-  const checkRowIdByName = new Map<string, number>()
-  function nextIdForCheck(name: string): number {
-    const known = checkRowIdByName.get(name)
-    if (known !== undefined) return known
-    const id = nextCheckRowId.value++
-    checkRowIdByName.set(name, id)
-    return id
-  }
-
   function rebuildCheckDraft(): void {
     const base = draftFromChecks(originalChecks.value)
-    checkRowIdByName.clear()
-    for (const row of base) checkRowIdByName.set(row.name, row.id)
+    checkRowIds.repopulate(base)
     checksLedger.reset(base)
   }
 
@@ -286,7 +324,7 @@ export function useStructureEdit(tab: {
    *  stage as the current words. */
   function draftFromTriggers(triggers: TriggerMeta[]): StructureDraftTrigger[] {
     return triggers.map((trigger) => ({
-      id: nextIdForTrigger(trigger.name),
+      id: triggerRowIds.forName(trigger.name),
       origin: trigger.name,
       name: trigger.name,
       timing: trigger.timing,
@@ -295,19 +333,9 @@ export function useStructureEdit(tab: {
     }))
   }
 
-  const triggerRowIdByName = new Map<string, number>()
-  function nextIdForTrigger(name: string): number {
-    const known = triggerRowIdByName.get(name)
-    if (known !== undefined) return known
-    const id = nextTriggerRowId.value++
-    triggerRowIdByName.set(name, id)
-    return id
-  }
-
   function rebuildTriggerDraft(): void {
     const base = draftFromTriggers(originalTriggers.value)
-    triggerRowIdByName.clear()
-    for (const row of base) triggerRowIdByName.set(row.name, row.id)
+    triggerRowIds.repopulate(base)
     derivedTriggerNames.clear()
     triggersLedger.reset(base)
   }
@@ -386,23 +414,6 @@ export function useStructureEdit(tab: {
       paramStashByRow.set(rowId, stash)
     }
     return stash
-  }
-
-  /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture stages nothing). */
-  function stageWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
-    const row = draft.value.find((candidate) => candidate.id === rowId)
-    if (!row) return
-    const record = row as unknown as Record<string, unknown>
-    const ops = writes
-      .filter((write) => record[write.field] !== write.after)
-      .map((write) => ({
-        kind: 'cell' as const,
-        row: { kind: 'identity' as const, rowId },
-        field: write.field,
-        after: write.after,
-      }))
-    if (ops.length > 0) fieldsLedger.append(ops)
   }
 
   /** The comment's ledger entry: consecutive writes merge into the
@@ -680,30 +691,6 @@ export function useStructureEdit(tab: {
 
   // --- the foreign keys section's staging verbs -------------------------
 
-  /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture stages nothing) — the
-   *  columns list compares by value, the rest by identity. */
-  function stageFkWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
-    const row = fkDraft.value.find((candidate) => candidate.id === rowId)
-    if (!row) return
-    const record = row as unknown as Record<string, unknown>
-    const ops = writes
-      .filter((write) => {
-        const current = record[write.field]
-        if (Array.isArray(write.after) && Array.isArray(current)) {
-          return JSON.stringify(current) !== JSON.stringify(write.after)
-        }
-        return current !== write.after
-      })
-      .map((write) => ({
-        kind: 'cell' as const,
-        row: { kind: 'identity' as const, rowId },
-        field: write.field,
-        after: write.after,
-      }))
-    if (ops.length > 0) fkLedger.append(ops)
-  }
-
   /** Stage one foreign key field. The field words are the draft row's
    *  own property names (the merge writes them verbatim); reference
    *  stages through referenceText, the actions stage the staged word
@@ -790,23 +777,6 @@ export function useStructureEdit(tab: {
 
   // --- the checks section's staging verbs -------------------------------
 
-  /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture stages nothing). */
-  function stageCheckWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
-    const row = checkDraft.value.find((candidate) => candidate.id === rowId)
-    if (!row) return
-    const record = row as unknown as Record<string, unknown>
-    const ops = writes
-      .filter((write) => record[write.field] !== write.after)
-      .map((write) => ({
-        kind: 'cell' as const,
-        row: { kind: 'identity' as const, rowId },
-        field: write.field,
-        after: write.after,
-      }))
-    if (ops.length > 0) checksLedger.append(ops)
-  }
-
   /** Stage one check field. Name and expression stage trimmed text;
    *  enforced stages the boolean (null is the untouched word, the
    *  unstage verb's alone — a checkbox never stages it). */
@@ -869,23 +839,6 @@ export function useStructureEdit(tab: {
   }
 
   // --- the triggers section's staging verbs ------------------------------
-
-  /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture stages nothing). */
-  function stageTriggerWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
-    const row = triggerDraft.value.find((candidate) => candidate.id === rowId)
-    if (!row) return
-    const record = row as unknown as Record<string, unknown>
-    const ops = writes
-      .filter((write) => record[write.field] !== write.after)
-      .map((write) => ({
-        kind: 'cell' as const,
-        row: { kind: 'identity' as const, rowId },
-        field: write.field,
-        after: write.after,
-      }))
-    if (ops.length > 0) triggersLedger.append(ops)
-  }
 
   /** Stage one trigger field. Name stages trimmed text; timing and
    *  event stage the canonical upper-case words (the cell shows the
@@ -955,23 +908,6 @@ export function useStructureEdit(tab: {
   }
 
   // --- index-grid staging verbs -----------------------------------------
-
-  /** One gesture's cell writes as one action; fields already carrying
-   *  their value drop out (a no-op gesture stages nothing). */
-  function stageIndexWrites(rowId: number, writes: Array<{ field: string; after: unknown }>): void {
-    const row = indexDraft.value.find((candidate) => candidate.id === rowId)
-    if (!row) return
-    const record = row as unknown as Record<string, unknown>
-    const ops = writes
-      .filter((write) => record[write.field] !== write.after)
-      .map((write) => ({
-        kind: 'cell' as const,
-        row: { kind: 'identity' as const, rowId },
-        field: write.field,
-        after: write.after,
-      }))
-    if (ops.length > 0) indexLedger.append(ops)
-  }
 
   /** Stage one index field. The fields mirror the wire: name/kind are
    *  text (kind is lowercased on stage — the wire's word form),
@@ -1087,6 +1023,23 @@ export function useStructureEdit(tab: {
   function endGesture(log: LedgerLogKey): void {
     ledgerOf(log).endGesture()
   }
+
+  /** One ledger's row-verb forwardings — the staged delete/restore
+   *  the cell menus and the verb bar call, single and batch. */
+  function ledgerVerbs(ledger: Pick<DraftLedger, 'deleteRows' | 'restoreRows'>) {
+    return {
+      stageDelete: (rowId: number) => ledger.deleteRows([rowId]),
+      stageDeletes: (ids: number[]) => ledger.deleteRows(ids),
+      unstageDelete: (rowId: number) => ledger.restoreRows([rowId]),
+      unstageDeletes: (ids: number[]) => ledger.restoreRows(ids),
+    }
+  }
+
+  const fieldRowVerbs = ledgerVerbs(fieldsLedger)
+  const indexRowVerbs = ledgerVerbs(indexLedger)
+  const fkRowVerbs = ledgerVerbs(fkLedger)
+  const checkRowVerbs = ledgerVerbs(checksLedger)
+  const triggerRowVerbs = ledgerVerbs(triggersLedger)
 
   // --- the local diff (editing marks) ----------------------------------
 
@@ -1310,7 +1263,7 @@ export function useStructureEdit(tab: {
       })
       if (sequence !== planSequence) return // a newer draft superseded this answer
       plan.value = result
-      planDraft.value = JSON.parse(JSON.stringify(payload)) as StructureDraftInput
+      planDraft.value = structuredClone(payload)
       planError.value = null
     } catch (cause) {
       if (sequence !== planSequence) return
@@ -1471,36 +1424,33 @@ export function useStructureEdit(tab: {
     insertColumnBefore,
     addIndex,
     insertIndexBefore,
-    stageIndexDelete: (rowId: number) => indexLedger.deleteRows([rowId]),
-    stageIndexDeletes: (ids: number[]) => indexLedger.deleteRows(ids),
-    unstageIndexDelete: (rowId: number) => indexLedger.restoreRows([rowId]),
-    unstageIndexDeletes: (ids: number[]) => indexLedger.restoreRows(ids),
+    ...fieldRowVerbs,
+    stageIndexDelete: indexRowVerbs.stageDelete,
+    stageIndexDeletes: indexRowVerbs.stageDeletes,
+    unstageIndexDelete: indexRowVerbs.unstageDelete,
+    unstageIndexDeletes: indexRowVerbs.unstageDeletes,
     unstageIndexField,
     addForeignKey,
     insertForeignKeyBefore,
-    stageForeignKeyDelete: (rowId: number) => fkLedger.deleteRows([rowId]),
-    stageForeignKeyDeletes: (ids: number[]) => fkLedger.deleteRows(ids),
-    unstageForeignKeyDelete: (rowId: number) => fkLedger.restoreRows([rowId]),
-    unstageForeignKeyDeletes: (ids: number[]) => fkLedger.restoreRows(ids),
+    stageForeignKeyDelete: fkRowVerbs.stageDelete,
+    stageForeignKeyDeletes: fkRowVerbs.stageDeletes,
+    unstageForeignKeyDelete: fkRowVerbs.unstageDelete,
+    unstageForeignKeyDeletes: fkRowVerbs.unstageDeletes,
     unstageForeignKeyField,
     addCheck,
     insertCheckBefore,
-    stageCheckDelete: (rowId: number) => checksLedger.deleteRows([rowId]),
-    stageCheckDeletes: (ids: number[]) => checksLedger.deleteRows(ids),
-    unstageCheckDelete: (rowId: number) => checksLedger.restoreRows([rowId]),
-    unstageCheckDeletes: (ids: number[]) => checksLedger.restoreRows(ids),
+    stageCheckDelete: checkRowVerbs.stageDelete,
+    stageCheckDeletes: checkRowVerbs.stageDeletes,
+    unstageCheckDelete: checkRowVerbs.unstageDelete,
+    unstageCheckDeletes: checkRowVerbs.unstageDeletes,
     unstageCheckField,
     addTrigger,
     insertTriggerBefore,
-    stageTriggerDelete: (rowId: number) => triggersLedger.deleteRows([rowId]),
-    stageTriggerDeletes: (ids: number[]) => triggersLedger.deleteRows(ids),
-    unstageTriggerDelete: (rowId: number) => triggersLedger.restoreRows([rowId]),
-    unstageTriggerDeletes: (ids: number[]) => triggersLedger.restoreRows(ids),
+    stageTriggerDelete: triggerRowVerbs.stageDelete,
+    stageTriggerDeletes: triggerRowVerbs.stageDeletes,
+    unstageTriggerDelete: triggerRowVerbs.unstageDelete,
+    unstageTriggerDeletes: triggerRowVerbs.unstageDeletes,
     unstageTriggerField,
-    stageDelete: (rowId: number) => fieldsLedger.deleteRows([rowId]),
-    stageDeletes: (ids: number[]) => fieldsLedger.deleteRows(ids),
-    unstageDelete: (rowId: number) => fieldsLedger.restoreRows([rowId]),
-    unstageDeletes: (ids: number[]) => fieldsLedger.restoreRows(ids),
     moveRow: (rowId: number, direction: -1 | 1) => fieldsLedger.moveRow(rowId, direction),
     moveRowTo: (rowId: number, target: number) => fieldsLedger.moveRowTo(rowId, target),
     unstageField,

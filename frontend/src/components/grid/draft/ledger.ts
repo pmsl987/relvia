@@ -33,6 +33,12 @@ export type DraftOp<R extends RowRef = RowRef> =
 /** The table options the options form stages, beside the rows. */
 export type TableOptionField = 'engine' | 'charset' | 'collation' | 'rowFormat' | 'autoIncrement'
 
+/** The row-domain ops — the log's two domains split: the surface
+ *  fields (comment, options) carry no row, everything else does. */
+export function isRowOp<R extends RowRef>(op: DraftOp<R>): op is Extract<DraftOp<R>, { row: R }> {
+  return op.kind !== 'tableComment' && op.kind !== 'tableOption'
+}
+
 /** The draft row's shared identity: the stable id, the current origin (null
  *  = born in this draft), the staged-delete flag. */
 export interface DraftRowIdentity {

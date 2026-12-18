@@ -15,7 +15,7 @@
 import { computed, ref } from 'vue'
 import { errorMessage } from '@/lib/errors'
 import { uuid } from '@/lib/id'
-import type { DraftAction, DraftOp } from '@/components/grid/draft/ledger'
+import { isRowOp, type DraftAction, type DraftOp } from '@/components/grid/draft/ledger'
 import type { CoordinateRowRef, IdentityRowRef } from '@/components/grid/draft/refs'
 import {
   applyChanges,
@@ -349,10 +349,7 @@ export function useTableEdit(context: () => {
     const dropped = staged.buffer.size + staged.deletedRows.size
     if (dropped === 0) return 0
     actions.value = actions.value.flatMap((action) => {
-      const ops = action.ops.filter(
-        (op) =>
-          op.kind !== 'tableComment' && op.kind !== 'tableOption' && op.row.kind === 'identity',
-      )
+      const ops = action.ops.filter((op) => isRowOp(op) && op.row.kind === 'identity')
       return ops.length > 0 ? [{ ops }] : []
     })
     invalidateBatch()
